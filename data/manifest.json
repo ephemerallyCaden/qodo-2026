@@ -8,6 +8,7 @@
     "/api/crew": "showcase.crew.json",
     "/api/cochange": "showcase.cochange.json",
     "/api/beacons": "showcase.beacons.json",
+    "/api/debris": "showcase.debris.json",
     "/api/drone-detail?key=s_0295f07886d79d": "showcase.drone-detail.s_0295f07886d79d.json",
     "/api/drone-detail?key=s_368a86c40335f1": "showcase.drone-detail.s_368a86c40335f1.json",
     "/api/drone-detail?key=s_4b181c5aedd9a8": "showcase.drone-detail.s_4b181c5aedd9a8.json",
@@ -51,6 +52,10 @@
     "/api/diff?fileId=f_07fdd026b11c": "showcase.diff.f_07fdd026b11c.json",
     "/api/diff?fileId=f_b33563055168": "showcase.diff.f_b33563055168.json",
     "/api/diff?fileId=f_7ae45ad102ea": "showcase.diff.f_7ae45ad102ea.json",
-    "/api/diff?fileId=f_a2a171449d86": "showcase.diff.f_a2a171449d86.json"
+    "/api/diff?fileId=f_a2a171449d86": "showcase.diff.f_a2a171449d86.json",
+    "/api/debris-detail?id=x_3b8ba8162dd0": "showcase.debris-detail.x_3b8ba8162dd0.json",
+    "/api/debris-detail?id=x_54cb4eccd535": "showcase.debris-detail.x_54cb4eccd535.json",
+    "/api/debris-detail?id=x_5d1ecd3693e7": "showcase.debris-detail.x_5d1ecd3693e7.json",
+    "/api/debris-detail?id=x_d7bcf879dd1d": "showcase.debris-detail.x_d7bcf879dd1d.json"
   }
 }
