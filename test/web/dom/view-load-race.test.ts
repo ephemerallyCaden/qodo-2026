@@ -65,7 +65,6 @@ describe('View.load over a setter of the same scan that lands while it compiles 
     gl.gates[1]!();
     await load;
     const drawn = scene(view).fleet.entries.map((e) => e.key);
-    console.log(`load race, drones: setDrones returned true for ${newer.map((e) => e.key).join(',')}; the reloaded scene draws ${drawn.join(',')}`);
     expect(drawn).toEqual(newer.map((e) => e.key));
   });
 
@@ -78,7 +77,6 @@ describe('View.load over a setter of the same scan that lands while it compiles 
     expect(await set).toBe(true);
     gl.gates[1]!();
     await load;
-    console.log(`load race, crew: setCrew returned true for 6; the reloaded ship seats ${view.crewSpec?.plan.drawn ?? 0}`);
     expect(view.crewSpec?.plan.drawn).toBe(6);
   });
 
@@ -89,7 +87,6 @@ describe('View.load over a setter of the same scan that lands while it compiles 
     expect(view.setBeacons(beacons([a!, b!]), head)).toBe(true); // synchronous: lands during the compile
     gl.gates[0]!();
     await load;
-    console.log(`load race, beacons: view.beacons says ${view.beacons?.spots.length} marked bodies; the reloaded scene marks ${scene(view).beacons.count}`);
     expect(scene(view).beacons.count, 'the markers drawn match what view.beacons describes').toBe(view.beacons?.spots.length);
   });
 
@@ -102,7 +99,6 @@ describe('View.load over a setter of the same scan that lands while it compiles 
     gl.gates[0]!();
     await load;
     const drawn = new Set(scene(view).debris.entries.map((e) => e.piece.id));
-    console.log(`load race, debris: setDebris set ${all.length} pieces; the reloaded scene draws ${drawn.size}`);
     expect(drawn.size).toBe(all.length);
   });
 });

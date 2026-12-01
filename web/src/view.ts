@@ -50,6 +50,8 @@ const OVERLAY_RGB = OVERLAY_COLOURS.map((c) => (c === null ? null : [1, 3, 5].ma
 
 /** A crew member's smallest clickable porthole, as a share of half the frame height (a drone's is 0.015). */
 const CREW_MIN_NDC = 0.015;
+/** No drones or crew: one array, so View.load can tell a setter that came during its compile by identity. */
+const NONE: readonly never[] = [];
 
 /** The star's disc and corona at a frame: they hide the planets and drones behind them from picking and labels. */
 const starBlockers = (s: SystemScene, frame: number): Occluder[] => starOccluders(s.model.star.radius, frame);
@@ -172,17 +174,22 @@ export class View {
    * Builds the scene for a layout and compiles its shaders, so the first frame draws fully. `fog` is
    * the answer to `ticket` (take it before fetching): it goes through applyFog, so a newer fog
    * already applied wins. `animate: false` (the render hook) snaps any change, so a frame stays a
-   * pure function of its input.
+   * pure function of its input. The scene draws the drones, crew, beacons and debris kept for this
+   * scan as they are when it is swapped in, so a setter landing during the compile is drawn too. A
+   * failed load throws and changes nothing: the old scene and everything it draws stay.
    */
   async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean } = {}): Promise<void> {
     const ticket = opts.ticket ?? this.fogTicket();
     const animate = opts.animate !== false && !this.reduced;
+    const head = layout.source.head;
     const next = new SystemScene(systemModel(layout));
+    let takeDebris: () => void;
     try {
-      next.fleet.set(this.dronesHead === layout.source.head ? this.drones : []);
-      next.setCrew(this.crewHead === layout.source.head ? this.crewSeats : []);
-      next.beacons.set(this.beaconHead === layout.source.head ? beaconSpots(this.beaconView, next.model).spots : []);
-      this.debris.attach(next, layout.source.head); // R13: this scan's pieces, and its sweeps still running
+      const kept = this.kept(head);
+      next.fleet.set(kept.drones);
+      next.setCrew(kept.seats);
+      next.beacons.set(beaconSpots(kept.beacons, next.model).spots);
+      takeDebris = this.debris.stage(next, head); // R13: this scan's pieces and its sweeps still running, taken only if the load succeeds
       next.pose(0, startPose(next.model), this.pass.height);
       // Compile every program up front, hidden ones (small planets' cloud shadows) included, and force
       // three's error check, which it otherwise defers to a program's first draw.
@@ -193,19 +200,35 @@ export class View {
       for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
       const failed = this.pass.takeShaderErrors();
       if (failed.length > 0) throw new ViewError('The view could not compile its shaders.', failed);
+      // A setter of this scan that landed while it compiled drew on the scene being replaced: this one draws it too.
+      // Set before the old scene goes, whose objects keep the programs they compiled alive for these.
+      const now = this.kept(head);
+      if (now.drones !== kept.drones) next.fleet.set(now.drones);
+      if (now.seats !== kept.seats) next.setCrew(now.seats);
+      if (now.beacons !== kept.beacons) next.beacons.set(beaconSpots(now.beacons, next.model).spots);
     } catch (e) {
-      next.dispose(); // a failed load never leaks its half-built scene; the old one stays shown
+      next.dispose(); // a failed load never leaks its half-built scene; the old one, and its debris, stay shown
       throw e;
     }
+    takeDebris();
     this.system?.dispose();
     this.system = next;
-    this.layoutHead = layout.source.head;
+    this.layoutHead = head;
     this.coIndex = this.coView && this.coHead === this.layoutHead ? coChangeIndex(this.coView, next.model) : null;
     // The fog already drawn stays when it is newer than this load's, but only for the same scan;
     // fronts in progress carry over, by file.
     const dropped = this.fogs.setLayout(layout.source.head, animate);
     this.pushFog();
     if (!this.applyWith(fog, ticket, animate) && dropped) this.onFog?.(null);
+  }
+
+  /** The drones, crew and beacons kept for a layout of the scan `head`: none of another scan. */
+  private kept(head: string): { drones: readonly FleetEntry[]; seats: readonly (Rider | null)[]; beacons: BeaconView | null } {
+    return {
+      drones: this.dronesHead === head ? this.drones : NONE,
+      seats: this.crewHead === head ? this.crewSeats : NONE,
+      beacons: this.beaconHead === head ? this.beaconView : null,
+    };
   }
 
   /**

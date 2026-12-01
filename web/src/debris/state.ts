@@ -57,9 +57,30 @@ export class DebrisState {
   /** Gives a scene of the scan `layoutHead` its debris: this scan's pieces and sweeps, or none of another. */
   attach(scene: SystemScene, layoutHead: string): void {
     if (this.head !== layoutHead) this.sweeps = [];
-    const { entries, plan } = debrisEntries(scene.model, this.itemsFor(layoutHead), this.sweeps);
+    this.plan = this.give(scene, layoutHead);
+  }
+
+  /**
+   * Gives a scene not drawn yet (View.load's, before its compile) what attach would, changing nothing here, so a
+   * load that fails leaves the plan, its "+N" counts and the sweeps as they were. Call the returned function once
+   * the scene is drawn: it takes the scene's plan, planned again if the debris changed meanwhile (a setDebris, or a
+   * sweep that ended, while the load compiled).
+   */
+  stage(scene: SystemScene, layoutHead: string): () => void {
+    const { items, head, sweeps } = this;
+    const plan = this.give(scene, layoutHead);
+    return () => {
+      if (this.items !== items || this.head !== head || this.sweeps !== sweeps) { this.attach(scene, layoutHead); return; }
+      if (this.head !== layoutHead) this.sweeps = [];
+      this.plan = plan;
+    };
+  }
+
+  /** Sets a scene's debris from this scan's pieces and sweeps (none of another), and returns its plan. */
+  private give(scene: SystemScene, layoutHead: string): DebrisPlan {
+    const { entries, plan } = debrisEntries(scene.model, this.itemsFor(layoutHead), this.head === layoutHead ? this.sweeps : []);
     scene.setDebris(entries);
-    this.plan = plan;
+    return plan;
   }
 
   /**
