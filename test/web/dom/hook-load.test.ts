@@ -107,7 +107,6 @@ describe('renderHook.load: a failed drone step leaves the earlier load intact (#
     await expect(hook.load(SECOND)).rejects.toThrow(/could not compile the drone shader/);
     await hook.renderFrame(7);
     const after = drawn[1]!;
-    console.log(`#177 drone step failed: the next frame draws ${after.map}'s map, ${after.pose === before.pose ? "FIRST's" : 'another'} pose, frame ${after.frame} (SECOND: reduced motion's still frame), focus ${after.focus} (SECOND: planet 2), ${after.crew} crew (FIRST: ${before.crew}), ${after.drones} drones (SECOND: 3)`);
     expect(after, "the frame after the failed load is FIRST's frame: map, crew, pose, frame and focus").toEqual(before);
   });
 
@@ -118,7 +117,6 @@ describe('renderHook.load: a failed drone step leaves the earlier load intact (#
     await expect(hook.load({ ...SECOND, crew: { ...miniCrew, head: OTHER } })).rejects.toThrow(/could not compile the crew's ship/);
     await hook.renderFrame(7);
     const after = drawn[1]!;
-    console.log(`#177 crew step failed: the next frame draws ${after.map}'s map, ${after.crew} crew, ${after.drones} drones, ${after.pose === before.pose ? "FIRST's" : 'another'} pose`);
     expect(after, "the frame after the failed load is FIRST's frame").toEqual(before);
   });
 
@@ -152,7 +150,6 @@ describe('View.load: a failed compile leaves the drawn debris state as it was (r
     gl.compiles = 0;
     gl.failAt = 1;
     await expect(view.load(layoutAt(OTHER))).rejects.toThrow(/could not compile its shaders/);
-    console.log(`View.load failure: debris overflow before ${JSON.stringify([...(plan?.overflow ?? [])])}, after ${JSON.stringify([...(view.debris.plan?.overflow ?? [])])}`);
     expect(view.debris.plan, "the plan of the scene still drawn, not the failed one's").toEqual(plan);
   });
 });

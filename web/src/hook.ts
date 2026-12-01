@@ -2,6 +2,7 @@
 // animation loop runs; each renderFrame(n) draws exactly frame n from the loaded input, so a frame
 // is a pure function of (RenderInput, n) whatever was drawn before (principle 3).
 import type { RenderHook, RenderInput, RenderStats } from '../../src/core/contract/api.js';
+import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { fromCameraPose, type OrbitPose } from './camera/pose.js';
 import { checkCrew } from './crew/check.js';
 import { checkDebris } from './debris/check.js';
@@ -14,82 +15,111 @@ import { entryOf, selectDrones } from './drones/select.js';
 import { effectiveFrame } from './model/motion.js';
 import { checkLayout } from './model/validate.js';
 import { clampPixelHeight } from './model/pixels.js';
+import type { FleetEntry } from './render/drone-fleet.js';
 import type { View } from './view.js';
 
-export function renderHook(view: View, viewport: () => { w: number; h: number; dpr: number }): RenderHook {
-  let input: RenderInput | null = null;
-  let pose: OrbitPose | null = null;
+/** An input that passed every check, in the form the view takes it. */
+interface Checked {
+  input: RenderInput;
+  layout: LayoutV1;
+  drones: FleetEntry[];
+  seating: ReturnType<typeof seatCrew> | null;
+  debris: ReturnType<typeof drawables>;
   /** #211: the planet focused from frame 0 (RenderInput.focus), or null. */
-  let focus: number | null = null;
+  focus: number | null;
+}
+
+/** Checks the whole input before anything is drawn from it: a bad one throws and changes nothing. */
+function check(next: RenderInput): Checked {
+  const checked = checkLayout(next.layout);
+  if (!checked.ok) throw new Error(`invalid layout: ${checked.errors.join('; ')}`);
+  const fov = next.camera?.fovDeg;
+  if (fov !== undefined && !(fov > 0 && fov < 180)) throw new Error(`invalid camera.fovDeg ${fov}: must be between 0 and 180`);
+  let drones: ReturnType<typeof selectDrones>['shown'] = [];
+  if (next.drones) {
+    const d = checkDrones(next.drones);
+    if (!d.ok) throw new Error(`invalid drones: ${d.errors.join('; ')}`);
+    if (d.value.head !== checked.value.source.head) throw new Error(`drones are of ${d.value.head.slice(0, 7)} but the layout of ${checked.value.source.head.slice(0, 7)} (different scans)`);
+    const planets = new Set<string>(checked.value.planets.map((p) => p.dirId));
+    drones = selectDrones(d.value, (h) => h === 'star' || planets.has(h)).shown;
+  }
+  const head = checked.value.source.head;
+  if (next.beacons) {
+    const b = checkBeacons(next.beacons);
+    if (!b.ok) throw new Error(`invalid beacons: ${b.errors.join('; ')}`);
+    if (b.value.head !== head) throw new Error(`beacons are of ${b.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
+  }
+  if (next.cochange) {
+    const c = checkCoChange(next.cochange);
+    if (!c.ok) throw new Error(`invalid cochange: ${c.errors.join('; ')}`);
+    if (c.value.head !== head) throw new Error(`cochange is of ${c.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
+  }
+  let seating: ReturnType<typeof seatCrew> | null = null;
+  if (next.crew) {
+    const c = checkCrew(next.crew);
+    if (!c.ok) throw new Error(`invalid crew: ${c.errors.join('; ')}`);
+    if (c.value.head !== head) throw new Error(`crew is of ${c.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
+    seating = seatCrew(c.value);
+  }
+  let debris: ReturnType<typeof drawables> = [];
+  if (next.debris) {
+    const d = checkDebris(next.debris);
+    if (!d.ok) throw new Error(`invalid debris: ${d.errors.join('; ')}`);
+    if (d.value.head !== head) throw new Error(`debris is of ${d.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
+    debris = drawables(d.value);
+  }
+  const focusAt = next.focus ? checked.value.planets.findIndex((p) => p.dirId === next.focus!.dirId) : -1;
+  if (next.focus && focusAt < 0) throw new Error('invalid focus: dirId is not a planet of the layout');
+  return { input: next, layout: checked.value, drones: drones.map(entryOf), seating, debris, focus: next.focus ? focusAt : null };
+}
+
+export function renderHook(view: View, viewport: () => { w: number; h: number; dpr: number }): RenderHook {
+  /** The load drawn: its checked input, and the camera pose held for every frame. */
+  let loaded: { checked: Checked; pose: OrbitPose } | null = null;
+
+  /** Gives the view everything `c` draws. It can fail after the view took part of it (a drone or crew shader). */
+  async function show(c: Checked): Promise<void> {
+    const head = c.layout.source.head, next = c.input;
+    await view.load(c.layout, next.fog ?? null, { animate: false }); // no fronts: a frame is a pure function of (input, n)
+    await view.setDrones(c.drones, head);
+    await view.setCrew(c.seating ? c.seating.seats.map(riderOf) : [], c.seating?.extra ?? 0, head); // this input's crew, never a previous load's
+    view.setDebris(c.debris, head, { animate: false }); // R13: this input's debris, never a previous load's; no sweep
+    view.setBeacons(next.beacons ?? null, head); // this input's beacons, never a previous load's
+    view.setCoChange(next.cochange ?? null, head); // #211: and its co-change, the same
+    view.reducedMotion = next.reducedMotion ?? false; // the constellation draws at once, its beads frozen (#211)
+    view.focusFile = next.focus?.fileId ?? null;
+    view.focusSince = 0; // focused from frame 0: the lines draw in from it
+    const vp = viewport();
+    view.showHelp = false;
+    view.depthFade = next.depthFade ?? true;
+    view.resize(clampPixelHeight(next.pixelHeight), vp.w, vp.h, vp.dpr);
+  }
+
   return {
     // The renderer exists (the caller built the view) and the label font is bitmap data; this also
     // waits for any document font, so `ready` means fonts have loaded.
     ready: document.fonts.ready.then(() => undefined),
     async load(next: RenderInput): Promise<void> {
-      const checked = checkLayout(next.layout);
-      if (!checked.ok) throw new Error(`invalid layout: ${checked.errors.join('; ')}`);
-      const fov = next.camera?.fovDeg;
-      if (fov !== undefined && !(fov > 0 && fov < 180)) throw new Error(`invalid camera.fovDeg ${fov}: must be between 0 and 180`);
-      let drones: ReturnType<typeof selectDrones>['shown'] = [];
-      if (next.drones) {
-        const d = checkDrones(next.drones);
-        if (!d.ok) throw new Error(`invalid drones: ${d.errors.join('; ')}`);
-        if (d.value.head !== checked.value.source.head) throw new Error(`drones are of ${d.value.head.slice(0, 7)} but the layout of ${checked.value.source.head.slice(0, 7)} (different scans)`);
-        const planets = new Set<string>(checked.value.planets.map((p) => p.dirId));
-        drones = selectDrones(d.value, (h) => h === 'star' || planets.has(h)).shown;
+      const c = check(next);
+      try {
+        await show(c);
+      } catch (e) {
+        // #177 (Qodo 0aa3823f): a step failed after the view took part of this input. The view gets the last load
+        // back, so the next frame is exactly the one before; if that fails too, nothing is drawn until a load succeeds.
+        if (loaded) await show(loaded.checked).catch(() => { loaded = null; });
+        throw e;
       }
-      const head = checked.value.source.head;
-      if (next.beacons) {
-        const b = checkBeacons(next.beacons);
-        if (!b.ok) throw new Error(`invalid beacons: ${b.errors.join('; ')}`);
-        if (b.value.head !== head) throw new Error(`beacons are of ${b.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
-      }
-      if (next.cochange) {
-        const c = checkCoChange(next.cochange);
-        if (!c.ok) throw new Error(`invalid cochange: ${c.errors.join('; ')}`);
-        if (c.value.head !== head) throw new Error(`cochange is of ${c.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
-      }
-      let seating: ReturnType<typeof seatCrew> | null = null;
-      if (next.crew) {
-        const c = checkCrew(next.crew);
-        if (!c.ok) throw new Error(`invalid crew: ${c.errors.join('; ')}`);
-        if (c.value.head !== head) throw new Error(`crew is of ${c.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
-        seating = seatCrew(c.value);
-      }
-      let debris: ReturnType<typeof drawables> = [];
-      if (next.debris) {
-        const d = checkDebris(next.debris);
-        if (!d.ok) throw new Error(`invalid debris: ${d.errors.join('; ')}`);
-        if (d.value.head !== head) throw new Error(`debris is of ${d.value.head.slice(0, 7)} but the layout of ${head.slice(0, 7)} (different scans)`);
-        debris = drawables(d.value);
-      }
-      const focusAt = next.focus ? checked.value.planets.findIndex((p) => p.dirId === next.focus!.dirId) : -1;
-      if (next.focus && focusAt < 0) throw new Error('invalid focus: dirId is not a planet of the layout');
-      await view.load(checked.value, next.fog ?? null, { animate: false }); // no fronts: a frame is a pure function of (input, n)
-      await view.setDrones(drones.map(entryOf), head);
-      await view.setCrew(seating ? seating.seats.map(riderOf) : [], seating?.extra ?? 0, head); // this input's crew, never a previous load's
-      view.setDebris(debris, head, { animate: false }); // R13: this input's debris, never a previous load's; no sweep
-      view.setBeacons(next.beacons ?? null, head); // this input's beacons, never a previous load's
-      view.setCoChange(next.cochange ?? null, head); // #211: and its co-change, the same
-      view.reducedMotion = next.reducedMotion ?? false; // the constellation draws at once, its beads frozen (#211)
-      focus = next.focus ? focusAt : null;
-      view.focusFile = next.focus?.fileId ?? null;
-      view.focusSince = 0; // focused from frame 0: the lines draw in from it
-      const vp = viewport();
-      view.showHelp = false;
-      view.depthFade = next.depthFade ?? true;
-      view.resize(clampPixelHeight(next.pixelHeight), vp.w, vp.h, vp.dpr);
       // No camera: the start pose of frame 0, held for every frame, as the live view's camera stays put
       // while the planets orbit (#60), so frame n shows how far they have moved.
-      pose = next.camera ? fromCameraPose(next.camera) : view.homePose(0)!; // the ship framed too when a crew is drawn (#207)
-      input = next;
+      loaded = { checked: c, pose: next.camera ? fromCameraPose(next.camera) : view.homePose(0)! }; // the ship framed too when a crew is drawn (#207)
     },
     async renderFrame(n: number): Promise<RenderStats> {
-      if (!input || !pose) throw new Error('renderFrame before load');
-      return view.draw(effectiveFrame(n, input.reducedMotion ?? false), pose, focus);
+      if (!loaded) throw new Error('renderFrame before load');
+      const { checked, pose } = loaded;
+      return view.draw(effectiveFrame(n, checked.input.reducedMotion ?? false), pose, checked.focus);
     },
     lowResPixels() {
-      if (!input) throw new Error('lowResPixels before load');
+      if (!loaded) throw new Error('lowResPixels before load');
       return view.pixels();
     },
   };
