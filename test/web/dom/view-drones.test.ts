@@ -150,7 +150,6 @@ describe('Drones controller over the real view: the fleet drawn is the fleet lis
     await first;
 
     const listed = (drones as unknown as { shown: { key: string }[] }).shown.map((s) => s.key).sort();
-    console.log(`#229: HUD "${els.get('drones-hud')!.textContent}"; listed ${listed.join(',')}; drawn ${drawnKeys(view).join(',')}`);
     expect(listed).toEqual(keysOf(NEWER));
     expect(els.get('drones-hud')!.textContent, 'the HUD still describes the newer refresh').toBe(hud);
     expect.soft(drawnKeys(view), 'the scene draws the sessions the controller lists').toEqual(listed);
@@ -165,7 +164,30 @@ describe('Drones controller over the real view: the fleet drawn is the fleet lis
       return view.pickDroneAt(x, y, pose, 0) === key ? [{ x, y, key }] : [];
     });
     expect(clickable.length, 'some drawn drone is clickable from the start pose').toBeGreaterThan(0);
-    console.log(`#229: drawn drones a click can reach from the start pose: ${clickable.map((d) => d.key).join(',')}`);
     for (const d of clickable) expect.soft(drones.pick(d.x, d.y, pose, 0), `a click on drawn drone ${d.key} selects it`).toBe(true);
+  });
+
+  it('an older refresh finishing its compile while a newer one still fetches draws nothing the controller does not list', async () => {
+    const view = new View({} as HTMLCanvasElement, {} as HTMLCanvasElement);
+    await view.load(miniLayout);
+    const answers: ((v: DroneView) => void)[] = [];
+    const client = { drones: () => new Promise<DroneView>((r) => answers.push(r)), droneDetail: () => new Promise<never>(() => {}) };
+    const drones = new Drones({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [] });
+    const listed = () => (drones as unknown as { shown: { key: string }[] }).shown.map((s) => s.key).sort();
+    gl.gates = [];
+
+    const first = drones.refresh(head);
+    answers[0]!(OLDER);
+    await until(() => gl.gates!.length === 1); // the older fleet is compiling
+    const second = drones.refresh(head); // the next snapshot event: its fetch is still out
+    gl.gates![0]!(); // the older fleet finishes compiling first
+    await first;
+    expect(drawnKeys(view), 'the scene draws what the controller lists, not the stale refresh').toEqual(listed());
+    answers[1]!(NEWER);
+    await until(() => gl.gates!.length === 2);
+    gl.gates![1]!();
+    await second;
+    expect(listed()).toEqual(keysOf(NEWER));
+    expect(drawnKeys(view)).toEqual(keysOf(NEWER));
   });
 });

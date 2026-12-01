@@ -92,7 +92,8 @@ export class Drones {
     const sel = model && data ? selectDrones(data, (h) => h === 'star' || model.planets.some((p) => p.dirId === h)) : null;
     let drawn: boolean;
     try {
-      drawn = await this.host.view.setDrones(sel ? sel.shown.map(entryOf) : [], head);
+      // a refresh begun while this one compiles owns the state, so this fleet isn't drawn either (#229)
+      drawn = await this.host.view.setDrones(sel ? sel.shown.map(entryOf) : [], head, () => gen === this.gen);
     } catch (e) {
       if (gen !== this.gen) return;
       this.host.announce(`drones not drawn: ${describe(e)}`);

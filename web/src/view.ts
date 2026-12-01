@@ -76,6 +76,8 @@ export class View {
   /** The head the kept drones belong to, and the head of the layout drawn: drones only ever show over their own scan's layout. */
   private dronesHead: string | null = null;
   private layoutHead: string | null = null;
+  /** setDrones calls so far: only the latest one draws its fleet (#229). */
+  private droneCalls = 0;
   selectedDrone: string | null = null;
   /** The crew aboard (#207: `seats[i]` rides in seat i, null empty), kept across layout reloads of the same scan, its head, and the crew the seats leave out (+N). */
   private crewSeats: readonly (Rider | null)[] = [];
@@ -208,11 +210,12 @@ export class View {
 
   /**
    * Draws these drones (#80), which belong to the scan `head`, compiling their shader first. Returns false,
-   * changing nothing, when the drawn layout is of another scan or was replaced while compiling (the
-   * caller's answer is then stale). A compile failure throws a ViewError and keeps the old drones.
+   * changing nothing, when the drawn layout is of another scan or was replaced while compiling, a newer
+   * setDrones came meanwhile (#229), or `current` says the caller's answer went stale while it compiled.
+   * A compile failure throws a ViewError and keeps the old drones.
    */
-  async setDrones(entries: readonly FleetEntry[], head: string): Promise<boolean> {
-    const s = this.system;
+  async setDrones(entries: readonly FleetEntry[], head: string, current: () => boolean = () => true): Promise<boolean> {
+    const s = this.system, call = ++this.droneCalls;
     if (!s) { this.drones = entries; this.dronesHead = head; return true; }
     if (head !== this.layoutHead) return false;
     // Compile on a fleet that isn't in the scene, so a failure (or a stale answer) never reaches a drawn frame.
@@ -228,7 +231,9 @@ export class View {
         const failed = this.pass.takeShaderErrors();
         if (failed.length > 0) throw new ViewError('The view could not compile the drone shader.', failed);
       }
-      if (this.system !== s || head !== this.layoutHead) return false; // a layout reload replaced the scene meanwhile
+      // a layout reload replaced the scene meanwhile, or a newer fleet came: the newest call wins, so an older one
+      // that finishes compiling later never puts its drones back over it (#229, as setCrew for the crew)
+      if (this.system !== s || head !== this.layoutHead || call !== this.droneCalls || !current()) return false;
       s.fleet.set(entries);
     } finally {
       probe.dispose();
