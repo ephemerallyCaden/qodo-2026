@@ -270,10 +270,10 @@ export class View {
    * Draws this crew (#207): `seats[i]` rides in seat i (seat 0 the captain's; null empty), `extra` more are
    * counted in a "+N" label; they belong to the scan `head`. The ship's shaders are compiled first, on a ship
    * that isn't in the scene. Returns false, changing nothing, when the drawn layout is of another scan or was
-   * replaced while compiling, or a newer setCrew came meanwhile; a compile failure throws a ViewError and keeps
-   * the old crew.
+   * replaced while compiling, a newer setCrew came meanwhile, or `current` says the caller's answer went stale
+   * while it compiled; a compile failure throws a ViewError and keeps the old crew.
    */
-  async setCrew(seats: readonly (Rider | null)[], extra: number, head: string): Promise<boolean> {
+  async setCrew(seats: readonly (Rider | null)[], extra: number, head: string, current: () => boolean = () => true): Promise<boolean> {
     const s = this.system, call = ++this.crewCalls;
     if (!s) { this.crewSeats = seats; this.crewExtra = extra; this.crewHead = head; return true; }
     if (head !== this.layoutHead) return false;
@@ -291,7 +291,7 @@ export class View {
       }
       // a layout reload replaced the scene meanwhile, or a newer crew came: the newest call wins, so an older
       // one that finishes compiling later never puts its crew back over it (Qodo PR #227 24038926)
-      if (this.system !== s || head !== this.layoutHead || call !== this.crewCalls) return false;
+      if (this.system !== s || head !== this.layoutHead || call !== this.crewCalls || !current()) return false;
       s.setCrew(seats);
     } finally {
       probe.dispose();

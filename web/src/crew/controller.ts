@@ -84,7 +84,8 @@ export class Crew {
     const seating = data ? seatCrew(data) : null;
     let drawn: boolean;
     try {
-      drawn = await this.host.view.setCrew(seating ? seating.seats.map(riderOf) : [], seating?.extra ?? 0, head);
+      // a refresh begun while this one compiles owns the state, so this crew isn't seated either (as the drones', #229)
+      drawn = await this.host.view.setCrew(seating ? seating.seats.map(riderOf) : [], seating?.extra ?? 0, head, () => gen === this.gen);
     } catch (e) {
       if (gen !== this.gen) return;
       this.host.announce(`crew not drawn: ${describe(e)}`);
