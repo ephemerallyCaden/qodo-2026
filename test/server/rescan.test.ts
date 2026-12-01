@@ -1,7 +1,8 @@
 // #95: `commet open` keeps the view live without git hooks. It watches HEAD and the branches
 // (read-only) and runs one coalesced child `commet scan` per burst of ref changes, through the same
 // lock and request as `commet hook refresh`. Git's config is isolated here (fixtures/hooks.ts: no
-// system or global config), and one case sets a shared core.hooksPath like git-defender's.
+// system config, a global one without auto-maintenance), and one case sets a shared core.hooksPath
+// like git-defender's.
 import { createRequire } from 'node:module';
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,7 @@ import { refreshKey } from '../../src/hooks/refresh.js';
 import { watchRefs } from '../../src/server/refs.js';
 import { tryLock } from '../../src/state/lock.js';
 import { cli } from '../fixtures/cli.js';
-import { git, GIT_ENV, hookRepo, mkdirp, tempDir, tree } from '../fixtures/hooks.js';
+import { git, GIT_ENV, hookRepo, mkdirp, NO_AUTO_MAINTENANCE, tempDir, tree } from '../fixtures/hooks.js';
 import { liveEvents, openStream, req, waitFor } from '../fixtures/http.js';
 
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude') };
@@ -400,7 +401,7 @@ describe('commet open rescans on its own (#95)', () => {
     mkdirp(join(defender, 'hooks'));
     writeFileSync(join(defender, 'hooks', 'post-commit'), '#!/bin/sh\necho ran >> "$(dirname "$0")/../ran.log"\n', { mode: 0o755 });
     const globalConfig = join(defender, 'gitconfig');
-    writeFileSync(globalConfig, `[core]\n\thooksPath = ${join(defender, 'hooks')}\n`);
+    writeFileSync(globalConfig, `${NO_AUTO_MAINTENANCE}[core]\n\thooksPath = ${join(defender, 'hooks')}\n`);
     const runEnv = { ...env, GIT_CONFIG_GLOBAL: globalConfig };
     // Roots saved by a scan at a terminal's say-so: the rescans must use them and never write config.json.
     expect((await cli(['scan', '--no-ingest', '--root', 'src'], dir, runEnv)).code).toBe(0);
