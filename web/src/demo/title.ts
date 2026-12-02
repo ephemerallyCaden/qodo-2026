@@ -71,6 +71,7 @@ export class TitlePixels {
   /** Lays the slots out for the current grid and font, chooses the lockup, and draws. */
   paint(): void {
     const { k } = this.grid(), dpr = dprNow();
+    this.card.style.setProperty('--title-px', `${k / dpr}px`); // the card's spacing, in internal pixels (demo.css)
     const hosts = [...this.card.querySelectorAll<HTMLElement>('.bitmap-host[data-scale]')];
     this.slots = [];
     for (const host of hosts) {

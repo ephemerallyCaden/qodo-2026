@@ -23,6 +23,7 @@ import { planetCentre, systemModel } from '../../web/src/model/system.js';
 import { buildShip } from '../../web/src/render/ship-spec.js';
 import { palette } from '../../src/core/palette.js';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
+import { WORDMARK } from '../../web/src/demo/wordmark.js';
 import { coverage, type Frame } from './frame.js';
 import { decodeScreenshot as screenshotPixels } from './png.js';
 import { BLANK, OVERVIEW } from './thresholds.js';
@@ -192,6 +193,9 @@ test.describe('demo site', () => {
     expect(await page.locator('#demo-title canvas').evaluateAll((cs) => cs.map((c) => c.id))).toEqual(['title-pixels']);
     await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
     expect(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
+    // the card fits 1280×720 in OpenDyslexic too, its spacing in internal pixels (title-logo W2; about 19 px to spare)
+    await page.evaluate(() => document.fonts.ready);
+    await expect.poll(() => page.$eval('#demo-title .card', (c) => c.scrollHeight - c.clientHeight)).toBeLessThanOrEqual(0);
     expect(await page.$eval('#demo-title .fine', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
     await expect(page.locator('#demo-title .fine').first()).toContainText('nothing you do leaves it'); // R10: true with the remembered font
     await page.evaluate(() => document.fonts.ready);
@@ -222,13 +226,24 @@ test.describe('demo site', () => {
 
   // The title card on the view's grid (title-logo W1 W2 W4 W5): concept E's wordmark, DEMO and Play are painted into
   // one layer the size of the view canvas, at internal-pixel places; the pitch at the labels' (finer) scale.
-  for (const [w, h, k, lockup] of [[1280, 720, 4, 'stacked'], [960, 540, 3, 'side'], [640, 360, 2, 'side']] as const) {
+  // 960×540 takes whichever lockup the rule picks: its card fits stacked with about 8 px to spare in pixel mode, so one
+  // more line of text on a machine with wider fonts makes it side by side, and it fits either way.
+  for (const [w, h, k, lockup, fits] of [[1280, 720, 4, 'stacked', true], [960, 540, 3, null, true], [640, 360, 2, 'side', false]] as const) {
     test.describe(`the title at ${w}×${h}`, () => {
       test.use({ viewport: { width: w, height: h } });
-      test(`sits on the view's ×${k} grid in palette colours, ${lockup}, the card at its top (title-logo W1 W2 W4 W5)`, async ({ page }) => {
+      test(`sits on the view's ×${k} grid in palette colours, ${lockup ?? 'by the rule'}, the card at its top${fits ? ' with no scroll' : ''} (title-logo W1 W2 W4 W5)`, async ({ page }) => {
         const v = await visit(page);
         await page.waitForFunction((w) => (document.getElementById('view') as HTMLCanvasElement | null)?.width === w, w);
-        await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', lockup);
+        await page.evaluate(() => document.fonts.ready);
+        if (lockup) await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', lockup);
+        const fit = await page.evaluate(() => {
+          const card = document.querySelector('#demo-title .card') as HTMLElement;
+          return { lockup: document.getElementById('demo-name')!.dataset['lockup'], content: card.scrollHeight, room: card.clientHeight };
+        });
+        // the rule (W2): stacked when it fits; side by side only where stacked, taller by the lockups' difference, would scroll
+        const taller = ((WORDMARK.stacked.h - WORDMARK.side.h) * k);
+        if (fit.lockup === 'side' && w > 640) expect(fit.content + taller, 'side by side only where stacked would scroll').toBeGreaterThan(fit.room);
+        if (fits) expect(fit.content, 'the card fits the window in pixel mode (no scroll)').toBeLessThanOrEqual(fit.room);
         await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
         await expect(page.locator('#demo-label')).toHaveText('DEMO: invented data'); // the Checkly journey's check, in pixel mode
         await expect(page.getByRole('button', { name: 'Play' })).toBeFocused();

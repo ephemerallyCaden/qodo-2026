@@ -19,15 +19,17 @@
 /* Title screen: a card over the still first frame, which stays visible around it. */
 #demo-title { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; box-sizing: border-box; z-index: 2; }
 #demo-title[hidden] { display: none; }
-#demo-title .card { box-sizing: border-box; width: min(52ch, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; align-items: center;
-  gap: 14px; padding: 28px 24px 18px; background: var(--space); border: 1px solid var(--rule); text-align: center; }
+/* Its vertical spacing is in internal pixels of the view (--title-px, set by title.ts: k / dpr CSS px), so the card
+   shrinks with the scene's pixel and fits a short window (title-logo W2); its width doesn't change. */
+#demo-title .card { --title-px: 4px; box-sizing: border-box; width: min(52ch, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; align-items: center;
+  gap: calc(2 * var(--title-px)); padding: calc(4 * var(--title-px)) 24px calc(3 * var(--title-px)); background: var(--space); border: 1px solid var(--rule); text-align: center; }
 /* On a wide screen the card stands to the left, so the star and the ship at the centre of the start pose show beside it. */
 @media (min-width: 1100px) { #demo-title { place-items: center start; padding-left: max(16px, 5vw); } }
 #demo-title h1, #demo-title p { margin: 0; }
 #demo-title .lede { color: var(--ink); max-width: 46ch; }
 #demo-title .fine { color: var(--dim); max-width: 46ch; }
-#demo-label { padding: 4px 6px; border: 1px solid var(--accent); }
-#demo-play { margin: 4px 0; padding: 8px 18px; background: var(--space); border: 2px solid var(--accent); cursor: pointer; line-height: 0; }
+#demo-label { padding: var(--title-px) 6px; border: 1px solid var(--accent); }
+#demo-play { margin: 0; padding: calc(2 * var(--title-px)) 18px; background: var(--space); border: 2px solid var(--accent); cursor: pointer; line-height: 0; }
 #demo-play:hover { border-color: var(--ink); }
 #demo-play:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
