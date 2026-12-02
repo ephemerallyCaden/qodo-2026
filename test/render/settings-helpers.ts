@@ -30,11 +30,14 @@ export async function visit(page: Page, query = ''): Promise<Visit> {
   return v;
 }
 
-/** Presses Play, waits for the system, and closes the legend that opens after it, so the map has the keyboard. */
+/**
+ * Presses Play, waits for the system, and skips the first-run tour that opens after it (onboarding O8, #280: it took
+ * the legend's place there), so the map has the keyboard.
+ */
 export async function play(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Play' }).click();
   await expect(page.locator('#summary')).toContainText('planets:', { timeout: 60_000 });
-  await expect(page.locator('#demo-legend')).toBeVisible();
+  await expect(page.locator('#tour')).toBeVisible({ timeout: 60_000 }); // once the drones, crew and debris are in
   await page.keyboard.press('Escape');
   await expect(page.locator('#view')).toBeFocused();
 }

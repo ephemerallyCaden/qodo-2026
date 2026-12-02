@@ -221,8 +221,10 @@ for (const { font, family, sizes } of CASES) {
         await expect(page.getByRole('button', { name: 'Accessibility settings', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Close the review panel', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'directory view', exact: true })).toHaveCount(1);
-        // the help control is a bitmap host: its short word shown, its full name kept (ui/bitmap.ts)
-        await expect(page.locator('#help-toggle')).toHaveText('help');
+        // the help control is a bitmap host: its short word shown (its text in a reading font, the bitmap in pixel), its
+        // full name kept (ui/bitmap.ts)
+        if (family) await expect(page.locator('#help-toggle')).toHaveText('help');
+        else expect(await page.locator('#help-toggle canvas.bitmap').count()).toBe(1);
         await expect(page.getByRole('button', { name: 'Help: the legend and the first-run tour', exact: true })).toHaveCount(1);
         const h2 = page.locator('#panel h2');
         await expect(h2).toHaveText('the star: root files and unmatched tests');
