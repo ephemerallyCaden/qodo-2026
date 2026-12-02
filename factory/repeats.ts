@@ -6,6 +6,7 @@
 // holds it in the ledger while `proposalCap` are open, and follows up a closed one only after
 // `reproposeAfter` new findings. Fails closed throughout: an incomplete read is retried, and an
 // unusable judge answer is retried once, logged with the check it failed, and decides nothing.
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { findingsDir, LABELS, machinePaths, type Config } from './config.js';
@@ -22,7 +23,7 @@ import {
 import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialsExpired, isExecutable } from './preflight.js';
 import {
-  bodyEnforce, bodyScore, ENFORCE_NAMES, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle, scrubLocalPaths,
+  bodyEnforce, bodyScore, ENFORCE_NAMES, followsMarker, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle, scrubLocalPaths,
   type ProposalFinding, type QodoRule, type RankedProposal, type Reproposal, type Score,
 } from './proposal.js';
 import { firstJson } from './review.js';
@@ -136,19 +137,33 @@ interface ProposalIssue {
  * ledger reads as before, and kept in the same file.
  */
 interface GateGroup extends Group {
-  /** Held in the ledger instead of opened: why, and since when. Cleared once it opens or comments. */
-  queued?: { why: 'capped' | 'closed'; at: string } | null;
-  /** The last match answer, and the proposals (number and state) it was asked about: an unchanged list isn't asked again. */
+  /**
+   * Held in the ledger instead of opened, and since when: at the cap, waiting on a closed match, or
+   * a follow-up of its own closed proposal that is due (set before it is tried, so a failed try is
+   * tried again next sweep). Cleared once it opens or comments.
+   */
+  queued?: { why: 'capped' | 'closed' | 'follow-up'; at: string } | null;
+  /** The last match answer, and a hash of everything it was asked (the proposals, the mistake, the findings shown): asked again when any of it changes. */
   match?: { key: string; issue: number } | null;
-  /** Garbled match answers; at MAX_ATTEMPTS the group is set aside, never opened without a decision. */
-  matchAttempts?: number;
+  /** Garbled match answers to one set of inputs (`key`): at MAX_ATTEMPTS it waits for them to change, never opened without a decision. */
+  matchAttempts?: { key: string; n: number } | null;
+  /** The issue `draft` was posted as (null: drafted, not posted yet), so a follow-up of that proposal is drafted afresh. */
+  draftPosted?: number | null;
+  /** A hash of the draft question `draftAttempts` counts against: a changed question (more findings, a new name) starts afresh. */
+  draftKey?: string | null;
 }
+
+/** A short hash of a judge question, for what the ledger keeps per question. */
+const questionKey = (c: JudgeCall) => createHash('sha256').update(c.prompt).digest('hex').slice(0, 32);
 
 /** A finding reviewed after `t` (ISO): one that "arrived since" a proposal was closed. */
 const after = (t: string | null) => {
   const ms = t === null ? NaN : Date.parse(t);
   return (f: LedgerFinding) => Number.isFinite(ms) && f.reviewedAt !== null && Date.parse(f.reviewedAt) > ms;
 };
+
+/** The proposal open now that follows up closed proposal `n`, if any: one follow-up per closed proposal (AC2). */
+const followUpOf = (list: readonly ProposalIssue[], n: number) => list.find((i) => i.state === 'OPEN' && i.body.includes(followsMarker(n))) ?? null;
 
 /** The mistake a proposal body names, for the match prompt. */
 const bodyMistake = (body: string) => oneLine(/^\*\*The shared mistake:\*\* (.*)$/m.exec(body)?.[1] ?? '').slice(0, 300);
@@ -399,7 +414,9 @@ class Sweep {
   private async propose(): Promise<void> {
     const src = sources(this.ledger);
     const states = groupStates(this.ledger, src);
-    // Sightings of filed proposals first: they're never capped. A group held back last sweep is due again.
+    const due: { st: GroupState; follows?: Reproposal }[] = [];
+    // Sightings of filed proposals first: they're never capped. A group held back last sweep is due again,
+    // and one whose own proposal was closed may be due a follow-up.
     for (const st of states) {
       const g = st.group as GateGroup;
       if (g.issue === null) continue;
@@ -407,15 +424,16 @@ class Sweep {
       const fresh = st.members.filter((f) => !reported.has(f.id));
       if (!fresh.length && !g.queued) continue;
       if (this.late('proposals')) return;
-      await this.comment(st, fresh, src);
+      const follows = await this.comment(st, fresh, src);
+      if (follows) due.push({ st, follows });
     }
-    // Then new proposals, highest score first, so a slot under the cap goes to the strongest (AC1, AC3).
-    const due = states.filter((st) => st.group.issue === null && st.meets && st.live)
-      .map((st) => ({ st, score: this.score(st.members, st.sources.length).score }))
+    // Then new proposals and follow-ups together, highest score first, so a slot under the cap goes to the strongest (AC1, AC3).
+    for (const st of states) if (st.group.issue === null && st.meets && st.live) due.push({ st });
+    const ranked = due.map((d) => ({ ...d, score: this.score(d.st.members, d.st.sources.length).score }))
       .sort((a, b) => b.score - a.score || (a.st.group.id < b.st.group.id ? -1 : 1));
-    for (const { st } of due) {
+    for (const { st, follows } of ranked) {
       if (this.late('proposals')) return;
-      await this.open(st, src);
+      await this.open(st, src, follows);
     }
   }
 
@@ -431,15 +449,17 @@ class Sweep {
   /**
    * Opens a proposal for a group at the threshold, or doesn't: an issue a lost write left behind
    * is adopted; a mistake the judge matches to an open proposal comments there; one matching a
-   * closed proposal waits for `reproposeAfter` findings since it closed; at the cap it waits in the
-   * ledger. `reopens` is set when the group's own proposal was closed and enough findings followed.
+   * closed proposal waits for `reproposeAfter` findings since it closed, and then follows it up,
+   * once: a second group finding the same closed proposal comments on the first's follow-up; at the
+   * cap it waits in the ledger. `own` is set when the group's own proposal was closed and enough
+   * findings followed.
    */
-  private async open(st: GroupState, src: Sources, reopens?: Reproposal): Promise<void> {
+  private async open(st: GroupState, src: Sources, own?: Reproposal): Promise<void> {
     const g = st.group as GateGroup;
     const list = await this.proposalList();
     if (!list) return;
-    // A re-proposal adopts only an open issue with the marker: the closed one is what it follows up.
-    const existing = this.markerIssue(list, g.id, !!reopens);
+    // A follow-up adopts only an open issue with the marker: the closed one is what it follows up.
+    const existing = this.markerIssue(list, g.id, !!own);
     if (existing) {
       // An earlier sweep opened it and lost the ledger write: adopt it rather than open a second.
       // Only what its body lists counts as reported; anything newer goes out as a comment (PR #99 87b8de13).
@@ -449,29 +469,24 @@ class Sweep {
       this.log.event('findings-adopted', { group: g.id, issue: existing.number, listed: [...listed] });
       return;
     }
-    if (!reopens) {
-      // AC2: one proposal per mistake. A garbled or missing answer decides nothing: no issue, no comment.
-      const m = await this.match(st, list);
-      if (m === undefined) return;
-      const hit = list.find((i) => i.number === m);
-      if (hit?.state === 'OPEN') {
-        g.issue = hit.number;
-        g.queued = null;
-        this.save();
-        this.s.matched.push({ group: g.id, issue: hit.number });
-        this.log.event('findings-proposal', { proposal: 'matched', group: g.id, issue: hit.number });
-        await this.comment(st, st.members, src, g.mistake);
+    // AC2: one proposal per mistake, a follow-up included. A garbled or missing answer decides nothing: no issue, no comment.
+    const m = await this.match(st, list);
+    if (m === undefined) return;
+    const hit = list.find((i) => i.number === m);
+    if (hit?.state === 'OPEN') return this.matched(st, src, hit.number);
+    // The closed proposal this follows up: the one the judge matched, else the group's own.
+    let follows = own;
+    if (hit && hit.number !== own?.issue) {
+      const since = st.members.filter(after(hit.closedAt)).length;
+      if (since < this.cfg.reproposeAfter) {
+        this.queue(g, 'closed', { issue: hit.number, since, needs: this.cfg.reproposeAfter });
         return;
       }
-      if (hit) {
-        const since = st.members.filter(after(hit.closedAt)).length;
-        if (since < this.cfg.reproposeAfter) {
-          this.queue(g, 'closed', { issue: hit.number, since, needs: this.cfg.reproposeAfter });
-          return;
-        }
-        reopens = { issue: hit.number, closedAt: hit.closedAt ?? '', stateReason: hit.stateReason, since, after: this.cfg.reproposeAfter };
-      }
+      follows = { issue: hit.number, closedAt: hit.closedAt ?? '', stateReason: hit.stateReason, since, after: this.cfg.reproposeAfter };
     }
+    // One follow-up per closed proposal: another group of that mistake may have opened it already.
+    const sibling = follows ? followUpOf(list, follows.issue) : null;
+    if (sibling) return this.matched(st, src, sibling.number);
     // AC1: no new issue while `proposalCap` are open; the group waits in the ledger, its draft unspent.
     const open = list.filter((i) => i.state === 'OPEN').length;
     if (open >= this.cfg.proposalCap) {
@@ -479,10 +494,19 @@ class Sweep {
       return;
     }
     // AC4: a draft from before enforce-as-code-first is drafted again, so every new proposal says first whether a check can catch it.
-    if (!isEnforced(g.draft)) {
+    // A follow-up is drafted afresh too, unless this one was drafted since: re-filing the closed proposal's draft would show the human what they turned down.
+    const refile = !!follows && isEnforced(g.draft) && g.draftPosted !== null;
+    if (!isEnforced(g.draft) || refile) {
+      const before = follows ? { issue: follows.issue, title: list.find((i) => i.number === follows.issue)?.title ?? '', since: follows.since } : undefined;
       g.draft = null;
+      const call = draftCall(g.mistake, st.members.map((f) => ({ ...findingText(f), source: src.label(src.of(f)).text })), before);
+      // Garbled drafts count per question: more findings, a broader name or a follow-up start afresh.
+      const key = questionKey(call);
+      if (g.draftKey !== key) {
+        g.draftKey = key;
+        g.draftAttempts = 0;
+      }
       if (g.draftAttempts >= MAX_ATTEMPTS || this.capped('draft', 1) || this.late('drafting') || !(await this.llmReady())) return;
-      const call = draftCall(g.mistake, st.members.map((f) => ({ ...findingText(f), source: src.label(src.of(f)).text })));
       const draft = await this.ask('draft', call, parseDraft, { group: g.id });
       if (draft === 'infra') return;
       if (!draft) {
@@ -490,6 +514,7 @@ class Sweep {
         return;
       }
       g.draft = draft;
+      g.draftPosted = null;
       // The draft may have used up the budget: rule search and posting wait for the next sweep (PR #99 a53a285e).
       if (this.late('proposals')) return;
     }
@@ -502,7 +527,7 @@ class Sweep {
     const score = this.score(st.members, st.sources.length);
     const body = proposalBody({
       group: g.id, draft, findings: st.members.map((f) => this.cite(f, src)), sources: st.sources.length, rules,
-      score, nowMs: this.deps.clock.now(), halfLifeDays: this.cfg.scoreHalfLifeDays, ...(reopens ? { reopens } : {}),
+      score, nowMs: this.deps.clock.now(), halfLifeDays: this.cfg.scoreHalfLifeDays, ...(follows ? { reopens: follows } : {}),
     });
     const res = await this.post(`open "${title}" for ${g.id} (${st.members.length} findings from ${st.sources.length} sources, score ${score.score}): ${draft.mistake}`,
       `proposal-${g.id}.md`, body, (file) => ['issue', 'create', '--repo', this.cfg.slug, '--title', title, '--body-file', file, '--label', LABELS.proposal]);
@@ -512,20 +537,34 @@ class Sweep {
       this.log.event('findings-post-failed', { group: g.id, action: 'issue create', why: 'no issue URL', retry: 'next sweep' });
       return;
     }
-    // Counted at once, so the cap holds within this sweep too.
+    // Counted at once, so the cap holds within this sweep too, and a sibling finds this follow-up.
     list.push({ number: Number(n), title, body, state: 'OPEN', stateReason: '', closedAt: null });
     g.queued = null;
     g.match = null;
+    g.draftPosted = Number(n);
     g.reported = [];
     this.posted(g, Number(n), st.members);
     this.s.proposed.push(g.issue!);
-    this.log.event('findings-proposed', { group: g.id, issue: g.issue, findings: g.reported, sources: st.sources.length, score: score.score, ...(reopens ? { follows: reopens.issue } : {}) });
+    this.log.event('findings-proposed', { group: g.id, issue: g.issue, findings: g.reported, sources: st.sources.length, score: score.score, ...(follows ? { follows: follows.issue } : {}) });
+  }
+
+  /** The group joins open proposal `issue` (AC2): its findings go there as a comment, not a new issue. */
+  private async matched(st: GroupState, src: Sources, issue: number): Promise<void> {
+    const g = st.group as GateGroup;
+    g.issue = issue;
+    g.queued = null;
+    this.save();
+    this.s.matched.push({ group: g.id, issue });
+    this.log.event('findings-proposal', { proposal: 'matched', group: g.id, issue });
+    const reported = new Set(g.reported);
+    await this.comment(st, st.members.filter((f) => !reported.has(f.id)), src, g.mistake);
   }
 
   /**
    * The filed proposal this group's mistake repeats (AC2): its number, 0 for none, or undefined
-   * when there is no decision yet (garbled, capped, out of time, no LLM). Asked once per list of
-   * proposals: the answer is kept with the list's numbers and states, and asked again when it changes.
+   * when there is no decision yet (garbled, capped, out of time, no LLM). The answer is kept with a
+   * hash of the whole question (the proposals and their states, the mistake, the findings shown),
+   * so it is asked again whenever any of that changes, and garbled answers count per question.
    */
   private async match(st: GroupState, list: ProposalIssue[]): Promise<number | undefined> {
     const g = st.group as GateGroup;
@@ -533,17 +572,19 @@ class Sweep {
       issue: i.number, state: i.state === 'OPEN' ? 'open' : 'closed', title: oneLine(i.title).slice(0, 120), mistake: bodyMistake(i.body),
     }));
     if (!candidates.length) return 0;
-    const key = candidates.map((c) => `${c.issue}:${c.state}`).sort().join(',');
+    const call = matchCall(g.mistake, st.members.map(findingText), candidates);
+    const key = questionKey(call);
     if (g.match?.key === key) return g.match.issue;
-    if ((g.matchAttempts ?? 0) >= MAX_ATTEMPTS || this.capped('match', 1) || this.late('matching') || !(await this.llmReady())) return undefined;
-    const m = await this.ask('match', matchCall(g.mistake, st.members.map(findingText), candidates), (a) => parseMatch(a, candidates), { group: g.id });
+    const tries = g.matchAttempts?.key === key ? g.matchAttempts.n : 0;
+    if (tries >= MAX_ATTEMPTS || this.capped('match', 1) || this.late('matching') || !(await this.llmReady())) return undefined;
+    const m = await this.ask('match', call, (a) => parseMatch(a, candidates), { group: g.id });
     if (m === 'infra') return undefined;
     if (m === null) {
-      g.matchAttempts = (g.matchAttempts ?? 0) + 1;
+      g.matchAttempts = { key, n: tries + 1 };
       return undefined;
     }
     g.match = { key, issue: m };
-    g.matchAttempts = 0;
+    g.matchAttempts = null;
     this.log.event('findings-match', { group: g.id, issue: m, candidates: candidates.length });
     return m;
   }
@@ -551,17 +592,18 @@ class Sweep {
   /**
    * Posts the group's unreported findings on its issue. `matched` (the group's own mistake) says
    * the judge matched it to this proposal (AC2). On a closed proposal nothing is posted; once
-   * `reproposeAfter` findings arrived after it closed, the group is proposed again (AC2).
+   * `reproposeAfter` findings arrived after it closed, the follow-up it is due is returned for
+   * propose() to rank and open (AC2), and kept due in the ledger until it opens.
    */
-  private async comment(st: GroupState, unreported: LedgerFinding[], src: Sources, matched?: string): Promise<void> {
+  private async comment(st: GroupState, unreported: LedgerFinding[], src: Sources, matched?: string): Promise<Reproposal | null> {
     const g = st.group as GateGroup;
     const issue = g.issue!;
     const info = await this.issueInfo(issue);
-    if (info === undefined) return;
+    if (info === undefined) return null;
     const open = info.state === 'OPEN';
     // Findings an earlier comment already listed (its ledger save was lost) are reported, not posted again.
     const already = open ? await this.commentedIds(issue) : new Set<string>();
-    if (already === null) return;
+    if (already === null) return null;
     const posted = unreported.filter((f) => already.has(f.id));
     if (posted.length) {
       g.reported.push(...posted.map((f) => f.id).filter((id) => !g.reported.includes(id)));
@@ -579,12 +621,16 @@ class Sweep {
       const since = st.members.filter(after(info.closedAt)).length;
       if (since < this.cfg.reproposeAfter) {
         if (g.queued) g.queued = null;
-        return;
+        return null;
       }
-      await this.open(st, src, { issue, closedAt: info.closedAt ?? '', stateReason: info.stateReason, since, after: this.cfg.reproposeAfter });
-      return;
+      // Due before it is tried: these findings are now reported, so only this keeps a failed try coming back.
+      if (!g.queued) {
+        g.queued = { why: 'follow-up', at: iso(this.deps.clock.now()) };
+        this.save();
+      }
+      return { issue, closedAt: info.closedAt ?? '', stateReason: info.stateReason, since, after: this.cfg.reproposeAfter };
     }
-    if (!fresh.length) return;
+    if (!fresh.length) return null;
     // Every group on this issue counts toward its totals and score.
     const on = groupStates(this.ledger, src).filter((x) => x.group.issue === issue);
     const all = new Map(on.flatMap((x) => x.members).map((f) => [f.id, f]));
@@ -594,10 +640,11 @@ class Sweep {
     });
     const res = await this.post(`comment on #${issue} (${g.id}): ${fresh.length} more finding(s)${matched ? ' (matched)' : ''}`, `comment-${issue}.md`, body,
       (file) => ['issue', 'comment', String(issue), '--repo', this.cfg.slug, '--body-file', file]);
-    if (!res) return;
+    if (!res) return null;
     this.posted(g, issue, fresh);
     if (!this.s.commented.includes(issue)) this.s.commented.push(issue);
     this.log.event('findings-commented', { group: g.id, issue, findings: fresh.map((f) => f.id) });
+    return null;
   }
 
   /**

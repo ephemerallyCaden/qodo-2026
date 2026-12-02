@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, findingsDir, LABELS } from '../../factory/config.js';
-import { Garbled, groupCall, parseDraft, parseGroupAnswer, parseMatch, type CatalogueGroup } from '../../factory/judge.js';
+import { draftCall, Garbled, groupCall, parseDraft, parseGroupAnswer, parseMatch, type CatalogueGroup } from '../../factory/judge.js';
 import type { Ledger, LedgerFinding } from '../../factory/ledger.js';
 import { proposalScore } from '../../factory/proposal.js';
 import { ledgerFile, listProposals, summaryLines, sweepsLog } from '../../factory/repeats.js';
@@ -158,7 +158,7 @@ describe('one proposal per mistake (AC2)', () => {
     ]);
     const matchPrompts = w.callsTo('claude').filter((c) => kindOfCall(c) === 'match').map((c) => c.input!);
     expect(matchPrompts[1]).toContain('Your previous answer was rejected: the match #999 is not one of the proposals it was given.');
-    expect(ledger(w).groups['g-o1']).toMatchObject({ issue: null, matchAttempts: 1 });
+    expect(ledger(w).groups['g-o1']).toMatchObject({ issue: null, matchAttempts: { key: expect.any(String), n: 1 } });
     w.judge = kindJudge;
     expect((await w.sweep()).proposed).toEqual([201]);
   });
@@ -176,11 +176,11 @@ describe('one proposal per mistake (AC2)', () => {
     // Two findings after the close: not yet.
     w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing')], { ticket: 25, startedAt: '2026-11-08T00:00:00Z' });
     expect(await w.sweep()).toMatchObject({ proposed: [], queued: [{ group: 'g-a1', why: 'closed' }] });
-    // The third: proposed again, without asking the match again (the list is unchanged).
+    // The third: proposed again. Each sweep asked the match again, since the findings it is shown changed (Qodo PR #391 391b7519).
     w.addOwnerPr(31, [kinded('a6', 'framing')], { ticket: 26, startedAt: '2026-11-08T01:00:00Z' });
     const s3 = await w.sweep();
     expect(s3.proposed).toEqual([200]);
-    expect(judgeKinds(w).filter((k) => k === 'match')).toHaveLength(1);
+    expect(judgeKinds(w).filter((k) => k === 'match')).toHaveLength(3);
     const body = w.issues.get(200)!.body;
     expect(body).toMatch(/^> Follows up #150, closed on 2026-11-07 \(rejected\): 3 finding\(s\) of this mistake arrived after it was closed, at least the 3/);
     expect(w.issues.get(150)!.state).toBe('CLOSED');
@@ -201,6 +201,114 @@ describe('one proposal per mistake (AC2)', () => {
     expect(w.issues.get(201)!.body).toContain('> Follows up #200, closed on 2026-11-08 (rejected): 3 finding(s)');
     expect(w.issues.get(201)!.body).toContain('**6 Qodo findings from 4 different tickets**');
     expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 201, reported: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'] });
+  });
+
+  it('a follow-up that fails to open is tried again next sweep, with nothing new (Qodo PR #391 9eb30cd3)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    // Due, but the rule search is down: no issue, and the new findings are now reported.
+    w.rules = null;
+    expect((await w.sweep()).proposed).toEqual([]);
+    expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 200, reported: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'], queued: { why: 'follow-up' } });
+    w.rules = [];
+    expect((await w.sweep()).proposed).toEqual([201]);
+    expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 201, queued: null });
+  });
+
+  it('a follow-up is drafted afresh, told what was turned down, not re-filed word for word (Qodo PR #391 6f969fc8)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    w.judge = (wd, call) => (call.schema.properties?.['rule'] ? judgeOut({ ...DRAFT, rule: { ...DRAFT.rule, name: 'Refuse malformed git records outright' } }) : kindJudge(wd, call));
+    expect((await w.sweep()).proposed).toEqual([201]);
+    const drafts = w.callsTo('claude').filter((c) => kindOfCall(c) === 'draft');
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1]!.input).toContain('An earlier proposal of this mistake, #200 ("Rule proposal: Frame path-listing git output on NUL"), was closed without being adopted, and 3 of these findings came after that.');
+    expect(w.issues.get(201)!.title).toBe('Rule proposal: Refuse malformed git records outright');
+  });
+
+  it('two groups of one closed mistake open one follow-up between them; the other comments on it (Qodo PR #391 74f51a4c)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    // The owner of #200 and a second group the judge matches to it, each with 3 findings after the close.
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    other(w, '2026-11-09T01:00:00Z');
+    w.judge = matching(200);
+    const s = await w.sweep();
+    expect(s.proposed).toHaveLength(1);
+    expect(proposals(w).filter((i) => i.state === 'OPEN')).toHaveLength(1);
+    const followUp = s.proposed[0]!;
+    expect(w.issues.get(followUp)!.body).toContain('<!-- commet-rule-proposal-follows 200 -->');
+    expect(w.issues.get(followUp)!.comments.at(-1)).toMatch(/^\*\*Same mistake, found separately\.\*\*/);
+    expect(s.matched).toEqual([{ group: expect.stringMatching(/^g-(a1|o1)$/), issue: followUp }]);
+  });
+
+  it('a follow-up ranks with new proposals: a higher-scored new mistake takes the slot first (Qodo PR #391 88be7751)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    // A bigger, newer mistake across more tickets.
+    for (let i = 0; i < 6; i++) w.addOwnerPr(40 + i, [kinded(`g${i}a`, 'gate'), kinded(`g${i}b`, 'gate')], { ticket: 60 + i, startedAt: '2026-11-09T06:00:00Z' });
+    const s = await w.sweep({}, { proposalCap: 1 });
+    expect(s.proposed).toEqual([201]);
+    expect(ledger(w).groups['g-g0a']!.issue).toBe(201);
+    expect(s.queued).toEqual([{ group: 'g-a1', why: 'capped' }]);
+  });
+
+  it('a renamed mistake is matched again, though the list of proposals is unchanged (Qodo PR #391 391b7519)', async () => {
+    const w = world();
+    w.startLedger();
+    for (let n = 101; n <= 110; n++) filed(w, n);
+    framing(w);
+    await w.sweep();
+    expect(await w.sweep()).toMatchObject({ calls: 0 });
+    const l = ledger(w);
+    l.groups['g-a1']!.mistake = 'Tool output is parsed on framing assumptions the tool can break.';
+    writeFileSync(ledgerFile(w.config()), JSON.stringify(l));
+    await w.sweep();
+    expect(judgeKinds(w)).toEqual(['group', 'match', 'match']);
+  });
+
+  it('a match set aside after garbled answers is asked again once its question changes (Qodo PR #391 66a2a3a6)', async () => {
+    const w = world();
+    w.startLedger();
+    filed(w, 150);
+    framing(w);
+    w.judge = matching(() => ({ match: 999, why: 'x' }));
+    for (let i = 0; i < 3; i++) await w.sweep();
+    expect(ledger(w).groups['g-a1']).toMatchObject({ matchAttempts: { n: 3 } });
+    // Set aside: the same question isn't asked a fourth time.
+    expect(await w.sweep()).toMatchObject({ calls: 0 });
+    // The proposals change: a new question.
+    filed(w, 151);
+    w.judge = kindJudge;
+    expect((await w.sweep()).proposed).toEqual([200]);
+  });
+
+  it('a draft set aside after garbled answers is drafted again once more findings change its question (sibling of Qodo PR #391 66a2a3a6)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    w.judge = (wd, call) => (call.schema.properties?.['rule'] ? judgeOut({ ...DRAFT, criteria: [] }) : kindJudge(wd, call));
+    for (let i = 0; i < 3; i++) await w.sweep();
+    expect(ledger(w).groups['g-a1']).toMatchObject({ draftAttempts: 3, draft: null });
+    expect(await w.sweep()).toMatchObject({ calls: 0 });
+    w.addOwnerPr(30, [kinded('a4', 'framing')], { ticket: 25 });
+    w.judge = kindJudge;
+    expect((await w.sweep()).proposed).toEqual([200]);
   });
 
   it('parses a match: an issue it was given or 0, nothing else', () => {
@@ -272,9 +380,9 @@ describe('enforce as code first (AC4)', () => {
     w.judge = (wd, call) => (call.schema.properties?.['rule'] ? judgeOut({ ...DRAFT, enforce: ESLINT }) : kindJudge(wd, call));
     await w.sweep();
     const draftCall = w.callsTo('claude').find((c) => kindOfCall(c) === 'draft')!;
-    const schema = JSON.parse(draftCall.args[draftCall.args.indexOf('--json-schema') + 1]!) as { required: string[]; properties: Record<string, { properties?: Record<string, { enum?: string[] }> }> };
+    const schema = JSON.parse(draftCall.args[draftCall.args.indexOf('--json-schema') + 1]!) as { required: string[]; properties: Record<string, { anyOf?: { properties: Record<string, { enum?: string[] }> }[] }> };
     expect(schema.required[0]).toBe('enforce');
-    expect(schema.properties['enforce']!.properties!['kind']!.enum).toEqual(['eslint', 'test', 'hook', 'none']);
+    expect(schema.properties['enforce']!.anyOf!.map((b) => b.properties['kind']!.enum)).toEqual([['eslint', 'test', 'hook'], ['none']]);
     expect(draftCall.args[draftCall.args.indexOf('--system-prompt') + 1]).toContain('Enforce as code first.');
     const body = w.issues.get(200)!.body;
     expect(body.indexOf('## Enforce as code first: ESLint rule')).toBeGreaterThan(0);
@@ -340,17 +448,41 @@ describe('judge reliability (AC5)', () => {
     ({ ...f, file: null, reviewedAt: null, origins: ['pr:1'], seed: false, falsePositive: false, group: null, judgeAttempts: 0, unjudgeable: false }) as LedgerFinding;
 
   it('the grouping schema states every check the parser makes', () => {
+    type Item = { properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean };
     const batch = [asLedger(garbledFixture.cases[0]!.finding), asLedger(garbledFixture.cases[1]!.finding)];
-    const schema = groupCall(groups, batch).schema as { additionalProperties: boolean; properties: { assignments: Record<string, unknown> & { items: { properties: Record<string, Record<string, unknown>>; required: string[]; additionalProperties: boolean } } } };
+    const schema = groupCall(groups, batch).schema as { additionalProperties: boolean; properties: { assignments: Record<string, unknown> & { items: { anyOf: [Item, Item] } } } };
     const list = schema.properties.assignments;
     expect([list['minItems'], list['maxItems'], schema.additionalProperties]).toEqual([2, 2, false]);
-    expect(list.items.required).toEqual(['finding', 'group', 'mistake']);
-    expect(list.items.additionalProperties).toBe(false);
-    expect(list.items.properties['finding']!['enum']).toEqual(batch.map((f) => f.id));
-    expect(list.items.properties['group']!['anyOf']).toEqual([{ type: 'string', enum: ['g-0a0a0a0a', 'g-0b0b0b0b'] }, { type: 'string', pattern: '^new:([A-Za-z0-9_-]{1,80})$' }]);
-    expect(list.items.properties['mistake']!['maxLength']).toBe(500);
+    const [known, fresh] = list.items.anyOf;
+    for (const item of [known, fresh]) {
+      expect([item.required, item.additionalProperties]).toEqual([['finding', 'group', 'mistake'], false]);
+      expect(item.properties['finding']!['enum']).toEqual(batch.map((f) => f.id));
+      expect(item.properties['mistake']!['maxLength']).toBe(500);
+    }
+    expect(known.properties['group']).toMatchObject({ type: 'string', enum: ['g-0a0a0a0a', 'g-0b0b0b0b'] });
+    // A new group's mistake can't be blank (Qodo PR #391 22d65d1d's sibling: the parser needs one).
+    expect(fresh.properties['group']).toMatchObject({ type: 'string', pattern: '^new:([A-Za-z0-9_-]{1,80})$' });
+    expect(fresh.properties['mistake']).toMatchObject({ pattern: '\\S' });
     // No groups yet: a new label is the only choice (an empty enum is no schema).
-    expect((groupCall([], batch).schema as typeof schema).properties.assignments.items.properties['group']).toMatchObject({ type: 'string', pattern: '^new:([A-Za-z0-9_-]{1,80})$' });
+    expect((groupCall([], batch).schema as { properties: { assignments: { items: Item } } }).properties.assignments.items.properties['group']).toMatchObject({ pattern: '^new:([A-Za-z0-9_-]{1,80})$' });
+    expect(valid(groupCall(groups, [batch[0]!]).schema as Record<string, unknown>, { assignments: [{ finding: batch[0]!.id, group: 'new:x', mistake: '  ' }] })).toBe(false);
+  });
+
+  it('the draft schema states the parser\'s checks: a check kind needs its check, none needs none, and every cap (Qodo PR #391 22d65d1d)', () => {
+    const schema = draftCallFor().schema as Record<string, unknown>;
+    const ok = { ...DRAFT, enforce: { kind: 'test', why: 'Pinnable.', check: 'A fixture with a U+0001 path; assert every row is kept.' } };
+    expect(valid(schema, ok)).toBe(true);
+    expect(valid(schema, DRAFT)).toBe(true);
+    // What the schema let through before and the parser refused, so three sweeps set the group aside.
+    expect(valid(schema, { ...ok, enforce: { ...ok.enforce, check: '' } })).toBe(false);
+    expect(parseDraft({ ...ok, enforce: { ...ok.enforce, check: '' } })).toBeInstanceOf(Garbled);
+    expect(valid(schema, { ...DRAFT, enforce: { ...DRAFT.enforce, check: 'something' } })).toBe(false);
+    // Siblings: the parser's length caps and its non-blank text.
+    expect(valid(schema, { ...DRAFT, rule: { ...DRAFT.rule, name: 'n'.repeat(101) } })).toBe(false);
+    expect(parseDraft({ ...DRAFT, rule: { ...DRAFT.rule, name: 'n'.repeat(101) } })).toBeInstanceOf(Garbled);
+    expect(valid(schema, { ...DRAFT, mistake: '   ' })).toBe(false);
+    expect(valid(schema, { ...DRAFT, criteria: ['ok', 'c'.repeat(801)] })).toBe(false);
+    expect(valid(schema, { ...ok, enforce: { ...ok.enforce, check: 'c'.repeat(2001) } })).toBe(false);
   });
 
   it.each(garbledFixture.cases.map((c) => [c.name, c] as const))('a real garbled input (%s): the old schema let its answer through, the new one refuses it, and the parser says why', (_, c) => {
@@ -428,6 +560,9 @@ describe('judge reliability (AC5)', () => {
     expect(events(w, 'findings-judge-garbled')[0]).toMatchObject({ kind: 'draft', why: 'judge call failed: error_max_structured_output_retries, exit 1', retry: 'now' });
   });
 });
+
+/** A draft call for one finding, for its schema. */
+const draftCallFor = () => draftCall('A mistake.', [{ id: 'x', title: 't', description: 'd', category: 'Correctness', file: null, source: '#1' }]);
 
 /** The finding ids in a grouping prompt. */
 const tagged = (prompt: string) => (JSON.parse(/<findings>\n([\s\S]*?)\n<\/findings>/.exec(prompt)![1]!) as { id: string }[]).map((f) => f.id);

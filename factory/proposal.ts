@@ -24,6 +24,9 @@ export const proposalMarker = (group: string) => `<!-- commet-rule-proposal ${gr
 /** Hidden in a comment: the finding ids it lists, so a lost ledger write can't post them twice. */
 const postedMarker = (ids: string[]) => `<!-- commet-rule-proposal-findings ${ids.join(' ')} -->`;
 
+/** Hidden in a follow-up's body: the closed proposal it follows up, so a second group of that mistake finds it (AC2). */
+export const followsMarker = (n: number) => `<!-- commet-rule-proposal-follows ${n} -->`;
+
 /** The finding ids earlier comments say they listed. */
 export function postedIds(commentBodies: string[]): Set<string> {
   const out = new Set<string>();
@@ -179,6 +182,7 @@ export function proposalBody(o: {
     ...d.criteria.map((c, i) => `${i + 1}. ${line(c)}`),
     `${d.criteria.length + 1}. ${last}`,
     '',
+    ...(o.reopens ? [followsMarker(o.reopens.issue)] : []),
     scoreMarker(sc, o.nowMs),
     postedMarker(o.findings.map((f) => f.id)),
     proposalMarker(o.group),
