@@ -5,7 +5,8 @@ import { readdirSync, readFileSync, symlinkSync, writeFileSync, mkdirSync } from
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createBridge } from '../src/agent/bridge.js';
-import { fenceFile, headBlob, pathRefusal, sendable } from '../src/agent/send.js';
+import { fenceFile, headBlob, pathRefusal, readSendable, sendable } from '../src/agent/send.js';
+import { fileId } from '../src/core/hash.js';
 import { checkQuestions, checkSummary, citeProblem, pointHits, questionHash } from '../src/core/agent-check.js';
 import type { AgentQuestion } from '../src/core/contract/agent.js';
 import { writeAgentConfig } from '../src/state/agent.js';
@@ -62,6 +63,13 @@ describe('send filter (§9)', () => {
     expect(await headBlob(repo, '.env')).toMatchObject({ ok: false, why: 'secret' });
     expect(await headBlob(repo, 'src')).toMatchObject({ ok: false });
     expect(await headBlob(repo, 'nope.ts')).toEqual({ ok: false, error: 'not-found' });
+    // readSendable (the quiz routes' reader) says which: a symlink, no file, or a send refusal.
+    expect(await readSendable({ repoDir: repo }, 'src/a.ts')).toEqual({ ok: true, fileId: fileId('src/a.ts'), path: 'src/a.ts', blobSha: a.ok && a.blobSha, lines: ['export const a = 1;', 'export const b = 2;'] });
+    expect(await readSendable({ repoDir: repo }, 'src/link.ts')).toEqual({ ok: false, why: 'symlink' });
+    expect(await readSendable({ repoDir: repo }, 'nope.ts')).toEqual({ ok: false, why: 'not-found' });
+    expect(await readSendable({ repoDir: repo }, 'src')).toEqual({ ok: false, why: 'not-found' });
+    expect(await readSendable({ repoDir: repo }, 'src/keys.ts')).toEqual({ ok: false, why: 'secret' });
+    expect(await readSendable({ repoDir: repo }, '.env')).toEqual({ ok: false, why: 'secret' });
   });
 
   it('fences and numbers every line, so no line of the file can close the fence', () => {

@@ -4,36 +4,26 @@
 // The bridge re-checks everything it is handed here too, so no caller can send around it.
 import { isUtf8 } from 'node:buffer';
 import type { FileId, Sha } from '../core/snapshot/types.js';
-import type { AgentNotFound, LineRange, NotSendable, NotSendableWhy } from '../core/contract/agent.js';
+import type { AgentContext, AgentNotFound, LineRange, NotSendable, NotSendableWhy, ReadSendableResult, SendableWhy } from '../core/contract/agent.js';
+import { fileId } from '../core/hash.js';
+import { secretContent, secretPath, SEND_LIMITS } from '../core/send-rules.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { gitBytes } from '../scan/git.js';
 
-export const MAX_SEND_BYTES = 64 * 1024;
-export const MAX_SEND_LINES = 1500;
+export const MAX_SEND_BYTES = SEND_LIMITS.bytes;
+export const MAX_SEND_LINES = SEND_LIMITS.lines;
 /** All files of one call together (a debrief sends several). */
 export const MAX_SEND_TOTAL = 192 * 1024;
 
-/** Secret file names (§9), matched on the last path segment, any case. */
-const SECRET_NAMES = [/^\.env/i, /\.(?:pem|key|p12|pfx|keystore|jks)$/i, /^id_rsa/i, /^id_ed25519/i, /^\.npmrc$/i, /^\.netrc$/i, /^credentials/i, /^secrets\./i];
-/** Secret folders (§9), matched on any folder segment, any case. */
-const SECRET_DIRS = ['.aws', '.ssh'];
-/** Secret content (§9). A match anywhere refuses the whole file. */
-const SECRET_CONTENT = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /AKIA[0-9A-Z]{16}/, /gh[pousr]_[A-Za-z0-9]{36}/, /github_pat_/, /sk-ant-/, /xox[abpr]-/, /AIza[0-9A-Za-z_-]{35}/,
-];
-
-/** Why a path may never be sent, or null. */
+/** Why a path may never be sent, or null: §9's secret names (src/core/send-rules.ts), then the scan's exclusions. */
 export function pathRefusal(path: string): NotSendableWhy | null {
+  if (secretPath(path)) return 'secret';
   if (exclusionOf(path) !== null) return 'excluded';
-  const segs = path.split('/');
-  const base = segs.at(-1) ?? '';
-  if (SECRET_NAMES.some((r) => r.test(base))) return 'secret';
-  if (segs.slice(0, -1).some((s) => SECRET_DIRS.includes(s.toLowerCase()))) return 'secret';
   return null;
 }
 
 /** Whether text holds a secret §9 names. */
-export const hasSecret = (text: string): boolean => SECRET_CONTENT.some((r) => r.test(text));
+export const hasSecret = secretContent;
 
 /** A text's lines: split on LF, one CR before it dropped, and no empty last line for a final newline. */
 export function linesOf(text: string): string[] {
@@ -68,34 +58,45 @@ const TREE_ENTRY = /^(\d{6}) (\w+) ([0-9a-f]{40}|[0-9a-f]{64}) +(\d+|-)\t/;
 export type HeadBlob = { ok: true; blobSha: Sha; lines: string[] } | NotSendable | AgentNotFound;
 
 /**
- * The file at HEAD as the agent may see it: `git ls-tree` for its mode, blob and size (a symlink,
- * submodule or anything but a regular blob is refused; so is one over the size cap, before it's
- * read), then `git cat-file blob` for its bytes. Paths are literal (no pathspec magic).
+ * The file at HEAD as the agent may see it (§9): `git ls-tree` for its mode, blob and size (a symlink
+ * is refused, and so is a submodule or anything but a regular blob, and one over the size cap before
+ * it's read), then `git cat-file blob` for its bytes. Paths are literal (no pathspec magic). The quiz
+ * routes and `GET /api/quiz/file` read files through this.
  */
-export async function headBlob(repoDir: string, path: string): Promise<HeadBlob> {
+export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: string): Promise<ReadSendableResult> {
+  const no = (why: SendableWhy): ReadSendableResult => ({ ok: false, why });
   const byPath = pathRefusal(path);
-  if (byPath) return refuse(byPath);
+  if (byPath) return no(byPath);
   let listing: Buffer;
   try {
-    listing = await gitBytes(repoDir, ['--literal-pathspecs', 'ls-tree', '-z', '-l', '--full-tree', 'HEAD', '--', path], 1 << 20);
+    listing = await gitBytes(ctx.repoDir, ['--literal-pathspecs', 'ls-tree', '-z', '-l', '--full-tree', 'HEAD', '--', path], 1 << 20);
   } catch {
-    return { ok: false, error: 'not-found' };
+    return no('not-found');
   }
   // Records are NUL-terminated; the one whose path is exactly `path` is the file.
   const entry = listing.toString('utf8').split('\0').map((r) => [r, TREE_ENTRY.exec(r)] as const)
     .find(([r, m]) => m !== null && r.slice(m[0].length) === path)?.[1];
-  if (!entry) return { ok: false, error: 'not-found' };
+  if (!entry) return no('not-found');
   const [, mode, type, sha, size] = entry;
-  if (mode === '120000' || type !== 'blob' || (mode !== '100644' && mode !== '100755')) return refuse('excluded');
-  if (Number(size) > MAX_SEND_BYTES) return refuse('too-large');
+  if (mode === '120000') return no('symlink');
+  if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) return no(type === 'tree' ? 'not-found' : 'excluded');
+  if (Number(size) > MAX_SEND_BYTES) return no('too-large');
   let bytes: Buffer;
   try {
-    bytes = await gitBytes(repoDir, ['cat-file', 'blob', sha!], MAX_SEND_BYTES + 1);
+    bytes = await gitBytes(ctx.repoDir, ['cat-file', 'blob', sha!], MAX_SEND_BYTES + 1);
   } catch {
-    return { ok: false, error: 'not-found' };
+    return no('not-found');
   }
   const s = sendable(path, bytes);
-  return s.ok ? { ok: true, blobSha: sha!, lines: s.lines } : s;
+  return s.ok ? { ok: true, fileId: fileId(path), path, blobSha: sha!, lines: s.lines } : no(s.why);
+}
+
+/** readSendable in the route answers' shapes: a symlink is `excluded`, no file `not-found` (404). */
+export async function headBlob(repoDir: string, path: string): Promise<HeadBlob> {
+  const r = await readSendable({ repoDir }, path);
+  if (r.ok) return { ok: true, blobSha: r.blobSha, lines: r.lines };
+  if (r.why === 'not-found') return { ok: false, error: 'not-found' };
+  return refuse(r.why === 'symlink' ? 'excluded' : r.why);
 }
 
 /** An attribute value: the path is the repo's, so `"`, `<`, `>` and `&` can't end the tag. */

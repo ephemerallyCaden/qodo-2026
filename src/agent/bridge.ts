@@ -7,10 +7,11 @@ import { homedir } from 'node:os';
 import { checkQuestions, checkSummary, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
 import {
   AGENT_TIMEOUT_MS, DEFAULT_DAILY_CAP, DEFAULT_MODEL, PROMPT_VERSIONS,
-  type AgentConsent, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
+  type AgentConsent, type AgentDir, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
   type DebriefInput, type LineRange, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
 import { sha256Hex } from '../core/hash.js';
+import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
 import { findAgentCli, helpProbe } from './find.js';
@@ -46,14 +47,7 @@ const DEBRIEF_SYSTEM = [
   '- Answer only with the JSON the schema asks for.',
 ].join('\n');
 
-const SUMMARY_SYSTEM = [
-  "You summarise a teammate's recent work for a developer on the same repository, from the diffs of their commits.",
-  '- Write 2 to 5 bullets, each one plain sentence of at most 160 characters: what changed and why it matters to someone reading this code.',
-  '- Put a file, function or other name in backticks only when it appears in the diffs, exactly as written there.',
-  '- Never name or guess at people. No Markdown beyond backticks, no HTML.',
-  `- ${DATA_RULE}`,
-  '- Answer only with the JSON the schema asks for.',
-].join('\n');
+// The summary's system prompt and instructions are #208's (src/core/teammate-summary.ts: the r1x rules).
 
 const RETRY_NOTE = '\n\nYour previous answer could not be used: too few valid questions, none at difficulty 3, none of kind "point", '
   + 'or a cite outside the file or the change. Follow every rule.';
@@ -150,13 +144,17 @@ export interface BridgeDeps {
   today: () => string;
 }
 
+/** Each takes the call's AgentContext, or just its state dir (`<git-common-dir>/commet`). */
 export interface Bridge {
-  agentStatus(dir: string): Promise<AgentStatus>;
-  setAgentConsent(dir: string, consent: AgentConsent): Promise<AgentStatus>;
-  quizQuestions(dir: string, input: QuizInput): Promise<QuestionsResult>;
-  debriefQuestions(dir: string, input: DebriefInput): Promise<QuestionsResult>;
-  teammateSummary(dir: string, input: SummaryInput): Promise<SummaryOutcome>;
+  agentStatus(dir: AgentDir): Promise<AgentStatus>;
+  setAgentConsent(dir: AgentDir, consent: AgentConsent): Promise<AgentStatus>;
+  quizQuestions(dir: AgentDir, input: QuizInput): Promise<QuestionsResult>;
+  debriefQuestions(dir: AgentDir, input: DebriefInput): Promise<QuestionsResult>;
+  teammateSummary(dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome>;
 }
+
+/** The state dir a call works in: all the bridge itself reads and writes. */
+const stateOf = (d: AgentDir): string => (typeof d === 'string' ? d : d.stateDir);
 
 const fail = (reason: AgentReason, detail?: string): AgentFailure => (detail === undefined ? { ok: false, reason } : { ok: false, reason, detail });
 
@@ -303,9 +301,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
     r.ok ? { ok: true, questions: r.value, cached: r.cached, model: r.model } : r;
 
   return {
-    agentStatus,
-    setAgentConsent,
-    async quizQuestions(dir, i) {
+    agentStatus: (d) => agentStatus(stateOf(d)),
+    setAgentConsent: (d, consent) => setAgentConsent(stateOf(d), consent),
+    async quizQuestions(d, i) {
+      const dir = stateOf(d);
       const bad = !SHA.test(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines)
         || (i.change !== undefined && (!SHA.test(i.change.base) || !isRanges(i.change.ranges)));
       if (bad) return refused(dir, fail('agent-error', 'bad quiz input'));
@@ -316,7 +315,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const inputKey = `${i.blobSha}|${i.change?.base ?? ''}|${i.round}`;
       return questions(await run(dir, questionsJob('quiz', inputKey, files, i.change !== undefined, i.avoid, intro)));
     },
-    async debriefQuestions(dir, i) {
+    async debriefQuestions(d, i) {
+      const dir = stateOf(d);
       if (!Array.isArray(i.files) || i.files.length === 0 || !i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines) && isRanges(f.ranges))) {
         return refused(dir, fail('agent-error', 'bad debrief input'));
       }
@@ -325,7 +325,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const intro = `An AI coding session just changed the ${files.length === 1 ? 'file' : `${files.length} files`} below. Write a debrief quiz about what it changed.`;
       return questions(await run(dir, questionsJob('debrief', inputKey, files, true, [], intro)));
     },
-    async teammateSummary(dir, i) {
+    async teammateSummary(d, i) {
+      const dir = stateOf(d);
       const { range } = i;
       if (!SHA.test(i.newestSha) || !SHA.test(range.from) || !SHA.test(range.to) || !Number.isSafeInteger(range.commits) || typeof i.rendered !== 'string') {
         return refused(dir, fail('agent-error', 'bad summary input'));
@@ -335,7 +336,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
           : {
             kind: 'summary', inputKey: `${i.person}|${i.newestSha}|${range.from}|${range.commits}`, system: SUMMARY_SYSTEM, schema: SUMMARY_SCHEMA,
             retryNote: SUMMARY_RETRY_NOTE,
-            stdin: `Summarise a teammate's last ${range.commits} ${range.commits === 1 ? 'commit' : 'commits'} from their diffs below.\n\n<diffs>\n${i.rendered}\n</diffs>`,
+            stdin: summaryPrompt(i.rendered),
             check: (answer) => {
               const r = checkSummary(answer, i.rendered);
               return r.ok ? r.bullets : null;
@@ -357,9 +358,9 @@ let shared: Bridge | null = null;
 /** The process's bridge: one call in flight per server. */
 const bridge = (): Bridge => (shared ??= createBridge({ exec: realAgentExec, env: process.env, home: homedir(), today: () => localDay() }));
 
-export const agentStatus = (dir: string): Promise<AgentStatus> => bridge().agentStatus(dir);
+export const agentStatus = (dir: AgentDir): Promise<AgentStatus> => bridge().agentStatus(dir);
 /** Onboarding (O1) and the view's consent card call this. */
-export const setAgentConsent = (dir: string, consent: AgentConsent): Promise<AgentStatus> => bridge().setAgentConsent(dir, consent);
-export const quizQuestions = (dir: string, input: QuizInput): Promise<QuestionsResult> => bridge().quizQuestions(dir, input);
-export const debriefQuestions = (dir: string, input: DebriefInput): Promise<QuestionsResult> => bridge().debriefQuestions(dir, input);
-export const teammateSummary = (dir: string, input: SummaryInput): Promise<SummaryOutcome> => bridge().teammateSummary(dir, input);
+export const setAgentConsent = (dir: AgentDir, consent: AgentConsent): Promise<AgentStatus> => bridge().setAgentConsent(dir, consent);
+export const quizQuestions = (dir: AgentDir, input: QuizInput): Promise<QuestionsResult> => bridge().quizQuestions(dir, input);
+export const debriefQuestions = (dir: AgentDir, input: DebriefInput): Promise<QuestionsResult> => bridge().debriefQuestions(dir, input);
+export const teammateSummary = (dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome> => bridge().teammateSummary(dir, input);

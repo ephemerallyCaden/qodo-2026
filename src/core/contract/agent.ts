@@ -24,6 +24,13 @@ export const AGENT_API = {
   summary: '/api/summary',
 } as const;
 
+// ---- Where a call works (§4) ----
+
+/** A bridge call's repo: the worktree root HEAD blobs are read from, and `<git-common-dir>/commet`. */
+export interface AgentContext { repoDir: string; stateDir: string }
+/** What every bridge function takes: the context, or just the state dir (all the bridge itself reads). */
+export type AgentDir = AgentContext | string;
+
 // ---- Status and consent (§4) ----
 
 /** Why an AI feature can't run (the view explains each one with its next step). */
@@ -202,6 +209,17 @@ export interface AgentRecording {
 // ---- Quiz routes (§7, #203) ----
 
 export type NotSendableWhy = 'secret' | 'excluded' | 'too-large';
+
+/** Why `readSendable` (src/agent/send.ts, §9) gives no file: a send refusal, no such file at HEAD, or a symlink there. */
+export type SendableWhy = NotSendableWhy | 'not-found' | 'symlink';
+
+/**
+ * `readSendable(ctx, path)`: the HEAD blob as the agent may see it, for the quiz routes and
+ * `GET /api/quiz/file`. `lines` have no line endings; `fileId` is the path's id.
+ */
+export type ReadSendableResult =
+  | { ok: true; fileId: FileId; path: string; blobSha: Sha; lines: string[] }
+  | { ok: false; why: SendableWhy };
 
 /** The bridge's or the send filter's refusal, as a route answers it. */
 export type AgentUnavailable = { ok: false; error: 'unavailable'; reason: AgentReason; detail?: string };

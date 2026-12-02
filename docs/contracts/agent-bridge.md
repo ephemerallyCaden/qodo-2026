@@ -50,6 +50,8 @@ quizQuestions(dir, { fileId, path, blobSha, lines, change?:{ base:Sha, ranges:[n
 debriefQuestions(dir, { sessionKey, files:{ fileId, path, blobSha, lines, ranges }[] }) → same shape
 teammateSummary(dir, { person, newestSha, rendered:string, range:{ from:Sha, to:Sha, commits:number } }) → { ok:true, bullets:string[], range, cached:boolean, model:string } | AgentFailure
 ```
+**Amended 2026-12-02 (lead):** wherever this section says `dir`, a function takes `ctx: AgentContext` (`{ repoDir /* worktree root */, stateDir /* <git-common-dir>/commet */ }`) or just the state dir (`AgentDir`); the bridge itself reads only `stateDir`.
+
 Each call runs consent → cache → cap → build stdin → spawn → classify → validate. Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
 
 ## 5. Agent output schemas (sent as `--json-schema`, then re-checked by `src/core/agent-check.ts`)
@@ -85,8 +87,10 @@ Checks:
   - 409 `unknown-head`.
   - `{ok:false, error:'unavailable', reason}`.
   - `{ok:false, error:'not-sendable', why:'secret'|'excluded'|'too-large'}`.
+  - **Amended 2026-12-02 (lead):** a QuestionView also has `index` and `max` (its place in the quiz, at most 5) and, for a point question, `fileId`: the file whose lines it is answered in (a debrief has several). Never the line range.
+  - **Amended 2026-12-02 (lead):** `{ok:false, error:'not-found'}` (`AgentNotFound`, 404) for a file not at HEAD, a session, or a quiz or question that has ended. The start and summary answers may carry `recorded: true` (the demo).
 - `POST /api/quiz/answer {quizId, questionId, choice? | line?}` → `{ok, correct, explanation, cite:{path,startLine,endLine,lines}, next?:QuestionView, done?:{passed, cleared:FileId[]}}`.
-- `POST /api/quiz/flag {quizId, questionId}` → the next QuestionView.
+- `POST /api/quiz/flag {quizId, questionId}` → `{ok, next?:QuestionView, done?}` (amended 2026-12-02: like an answer's, so a flag that empties the pool can end the quiz).
 - `GET  /api/quiz/file?fileId=&at=` → the HEAD blob's lines, for the point-at-a-line view, under the same sendable and size rules.
 - `POST /api/summary {person, at}` → `{ok, bullets, range}` or a refusal.
 - Generation routes are POST: they cost money and write state, and are never prefetched. The view shows a loading state, since a generation takes about 10–25 s.
@@ -99,6 +103,7 @@ Checks:
 
 ## 9. What is sent
 - Only HEAD blobs: `git cat-file blob HEAD:<path>` (argv). Never the worktree, and never a symlink (mode 120000 is refused).
+- **Amended 2026-12-02 (lead):** the one reader is `readSendable(ctx, path)` in `src/agent/send.ts` → `{ok:true, fileId, path, blobSha, lines}` or `{ok:false, why:'secret'|'excluded'|'too-large'|'not-found'|'symlink'}` (`ReadSendableResult`). The quiz routes and `GET /api/quiz/file` use it. The refusal lists are `src/core/send-rules.ts` (pure, shared with the diff renderer).
 - Refused whole, never redacted:
   - anything `exclusionOf(path, binary)` matches
   - secret paths: `.env*`, `*.pem|key|p12|pfx|keystore|jks`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `credentials*`, `secrets.*`, `.aws/`, `.ssh/`

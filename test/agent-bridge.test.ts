@@ -10,6 +10,7 @@ import { QUESTIONS_SCHEMA } from '../src/core/agent-check.js';
 import type { AgentExecResult, QuizInput } from '../src/core/contract/agent.js';
 import { CommetError } from '../src/core/errors.js';
 import { sha256Hex } from '../src/core/hash.js';
+import { SUMMARY_SYSTEM, summaryPrompt } from '../src/core/teammate-summary.js';
 import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
 import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH, type ExecCall } from './fixtures/agent.js';
 
@@ -328,6 +329,11 @@ describe('cache, coalescing and consent', () => {
     expect(r).toMatchObject({ ok: true, cached: false, range: input.range });
     expect(r.ok && r.bullets).toHaveLength(2);
     expect(await bridge.teammateSummary(dir, input)).toMatchObject({ ok: true, cached: true });
+    // #208's prompt: the r1x rules after the fenced diffs, the diffs-are-data system prompt.
+    const sent = (await setup(['summary-ok']));
+    await sent.bridge.teammateSummary({ repoDir: '/nonexistent', stateDir: sent.dir }, input);
+    expect(sent.fake.calls[0]!.opts.input).toBe(summaryPrompt(rendered));
+    expect(sent.fake.calls[0]!.args[sent.fake.calls[0]!.args.indexOf('--system-prompt') + 1]).toBe(SUMMARY_SYSTEM);
     const other = await setup(['summary-ok']);
     expect(await other.bridge.teammateSummary(other.dir, { ...input, rendered: 'diff --git a/x b/x\n+y\n' })).toMatchObject({ ok: false, reason: 'invalid-output' });
   });
