@@ -1,17 +1,17 @@
 // The quiz module (#203, docs/contracts/agent-bridge.md §6–§8): POST /api/quiz/start, /answer and /flag,
 // and GET /api/quiz/file. Quizzes live in this server's memory only: the pool, its answers and cites never
 // leave it before the user has answered (a QuestionView carries neither). The questions come from the
-// agent bridge (§4, injected), are checked again here (the bridge's own rule, `usable`), and are served by
+// agent bridge (§4, injected), are checked again here (the bridge's own rule, `questionProblem`), and are served by
 // the pure engine (src/core/quiz.ts). When the engine says passed, this module, and only this one, records
 // the pass with writeQuizPass once per cleared file at the quiz's own head (AGENTS.md Rule 6: fog clears
 // only when a question is answered). No route takes a file to clear.
 import { randomBytes } from 'node:crypto';
-import { questionHash } from '../core/agent-check.js';
+import { questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
 import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody, QuizStartResult } from '../core/contract/quiz.js';
 import { changeSinceClear } from '../core/fog/index.js';
-import { answer, askedPrompts, current, flag, newSideRanges, questionView, startQuiz, usable, type QuizFile, type QuizState } from '../core/quiz.js';
+import { answer, askedPrompts, current, flag, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
 import type { FileId, SessionKey, Sha } from '../core/snapshot/types.js';
 import type { HeadBlob } from '../agent/send.js';
 import { emptyTreeFor } from '../scan/repo.js';
@@ -46,7 +46,7 @@ export const MAX_DEBRIEF_FILES = 8;
 interface Quiz {
   mode: QuizMode;
   at: Sha;
-  files: (QuizFile & { fileId: FileId; blobSha: string })[];
+  files: (CheckFile & { fileId: FileId; blobSha: string })[];
   /** A change quiz or a debrief: every cite must meet a changed hunk. */
   change: boolean;
   state: QuizState;
@@ -84,7 +84,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const flags = await readQuizFlags(deps.stateDir);
     const flagged = new Set(files.flatMap((f) => flags[f.blobSha] ?? []));
     const change = mode !== 'file';
-    const pool = got.questions.filter((q) => !flagged.has(questionHash(q)) && usable(q, files, change));
+    // Checked again by the bridge's own rule (§5): a cite in a sent file, in bounds, and in a change quiz or debrief inside its hunks.
+    const pool = got.questions.filter((q) => !flagged.has(questionHash(q)) && questionProblem(q, files, { change }) === null);
     const state = startQuiz(pool);
     const quiz: Quiz = { mode, at: src.base.snapshot.repo.head, files, change, state, key };
     if (state.done) {

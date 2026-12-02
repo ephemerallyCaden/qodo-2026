@@ -4,6 +4,7 @@
 // nothing here reads a clock, and nothing of it reaches snapshot.json or layout.json (Rule 3). No streak,
 // no score: a mission done today says so, and a day without one says nothing (AGENTS.md Rule 6).
 import { byCodepoint } from './canonical-json.js';
+import type { DailyPick, DailyWhy } from './contract/daily.js';
 import type { FogLevel } from './contract/fog.js';
 import { u32 } from './hash.js';
 import type { DirId, FileId } from './snapshot/types.js';
@@ -14,10 +15,6 @@ export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** One file as the pick sees it: where it is counted, its level, and the seq of its oldest unreviewed change (fogged only). */
 export interface DailyFile { fileId: FileId; path: string; home: DirId | null; state: FogLevel; sinceSeq: number | null }
 
-/** Why a body was picked: it is the least understood, or someone else changed it last. */
-export type DailyWhy = 'foggiest' | 'changed';
-
-export interface DailyPick { fileId: FileId; path: string; home: DirId | null; why: DailyWhy }
 
 /** How many of the least understood bodies the day's seed chooses among, so the pick moves day to day. */
 export const FOGGIEST_SPREAD = 3;

@@ -3,7 +3,7 @@
 // mission says nothing (AGENTS.md Rule 6: no streaks, no nagging). The pick and the day are the server's
 // (GET /api/daily); the view never reads a clock. Crisp DOM, textContent only.
 import type { DailyView } from '../../../src/core/contract/daily.js';
-import type { DailyPick } from '../../../src/core/daily.js';
+import type { DailyPick } from '../../../src/core/contract/daily.js';
 export { checkDaily } from './check.js';
 
 /** The chip's words. */

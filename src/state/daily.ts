@@ -3,8 +3,8 @@
 // says done. A new day, or a new head while it isn't done, picks again.
 import { join } from 'node:path';
 import { canonicalJson } from '../core/canonical-json.js';
-import { DAILY_FILE, type DailyState, type DailyView } from '../core/contract/daily.js';
-import { DAY, pickDaily, type DailyFile, type DailyPick } from '../core/daily.js';
+import { DAILY_FILE, type DailyPick, type DailyState, type DailyView } from '../core/contract/daily.js';
+import { DAY, pickDaily, type DailyFile } from '../core/daily.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import type { DirId, FileId } from '../core/snapshot/types.js';
 import { fogFrom } from '../core/fog/index.js';

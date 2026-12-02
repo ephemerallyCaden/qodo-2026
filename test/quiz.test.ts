@@ -3,7 +3,10 @@
 // than QUIZ_MAX answers, never a pass without both halves of the rule, and the same inputs give the same quiz.
 import { describe, expect, it } from 'vitest';
 import { QUIZ_MAX, QUIZ_MIN } from '../src/core/contract/quiz.js';
-import { answer, askedPrompts, current, flag, grade, newSideRanges, progress, questionView, startQuiz, usable, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
+import { questionProblem } from '../src/core/agent-check.js';
+import { answer, askedPrompts, current, flag, grade, newSideRanges, progress, questionView, startQuiz, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
+
+const usable = (q: PoolQuestion, files: { path: string; lines: string[]; ranges?: [number, number][] }[], change: boolean) => questionProblem(q, files, { change }) === null;
 import { mulberry32 } from '../web/src/model/prng.js';
 
 const cite = { path: 'src/a.ts', startLine: 10, endLine: 12 };

@@ -1,13 +1,13 @@
 // The quiz engine (#203, docs/contracts/agent-bridge.md §6): which question comes next from a pool the
 // agent wrote and Commet checked, whether an answer is right, and when the quiz is over. Pure and
 // deterministic: the same pool and the same answers give the same questions in the same order. The server
-// (src/server/quiz.ts) and the demo (web/src/demo) run this same code.
+// (src/server/quiz.ts) and the demo (web/src/demo) run this same code. It imports no package, so the view
+// and the render stand-ins can load it unbundled; the question rule itself is src/core/agent-check.ts's.
 //
 // The clear rule (U4, U4a): at least one difficulty-3 answer right and at least one point-at-a-line answer
 // right, over at least QUIZ_MIN answers. The quiz stops as soon as that holds, after QUIZ_MAX answers
 // without it, or once it can no longer hold with the questions left. A flagged question is replaced and
 // never counts, either way.
-import { pointHits, questionProblem, type CheckFile } from './agent-check.js';
 import type { AgentQuestion, LineRange } from './contract/agent.js';
 import { QUIZ_MAX, QUIZ_MIN, type QuestionView } from './contract/quiz.js';
 import type { FileId } from './snapshot/types.js';
@@ -30,7 +30,7 @@ export type QuizResponse = { choice: number } | { line: number };
 /** Whether `r` answers `q`: its right choice, or a line inside its cite (1-based, inclusive). */
 export function grade(q: PoolQuestion, r: QuizResponse): boolean {
   if (q.kind === 'choice') return 'choice' in r && r.choice === q.answer;
-  return 'line' in r && pointHits(q.cite, r.line);
+  return 'line' in r && Number.isInteger(r.line) && r.line >= q.cite.startLine && r.line <= q.cite.endLine;
 }
 
 /** Counted answers so far, and which halves of the clear rule hold. */
@@ -154,16 +154,6 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
 
 /** The prompts this quiz asked, flagged ones too: a retry's `avoid` (§6). */
 export const askedPrompts = (s: QuizState): string[] => s.asked.map((a) => s.pool[a.q]!.prompt);
-
-/** A file a quiz is about, as sent: its path, its lines at the quiz's head, and (change quiz, debrief) its new-side hunks. */
-export type QuizFile = CheckFile;
-
-/**
- * The quiz's own check of a question before it is served, whatever wrote it (the bridge, a recording): the
- * same rule the bridge checks with (§5, src/core/agent-check.ts). In a change quiz or a debrief (`change`),
- * its cite must meet a changed new-side hunk of its file.
- */
-export const usable = (q: AgentQuestion, files: readonly QuizFile[], change: boolean): boolean => questionProblem(q, files, { change }) === null;
 
 /**
  * The new-side line ranges of a diff's hunks (1-based, inclusive), from their `@@ -a,b +c,d @@` headers:

@@ -2,8 +2,13 @@
 // server's local date (the view never reads a clock, Rule 3); the pick is src/core/daily.ts's, kept for the
 // day in `.git/commet/daily.json` so finishing it doesn't move it. Nothing here reaches snapshot.json or
 // layout.json. No streak and no count of days: only whether today's is done (AGENTS.md Rule 6).
-import type { DailyPick } from '../daily.js';
-import type { Sha } from '../snapshot/types.js';
+import type { DirId, FileId, Sha } from '../snapshot/types.js';
+
+/** Why a body was picked: it is the least understood, or someone else changed it last. */
+export type DailyWhy = 'foggiest' | 'changed';
+
+/** Today's mission: a file quiz on `fileId`, counted on `home` (null: the star). */
+export interface DailyPick { fileId: FileId; path: string; home: DirId | null; why: DailyWhy }
 
 export const DAILY_API = '/api/daily';
 export const DAILY_FILE = 'daily.json';
