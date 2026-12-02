@@ -156,6 +156,27 @@ describe('the quiz', () => {
     expect(flagAnswered(done, done.asked.length - 1)).toBeNull(); // a verdict stands
   });
 
+  it('withdraws a revealed answer at most once a quiz (Qodo 54377128)', () => {
+    let s = startQuiz(pool);
+    s = step(s, false);
+    s = flagAnswered(s, current(s)!.questionId - 1)!.state;
+    s = step(s, false);
+    expect(flagAnswered(s, current(s)!.questionId - 1)).toBeNull(); // a second wrong answer stays counted
+    expect(progress(s).answered).toBe(1);
+  });
+
+  it('ends the quiz when withdrawing an answer leaves the rule out of reach (Qodo 49ab5dcf)', () => {
+    // The one hard question was answered right; a point question is pending; nothing hard is left to ask.
+    const s: QuizState = { pool: [choice(3, 0), point(1, 1), choice(1, 2)], asked: [{ q: 0, outcome: 'right' }, { q: 1, outcome: 'pending' }], done: null };
+    const w = flagAnswered(s, 0)!;
+    expect(w.state.done).toEqual({ passed: false });
+    expect(current(w.state)).toBeNull();
+    // With a hard question still to ask, the quiz goes on.
+    const goesOn = flagAnswered({ ...s, pool: [...s.pool, choice(3, 3)] }, 0)!;
+    expect(goesOn.state.done).toBeNull();
+    expect(current(goesOn.state)?.q).toBe(1);
+  });
+
   it('ends when flags use up the pool', () => {
     let s = startQuiz([point(3, 0), choice(1, 1), choice(2, 2)]);
     s = flag(s)!.state;

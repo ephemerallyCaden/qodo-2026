@@ -10,7 +10,7 @@ import { questionHash, questionProblem, type CheckFile } from '../core/agent-che
 import { byCodepoint } from '../core/canonical-json.js';
 import type { DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
 import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody, QuizStartResult } from '../core/contract/quiz.js';
-import { changeSinceClear } from '../core/fog/index.js';
+import { changeSinceClear, fileIdOf } from '../core/fog/index.js';
 import { answer, askedPrompts, current, flag, flagAnswered, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
 import type { FileId, SessionKey, Sha } from '../core/snapshot/types.js';
 import type { HeadBlob } from '../agent/send.js';
@@ -50,7 +50,8 @@ export const MAX_DEBRIEF_FILES = 8;
 interface Quiz {
   mode: QuizMode;
   at: Sha;
-  files: (CheckFile & { fileId: FileId; blobSha: string })[];
+  /** Each file by its id at HEAD; `atId` is the id it had at `at` when a later rename changed it (a debrief, Qodo 47750bb7). */
+  files: (CheckFile & { fileId: FileId; blobSha: string; atId?: FileId })[];
   /** A change quiz or a debrief: every cite must meet a changed hunk. */
   change: boolean;
   state: QuizState;
@@ -64,6 +65,9 @@ export interface QuizRoutes {
   flag(body: QuizFlagBody): Promise<QuizFlagResult>;
   file(q: QuizFileQuery): Promise<QuizFileResult>;
 }
+
+const WHYS: readonly string[] = ['secret', 'excluded', 'too-large', 'empty'];
+const isWhy = (v: unknown): v is NotSendableWhy => typeof v === 'string' && WHYS.includes(v);
 
 const sorted = <T>(xs: Iterable<T>, by: (x: T) => string) => [...xs].sort((a, b) => byCodepoint(by(a), by(b)));
 
@@ -86,7 +90,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
   /** `at`: the commit the quiz is on (HEAD for a file or change quiz; a debrief's session's newest commit). */
   async function begin(src: FogSource, mode: QuizMode, files: Quiz['files'], key: string, got: QuestionsResult, at: Sha = src.base.snapshot.repo.head): Promise<QuizStartResult> {
     if (!got.ok) {
-      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: 'excluded' };
+      // The bridge's own reason (too-large, secret, empty …) is passed on, never flattened to excluded (Qodo dad521d7).
+      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: isWhy(got.detail) ? got.detail : 'excluded' };
       // The bridge's own refusal of an empty change (no call made): this module checks first, so only a race reaches it.
       if (got.reason === 'agent-error' && got.detail === 'nothing changed') return { ok: false, error: 'no-change' };
       return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
@@ -151,8 +156,16 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const oldest = shaOf(Math.min(...seqs));
     const newest = shaOf(Math.max(...seqs));
     const base = (await firstParent(git(), oldest)) ?? emptyTreeFor(head);
-    const byId = new Map(src.base.files.map((f) => [f.id, f]));
-    const entries = s.files.map((id) => byId.get(id)).filter((f) => f !== undefined).slice(0, MAX_DEBRIEF_FILES);
+    const index = new Map(src.base.files.map((f, i) => [f.id, i]));
+    // Each file as it was at the session's newest commit: renamed since, it is diffed, read and cited under the
+    // path it had then, and its pass recorded under the id it had then (Qodo 47750bb7). Gone by then: left out.
+    const newestSeq = Math.max(...seqs);
+    const names = [...src.base.names.values()].flat();
+    const entries = s.files.flatMap((id) => {
+      const i = index.get(id);
+      const then = i === undefined ? undefined : names.find((n) => n.file === i && n.from <= newestSeq && newestSeq <= n.to);
+      return then ? [{ id, path: then.path, atId: fileIdOf(then.path) }] : [];
+    }).slice(0, MAX_DEBRIEF_FILES);
     if (entries.length === 0) return { ok: false, error: 'no-change' };
     const diff = await fileDiff(git(), base, newest, entries.map((f) => f.path));
     // A cut-off diff is partial input (Qodo 42de74e7): no debrief on it.
@@ -165,13 +178,17 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       if (ranges.length === 0) continue;
       const sent = await deps.readFile(f.path, newest);
       if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent.why; continue; } // refused whole, never redacted (§9)
-      files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha, ranges });
+      files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha, ranges, ...(f.atId !== f.id ? { atId: f.atId } : {}) });
     }
     if (files.length === 0) return refused ? { ok: false, error: 'not-sendable', why: refused } : { ok: false, error: 'no-change' };
     const key = `debrief\0${sessionKey}\0${sorted(files, (f) => f.fileId).map((f) => `${f.fileId}:${f.blobSha}`).join(',')}`;
     const got = await deps.bridge.debriefQuestions({ sessionKey, files: files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, lines: [...f.lines], ranges: f.ranges })) });
     return begin(src, 'debrief', files, key, got, newest);
   }
+
+  /** A passed quiz's passes: each cleared file under the id it had at the quiz's commit. */
+  const passesOf = (quiz: Quiz, cleared: readonly FileId[]) =>
+    cleared.map((fileId) => ({ fileId: quiz.files.find((f) => f.fileId === fileId)?.atId ?? fileId, at: quiz.at }));
 
   /** The files a passed quiz clears: its one file, or, for a debrief, each file a right answer cited. */
   const clearedBy = (quiz: Quiz): FileId[] => {
@@ -206,13 +223,19 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
         ...(q.kind === 'choice' && q.answer !== undefined ? { answer: q.answer } : {}),
       };
       if (!r.state.done) return { ...out, next: view(quiz)! };
-      finish(body.quizId, quiz);
-      if (!r.state.done.passed) return { ...out, done: { passed: false, cleared: [] } };
+      if (!r.state.done.passed) {
+        finish(body.quizId, quiz);
+        return { ...out, done: { passed: false, cleared: [] } };
+      }
+      // Gone before the write is awaited, so the pass is never written twice; finished (the next round taken)
+      // only once it is written (Qodo 7e53fe89): a failed write leaves the next start on the same round and pool.
+      quizzes.delete(body.quizId);
       const cleared = clearedBy(quiz);
       // All or nothing (Qodo 3f60a407): one write for every cleared file. When the quiz's head left the window,
       // or one of its files did, while it ran, nothing is cleared that wasn't asked about at this version.
-      const w = await writeQuizPass(await openFogSource(deps.repoDir), cleared.map((fileId) => ({ fileId, at: quiz.at })));
+      const w = await writeQuizPass(await openFogSource(deps.repoDir), passesOf(quiz, cleared));
       if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
+      finish(body.quizId, quiz);
       return { ...out, done: { passed: true, cleared } };
     },
 
@@ -221,21 +244,23 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       const c = quiz && current(quiz.state);
       if (!quiz || !c) return { ok: false, error: 'not-found' };
       // The question just answered, flagged once its explanation showed: un-counted, the pending one stays (Qodo de48a994).
-      if (String(c.questionId - 1) === body.questionId) {
-        const back = flagAnswered(quiz.state, c.questionId - 1);
-        if (!back) return { ok: false, error: 'not-found' };
-        quiz.state = back.state;
-        const was = quiz.files.find((f) => f.path === back.question.cite.path)!;
-        await addQuizFlag(deps.stateDir, was.blobSha, questionHash(back.question));
-        return { ok: true, next: view(quiz)! };
-      }
-      if (String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
-      const r = flag(quiz.state)!;
-      quiz.state = r.state;
-      if (r.state.done) finish(body.quizId, quiz);
+      const answered = String(c.questionId - 1) === body.questionId;
+      if (!answered && String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
+      const r = answered ? flagAnswered(quiz.state, c.questionId - 1) : flag(quiz.state);
+      if (!r) return { ok: false, error: 'not-found' };
+      // The flag is on disk before the quiz moves on (Qodo e336da52): a failed write leaves the question where it was.
+      const before = quiz.state;
       const file = quiz.files.find((f) => f.path === r.question.cite.path)!;
       await addQuizFlag(deps.stateDir, file.blobSha, questionHash(r.question));
-      return r.state.done ? { ok: true, done: { passed: false, cleared: [] } } : { ok: true, next: view(quiz)! };
+      // Settled once: a second flag of the same question while that write was out is refused.
+      if (quiz.state !== before || quizzes.get(body.quizId) !== quiz) return { ok: false, error: 'not-found' };
+      quiz.state = r.state;
+      // A withdrawn answer can leave the rule out of reach: then the quiz is over (Qodo 49ab5dcf).
+      if (r.state.done) {
+        finish(body.quizId, quiz);
+        return { ok: true, done: { passed: false, cleared: [] } };
+      }
+      return { ok: true, next: view(quiz)! };
     },
 
     async file(q) {

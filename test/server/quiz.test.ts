@@ -3,7 +3,7 @@
 // out without its answer or cite; a pass is written once per file at the quiz's own head, and never
 // otherwise; a change quiz asks only about the change; a flagged question isn't asked again.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -598,5 +598,111 @@ describe('#203 round 2: change quizzes and debriefs on partial or later input', 
     // Without the cut, the same start is the change quiz.
     const c = await quiz.start({ mode: 'file', at: head, fileId: fileIdOf('src/a.ts') });
     expect(c).toMatchObject({ ok: true, mode: 'change' });
+  });
+});
+
+describe('#288 follow-up: passes, flags and reasons', () => {
+  const r = repo();
+  let head = '';
+  const A = fileIdOf('src/a.ts');
+  const state = () => join(r.dir, '.git', 'commet');
+  beforeAll(async () => {
+    r.write('src/a.ts', `${LINES.join('\n')}\n`);
+    head = r.commit();
+    await scan(r.dir);
+  });
+  const routes = (bridge = fakeBridge()) => ({ bridge, quiz: quizRoutes({ repoDir: r.dir, stateDir: state(), bridge, readFile: (path, rev) => headBlob(r.dir, path, rev) }) });
+  /** Answers every question right, from the pool the fake bridge served for `input`. */
+  const passAll = async (quiz: ReturnType<typeof quizRoutes>, s: QuizStartResult & { ok: true }, pool: ReturnType<typeof poolFor>) => {
+    let q: QuestionView | undefined = s.question;
+    let last: QuizAnswerResult | null = null;
+    while (q) {
+      const p = pool.find((x) => x.prompt === q!.prompt)!;
+      last = await quiz.answer({ quizId: s.quizId, questionId: q.questionId, ...(q.kind === 'choice' ? { choice: RIGHT_CHOICE } : { line: p.cite.startLine }) });
+      q = last.ok ? last.next : undefined;
+    }
+    return last!;
+  };
+
+  it('a pass that can\'t be written keeps the round, so the next start reuses the same pool (Qodo 7e53fe89)', async () => {
+    const { bridge, quiz } = routes();
+    const s = await quiz.start({ mode: 'file', at: head, fileId: A });
+    if (!s.ok) throw new Error('no quiz');
+    // The quiz's commit leaves the window (rewritten, same content), and the scan catches up.
+    execFileSync('git', ['commit', '-q', '--amend', '-m', 'reworded'], { cwd: r.dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T09:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T09:30:00Z' } });
+    await scan(r.dir);
+    expect(await passAll(quiz, s, poolFor('src/a.ts', LINES))).toMatchObject({ ok: false, error: 'unknown-head' });
+    head = r.git('rev-parse', 'HEAD');
+    const again = await quiz.start({ mode: 'file', at: head, fileId: A });
+    expect(again.ok).toBe(true);
+    expect(bridge.quiz.map((i) => i.round)).toEqual([0, 0]);
+  });
+
+  it('a flag that can\'t be stored leaves the question where it was (Qodo e336da52)', async () => {
+    const { quiz } = routes();
+    const s = await quiz.start({ mode: 'file', at: head, fileId: A });
+    if (!s.ok) throw new Error('no quiz');
+    writeFileSync(join(state(), 'quiz-flags.json'), 'not json');
+    await expect(quiz.flag({ quizId: s.quizId, questionId: s.question.questionId })).rejects.toThrow();
+    // Still the same pending question: answering it works.
+    const a = await quiz.answer({ quizId: s.quizId, questionId: s.question.questionId, ...(s.question.kind === 'choice' ? { choice: 0 } : { line: 1 }) });
+    expect(a.ok).toBe(true);
+    rmSync(join(state(), 'quiz-flags.json'));
+  });
+
+  it('a revealed answer is withdrawn once a quiz at most (Qodo 54377128)', async () => {
+    const { quiz } = routes();
+    const s = await quiz.start({ mode: 'file', at: head, fileId: A });
+    if (!s.ok) throw new Error('no quiz');
+    const wrong = (q: QuestionView) => (q.kind === 'choice' ? { choice: (RIGHT_CHOICE + 1) % 4 } : { line: 99 });
+    const a1 = await quiz.answer({ quizId: s.quizId, questionId: s.question.questionId, ...wrong(s.question) });
+    if (!a1.ok || !a1.next) throw new Error('no next');
+    expect((await quiz.flag({ quizId: s.quizId, questionId: s.question.questionId })).ok).toBe(true);
+    const a2 = await quiz.answer({ quizId: s.quizId, questionId: a1.next.questionId, ...wrong(a1.next) });
+    if (!a2.ok) throw new Error('refused');
+    expect(await quiz.flag({ quizId: s.quizId, questionId: a1.next.questionId })).toEqual({ ok: false, error: 'not-found' });
+  });
+
+  it('passes the bridge\'s own not-sendable reason on (Qodo dad521d7)', async () => {
+    const { quiz } = routes(fakeBridge(() => ({ ok: false, reason: 'not-sendable', detail: 'too-large' })));
+    expect(await quiz.start({ mode: 'file', at: head, fileId: A })).toEqual({ ok: false, error: 'not-sendable', why: 'too-large' });
+  });
+});
+
+describe('#288 follow-up: a debrief on a file renamed since its session (Qodo 47750bb7)', () => {
+  it('quizzes and clears it under the path and id it had at the session\'s newest commit', async () => {
+    const SID = '7b7b7b7b-7b7b-4b7b-8b7b-7b7b7b7b7b7b';
+    const at = (t: string) => `2026-10-10T${t}.000Z`;
+    const lines = [1, 2, 3].map((i) => `export const a${i} = ${i};`);
+    const repo = miniRepo([{ id: 'c0', at: at('09:00:00').replace('.000Z', 'Z'), path: 'src/a.ts', lines }]);
+    const dir = repo.dir;
+    const s = session(SID, dir);
+    const projects = miniClaude({ [SID]: [s.user('u1', at('08:00:00')), s.call('a1', at('08:10:10'), 'Write', { file_path: join(dir, 'src/a.ts') }),
+      s.result('r1', 'a1', at('08:10:11'), createResult(join(dir, 'src/a.ts'), lines)), s.user('u9', at('08:30:00'))] });
+    const sessionCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+    execFileSync('git', ['mv', 'src/a.ts', 'src/moved.ts'], { cwd: dir });
+    execFileSync('git', ['commit', '-q', '-m', 'rename'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T11:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T11:00:00Z' } });
+    expect((await cli(['scan'], dir, { ...process.env, CLAUDE_CONFIG_DIR: dirname(projects) })).code).toBe(0);
+    const stateDir = join(dir, '.git', 'commet');
+    const snap = JSON.parse(readFileSync(join(stateDir, 'snapshot.json'), 'utf8')) as SnapshotV02;
+    const sess = snap.sessions.find((x) => x.key === sessionKey('claude-code', SID))!;
+    sess.commits = [sessionCommit];
+    sess.files = [fileIdOf('src/moved.ts')];
+    writeAtomic(join(stateDir, 'snapshot.json'), JSON.stringify(snap));
+    const bridge = fakeBridge();
+    const quiz = quizRoutes({ repoDir: dir, stateDir, bridge, readFile: (path, rev) => headBlob(dir, path, rev) });
+    const st = await quiz.start({ mode: 'debrief', at: snap.repo.head, session: sessionKey('claude-code', SID) });
+    if (!st.ok) throw new Error(JSON.stringify(st));
+    expect(bridge.debrief[0]!.files.map((f) => [f.path, f.lines])).toEqual([['src/a.ts', lines]]);
+    const pool = poolFor('src/a.ts', lines, [[1, 3]]);
+    let q: QuestionView | undefined = st.question;
+    let last: QuizAnswerResult | null = null;
+    while (q) {
+      const p = pool.find((x) => x.prompt === q!.prompt)!;
+      last = await quiz.answer({ quizId: st.quizId, questionId: q.questionId, ...(q.kind === 'choice' ? { choice: RIGHT_CHOICE } : { line: p.cite.startLine }) });
+      q = last.ok ? last.next : undefined;
+    }
+    expect(last).toMatchObject({ ok: true, done: { passed: true, cleared: [fileIdOf('src/moved.ts')] } });
+    expect((await chart.readFog(dir)).files.find((f) => f.fileId === fileIdOf('src/moved.ts'))?.state).toBe('clear');
   });
 });
