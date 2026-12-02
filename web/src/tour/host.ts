@@ -36,6 +36,8 @@ export interface LiveTourDeps {
   focused(): number | null;
   /** Told once the tour ends (#213: a debrief notice held while a card was open shows then). */
   ended?(): void;
+  /** Told when its first card opens (#213: a debrief notice on show steps aside). */
+  started?(): void;
 }
 
 /** The elements the card stays clear of: the HUD's controls and counts, every panel and the demo's badge. */
@@ -108,6 +110,7 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
       if (on) { wasInert = stage.inert; stage.inert = true; } else stage.inert = wasInert;
     },
     ended: () => d.ended?.(),
+    started: () => d.started?.(),
     // the user is exploring once the camera moved, something is selected, or the legend, the directory view or the
     // connections panel (#212) is open
     idle: () => d.still() && d.view.selectedDrone === null && d.view.selectedPerson === null && d.view.debris.selected === null

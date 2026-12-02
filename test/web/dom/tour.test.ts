@@ -231,14 +231,18 @@ describe('the tour\'s state machine', () => {
     expect(c.shown).toHaveLength(2);
   });
 
-  it('tells its host once it has ended, finished or skipped, never while it runs (#213: a held debrief notice shows then)', () => {
+  it('tells its host once when its first card opens and once it has ended, finished or skipped (#213: the debrief notice steps aside, then shows)', () => {
     const h = fakeHost();
     const c = fakeCard();
     const tour = new Tour(h.host, c.make);
     const ends: boolean[] = [];
+    let starts = 0;
     h.host.ended = () => { ends.push(tour.running); };
+    h.host.started = () => { starts++; };
     tour.start();
+    expect(starts).toBe(1);
     c.press().next();
+    expect(starts).toBe(1); // once, not per card
     expect(ends).toEqual([]);
     c.press().skip();
     expect(ends).toEqual([false]); // told after it stopped running
@@ -249,6 +253,7 @@ describe('the tour\'s state machine', () => {
     expect(ends).toEqual([false]);
     c.press().next(); // Finish
     expect(ends).toEqual([false, false]);
+    expect(starts).toBe(2);
   });
 
   it('replays from the first card, rebuilt for what the scan holds now, even while running', () => {

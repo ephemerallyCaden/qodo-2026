@@ -52,6 +52,8 @@ export interface TourHost {
   modal?(on: boolean): void;
   /** Told once the tour ends, finished or skipped, after its card hid (a held debrief notice may show then, #213). */
   ended?(): void;
+  /** Told when its first card opens (#213: a debrief notice on show steps aside until it ends). */
+  started?(): void;
 }
 
 /** The class a pointed-at element wears while its card shows (style.css). */
@@ -223,7 +225,7 @@ export class Tour {
     }
     this.point(step.point);
     this.card.show(step, this.index, this.steps.length);
-    if (!this.held) { this.held = true; this.host.modal?.(true); } // after the card took the keyboard, so it knows where it was
+    if (!this.held) { this.held = true; this.host.modal?.(true); this.host.started?.(); } // after the card took the keyboard, so it knows where it was
     this.card.moveTo(placeCard(this.card.size(), this.host.window(), this.host.avoid(), this.host.prefer?.() ?? []));
   }
 

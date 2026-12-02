@@ -24,7 +24,7 @@ import { droneView, session } from '../../fixtures/drones.js';
 
 // The review panel (#75) needs a DOM and is tested in the render suite: a no-op here.
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
-vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
+vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; constructor(host: unknown) { onboarding.missions.push({ panel: this, host: host as never }); } start() {} close() {} } })); // #203; recorded for #213's notice
 vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
 vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
@@ -41,9 +41,10 @@ vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {}
 vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
 // The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
 // Each stand-in records itself, so the debrief notice's tests (#213) can open and close them.
-const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; replay: (() => void) | null }[] }));
+const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; opened(): void; replay: (() => void) | null }[],
+  missions: [] as { panel: { open: boolean }; host: { opened(): void; closed(): void } }[] }));
 vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); } show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
-vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
+vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; opened = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
 
 const HEAD = miniLayout.source.head;
 const OTHER = 'b'.repeat(40);
@@ -577,6 +578,30 @@ describe('the debrief notice waits out the help legend and the tour, which it wo
     await arrive();
     expect(offered()).toBe(false);
     card().skip();
+    expect(offered()).toBe(true);
+  });
+
+  it('takes a notice on show down while the legend, a tour card or a mission opens over it, and offers it again once they close (Qodo 21625277)', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    await arrive();
+    expect(offered()).toBe(true);
+    legend.isOpen = true;
+    legend.opened();
+    expect(offered()).toBe(false);
+    legend.isOpen = false;
+    legend.release();
+    await Promise.resolve();
+    expect(offered()).toBe(true);
+    legend.replay!(); // a tour card opens
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
+    const m = onboarding.missions.at(-1)!;
+    m.panel.open = true;
+    m.host.opened();
+    expect(offered()).toBe(false);
+    m.panel.open = false;
+    m.host.closed();
     expect(offered()).toBe(true);
   });
 

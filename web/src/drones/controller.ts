@@ -73,8 +73,10 @@ export class Drones {
   private readonly cleared = new Map<string, Set<FileId>>();
   /** #213: a session's files at HEAD, for its mark: from its panel's detail, or asked for once its debrief passed; with the head they're of. */
   private readonly filesOf = new Map<string, { head: string; files: readonly FileId[] }>();
-  /** #213: the new session a held notice offers once no mission is open. */
+  /** #213: the new session a held notice offers once no mission, legend or tour card is open. */
   private pending: DroneSession | null = null;
+  /** #213: the session the notice on show offers (stale once it's dismissed: the notice is then not open). */
+  private offered: DroneSession | null = null;
   private readonly notice: DebriefNotice;
 
   constructor(private readonly host: DronesHost, notice?: DebriefNotice) {
@@ -92,7 +94,29 @@ export class Drones {
   private startDebrief(s: DroneSession): void {
     if (!debriefable(s)) return;
     this.notice.hide();
+    this.offered = null;
     this.host.debrief(debriefTarget(s, this.homeName(s)));
+  }
+
+  /**
+   * #213: "debrief it" on the notice: the session as the drones drawn have it now, re-checked when it's pressed
+   * (a rescan may have taken it away meanwhile, Qodo da8f0243).
+   */
+  private debriefOffered(key: string): void {
+    const s = this.data?.sessions.find((x) => x.key === key);
+    if (!s || !debriefable(s)) { this.offered = null; this.host.announce('that agent session is no longer in this scan: nothing to debrief'); return; }
+    this.startDebrief(s);
+  }
+
+  /**
+   * #213: a mission, the help legend or a tour card opened: a notice on show steps aside and is held, to be offered
+   * again once they close (offerHeld), so it never covers them (Qodo 21625277). A dismissed one isn't brought back.
+   */
+  holdNotice(): void {
+    if (!this.offered || !this.notice.open) return;
+    this.notice.hide();
+    this.pending = this.offered;
+    this.offered = null;
   }
 
   /**
@@ -149,12 +173,13 @@ export class Drones {
     this.pending = null;
     if (!this.data?.sessions.some((x) => x.key === s.key)) return; // gone with a rescan meanwhile
     const text = noticeText(s, this.homeName(s));
-    this.notice.onDebrief = () => this.startDebrief(s);
+    this.notice.onDebrief = () => this.debriefOffered(s.key);
     try {
       this.notice.show(text);
     } catch {
       return; // a page that can't show it (no document): the offer is just not made, and never blocks the drones
     }
+    this.offered = s;
     this.host.announce(text);
   }
 
@@ -227,6 +252,10 @@ export class Drones {
     this.shown = sel ? sel.shown : [];
     // #213: a session this visit hasn't drawn before is new: the notice offers its debrief, once
     if (data) {
+      // the session a notice on show offers went with this scan: the offer goes too (Qodo da8f0243)
+      const gone = (x: DroneSession | null) => x !== null && !data.sessions.some((y) => y.key === x.key);
+      if (gone(this.offered)) { this.notice.hide(); this.offered = null; }
+      if (gone(this.pending)) this.pending = null;
       const fresh = noticeFor(data.sessions, this.seen);
       this.seen = new Set([...(this.seen ?? []), ...data.sessions.map((s) => s.key)]);
       if (fresh) { this.pending = fresh; this.offerHeld(); }

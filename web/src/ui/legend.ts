@@ -64,6 +64,8 @@ export class Legend {
   private replayFn: (() => void) | null = null;
   /** Where keyboard focus goes when the legend closes. */
   release: () => void = () => {};
+  /** Told when it opens (#213: a debrief notice on show steps aside, as it would cover the legend). */
+  opened: () => void = () => {};
 
   constructor(private readonly parts: LegendParts) {
     this.root = parts.root;
@@ -101,10 +103,12 @@ export class Legend {
   }
 
   open(): void {
+    const opening = this.root.hidden;
     this.build();
     this.root.hidden = false;
     for (const t of this.toggles) t.setAttribute('aria-expanded', 'true');
     this.root.querySelector<HTMLElement>('[data-key="close"]')?.focus({ preventScroll: true });
+    if (opening) this.opened();
   }
 
   close(): void {

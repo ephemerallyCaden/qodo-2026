@@ -31,6 +31,8 @@ export interface MissionHost {
   passed?(target: MissionTarget, cleared: readonly FileId[]): void;
   /** #213: told when the panel closes (a held debrief notice may show then: it never interrupts a mission). */
   closed?(): void;
+  /** #213: told when the panel opens (a debrief notice on show steps aside until it closes). */
+  opened?(): void;
 }
 
 interface Feedback { r: Extract<QuizAnswerResult, { ok: true }>; q: QuestionView }
@@ -118,7 +120,8 @@ export class MissionPanel {
   async start(target: MissionTarget): Promise<void> {
     const gen = ++this.gen;
     this.root.setAttribute('aria-busy', 'false'); // an old mission's request out never marks the new one busy (Qodo 23a3f731)
-    if (!this.open) {
+    const opening = !this.open;
+    if (opening) {
       const a = document.activeElement;
       this.opener = a instanceof HTMLElement && !this.root.contains(a) ? a : null;
       const panel = this.opener?.closest?.('[id]')?.id;
@@ -130,6 +133,7 @@ export class MissionPanel {
     this.lines = new Map();
     this.active = new Map();
     this.root.hidden = false;
+    if (opening) this.host.opened?.();
     const quiz = this.host.quiz;
     if (!quiz) return this.show({ kind: 'problem', text: 'Missions need `commet open`: this view has no repository to quiz on.', next: '', retry: false });
     this.show({ kind: 'loading' });

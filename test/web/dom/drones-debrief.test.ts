@@ -158,6 +158,40 @@ describe('the debrief through the drone controller', () => {
     expect(notice.shownText).toHaveLength(1);
   });
 
+  it('takes a notice on show down when a mission, the legend or a tour card opens, and offers it again once they close (Qodo 21625277)', async () => {
+    await refresh(miniDrones);
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    expect(notice.open).toBe(true);
+    const set = (which: 'mission' | 'help' | 'tour', on: boolean) => { if (which === 'mission') missionOpen = on; else if (which === 'help') helpOpen = on; else tourOpen = on; };
+    for (const which of ['mission', 'help', 'tour'] as const) {
+      set(which, true);
+      ctl.holdNotice();
+      expect(notice.open, which).toBe(false);
+      ctl.offerHeld(); // still open: held
+      expect(notice.open, which).toBe(false);
+      set(which, false);
+      ctl.offerHeld(); // it closed
+      expect(notice.open, which).toBe(true);
+    }
+    expect(notice.shownText).toHaveLength(4);
+    notice.hide(); // "not now"
+    ctl.holdNotice();
+    ctl.offerHeld();
+    expect(notice.open).toBe(false); // a dismissed offer never comes back
+  });
+
+  it('"debrief it" re-checks that the session is still drawn, and a rescan without it takes the notice down (Qodo da8f0243)', async () => {
+    await refresh(miniDrones);
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    expect(notice.open).toBe(true);
+    const press = notice.onDebrief;
+    await refresh(miniDrones); // a rescan: NEW is gone
+    expect(notice.open).toBe(false);
+    press(); // a click already on its way
+    expect(started).toEqual([]);
+    expect(said.at(-1)).toBe('that agent session is no longer in this scan: nothing to debrief');
+  });
+
   it('marks a debrief that cleared every file on its drone and panel at once, and nothing for another mission (AC 3)', async () => {
     await refresh(miniDrones);
     const s = miniDrones.sessions[0]!;
