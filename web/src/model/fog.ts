@@ -209,7 +209,11 @@ export class FogLedger {
   events: FogEvent[] = [];
   /** Whether the last fog given was dropped for coming from another scan than the layout. */
   mismatch = false;
-  /** The fog a new layout dropped, until the next fog is applied: what that fog's changes are measured against (a refog that arrives with a scan still rolls in). */
+  /**
+   * The last usable fog, once none is drawn (a new layout dropped it, or no usable view came), until a usable
+   * one is applied: what that fog's changes are measured against, so a refog that arrives with a scan still
+   * rolls in after a failed or refused fetch (#128).
+   */
   private prior: FogView | null = null;
   /** What the last applied fog changed for the files drawn, fronts or not. */
   change = { cleared: 0, refogged: 0 };
@@ -229,7 +233,8 @@ export class FogLedger {
     this.mismatch = fog !== null && fog.head !== this.layoutHead;
     const usable = this.mismatch ? null : fog;
     const changes = fogChanges(this.fog ?? this.prior, usable, fileIds, frame);
-    this.prior = null;
+    if (usable) this.prior = null;
+    else if (this.fog) this.prior = this.fog;
     this.change = { cleared: changes.filter((e) => e.kind === 'clear').length, refogged: changes.filter((e) => e.kind === 'refog').length };
     this.events = mergeEvents(this.events, animate ? changes : [], frame);
     this.fog = usable;

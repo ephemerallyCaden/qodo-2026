@@ -293,6 +293,29 @@ describe('the view\'s fog ledger (tickets, the head check, fronts)', () => {
     expect(l.events.filter((e) => e.start === 30)).toEqual([]);
   });
 
+  it('#128: no usable view in between keeps the last usable fog to measure against, so the refog still rolls in', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    l.apply(charted, l.ticket(), ids, 0, true);
+    l.setLayout(NEXT, true);
+    l.apply(null, l.ticket(), ids, 5, true); // the reload's fog fetch failed
+    expect(l.change).toEqual({ cleared: 0, refogged: 0 });
+    expect(l.apply({ ...miniFog, head: NEXT }, l.ticket(), ids, 10, true)).toBe(true);
+    expect(l.events).toEqual([{ fileId: 'f_000000000003', kind: 'refog', from: 1, start: 10 }]);
+    expect(l.change).toEqual({ cleared: 0, refogged: 1 });
+    // the same layout losing its fog, then getting it back changed
+    l.apply(null, l.ticket(), ids, 20, true);
+    l.apply({ ...charted, head: NEXT }, l.ticket(), ids, 30, true);
+    expect(l.change).toEqual({ cleared: 1, refogged: 0 });
+    // a first fog ever still snaps: nothing to measure against
+    const first = new FogLedger();
+    first.setLayout(HEAD, true);
+    first.apply(null, first.ticket(), ids, 0, true);
+    first.apply(miniFog, first.ticket(), ids, 10, true);
+    expect([first.events, first.change]).toEqual([[], { cleared: 0, refogged: 0 }]);
+  });
+
   it('starts fronts at the frame seen, only when animating, and counts the change either way', () => {
     const l = new FogLedger();
     l.setLayout(HEAD, true);
