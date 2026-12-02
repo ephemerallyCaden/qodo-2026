@@ -114,16 +114,19 @@ export function dockCost(d: Dock, i: DockInput): { worst: number; clash: number;
 }
 
 type Cost = ReturnType<typeof dockCost>;
-/** Hiding the drone is worst, then covering another panel or running off the window, then covering a planet (#198). */
-const tier = (c: Cost) => (c.worst > HIDES ? 4 : 0) + (c.clash > 0 ? 2 : 0) + (c.discs > 0 ? 1 : 0);
+/** What can move a docked panel: hiding the drone, then covering another panel or running off the window. Never a planet. */
+const must = (c: Cost) => (c.worst > HIDES ? 2 : 0) + (c.clash > 0 ? 1 : 0);
+/** Which corner it picks: those, then covering a planet (#198). */
+const tier = (c: Cost) => 2 * must(c) + (c.discs > 0 ? 1 : 0);
 
 /**
  * Where the panel docks now, given where it is (`current`, null when it just opened). It stays while it keeps
- * the drone clear and covers no other panel; otherwise it moves only to a corner of a better tier (not hiding the
- * drone, not covering another panel, not covering a planet) or one that covers at least DOCK_MARGIN less of the
- * drone, so a camera that hovers near a tie never makes it flicker between two corners. A planet that drifts
- * under it never moves it on its own: the planet's label moves out from under it instead (view.ts). A panel that
- * just opened takes the best corner, ties going to the first of DOCKS.
+ * the drone clear and covers no other panel; otherwise it moves only to a corner that does better at what can move
+ * it (`must`: not hiding the drone, not covering another panel) or one that covers at least DOCK_MARGIN less of the
+ * drone, so a camera that hovers near a tie never makes it flicker between two corners. Of the corners that do, it
+ * takes the best, a planet-free one first. A planet never decides a move on its own, so one that drifts under it, or
+ * out from under another corner, never moves it: the planet's label moves out from under it instead (view.ts;
+ * Qodo 4ee6a07a). A panel that just opened takes the best corner, ties going to the first of DOCKS.
  */
 export function chooseDock(i: DockInput, current: Dock | null): Dock {
   const costs = new Map(DOCKS.map((d) => [d, dockCost(d, i)] as const));
@@ -131,8 +134,9 @@ export function chooseDock(i: DockInput, current: Dock | null): Dock {
   if (current !== null && cost(current).worst === 0 && cost(current).clash === 0) return current;
   const rank = (a: Dock, b: Dock) => tier(cost(a)) - tier(cost(b)) || cost(a).worst - cost(b).worst || cost(a).clash - cost(b).clash
     || cost(a).discs - cost(b).discs || DOCKS.indexOf(a) - DOCKS.indexOf(b);
-  const best = [...DOCKS].sort(rank)[0]!;
-  if (current === null) return best;
-  const b = cost(best), c = cost(current);
-  return tier(b) < tier(c) || (tier(b) === tier(c) && b.worst + DOCK_MARGIN <= c.worst) ? best : current;
+  const ranked = [...DOCKS].sort(rank);
+  if (current === null) return ranked[0]!;
+  const c = cost(current);
+  const better = (d: Dock) => { const b = cost(d); return must(b) < must(c) || (must(b) === must(c) && b.worst + DOCK_MARGIN <= c.worst); };
+  return ranked.find(better) ?? current;
 }

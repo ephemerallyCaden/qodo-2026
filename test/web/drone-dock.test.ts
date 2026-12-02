@@ -144,6 +144,22 @@ describe("the selected drone's panel docks clear of it (#189)", () => {
     expect(chooseDock(input([box(W / 2, H / 2)], { discs: [{ x: b.x + 10, y: b.y + 10, w: 50, h: 50 }] }), 'bottom-right')).toBe('bottom-right');
   });
 
+  it('never leaves a corner over the drone slightly for a planet: as planets orbit in and out under it, it holds still (Qodo 4ee6a07a)', () => {
+    const b = dockBox('bottom-right', input([]));
+    const slightly = box(b.x - 95, b.y + 100); // 5% under the bottom right, clear of the bottom left
+    const disc = { x: b.x + 10, y: b.y + 10, w: 50, h: 50 };
+    expect(chooseDock(input([slightly]), 'bottom-right')).toBe('bottom-right');
+    expect(chooseDock(input([slightly], { discs: [disc] }), 'bottom-right'), 'a planet drifted under it').toBe('bottom-right');
+  });
+
+  it('still picks a corner clear of the planets when the drone makes it move', () => {
+    const b = dockBox('bottom-right', input([]));
+    const hidden = { x: b.x + 20, y: b.y + 20, w: 30, h: 30 }; // all of it under the bottom right
+    const bl = dockBox('bottom-left', input([]));
+    expect(chooseDock(input([hidden]), 'bottom-right')).toBe('bottom-left');
+    expect(chooseDock(input([hidden], { discs: [{ x: bl.x + 10, y: bl.y + 10, w: 50, h: 50 }] }), 'bottom-right')).toBe('top-left');
+  });
+
   it('boxes each planet\'s disc where it is drawn', () => {
     const boxes = discBoxes(model, 0, pose, SCREEN);
     expect(boxes).toHaveLength(model.planets.length);
