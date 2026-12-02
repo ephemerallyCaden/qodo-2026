@@ -1,0 +1,9 @@
+[
+ {
+  "user": {
+   "login": "qodo-code-review[bot]",
+   "type": "Bot"
+  },
+  "body": "<!-- qodo-describe-risk-slot --><!-- qodo-describe-risk -->\n<!-- qodo-describe-risk-start:1795653498.650130033 -->\n\n<details>\n<summary>Merge Risk <code>🟢 Low</code></summary>\n\n<dl>\n<dd>\n\n<br/>\n\n<details>\n<summary>Blast radius <code>🟢 Low</code> <code>💥 1 capability</code></summary>\n\n<dl>\n<dd>\n\n<br/>\n\n</dd>\n</dl>\n\n</details>\n<details>\n<summary>Behavioral complexity <code>🟡 Medium</code> <code>🧩 Data transformation, Coordinated invariants</code></summary>\n\n<dl>\n<dd>\n\n<br/>\n\n</dd>\n</dl>\n\n</details>\n<details>\n<summary>Potential damage <code>🟢 Low</code> <code>🩹 Cosmetic</code></summary>\n\n<dl>\n<dd>\n\n<br/>\n\n</dd>\n</dl>\n\n</details>\n<sub>Assessed commit <a href=\"https://github.com/ephemerallyCaden/qodo-2026/commit/5448eb71a336212da917b2067f7bac886380cf78\">5448eb7</a></sub>\n\n<!-- https://github.com/ephemerallyCaden/qodo-2026/commit/5448eb71a336212da917b2067f7bac886380cf78 -->\n</dd>\n</dl>\n</details>\n<!-- /qodo-describe-risk -->"
+ }
+]

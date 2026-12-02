@@ -1,0 +1,76 @@
+{
+ "pr_url": "https://github.com/ephemerallyCaden/qodo-2026/pull/230",
+ "git_provider": null,
+ "finding_count": 3,
+ "review_session": {
+  "run_id": 2167808,
+  "status": "completed",
+  "commit_sha": "5448eb71a336212da917b2067f7bac886380cf78",
+  "started_at": "2026-11-26T00:39:20.260352Z",
+  "git_provider": "github",
+  "review_complete": true
+ },
+ "findings": [
+  {
+   "id": "9761c8da-4c14-4969-a6e7-f9ca3d05bb47",
+   "title": "Fog clouds lose their lumpy edges",
+   "category": "Correctness",
+   "action_level": "action_required",
+   "attribution_status": "dismissed",
+   "git_sha": "06dd252c3c0c827b50f55db8c2bc2abe6ec483a8",
+   "dismiss_reason": "false_positive"
+  },
+  {
+   "id": "431c88c9-4ff7-41d6-b537-3ab40da9ff9b",
+   "title": "Pinned view snapshots fail in CI",
+   "category": "Correctness",
+   "action_level": "action_required",
+   "attribution_status": "implemented",
+   "git_sha": "0d4032571b766f3fc6c859e66d0a63215d9773ca",
+   "dismiss_reason": null
+  },
+  {
+   "id": "c6ba99ee-43fd-46f6-86f4-81883821d6da",
+   "title": "Some misted files draw exactly like clear ones",
+   "category": "Correctness",
+   "action_level": "remediation_recommended",
+   "attribution_status": "implemented",
+   "git_sha": "0fe646ff3620c684317669d333b0c3bf2cc8c0d2",
+   "dismiss_reason": null
+  }
+ ],
+ "review_runs": [
+  {
+   "run_id": 2167808,
+   "commit_sha": "5448eb71a336212da917b2067f7bac886380cf78",
+   "started_at": "2026-11-26T00:39:20.260352Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": true
+  },
+  {
+   "run_id": 2167714,
+   "commit_sha": "0fe646ff3620c684317669d333b0c3bf2cc8c0d2",
+   "started_at": "2026-11-26T00:26:28.214895Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": true
+  },
+  {
+   "run_id": 2167352,
+   "commit_sha": "06dd252c3c0c827b50f55db8c2bc2abe6ec483a8",
+   "started_at": "2026-11-25T23:47:45.481714Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": true
+  },
+  {
+   "run_id": 2167259,
+   "commit_sha": "0d4032571b766f3fc6c859e66d0a63215d9773ca",
+   "started_at": "2026-11-25T23:31:54.368202Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": true
+  }
+ ]
+}

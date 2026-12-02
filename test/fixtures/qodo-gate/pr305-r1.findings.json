@@ -1,0 +1,61 @@
+{
+ "pr_url": "https://github.com/ephemerallyCaden/qodo-2026/pull/305",
+ "git_provider": null,
+ "finding_count": 4,
+ "review_session": {
+  "run_id": 2278874,
+  "status": "completed",
+  "commit_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+  "started_at": "2026-12-02T21:52:35.118860Z",
+  "git_provider": "github",
+  "review_complete": true
+ },
+ "findings": [
+  {
+   "id": "8329c40f-d034-4f97-9c1d-500725e431a6",
+   "title": "Settings comparison never completes",
+   "category": "Correctness",
+   "action_level": "action_required",
+   "attribution_status": "pending",
+   "git_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+   "dismiss_reason": null
+  },
+  {
+   "id": "c5f9d870-6941-4314-a988-818985b8d01f",
+   "title": "Keyboard users cannot use the fly buttons",
+   "category": "Correctness",
+   "action_level": "remediation_recommended",
+   "attribution_status": "pending",
+   "git_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+   "dismiss_reason": null
+  },
+  {
+   "id": "3806008e-20a8-4ea1-82ab-8b50db098677",
+   "title": "Title card keeps re-laying out after Play",
+   "category": "Performance",
+   "action_level": "informational",
+   "attribution_status": "pending",
+   "git_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+   "dismiss_reason": null
+  },
+  {
+   "id": "4e22d2b4-e07c-4767-b911-b3cfdbcccb44",
+   "title": "A test-mode visit can wipe saved display settings",
+   "category": "Correctness",
+   "action_level": "informational",
+   "attribution_status": "pending",
+   "git_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+   "dismiss_reason": null
+  }
+ ],
+ "review_runs": [
+  {
+   "run_id": 2278874,
+   "commit_sha": "fd1045aebee1c973783f0d6479f9ec14f225fd43",
+   "started_at": "2026-12-02T21:52:35.118860Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": true
+  }
+ ]
+}

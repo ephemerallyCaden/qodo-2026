@@ -1,0 +1,68 @@
+{
+ "pr_url": "https://github.com/ephemerallyCaden/qodo-2026/pull/149",
+ "git_provider": null,
+ "finding_count": 3,
+ "review_session": {
+  "run_id": 1991000,
+  "status": "completed",
+  "commit_sha": "07f0adac841c81932e46ed5e0f77f2e399fc035e",
+  "started_at": "2026-11-16T16:14:12.858426Z",
+  "git_provider": "github",
+  "review_complete": false
+ },
+ "findings": [
+  {
+   "id": "9248ccfa-6030-4ab7-802e-88ea361abc1b",
+   "title": "Dismissed findings can block completion",
+   "category": "Correctness",
+   "action_level": "remediation_recommended",
+   "attribution_status": "pending",
+   "git_sha": "07f0adac841c81932e46ed5e0f77f2e399fc035e",
+   "dismiss_reason": null
+  },
+  {
+   "id": "cd3af15c-5a46-49c7-bde4-b1d73f5bad67",
+   "title": "Medium findings can be dismissed silently",
+   "category": "Correctness",
+   "action_level": "remediation_recommended",
+   "attribution_status": "pending",
+   "git_sha": "07f0adac841c81932e46ed5e0f77f2e399fc035e",
+   "dismiss_reason": null
+  },
+  {
+   "id": "cf416525-ddbb-40aa-b893-0048e527fe9c",
+   "title": "Repeated findings get another fix pass",
+   "category": "Reliability",
+   "action_level": "remediation_recommended",
+   "attribution_status": "pending",
+   "git_sha": "07f0adac841c81932e46ed5e0f77f2e399fc035e",
+   "dismiss_reason": null
+  }
+ ],
+ "review_runs": [
+  {
+   "run_id": 1991000,
+   "commit_sha": "07f0adac841c81932e46ed5e0f77f2e399fc035e",
+   "started_at": "2026-11-16T16:14:12.858426Z",
+   "status": "completed",
+   "review_effort": "standard",
+   "review_complete": false
+  },
+  {
+   "run_id": 1990492,
+   "commit_sha": "d09b236930022159a0301faa6406dcb553690b61",
+   "started_at": "2026-11-16T15:50:27.225960Z",
+   "status": "completed",
+   "review_effort": "skip",
+   "review_complete": false
+  },
+  {
+   "run_id": 1990168,
+   "commit_sha": "bb5293002e1f5cd012a86a2c3c32e3a9120df387",
+   "started_at": "2026-11-16T15:36:06.425463Z",
+   "status": "completed",
+   "review_effort": "skip",
+   "review_complete": false
+  }
+ ]
+}

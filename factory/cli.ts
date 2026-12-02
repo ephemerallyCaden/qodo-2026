@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { configError, defaults, localConfigFile, machinePaths, readLocalConfig, slugFromRemote, ticksFile, withLocalConfig, type Config } from './config.js';
 import type { Exec } from './exec.js';
+import { gateCommand } from './gate.js';
 import { guarded } from './guard.js';
 import { install, setupLabels, uninstall } from './launchd.js';
 import { redact, RunLog, type Clock } from './log.js';
@@ -18,6 +19,7 @@ commands:
   uninstall         unload the LaunchAgent and remove it (run logs stay)
   labels            create or update the agent-* and rule-proposal labels (idempotent)
   wisdom --issue N  read-only: the pre-build Codebase Wisdom check on issue N, printed (no claim, label or post)
+  gate --pr <N>     the qodo gate's verdict on PR N's head (exit 0 pass, 1 fail, 2 pending); gate --help
 
 options:
   --dry-run         print each decision; no labels, comments, worktrees, agent, pushes, PRs,
@@ -163,6 +165,8 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
   // and the repo as . once it's known.
   let paths: [string, string][] = [[raw.home, '~']];
   const d: CliDeps = { ...raw, print: (t) => raw.print(redact(t, paths)), printErr: (t) => raw.printErr(redact(t, paths)) };
+  // The qodo gate has its own options and reads only Qodo and GitHub: no lock, no local config.
+  if (argv[0] === 'gate') return gateCommand(argv.slice(1), d);
   const a = parse(argv);
   if (typeof a === 'string') {
     d.printErr(`agent-runner: ${a}\n${USAGE}`);

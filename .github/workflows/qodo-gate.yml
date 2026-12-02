@@ -1,0 +1,254 @@
+name: qodo-gate
+
+# AGENTS.md's Definition of done as a commit status: context `qodo-gate` on the PR's current head, from
+# Qodo's findings export, Qodo's Merge Risk and the PR's labels. It is the rule in factory/gate.ts
+# (`npm run factory -- gate --pr <N>`), written below in jq (GATE_JQ) because this job runs no repo code;
+# test/factory/gate.test.ts runs GATE_JQ on the same cases and fails if the two disagree.
+#
+# Off unless the repo variable QODO_GATE is `on`: then the job never runs and sets no status.
+# Required on session/week1 (once the lead adds the rule); on main it only reports. Require the status
+# context `qodo-gate`, not this job's check: the job passes whenever it delivered a verdict, pass or fail,
+# and fails only when it couldn't (then it marks the head failed too).
+# Tiers: a High or unknown Merge Risk fails until the PR has the `human-read` label, which only the human
+# adds, after reading the PR. "Qodo approved" (Qodo's own label) counts a Medium Merge Risk as Low.
+#
+# Security: this job holds QODO_API_KEY.
+# - It never checks out or runs the PR's code. pull_request_target runs this file as the base branch has
+#   it, and issue_comment as the default branch has it, so a PR can't rewrite the gate it is judged by
+#   (under pull_request, a branch's own copy of this file would run with the secret).
+# - Its only commands are the pinned `qodo read`, gh api and jq. Event fields reach the shell only through env.
+# - The key is only in the env of the one step that calls `qodo read`, and nothing prints it or qodo's stderr.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    branches: [session/week1, main]
+  # Qodo edits its persistent comments when a review finishes; the job re-reads the PR's current head.
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+concurrency:
+  group: qodo-gate-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    if: >-
+      vars.QODO_GATE == 'on' && (github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request && github.event.comment.user.login == 'qodo-code-review[bot]' &&
+      github.event.comment.user.type == 'Bot'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      statuses: write
+      pull-requests: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number || github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # The official installer by its content hash, and the CLI release it installs, by version and hash
+      # (get.qodo.ai/releases/2.7.1/release.json; the same bytes as a verified local 2.7.1).
+      QODO_INSTALLER_URL: https://get.qodo.ai/installers/9dfe51a938ac0b7e193d03a1acc7d5f4d35a829efff6aff79b3fd4114f17d8ff/install.sh
+      QODO_INSTALLER_SHA256: 9dfe51a938ac0b7e193d03a1acc7d5f4d35a829efff6aff79b3fd4114f17d8ff
+      QODO_VERSION: 2.7.1
+      QODO_MJS_SHA256: c5ee76ea29fe31c42760fd724c2dc3c3aa7da68e72c8de81e18eb74f88ceaf1b
+      QODO_DISABLE_AUTOUPDATE: '1'
+      QODO_DISABLE_SKILLS_AUTOUPDATE: '1'
+      QODO_DISABLE_ANALYTICS: '1'
+      QODO_NO_KEYCHAIN: '1'
+    steps:
+      - name: Read the PR
+        id: pr
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]] || { echo "::error::not a PR number"; exit 1; }
+          timeout 60 gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          head=$(jq -r '.head.sha' "$RUNNER_TEMP/pr.json")
+          base=$(jq -r '.base.ref' "$RUNNER_TEMP/pr.json")
+          state=$(jq -r '.state' "$RUNNER_TEMP/pr.json")
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the PR head is not a commit SHA"; exit 1; }
+          if [ "$state" != open ] || { [ "$base" != session/week1 ] && [ "$base" != main ]; }; then
+            echo "PR #$PR is $state into $base: nothing to gate"
+            exit 0
+          fi
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          if [ "$base" = main ]; then echo "prefix=report only: " >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the qodo CLI (pinned)
+        if: steps.pr.outputs.head != ''
+        run: |
+          set -euo pipefail
+          node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' || { echo "::error::qodo needs Node 20 or later"; exit 1; }
+          dir=$(mktemp -d)
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 -o "$dir/install.sh" "$QODO_INSTALLER_URL"
+          echo "$QODO_INSTALLER_SHA256  $dir/install.sh" | sha256sum --check --strict --quiet
+          # No TTY, so the installer skips its interactive setup; its own log stays in the temp dir.
+          sh "$dir/install.sh" --version "$QODO_VERSION" < /dev/null > "$dir/install.log" 2>&1 || { tail -n 20 "$dir/install.log"; exit 1; }
+          echo "$QODO_MJS_SHA256  $HOME/.qodo/bin/qodo.mjs" | sha256sum --check --strict --quiet
+          [ "$("$HOME/.qodo/bin/qodo" --version)" = "$QODO_VERSION" ]
+
+      - name: Gate
+        id: gate
+        if: steps.pr.outputs.head != ''
+        env:
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          PREFIX: ${{ steps.pr.outputs.prefix }}
+          QODO_API_KEY: ${{ secrets.QODO_API_KEY }}
+          QODO_BASE_URL: https://sdk.qodo.ai
+          GATE_JQ: |
+            # The jq twin of factory/gate.ts evaluateGate. Inputs: $q the qodo export's text, $c the PR's
+            # comments, $labels its label names, $head, $slug, $pr. Output: {verdict, tier, reasons}.
+            def among($xs): . as $x | any($xs[]; . == $x);
+            def levels: ["action_required", "remediation_recommended", "informational"];
+            def severity: {"action_required": "High", "remediation_recommended": "Medium", "informational": "Low"}[.];
+            def open_statuses: ["pending", "partial_implementation", "not_implemented", "focus_areas_edited"];
+            def settled_statuses: ["implemented", "full_implementation", "dismissed", "detected_after_merge", "outdated"];
+            def run_statuses: ["completed", "started", "superseded", "aborted"];
+            def efforts: ["extended", "standard", "lite"];
+            def short: .[0:7];
+            def risk:
+              ("<!-- https://github\\.com/" + ($slug | gsub("\\."; "\\.")) + "/commit/([0-9a-f]{40}) -->") as $marker
+              | [ $c[]
+                  | select(type == "object" and (.user | type) == "object" and .user.login == "qodo-code-review[bot]"
+                      and .user.type == "Bot" and (.body | type) == "string")
+                  | .body | split("<!-- qodo-describe-risk -->")[1:][]
+                  | split("<!-- /qodo-describe-risk -->") | select(length > 1) | .[0]
+                  | [scan($marker) | .[0]] as $commits
+                  | select(($commits | length) > 0 and all($commits[]; . == $head))
+                  | [scan("<summary>Merge Risk <code>([^<]*)</code></summary>") | .[0]] as $found
+                  | if ($found | length) == 1 and ($found[0] | test("^\\s*(\\S+\\s+)?(Low|Medium|High)\\s*$"))
+                    then $found[0] | capture("(?<l>Low|Medium|High)\\s*$").l else "unreadable" end
+                ] | unique;
+            (try ($q | fromjson) catch null) as $o
+            | risk as $risks
+            | ($labels | any(. == "human-read")) as $read
+            | (if $risks == ["Low"] then "low"
+               elif $risks == ["Medium"] then (if ($labels | any(. == "Qodo approved")) then "low" else "medium" end)
+               else "high" end) as $tier
+            | [ (if ($head | test("^[0-9a-f]{40}$")) then empty else "the head is not a full commit SHA" end),
+                (if ($o | type) != "object" then "the qodo export is not a JSON object"
+                 else
+                   (if [$o | .. | objects | select(has("qar_operation_result_truncated"))
+                        | .qar_operation_result_truncated | select(. != false and . != null)] != []
+                    then "the qodo read is truncated (an incomplete read)" else empty end),
+                   (if $o.pr_url != "https://github.com/\($slug)/pull/\($pr)" then "the qodo export is for another PR" else empty end),
+                   (if ($o.review_runs | type) != "array" then "review_runs is missing"
+                    else $o.review_runs[]
+                      | if type != "object" or (.commit_sha | type) != "string" or (.status | type) != "string"
+                        then "a review run lacks commit_sha or status"
+                        elif (.status | among(run_statuses) | not) then "unknown review run status \(.status | tojson | .[0:60])"
+                        elif .commit_sha == $head and .status == "completed" and (.review_effort | among(efforts + ["skip"]) | not)
+                        then "unknown review_effort \(.review_effort | tojson | .[0:60]) on the head"
+                        else empty end
+                    end),
+                   (if ($o.findings | type) != "array" then "findings is missing"
+                    else $o.findings[]
+                      | if type != "object" or (.id | type) != "string" or (.id | test("^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$") | not)
+                        then "a finding has no plain id"
+                        elif (.action_level | among(levels) | not) then "finding \(.id[0:8]) has unknown action_level \(.action_level | tojson | .[0:60])"
+                        elif (.attribution_status | among(open_statuses + settled_statuses) | not)
+                        then "finding \(.id[0:8]) has unknown attribution_status \(.attribution_status | tojson | .[0:60])"
+                        else empty end
+                    end)
+                 end)
+              ] as $problems
+            | if $problems != [] then {verdict: "fail", tier: $tier, reasons: $problems}
+              else
+                [$o.review_runs[] | select(.commit_sha == $head)] as $runs
+                | if any($runs[]; .status == "started")
+                  then {verdict: "pending", tier: $tier, reasons: ["a Qodo review is still running on \($head | short)"]}
+                  else
+                    [ (if any($runs[]; .status == "completed" and (.review_effort | among(efforts))) then empty
+                       elif any($runs[]; .status == "completed" and .review_effort == "skip")
+                       then "Qodo skipped the review of \($head | short): a skip covers nothing"
+                       elif $runs != [] then "no completed Qodo review of \($head | short)"
+                       else "no Qodo review run on the head \($head | short)" end),
+                      ($o.findings[]
+                       | select(.action_level != "informational" and (.attribution_status | among(open_statuses)))
+                       | "\(.action_level | severity) finding \(.id[0:8]) is unsettled (\(.attribution_status))"),
+                      (if $tier == "high" and ($read | not)
+                       then (if $risks == ["High"] then "Merge Risk High" else "Merge Risk unknown, treated as High" end)
+                         + ": the human reads this PR first and adds the human-read label"
+                       else empty end)
+                    ] as $fails
+                    | if $fails != [] then {verdict: "fail", tier: $tier, reasons: $fails}
+                      else {verdict: "pass", tier: $tier,
+                            reasons: ["Qodo reviewed \($head | short) and no High or Medium finding is unsettled",
+                                      (if $tier == "medium" then "Merge Risk Medium: a pass, flagged for the lead"
+                                       elif $tier == "high" then "Merge Risk High or unknown, read by the human (human-read)"
+                                       else "Merge Risk Low" end)]}
+                      end
+                  end
+              end
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          post() {
+            # $1 state, $2 description (GitHub keeps 140 characters). Marks only the head this job read; any
+            # failure before a post here leaves it to the next step, which marks the head failed.
+            local desc="${PREFIX}$2"
+            timeout 60 gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" -f state="$1" -f context=qodo-gate \
+              -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
+            echo "posted=true" >> "$GITHUB_OUTPUT"
+          }
+          if [ -z "${QODO_API_KEY:-}" ]; then
+            post failure "the QODO_API_KEY secret is missing"
+            echo "::error::the QODO_API_KEY secret is missing"
+            exit 1
+          fi
+          rc=0
+          timeout 120 "$HOME/.qodo/bin/qodo" read pr-review-session findings --pr-url "https://github.com/$REPO/pull/$PR" \
+            --extended --json > "$work/findings.json" 2> /dev/null || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            if [ "$rc" -eq 124 ]; then why="qodo read timed out"; else why="qodo read failed (exit $rc)"; fi
+            post failure "$why"
+            echo "::error::$why"
+            exit 1
+          fi
+          unset QODO_API_KEY
+          timeout 60 gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[]' > "$work/comments.ndjson"
+          timeout 60 gh api "repos/$REPO/pulls/$PR" > "$work/pr.json"
+          now=$(jq -r '.head.sha' "$work/pr.json")
+          if [ "$now" != "$HEAD_SHA" ]; then
+            # A newer push: its own synchronize run marks the new head; this one never marks the old.
+            echo "the head moved to ${now:0:7} during the read; not marking ${HEAD_SHA:0:7}"
+            exit 0
+          fi
+          jq -n --rawfile q "$work/findings.json" --slurpfile c "$work/comments.ndjson" \
+            --argjson labels "$(jq -c '[.labels[].name]' "$work/pr.json")" \
+            --arg head "$HEAD_SHA" --arg slug "$REPO" --argjson pr "$PR" "$GATE_JQ" > "$work/verdict.json"
+          verdict=$(jq -r '.verdict' "$work/verdict.json")
+          tier=$(jq -r '.tier' "$work/verdict.json")
+          first=$(jq -r '.reasons[0] // ""' "$work/verdict.json")
+          more=$(jq -r '.reasons | length - 1' "$work/verdict.json")
+          desc="$verdict, tier $tier: $first"
+          if [ "$more" -gt 0 ]; then desc="$desc (+$more more)"; fi
+          case "$verdict" in
+            pass) state=success ;;
+            pending) state=pending ;;
+            *) state=failure ;;
+          esac
+          {
+            echo "### qodo-gate on ${HEAD_SHA:0:7}: $verdict (tier $tier)"
+            echo '```'
+            jq -r '.reasons[]' "$work/verdict.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          post "$state" "$desc"
+
+      - name: Mark the gate's own failure
+        if: (failure() || cancelled()) && steps.pr.outputs.head != '' && steps.gate.outputs.posted != 'true'
+        env:
+          HEAD_SHA: ${{ steps.pr.outputs.head }}
+          PREFIX: ${{ steps.pr.outputs.prefix }}
+        run: |
+          set -euo pipefail
+          now=$(timeout 60 gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')
+          [ "$now" = "$HEAD_SHA" ] || exit 0
+          desc="${PREFIX}the gate could not run (install, read or timeout); see the run"
+          timeout 60 gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" -f state=failure -f context=qodo-gate \
+            -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null
