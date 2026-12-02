@@ -28,10 +28,17 @@ export class DailyChip {
 
   get element(): HTMLElement { return this.el; }
 
+  /** The first-run tour's "today's mission" card points here while there is one to start (web/src/tour/host.ts). */
+  private mark(path: string | null): void {
+    if (path === null) { delete this.el.dataset['tour']; delete this.el.dataset['tourText']; return; }
+    this.el.dataset['tour'] = 'mission';
+    this.el.dataset['tourText'] = `chart ${path}, a short quiz on one file`;
+  }
+
   /** Today's mission at the drawn head, or null to hide the chip (none, or another scan's). */
   set(v: DailyView | null): void {
     const t = v && dailyText(v);
-    if (!v || !t) { this.shown = null; this.el.hidden = true; this.el.replaceChildren(); return; }
+    if (!v || !t) { this.shown = null; this.el.hidden = true; this.el.replaceChildren(); this.mark(null); return; }
     if (this.shown && JSON.stringify(this.shown) === JSON.stringify(v)) return;
     this.shown = v;
     const had = this.el.contains(document.activeElement);
@@ -50,6 +57,7 @@ export class DailyChip {
     node.setAttribute('aria-label', t.name);
     this.el.replaceChildren(node);
     this.el.hidden = false;
+    this.mark(v.done ? null : v.mission!.path);
     if (had) node.focus({ preventScroll: true });
   }
 }

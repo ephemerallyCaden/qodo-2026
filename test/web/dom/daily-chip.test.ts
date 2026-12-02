@@ -11,6 +11,7 @@ class FakeEl {
   id = '';
   hidden = false;
   type = '';
+  readonly dataset: Record<string, string> = {};
   readonly attrs = new Map<string, string>();
   readonly on = new Map<string, (() => void)[]>();
   constructor(readonly tag: string) {}
@@ -40,11 +41,14 @@ describe('the daily mission chip (#205)', () => {
     const b = el.children[0]!;
     expect(b.tag).toBe('button');
     expect(b.textContent).toBe("Today's mission: chart src/sync/queue.ts");
+    // The first-run tour's card points at it while there is one to start.
+    expect(el.dataset).toEqual({ tour: 'mission', tourText: 'chart src/sync/queue.ts, a short quiz on one file' });
     for (const fn of b.on.get('click') ?? []) fn();
     expect(started).toEqual(['src/sync/queue.ts']);
     chip.set(view(true));
     expect(el.children[0]!.tag).toBe('p');
     expect(el.children[0]!.textContent).toBe("Today's mission done: src/sync/queue.ts");
+    expect(el.dataset).toEqual({}); // done: nothing to suggest
     chip.set({ ...view(false), mission: null });
     expect(el.hidden).toBe(true);
     chip.set(null);
