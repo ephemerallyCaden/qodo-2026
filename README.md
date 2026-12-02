@@ -27,7 +27,7 @@ Requires Node 20.19+, npm, git and a browser with WebGL. In any git clone with f
 npx github:ephemerallyCaden/qodo-2026
 ```
 
-npx fetches Commet from this repository and builds it (about a minute the first time). Then the guided start checks the repo, scans it, asks two questions and opens the map. A first run on a small repo looks like this:
+npx fetches Commet from this repository and builds it (about a minute the first time). Then the guided start checks the repo, scans it, asks three questions and opens the map. A first run on a small repo looks like this:
 
 ```text
 Commet maps this repo from its local git history and your agents' session logs; nothing leaves this machine.
@@ -43,15 +43,20 @@ as hashes only. They would write:
   .claude/settings.local.json (this worktree): new file with one PostToolUse hook; every other setting stays
 Install the agent hooks? [y/N/show] y
 hooks: installed; undo with `commet hook remove`
-AI features (quizzes, summaries): off for now; turn them on later in the view.
+Commet can ask your own coding agent (your Claude Code, run with no tools) to write quiz questions and teammate summaries.
+  Sent, only when you start one: the chosen file's committed text, or a teammate's diffs, to your agent CLI under your own login.
+  Never sent: secrets, files the scan leaves out, names, emails or commit messages. Commet itself uploads nothing.
+  Model haiku, at most 40 calls a day. Everything else works without it; `commet agent on|off` changes it any time.
+Turn on AI features for this repo? [y/N] n
+AI features (quizzes, summaries): off; turn them on with `commet agent on`, or in the view
 Your repo is a star system now: opening the map…
 Commet is open at http://127.0.0.1:<port>/#t=<token>
 Watching HEAD and branches: a commit, checkout, merge, rebase or fetch rescans, and the view follows.
 Serving on 127.0.0.1 only. Press Ctrl+C to stop.
 ```
 
-- **The two questions.** The main code folder: its subfolders become the inner planets. The agent hooks: git hooks that rescan after each commit and merge, and a Claude Code hook that records edit hashes. `show` prints the hooks' exact text first. The answers are saved in `.git/commet/`, so the next run skips straight to the map.
-- `--yes` takes every default: the suggested folder, and no hooks. Without a terminal nothing is asked, and each line says what was used and how to change it.
+- **The three questions.** The main code folder: its subfolders become the inner planets. The agent hooks: git hooks that rescan after each commit and merge, and a Claude Code hook that records edit hashes. `show` prints the hooks' exact text first. AI features: whether your own agent CLI may write quiz questions and summaries (Enter is no). The answers are saved in `.git/commet/`, so the next run skips straight to the map.
+- `--yes` takes every default: the suggested folder, and no hooks; it never turns AI features on, and records nothing for them. Without a terminal nothing is asked, and each line says what was used and how to change it.
 - `--no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port. Ctrl+C stops the server.
 - Outside a repo, in a repo with no commits, or in a shallow clone (exit 3: run `git fetch --unshallow`), it says what to do and writes nothing.
 - A first run fogs every change you didn't provably write. `commet chart baseline` marks everything up to HEAD as read, so only later changes are fogged; `commet chart baseline --undo` takes it back.

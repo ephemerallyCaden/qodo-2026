@@ -9,7 +9,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HookPaths } from '../src/cli/hook.js';
 import type { Ask } from '../src/cli/roots.js';
+import { AI_QUESTION, offerAi } from '../src/cli/start-ai.js';
 import { runStart } from '../src/cli/start.js';
+import type { AgentConsent, AgentStatus } from '../src/core/contract/agent.js';
 import { EXIT } from '../src/core/errors.js';
 import { HOOK_MARK } from '../src/hooks/git-hooks.js';
 import { cli, scripted } from './fixtures/cli.js';
@@ -59,15 +61,15 @@ function expectNoPaths(dir: string, ...texts: string[]) {
 describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
   it('asks for the root and the hooks once at a terminal and saves both; the next run asks nothing and opens', async () => {
     const { dir } = appRepo();
-    const first = scripted(['', 'n']);
+    const first = scripted(['', 'n', '']);
     const r = await start(dir, [], first);
     expect(r.code).toBe(0);
     expect(r.err).toBe('');
-    expect(first.asked).toEqual(['Use src as the system root? [Y/n/other] ', 'Install the agent hooks? [y/N/show] ']);
+    expect(first.asked).toEqual(['Use src as the system root? [Y/n/other] ', 'Install the agent hooks? [y/N/show] ', AI_QUESTION]);
     // One plain line a step, in order, ending on the map's URL.
     const lines = r.out.split('\n');
     const order = ['Commet maps this repo', 'Scanning main at ', 'roots: src (saved;', 'Scanned 3 files and 3 commits: 3 planets, 0 agent sessions',
-      'hooks: not installed; add them with `commet hook install` any time', 'AI features (quizzes, summaries): off for now',
+      'hooks: not installed; add them with `commet hook install` any time', 'AI features (quizzes, summaries): off; turn them on with `commet agent on`',
       'Your repo is a star system now: opening the map…', 'Commet is open at '];
     const found = order.map((start) => lines.findIndex((l) => l.startsWith(start)));
     expect(found.every((i) => i >= 0), JSON.stringify(found)).toBe(true);
@@ -123,7 +125,7 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
 
   it('yes to the hooks installs them after "show" printed their exact text; the next run says they are installed', async () => {
     const { dir } = appRepo();
-    const r = await start(dir, [], scripted(['', 'show', 'y']));
+    const r = await start(dir, [], scripted(['', 'show', 'y', 'n']));
     expect(r.code).toBe(0);
     expect(r.out).toContain(`  | ${HOOK_MARK}`);
     expect(r.out).toContain('hooks: installed; undo with `commet hook remove`\n');
@@ -162,14 +164,15 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expect((await hook(['install', '--claude-only', '--yes'], dir, { paths: PATHS })).code).toBe(0);
     const ask = scripted([]);
     const r = await start(dir, ['--no-root'], ask);
-    expect([r.code, ask.asked, r.opened]).toEqual([0, [], true]);
+    // Only the AI step asks (the hooks are settled): end of input records nothing.
+    expect([r.code, ask.asked, r.opened]).toEqual([0, [AI_QUESTION], true]);
     expect(r.out).toMatch(/^hooks: the Claude Code hook is installed \(undo with `commet hook remove`\); not here: git hooks: .+$/m);
     expect(r.out).not.toContain('hooks: installed;');
   });
 
   it('hooks that point at commet\'s old path (an npx copy, then a checkout) are offered the update, not called removed (Qodo c26019cf)', async () => {
     const { dir } = appRepo();
-    expect((await start(dir, [], scripted(['', 'y']))).code).toBe(0);
+    expect((await start(dir, [], scripted(['', 'y', 'n']))).code).toBe(0);
     const moved = fakeCli();
     // Without a terminal: said, with how to update; nothing written.
     const quiet = await start(dir, [], undefined, env, moved);
@@ -281,5 +284,77 @@ describe('O3: every failure says what to do next', () => {
     }
     expect((await cli(['--bogus'], dir, noRepo)).err).toContain('usage: commet [--yes]');
     expect((await cli(['--help'], dir, noRepo)).out).toMatch(/^usage: commet \[--yes\] .*\n {7}commet scan /);
+  });
+});
+
+describe('the AI step (#202, U11): asked once at a real terminal, never under --yes or without one', { timeout: 90_000 }, () => {
+  const status = (o: Partial<AgentStatus> = {}): AgentStatus => ({ ok: true, consent: 'unasked', available: false, reason: 'unasked', capLeft: 40, dailyCap: 40, model: 'haiku', recorded: false, ...o });
+  /** offerAi over a fake bridge: what it said, asked and recorded. */
+  async function offer(start: AgentStatus, answers: (string | null)[] | undefined) {
+    const lines: string[] = [];
+    const recorded: AgentConsent[] = [];
+    const asked: string[] = [];
+    const ask: Ask | undefined = answers && (async (q) => (asked.push(q), answers.shift() ?? null));
+    await offerAi({
+      dir: '/state', ask, say: (l) => lines.push(l),
+      bridge: {
+        agentStatus: async () => start,
+        setAgentConsent: async (_d, consent) => (recorded.push(consent), status({ consent, available: consent === 'granted', ...(consent === 'granted' ? {} : { reason: 'declined' }) })),
+      },
+    });
+    return { lines, recorded, asked, text: lines.join('\n') };
+  }
+
+  it('unasked at a terminal: says what is sent, never sent, to whom and the cap, then asks once; only y or yes turns it on', async () => {
+    const on = await offer(status({ model: 'haiku', dailyCap: 25 }), ['yes']);
+    expect(on.asked).toEqual([AI_QUESTION]);
+    expect(on.text).toContain("Sent, only when you start one: the chosen file's committed text, or a teammate's diffs, to your agent CLI under your own login.");
+    expect(on.text).toContain('Never sent: secrets, files the scan leaves out, names, emails or commit messages.');
+    expect(on.text).toContain('Model haiku, at most 25 calls a day. Everything else works without it');
+    expect(on.recorded).toEqual(['granted']);
+    expect(on.lines.at(-1)).toMatch(/^AI features \(quizzes, summaries\): on, through your own agent CLI \(model haiku, at most 40 calls a day\)/);
+    for (const a of ['y', 'Y', ' yes ']) expect((await offer(status(), [a])).recorded, a).toEqual(['granted']);
+    for (const a of ['', 'n', 'no', 'maybe', 'yess']) expect((await offer(status(), [a])).recorded, JSON.stringify(a)).toEqual(['declined']);
+  });
+
+  it('end of input, --yes or no terminal: nothing is recorded, and it says how to turn them on', async () => {
+    const eof = await offer(status(), [null]);
+    expect([eof.asked, eof.recorded]).toEqual([[AI_QUESTION], []]);
+    expect(eof.lines.at(-1)).toBe('AI features (quizzes, summaries): off for now; turn them on with `commet agent on`, or in the view');
+    const none = await offer(status(), undefined);
+    expect([none.asked, none.recorded, none.lines]).toEqual([[], [], ['AI features (quizzes, summaries): off, and nothing is asked here; turn them on with `commet agent on`, or in the view']]);
+  });
+
+  it('already answered: never asked again; on says whether it is ready', async () => {
+    const declined = await offer(status({ consent: 'declined', reason: 'declined' }), ['y']);
+    expect([declined.asked, declined.recorded, declined.lines]).toEqual([[], [], ['AI features (quizzes, summaries): off, as you chose; turn them on with `commet agent on`, or in the view']]);
+    const on = status({ consent: 'granted', available: true });
+    delete on.reason;
+    const ready = await offer(on, ['n']);
+    expect([ready.asked, ready.recorded]).toEqual([[], []]);
+    expect(ready.lines).toEqual(['AI features (quizzes, summaries): on, through your own agent CLI (model haiku, at most 40 calls a day); `commet agent off` turns them off']);
+    const notReady = await offer(status({ consent: 'granted', available: false, reason: 'not-logged-in' }), undefined);
+    expect(notReady.text).toContain('; not ready: your agent CLI is not logged in: run `claude` and log in;');
+  });
+
+  it('the start: yes at a terminal records granted in agent.json; --yes and no terminal write nothing', async () => {
+    const { dir } = appRepo();
+    for (const [args, ask] of [[['--yes'], scripted([])], [[], undefined]] as const) {
+      const r = await start(dir, ['--no-root', ...args], ask);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('AI features (quizzes, summaries): off, and nothing is asked here; turn them on with `commet agent on`, or in the view\n');
+      expect(r.out).not.toContain(AI_QUESTION);
+      expect(existsSync(state(dir, 'agent.json'))).toBe(false);
+    }
+    // (--yes saved the hooks' default, so only the AI step asks now.)
+    const ask = scripted(['y']);
+    const r = await start(dir, ['--no-root'], ask);
+    expect(ask.asked).toEqual([AI_QUESTION]);
+    expect(r.out).toContain('AI features (quizzes, summaries): on, through your own agent CLI (model haiku, at most 40 calls a day)');
+    expect(JSON.parse(read(dir, 'agent.json'))).toEqual({ schemaVersion: 'agent.1', consent: 'granted', dailyCap: 40, model: 'haiku' });
+    expectNoPaths(dir, r.out, r.err);
+    const again = scripted([]);
+    await start(dir, ['--no-root'], again);
+    expect(again.asked).toEqual([]);
   });
 });

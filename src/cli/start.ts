@@ -104,7 +104,8 @@ export async function runStart(argv: string[], io: Io, ctl: StartControl = {}): 
     say(scanLine(scanned));
     const hooks = await offerHooks(io, ask, answers.hooks, ctl.hookPaths);
     if (hooks !== null && hooks !== answers.hooks) saveStartAnswers(dir, { ...answers, hooks });
-    await offerAi({ dir, ask, say });
+    // Only a real terminal is asked: --yes never turns AI on, and records nothing (#202).
+    await offerAi({ dir, ask: args.yes ? undefined : io.ask, say });
     say('Your repo is a star system now: opening the map…');
   } catch (e) {
     return failure(e, io);
