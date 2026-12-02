@@ -1960,6 +1960,17 @@
     "name": "commet",
     "version": "0.0.0"
   },
+  "imports": {
+    "edges": [],
+    "external": [],
+    "read": 35,
+    "settings": {
+      "maxFileBytes": 1048576,
+      "maxReadBytes": 67108864,
+      "version": 1
+    },
+    "unread": []
+  },
   "people": [
     {
       "displayName": "Ada Self",

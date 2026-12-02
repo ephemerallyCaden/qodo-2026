@@ -24,6 +24,7 @@ import { exclusionOf, RULES, RULESET_VERSION } from './exclusions.js';
 import { gitRunner, tryGit, type Git } from './git.js';
 import { fetchQodo, readQodoCache } from './qodo.js';
 import { readDebris, readDebrisGit } from './debris.js';
+import { readImports } from './imports.js';
 import { addedLines, headFiles, PatchLines, readRepo, windowCommits, type NumstatRow, type RawCommit } from './repo.js';
 import { debtCounts, lineageLog, mergeSides, unmergedBranches } from './structure.js';
 
@@ -171,6 +172,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   }
   kept.sort((a, b) => byCodepoint(a[0], b[0]));
   const headPaths = kept.map(([p]) => p);
+  // #212: HEAD's import edges, read from its blobs while the rest of the scan runs; never rejects.
+  const importsP = readImports(git, repo.head, headPaths);
   // Binary-ness isn't in the name-status log: a binary at HEAD is excluded all along, under its
   // earlier names too, so it neither blocks nor dilutes its folder's move (Qodo local r1 #1, r4 #1).
   const binary = binaryNames(history, [...head].filter(([, row]) => row.binary).map(([p]) => p));
@@ -293,6 +296,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   const paths = pathHistory(history, 0, lineageExcluded);
   const base = fogBase(snapshot, { ...paths, unrowed: unrowedChanges(snapshot, history, 0, lineageExcluded) });
   snapshot.cochange = coChangeOf(base);
+  snapshot.imports = await importsP;
   // R13: stale branches and worktrees, classified against HEAD's date and the sessions on them. A path a branch
   // changed that HEAD has renamed since is the file it is now, through the fog's names.
   const formerFile = (path: string) => {
