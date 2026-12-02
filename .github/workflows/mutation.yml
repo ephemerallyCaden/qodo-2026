@@ -46,7 +46,9 @@ jobs:
         with:
           node-version: 22 # Stryker 10 needs Node 22 or later
           cache: npm
-      - run: npm ci
+      # No dependency install scripts (Qodo 8e43b4d9); the build `prepare` would have run is run on its own.
+      - run: npm ci --ignore-scripts
+      - run: npm run build
 
       - name: Pick the files to mutate
         id: pick
@@ -62,17 +64,47 @@ jobs:
           # --mutate takes comma-separated globs: a path holding anything else is refused, never dropped.
           safe='^src/(core|scan|attrib)/[A-Za-z0-9._/-]+$'
           files=()
+          # A concrete file's tests are the test files that import it directly: its own unit tests, which
+          # must catch its mutants on their own (Stryker's --testFiles). Without any, every test file whose
+          # imports reach it runs (vitest --related), which for most of this code is ~40 files.
+          git ls-files -z -- 'test/*.test.ts' > "$RUNNER_TEMP/tests"
+          direct_tests() {
+            local m t
+            for f in "$@"; do
+              m=${f%.ts}
+              while IFS= read -r -d '' t; do
+                if grep -qE "['\"](\.\./)+${m//./\\.}(\.js|\.ts)?['\"]" "$t"; then
+                  if [[ ! "$t" =~ ^test/[A-Za-z0-9._/-]+$ ]]; then echo "::error::can't pass this test path to Stryker's --testFiles: $t" >&2; return 1; fi
+                  echo "$t"
+                fi
+              done < "$RUNNER_TEMP/tests"
+            done | sort -u | paste -sd, -
+          }
           case "$EVENT" in
             pull_request)
               git diff -z --name-only --diff-filter=d "$BASE...$HEAD" -- src/core src/scan src/attrib > "$RUNNER_TEMP/changed"
+              # Only the lines the PR adds or changes, as Stryker mutation ranges (`file:start-end`): a
+              # one-line change to a 1,000-line scanner file mutates that line, not the whole file.
+              hunk='^@@ -[0-9,]+ \+([0-9]+)(,([0-9]+))? @@'
+              ranges=()
+              deleted=0
               while IFS= read -r -d '' f; do
                 if [[ ! "$f" =~ $safe ]]; then echo "::error::can't pass this changed path to Stryker's --mutate: $f"; exit 1; fi
-                if [[ "$f" == *.ts ]]; then files+=("$f"); fi
+                if [[ "$f" != *.ts ]]; then continue; fi
+                git diff -U0 --no-color --no-ext-diff "$BASE...$HEAD" -- "$f" > "$RUNNER_TEMP/hunks"
+                n=${#ranges[@]}
+                while IFS= read -r h; do
+                  if [[ "$h" =~ $hunk ]] && [ "${BASH_REMATCH[3]:-1}" -gt 0 ]; then
+                    ranges+=("$f:${BASH_REMATCH[1]}-$((BASH_REMATCH[1] + ${BASH_REMATCH[3]:-1} - 1))")
+                  fi
+                done < "$RUNNER_TEMP/hunks"
+                if [ ${#ranges[@]} -gt "$n" ]; then files+=("$f"); else deleted=$((deleted + 1)); fi
               done < "$RUNNER_TEMP/changed"
-              if [ ${#files[@]} -gt 0 ]; then
-                mutate=$(IFS=,; echo "${files[*]}"); why="the TypeScript this PR changes under src/core, src/scan and src/attrib"
+              left=; if [ "$deleted" -gt 0 ]; then left="; $deleted file(s) with only deleted lines have nothing to mutate"; fi
+              if [ ${#ranges[@]} -gt 0 ]; then
+                mutate=$(IFS=,; echo "${ranges[*]}"); why="the lines this PR adds or changes under src/core, src/scan and src/attrib$left"
               else
-                mutate=$default; why="the default target: this PR changes no TypeScript under src/core, src/scan or src/attrib"
+                mutate=$default; files=("$default"); why="the default target: this PR changes no TypeScript lines under src/core, src/scan or src/attrib$left"
               fi
               ;;
             workflow_dispatch)
@@ -83,39 +115,52 @@ jobs:
                   echo "::error::not a file or glob under src/core, src/scan or src/attrib: $f"; exit 1
                 fi
               done
+              # A glob has no file of its own to find tests for: every related test file runs.
+              if [[ "$mutate" == *'*'* ]]; then files=(); fi
               ;;
             *) mutate=$all; why="the weekly run: all of src/core, src/scan and src/attrib" ;;
           esac
+          tests=
+          if [ ${#files[@]} -gt 0 ]; then tests=$(direct_tests "${files[@]}"); fi
           echo "mutate=$mutate" >> "$GITHUB_OUTPUT"
           echo "why=$why" >> "$GITHUB_OUTPUT"
-          echo "Mutating $mutate ($why)"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "Mutating $mutate ($why), tests: ${tests:-every related test file}"
 
       - name: Run Stryker
         id: stryker
         env:
           MUTATE: ${{ steps.pick.outputs.mutate }}
+          TESTS: ${{ steps.pick.outputs.tests }}
         run: |
           set -euo pipefail
-          # The vitest runner drives the repo's own Vitest, and imports one of its own too: npx installs that
-          # one at the repo's version, never a newer major. npx runs from an empty dir, so it installs all three
-          # packages (from the repo it would skip vitest, which the repo already has) and reads no repo .npmrc.
-          vitest=$(node -p "require('./node_modules/vitest/package.json').version")
+          # The vitest runner drives the repo's own Vitest but imports one of its own too, and Stryker imports
+          # TypeScript to copy tsconfig.json into its sandbox (the first run failed without it): npx installs
+          # both at the repo's versions, never a newer major. It runs from an empty dir, so it installs every
+          # package listed (from the repo it would skip the ones the repo has) and reads no repo .npmrc.
+          version() { node -p "require('./node_modules/$1/package.json').version"; }
+          vitest=$(version vitest)
+          typescript=$(version typescript)
           cd "$(mktemp -d)"
           npx --yes --ignore-scripts \
-            -p @stryker-mutator/core@10.1.1 -p @stryker-mutator/vitest-runner@10.1.1 -p "vitest@$vitest" \
-            -c 'cd "$GITHUB_WORKSPACE" && stryker run --mutate "$MUTATE"'
+            -p @stryker-mutator/core@10.1.1 -p @stryker-mutator/vitest-runner@10.1.1 \
+            -p "vitest@$vitest" -p "typescript@$typescript" \
+            -c 'cd "$GITHUB_WORKSPACE" && stryker run --mutate "$MUTATE" ${TESTS:+--testFiles "$TESTS"}'
 
       - name: Report the score and the surviving mutants
         if: ${{ !cancelled() && steps.pick.outcome == 'success' }}
         env:
           MUTATE: ${{ steps.pick.outputs.mutate }}
           WHY: ${{ steps.pick.outputs.why }}
+          TESTS: ${{ steps.pick.outputs.tests }}
           STRYKER: ${{ steps.stryker.outcome }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
-          const { MUTATE, WHY, STRYKER, GITHUB_STEP_SUMMARY } = process.env;
-          const out = ['### Mutation testing (report-only)', '', `Mutated ${MUTATE.split(',').map((f) => `\`${f}\``).join(', ')} (${WHY}).`, ''];
+          const { MUTATE, WHY, TESTS, STRYKER, GITHUB_STEP_SUMMARY } = process.env;
+          const list = (s) => s.split(',').map((f) => `\`${f}\``).join(', ');
+          const out = ['### Mutation testing (report-only)', '', `Mutated ${list(MUTATE)} (${WHY}).`, '',
+            TESTS ? `Tests: ${list(TESTS)}, the test files that import them directly.` : 'Tests: every test file whose imports reach them (vitest --related): no test file imports them directly.', ''];
           const done = (code) => { fs.appendFileSync(GITHUB_STEP_SUMMARY, `${out.join('\n')}\n`); process.exit(code); };
           let report;
           try {

@@ -5,7 +5,8 @@ export default {
   testRunner: 'vitest',
   vitest: {
     configFile: 'vitest.config.ts',
-    // Only the test files whose imports reach a mutated file (vitest --related).
+    // Only the test files whose imports reach a mutated file (vitest --related). The workflow narrows a run
+    // on concrete files further, to the test files that import them directly (--testFiles).
     related: true,
     // Vitest 3's own default, as `npm test` runs: test/hooks.test.ts calls process.umask(mask), which a
     // worker thread (the runner's default pool) refuses.
@@ -18,6 +19,8 @@ export default {
   // A mutant in module-level code would rerun every related test file with a fresh module graph, each
   // file's fixture repos included. They are reported as Ignored, never dropped.
   ignoreStatic: true,
+  // Vitest compiles with esbuild, which never type-checks: no need to rewrite every file with @ts-nocheck.
+  disableTypeChecks: false,
   // Never fail on the score: report-only.
   thresholds: { high: 80, low: 60, break: null },
   reporters: ['clear-text', 'progress-append-only', 'json', 'html'],
