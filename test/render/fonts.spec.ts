@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { WEB_DIST } from '../../src/core/contract/api.js';
 import type { CrewView } from '../../src/core/contract/crew.js';
+import type { DailyView } from '../../src/core/contract/daily.js';
 import type { DebrisDetailResult, DebrisView } from '../../src/core/contract/debris.js';
 import type { DroneDetailResult, DroneView } from '../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
@@ -76,6 +77,8 @@ async function showcase(parts: readonly Parts[]): Promise<CommetServer> {
     diff: (q) => keyed(manifest.diff, q.fileId, 'no-such-file'),
     chart: async () => ({ ok: true, fog: route('/api/fog') }),
     tour: async () => ({ schemaVersion: TOUR_SCHEMA, seen: true }), // seen: the first-run tour doesn't start on its own here
+    // #205: today's mission, none here (no chip), so the view's GET /api/daily answers 200, not 501, and the page logs no error
+    daily: async (): Promise<DailyView> => ({ schemaVersion: 'daily.1', day: '2026-12-02', head: manifest.head, mission: null, done: false }),
     ...(parts.includes('drones') ? { drones: async () => route<DroneView>('/api/drones'), droneDetail: (q) => keyed<DroneDetailResult>(manifest.droneDetail, q.key, 'no-such-session') } : {}),
     ...(parts.includes('debris') ? { debris: async () => route<DebrisView>('/api/debris'), debrisDetail: (q) => keyed<DebrisDetailResult>(manifest.debrisDetail, q.id, 'no-such-item') } : {}),
     ...(parts.includes('crew') ? { crew: async () => route('/api/crew'), crewDetail: (q) => keyed(manifest.crewDetail, q.person, 'no-such-person') } : {}),
