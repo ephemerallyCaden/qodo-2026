@@ -35,6 +35,20 @@ async function shut(s: SceneContext): Promise<void> {
 }
 
 /**
+ * Waits for the page to settle after a change: its fonts loaded, and the HUD's new height in --hud-bottom (a
+ * ResizeObserver sets it, on the browser's own next frame, which the take's ticks don't wait for), so the review
+ * panel under it and the labels clear of it are where they'll stay. Then two ticks redraw the labels.
+ */
+async function settled(s: SceneContext): Promise<void> {
+  await s.page.evaluate(() => document.fonts.ready);
+  await s.waitFor('the review panel sits under the HUD as it is now', () => s.page.evaluate(() => {
+    const bottom = Math.max(0, ...['hud', 'counts'].map((id) => { const r = document.getElementById(id)!.getBoundingClientRect(); return r.height > 0 ? r.bottom : 0; }));
+    return getComputedStyle(document.documentElement).getPropertyValue('--hud-bottom').trim() === `${Math.ceil(bottom)}px`;
+  }));
+  await s.advance(2);
+}
+
+/**
  * One option on its own: chosen in the dialog, the dialog shut (or left open, for what a still frame can't show), a
  * still, then every setting back to its default.
  */
@@ -43,8 +57,7 @@ async function option(s: SceneContext, still: string, choose: (s: SceneContext) 
     await choose(s);
     if (!keepOpen) await shut(s);
   }
-  await s.page.evaluate(() => document.fonts.ready);
-  await s.settle();
+  await settled(s);
   await s.record(2);
   s.still(still);
   if (keepOpen || await open(s)) {
@@ -62,11 +75,11 @@ export const settings: Scene = {
   fixture: FIXTURE,
   reducedMotion: true,
   async run(s) {
-    await s.settle();
+    await settled(s);
     await s.record(2);
     s.still('every setting at its default');
-    if (await open(s)) await s.page.evaluate(() => document.fonts.ready);
-    await s.settle();
+    await open(s);
+    await settled(s);
     await s.record(2);
     s.still('the accessibility settings open (the gear, top right)');
     if (await s.page.locator('#settings[open]').count()) await shut(s);
