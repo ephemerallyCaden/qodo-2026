@@ -6,19 +6,17 @@ alongside it. Source: https://docs.qodo.ai/agentic-toolbox/mcp
 
 ## Why this isn't a committed `.mcp.json`
 
-A project `.mcp.json` would reach every session in every checkout, and none of them would get the key:
+A project `.mcp.json` would reach every session in every checkout, including the many that have no key:
 
 - **Interactive sessions get an approval prompt** the first time they see a project server. Sessions in
   `bypassPermissions` mode with `skipDangerousModePermissionPrompt` load it without asking.
   (https://code.claude.com/docs/en/mcp, "Project scope")
-- **An unset variable doesn't error.** The config still loads, `claude mcp list` warns, and the literal
-  `${VAR}` text is sent. Qodo then receives `Bearer ${QODO_API_KEY}` and answers 401, so each session shows
-  a failed server. (Same page, "Unset variables without a default")
+- **Each session without a key would show a failed server.** Qodo answers its connection with a 401.
 - **The agent runner and the product's own agent calls are unaffected either way.** `factory/agent.ts`,
   `factory/sandbox.ts`, `factory/judge.ts` and `src/agent/exec.ts` pass `--strict-mcp-config` and
   `--setting-sources user`, so they never load a repo's `.mcp.json`.
 
-So the server is added per user, in local scope, where only the sessions that set the key use it.
+So the server is added per user, in local scope.
 
 > **Warning: the key is personal, and it unlocks write tools.** It reaches every repository your Qodo account
 > can reach. 23 of the server's 67 tools write as you: approve a PR, post comments, set labels, edit a PR
@@ -26,8 +24,8 @@ So the server is added per user, in local scope, where only the sessions that se
 > or change rules and skills. Every teammate a session spawns inherits the session's MCP tools: the
 > `disallowedTools` lists in `.claude/agents/` name none, and the feature agent's Bash hook doesn't see MCP
 > calls. So the guard in step 1 allows only the 44 read tools, in every session and every teammate, and it is
-> installed before the server. The rule that a High dismissal needs the human's approval in JOURNAL is kept by
-> the guard, not by trust.
+> installed before the server. The key never enters any session's environment (step 4). Read **Limits**
+> before relying on any of this.
 
 ## Setup (once, by the human)
 
@@ -36,7 +34,7 @@ So the server is added per user, in local scope, where only the sessions that se
    lists. Use user settings, not `.claude/settings.local.json`: user settings load in every session in any
    folder, including a `.sandboxes/` worktree and a teammate running in its own process. A
    `settings.local.json` loads only for sessions started in the folder that holds it, and an untracked file
-   never reaches a worktree. Every entry names this one server, so nothing else changes.
+   never reaches a worktree. Every entry names only this server or the key files, so nothing else changes.
    ```json
    {
      "permissions": {
@@ -80,7 +78,8 @@ So the server is added per user, in local scope, where only the sessions that se
          "mcp__qodo-managed-tools__review-skills-discover", "mcp__qodo-managed-tools__review-skills-update",
          "mcp__qodo-managed-tools__rules-bulk", "mcp__qodo-managed-tools__rules-create",
          "mcp__qodo-managed-tools__rules-set-scope", "mcp__qodo-managed-tools__rules-set-state",
-         "mcp__qodo-managed-tools__rules-update"
+         "mcp__qodo-managed-tools__rules-update", "Read(~/.qodo/commet-mcp-*)", "Edit(~/.qodo/commet-mcp-*)",
+         "Bash(*commet-mcp-*)"
        ]
      },
      "hooks": {
@@ -103,69 +102,97 @@ So the server is added per user, in local scope, where only the sessions that se
      included, and a denied tool is taken out of Claude's context. Subagents run with your permission rules,
      and the deny rules hold even when hooks are off. (https://code.claude.com/docs/en/permission-modes;
      https://code.claude.com/docs/en/permissions; https://code.claude.com/docs/en/sub-agents)
+   - **The `Read`, `Edit` and `Bash` deny rules** keep Claude's file tools, and shell commands that name the
+     key files, away from the key (step 3) and its helper (step 4). A Bash rule matches command text, not
+     the file, so it stops an accident, not a determined agent (see Limits).
    - **The allow rules** let `dontAsk` agents, such as the feature agent, use the 44 read tools. Deny rules
      and the hook outrank them.
    - **Where the names come from:** `qodo tools --refresh help --json` (qodo 2.7.1, 2026-12-02) lists 67
      tools, 44 READ and 23 WRITE, and `qodo read tools --json` lists the same 44 as safe for a persistent read
      allow rule. After a `qodo` update, re-run both commands. List a new tool only after checking its class.
-   - **Tested 2026-12-02** with `claude -p --settings` this block, against a stand-in stdio server named
-     `qodo-managed-tools` that logs each call it receives. In `bypassPermissions` mode, in `dontAsk` mode, and
-     inside a spawned general-purpose subagent, the results matched: `litegit-blame` reached the server;
-     `brand-new-write` (in neither list) was refused by the hook; and `pr-review-dismiss` was absent from the
-     tool list. The server logged only `litegit-blame`.
+   - **Tested 2026-12-02** with `claude -p --settings`, against stand-in servers named `qodo-managed-tools`
+     that log each call and each `Authorization` header they receive:
+     - In `bypassPermissions` mode, in `dontAsk` mode, and inside a spawned general-purpose subagent:
+       `litegit-blame` reached the server; `brand-new-write` (in neither list) was refused by the hook; and
+       `pr-review-dismiss` was absent from the tool list.
+     - Over HTTP with a `headersHelper`: every request carried the helper's `Authorization` header, and
+       `env | grep -c` for the canary key printed `0`. Both `cat` and `Read` of the key file were denied.
 2. **Create a personal API key** in the Qodo portal: open the user menu at the bottom left, choose
    **API Keys**, then **Create API Key**. Name it (e.g. `commet-mcp`), pick an expiry (90 days is a
    reasonable choice; the maximum custom expiry is 365 days), click **Create**, and copy the key. It is shown
    only once. (https://docs.qodo.ai/account-management/manage-api-keys)
-3. **Store it outside every repo**, in a file only you can read:
+3. **Store the key in `~/.qodo`, mode 600.** The runner's sandboxes already deny reads of `~/.qodo`
+   (`factory/sandbox.ts`), so the key gets the same OS-level protection as the CLI's login with no extra
+   config. `umask` sets the mode only for a new file, so `chmod` it every time, then check the mode:
    ```sh
-   (umask 077; mkdir -p ~/.config/commet && pbpaste > ~/.config/commet/qodo-api-key)   # after copying the key
+   (umask 077 && pbpaste > ~/.qodo/commet-mcp-key)   # after copying the key
+   chmod 600 ~/.qodo/commet-mcp-key
+   stat -f '%Lp' ~/.qodo/commet-mcp-key              # must print 600; if not, stop
    ```
-4. **Add the server in local scope**, from the main checkout's root. The single quotes keep `${QODO_API_KEY}`
-   literal: Claude Code expands it at connect time, so the key itself is never written to `~/.claude.json`.
-   Keep the trailing slash: without it Qodo answers with a 307 redirect, which most MCP clients don't follow.
+   `qodo logout` or `qodo uninstall` may remove the file. The server then fails with a 401, so it fails
+   closed; repeat this step.
+4. **Add the helper, then the server in local scope.** Claude Code runs a server's `headersHelper` itself,
+   when it connects and on every reconnect, and sends the helper's output as headers. The key is never put
+   in the session's environment, so Bash, tests and teammates never inherit it.
+   (https://code.claude.com/docs/en/mcp, "Use dynamic headers for custom authentication")
    ```sh
-   claude mcp add --scope local --transport http qodo-managed-tools https://sdk.qodo.ai/v1/tools/mcp/ \
-     --header 'Authorization: Bearer ${QODO_API_KEY}'
+   cat > ~/.qodo/commet-mcp-headers.sh <<'EOF'
+   #!/bin/sh
+   # headersHelper for qodo-managed-tools: prints the Authorization header from the key file, or fails.
+   key=$(cat "$HOME/.qodo/commet-mcp-key") || exit 1
+   case $key in ''|*[!A-Za-z0-9._-]*) echo 'commet-mcp-key: missing or unexpected characters' >&2; exit 1 ;; esac
+   printf '{"Authorization":"Bearer %s"}\n' "$key"
+   EOF
+   chmod 700 ~/.qodo/commet-mcp-headers.sh
+   claude mcp add-json --scope local qodo-managed-tools \
+     "{\"type\":\"http\",\"url\":\"https://sdk.qodo.ai/v1/tools/mcp/\",\"headersHelper\":\"$HOME/.qodo/commet-mcp-headers.sh\"}"
    ```
-   Local scope loads the server only in this project, so it isn't offered in your other repositories.
-   Teammates a session spawns get its MCP tools, which the step 1 guard limits to the read tools. A session
-   started directly inside a `.sandboxes/<name>` worktree may count as another project. If it needs the
-   tools, run the same command there; the guard already covers it.
+   Run the last command from the main checkout's root. `$HOME` expands there, so the stored helper path is
+   absolute, as Claude Code requires.
+   - **The character check keeps the output valid JSON.** If it refuses a real key, widen the set of allowed
+     characters; never drop the check.
+   - **Keep the URL's trailing slash.** Without it Qodo answers with a 307 redirect, which most MCP clients
+     don't follow.
+   - **The folder must be trusted.** For a local-scope server, Claude Code runs the helper only once you have
+     accepted the trust dialog for that project folder. Until then it connects without the header, and the
+     connection fails.
+   - **Teammates.** A teammate a session spawns gets its MCP tools, limited by the step 1 guard to the read
+     tools.
+   - **Worktrees.** A session started directly inside a `.sandboxes/<name>` worktree may count as another
+     project. If it needs the tools, run the `add-json` command there; the guard already covers it.
 
 ## Use
 
-Set the key only for the session that needs it, never in a shell profile:
+Start `claude` from the main checkout as usual; there is nothing to export. Then check:
+- `/mcp` shows `qodo-managed-tools` with a checkmark. If it shows ✘ and the debug log says
+  `headersHelper not run`, trust the folder. If the helper printed `commet-mcp-key: …`, redo step 3.
+- `claude mcp get qodo-managed-tools` shows the helper's path and no `Authorization` value.
+- The tool names `/mcp` lists match the CLI catalog (`litegit-blame`, …). If a read tool is blocked, the live
+  names differ from the catalog. Fix both lists to the live names; never delete the guard. A name mismatch
+  blocks reads, so it fails closed.
 
-```sh
-QODO_API_KEY="$(cat ~/.config/commet/qodo-api-key)" claude
-```
+## Limits
 
-Check it:
-- `/mcp` should show `qodo-managed-tools` with a checkmark.
-- `claude mcp get qodo-managed-tools` should show the header as `${QODO_API_KEY}`, not as a value.
-- The tool names `/mcp` lists should match the CLI catalog (`litegit-blame`, …). If a read tool is
-  blocked, the live names differ from the catalog. Fix both lists to the live names; never delete the
-  guard. A name mismatch blocks reads, so it fails closed.
-
-If it shows ✘ with a 401 although the key is valid, Claude Code may be treating the name as a credential it
-never sends to remote servers. Run `claude --debug-file /tmp/claude-debug.log` and search that file for
-`never expanded toward a remote server`. If the name is listed there, rename the variable, e.g. to
-`COMMET_QODO_KEY`, in both the `--header` and the launch line.
+- **An agent with Bash runs as you.** Any Bash-capable agent in a session can read what you can read: the key
+  file, through any command that doesn't spell its name, and `~/.qodo`, where the logged-in `qodo` CLI keeps
+  your login. That CLI has the same WRITE commands, such as `qodo pr-review-session dismiss` and `qodo
+  codebase approve`. With either credential, `curl` can reach Qodo directly.
+- **The guard covers MCP tool calls, not a determined Bash user.** Its Read and Bash rules stop accidents.
+  In `bypassPermissions` mode an agent can also edit `~/.claude/settings.json` and remove the guard.
+- **The hard boundary is the runner's OS sandbox.** `factory/sandbox.ts` denies `~/.qodo`, and with it this
+  key file and its helper, to the runner's agent and everything that agent starts, and it allows no network
+  beyond localhost. Interactive sessions and their teammates have no such boundary.
 
 ## Rules
 
 - **Never commit the key or paste it into a file in a work tree.** `.env` and `secrets/` are gitignored, but
   other sessions read this checkout.
-- **Anything the session starts inherits `QODO_API_KEY`.** That includes Bash tool calls and test runs. An
-  agent must never print its environment (`env`, `printenv`, `set`) in a session that has the key.
-- **The runner never gets the key.** Its agent environment is an allowlist, and it ignores MCP config. Don't
-  add the key to `local.json` or to the allowlist.
-- **The guard isn't a sandbox.** In `bypassPermissions` mode an agent can still edit
-  `~/.claude/settings.json` and remove the guard, so treat any change to that file as a security
-  change.
-- **The `qodo` CLI is a separate write path.** It uses your own login in `~/.qodo`, so `qodo
-  pr-review-session dismiss` and the other WRITE commands stay reachable through Bash. This guard covers
-  only MCP.
-- **To rotate or revoke:** API Keys, find the key, revoke it. Then make a new key and overwrite the file.
-- **To remove the server:** `claude mcp remove qodo-managed-tools --scope local`.
+- **Never export the key.** Don't put a `QODO_API_KEY` in a shell profile or a launch line. The helper is the
+  only path the key should take to Qodo.
+- **The runner never gets the key.** Its sandboxes deny `~/.qodo`, its agent environment is an allowlist, and
+  it ignores MCP config. Don't add the key to `local.json` or to the allowlist.
+- **Treat any change to `~/.claude/settings.json` or the helper script as a security change.**
+- **To rotate or revoke:** API Keys, find the key, revoke it. Then make a new key and redo step 3, `chmod` and
+  `stat` included.
+- **To remove the server:** `claude mcp remove qodo-managed-tools --scope local`, then delete
+  `~/.qodo/commet-mcp-key` and `~/.qodo/commet-mcp-headers.sh`.
