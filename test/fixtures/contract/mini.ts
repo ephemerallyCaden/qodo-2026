@@ -98,7 +98,7 @@ const FOGGED: Record<string, FogView['files'][number]> = {
 
 // #210 (U12): each file's weight, picked as fileWeight would give it (size, changes, co-change partners;
 // f_000000000002 is a root `package.json`, so trivial: 1), every web test moon 4. Each body's weight is its
-// files' sum, and its "start here" list its files not yet clear, heaviest first, with invented paths.
+// files' sum, and its "start here" list its drawn files not yet clear, heaviest first, with invented paths.
 const WEIGHT: Record<string, number> = {
   f_000000000001: 8, f_000000000002: 1, f_000000000003: 9, f_000000000011: 3, f_000000000012: 3, // the star
   f_00000000000a: 35, f_00000000000b: 18, f_00000000000c: 18, f_0000000000a1: 9, // src: 80
@@ -125,10 +125,8 @@ export const miniFog: FogView = {
       { dirId: 'd_00000000000c', weight: 126, clearWeight: 96, start: [{ fileId: 'f_00000000000d', path: 'web/app.ts', state: 'fogged', weight: 30 }] },
       { dirId: 'd_00000000000d', weight: 26, clearWeight: 20, start: [{ fileId: 'f_000000000010', path: 'docs/more.md', state: 'haze', weight: 6 }] },
     ],
-    star: { weight: 24, clearWeight: 12, start: [
-      { fileId: 'f_000000000003', path: 'smoke.test.ts', state: 'fogged', weight: 9 },
-      { fileId: 'f_000000000011', path: 'test/data/sample.json', state: 'haze', weight: 3 },
-    ] },
+    // the misted test data file (f_000000000011) is never drawn, so it is never suggested (Qodo c29f7d9a)
+    star: { weight: 24, clearWeight: 12, start: [{ fileId: 'f_000000000003', path: 'smoke.test.ts', state: 'fogged', weight: 9 }] },
   },
 };
 

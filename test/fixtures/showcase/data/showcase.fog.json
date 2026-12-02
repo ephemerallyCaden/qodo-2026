@@ -860,18 +860,6 @@
           "path": "test/e2e/smoke.test.ts",
           "state": "haze",
           "weight": 6
-        },
-        {
-          "fileId": "f_0994d8a8c169",
-          "path": "test/fixtures/orders.json",
-          "state": "haze",
-          "weight": 6
-        },
-        {
-          "fileId": "f_9129d0dd215f",
-          "path": "test/fixtures/users.json",
-          "state": "haze",
-          "weight": 6
         }
       ]
     }

@@ -246,6 +246,21 @@ export function startPlace(model: SystemModel | null, fileId: string, home: DirI
   return { kind: p?.moons.some((m) => m.fileId === fileId) ? 'moon' : 'unplaced', planet: home };
 }
 
+/**
+ * #210 (Qodo 39998fb9): what opening a "start here" file says, truthfully: the map focuses planets and the
+ * star, never a file, so it names the body it focused and how the file sits on it, e.g. "start here:
+ * test/a.test.ts, misted (read), weight 9: focused the planet src; the file is one of its test moons".
+ */
+export function startText(f: { path: string; state: 'fogged' | 'haze'; weight: number }, place: Place, names: { planets: readonly { dirId: string; path: string }[] } | null): string {
+  const name = (id: DirId) => names?.planets.find((p) => p.dirId === id)?.path ?? 'a planet';
+  const where = place.kind === 'settlement' ? `focused the planet ${name(place.planet)}, turned to its settlement`
+    : place.kind === 'moon' ? `focused the planet ${name(place.planet)}; the file is one of its test moons`
+    : place.kind === 'unplaced' || place.kind === 'planet' || place.kind === 'continent' ? `focused the planet ${name(place.planet)}; the file isn't drawn on the map`
+    : place.kind === 'moonlet' ? 'showing the star; the file is one of its moonlets'
+    : 'showing the star; the file has no body of its own';
+  return `start here: ${f.path}, ${f.state === 'haze' ? 'misted (read)' : 'fogged'}, weight ${f.weight}: ${where}`;
+}
+
 /** Where a place is, in words, naming its planet by its path in the layout. */
 export function placeText(place: Place, layout: LayoutV1): string {
   const name = (id: DirId) => layout.planets.find((p) => p.dirId === id)?.path ?? 'a planet';

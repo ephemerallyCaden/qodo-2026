@@ -13,9 +13,9 @@ import type { FogLevel } from './contract/fog.js';
  * Every constant of the weighting, in one place (#210 AC1: documented, deterministic, configurable):
  *   weight = trivial(path) ? trivial
  *          : base + isqrt(loc) + changePoints × min(changes, changeCap) + linkPoints × min(links, linkCap)
- * `changes` counts the window's commits that changed the file's content (renames followed, a pure rename
- * or mode change isn't one); `links` its co-change partners at HEAD (snapshot.cochange pairs, 0 when the
- * snapshot predates #211). The square root keeps one huge file from outweighing a planet; the caps keep
+ * `changes` counts the window's commits whose row changed the file's content under its path at HEAD (from
+ * the snapshot alone, so the weight never depends on reading rename history; a pure rename or mode change
+ * isn't one); `links` its co-change partners at HEAD (snapshot.cochange pairs, 0 when the snapshot predates #211). The square root keeps one huge file from outweighing a planet; the caps keep
  * churn and connections to a bounded share. `start` is how many files a body's "start here" list holds.
  */
 export const MASTERY = { trivial: 1, base: 1, changePoints: 3, changeCap: 10, linkPoints: 4, linkCap: 5, start: 5 } as const;
@@ -79,7 +79,8 @@ export interface Learnable { fileId: string; path: string; state: FogLevel; weig
  * The learning order (#210 AC2, the one ranking "start here", the daily mission #205 and the quiz's
  * Start mission #203 share): every file not yet clear and not trivial, heaviest first, ties by path,
  * then id, in codepoint order (Rule 3: never locale order). A clear file is understood already, and a
- * trivial one has nothing to learn, so neither is suggested.
+ * trivial one has nothing to learn, so neither is suggested. Give it only files a user can be sent to:
+ * fogFrom passes the files the map draws, never test data (FogBase.startable).
  */
 export function learningOrder<T extends Learnable>(files: readonly T[]): T[] {
   return files.filter((f) => f.state !== 'clear' && trivialKind(f.path) === null)

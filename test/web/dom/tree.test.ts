@@ -27,7 +27,9 @@ import { miniTree } from '../../fixtures/tree.js';
 
 // The review and drone panels have their own tests; here they only need to exist.
 const selected = vi.hoisted(() => [] as (string | null)[]);
-vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
+/** #210: each review panel's host, so a test can open one of its "start here" files as a click would. */
+const panelHosts = vi.hoisted(() => [] as { openStart?: (f: { fileId: string; path: string; state: 'fogged' | 'haze'; weight: number }, home: string | null) => void }[]);
+vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
 // The debris panel (R13) needs a DOM: a no-op here.
 vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} } }));
@@ -544,5 +546,27 @@ describe('the focus hand-off to the map (#209 AC 3, AC 4 reduced motion)', () =>
     // turned to the settlement at the glide's end, and the surface keeps turning at its constant rate after it (Rule 4)
     const landed = l.drawn.slice(from).find((x, i, a) => i > 0 && x.pose.yaw === a[i - 1]!.pose.yaw && x.pose.pitch === a[i - 1]!.pose.pitch)!;
     expect(angle(eyeSide(landed), surfaceDirection(p, 21, landed.frame))).toBeLessThan(0.03); // within about two frames of spin
+  });
+});
+
+describe('the start-here hand-off to the map (#210, Qodo 39998fb9)', () => {
+  it('turns a settlement\'s planet to it, and says a test moon or a moonlet focused its planet or the star, never the file itself', async () => {
+    const l = await live(true);
+    const open = panelHosts.at(-1)!.openStart!;
+    open({ fileId: 'f_00000000000c', path: 'src/core/c.ts', state: 'fogged', weight: 18 }, 'd_00000000000a');
+    l.tick();
+    let d = l.last();
+    expect(d.focus).toBe(0);
+    expect(angle(eyeSide(d), surfaceDirection(l.model().planets[0]!, 21, d.frame))).toBeLessThan(1e-6);
+    expect(l.status.at(-1)).toBe('start here: src/core/c.ts, fogged, weight 18: focused the planet src, turned to its settlement');
+    open({ fileId: 'f_0000000000b3', path: 'test/web/m03.test.ts', state: 'haze', weight: 4 }, 'd_00000000000c');
+    l.tick();
+    expect(l.last().focus).toBe(1);
+    expect(l.status.at(-1)).toBe('start here: test/web/m03.test.ts, misted (read), weight 4: focused the planet web; the file is one of its test moons');
+    open({ fileId: 'f_000000000003', path: 'test/misc.test.ts', state: 'fogged', weight: 9 }, null);
+    l.tick();
+    d = l.last();
+    expect(d.focus).toBeNull();
+    expect(l.status.at(-1)).toBe('start here: test/misc.test.ts, fogged, weight 9: showing the star; the file is one of its moonlets');
   });
 });

@@ -155,6 +155,36 @@ describe('checkFog: mastery by weight (#210)', () => {
   });
 });
 
+describe('checkFog: mastery reconciled with the fog\'s files (#210, Qodo 448eb51f)', () => {
+  const errors = (patch: (f: typeof miniFog) => unknown) => {
+    const c = checkFog(patch(structuredClone(miniFog)));
+    return c.ok ? [] : c.errors;
+  };
+  const web = 1; // mini's web planet: one fogged start file, f_00000000000d, weight 30
+
+  it('needs every start file to be one of the fog\'s files not yet clear, at its own level and weight, once, heaviest first', () => {
+    const s = miniFog.mastery.planets[web]!.start[0]!;
+    const withStart = (start: unknown[]) => (f: typeof miniFog) => ({ ...f, mastery: { ...f.mastery, planets: f.mastery.planets.map((b, i) => (i === web ? { ...b, start } : b)) } });
+    expect(errors(withStart([{ ...s, fileId: 'f_ffffffffffff' }]))).toEqual(['fog.mastery.planets[1].start[0] must be a file of fog.files not yet clear, at its level and weight']);
+    expect(errors(withStart([{ ...s, fileId: 'f_00000000000a', weight: 35 }]))).toEqual(['fog.mastery.planets[1].start[0] must be a file of fog.files not yet clear, at its level and weight']); // a clear file
+    expect(errors(withStart([{ ...s, state: 'haze' }]))).toEqual(['fog.mastery.planets[1].start[0] must be a file of fog.files not yet clear, at its level and weight']);
+    expect(errors(withStart([{ ...s, weight: 31 }]))).toEqual(['fog.mastery.planets[1].start[0] must be a file of fog.files not yet clear, at its level and weight']);
+    expect(errors(withStart([s, s]))).toEqual(['fog.mastery.planets[1].start[1] must not repeat a file']);
+    const star = [miniFog.mastery.star.start[0]!, { fileId: 'f_000000000011', path: 'test/data/sample.json', state: 'haze', weight: 3 }]; // the shape allows it
+    expect(errors((f) => ({ ...f, mastery: { ...f.mastery, star: { ...f.mastery.star, start: star } } }))).toEqual([]);
+    expect(errors((f) => ({ ...f, mastery: { ...f.mastery, star: { ...f.mastery.star, start: [star[1], star[0]] } } }))).toEqual(['fog.mastery.star.start must be heaviest first']);
+  });
+
+  it('needs the bodies\' weights to add up to the files\' weights, the clear share to the clear files\', and each body to weigh at least its file count', () => {
+    const bump = (key: 'weight' | 'clearWeight', by: number) => (f: typeof miniFog) => ({ ...f, mastery: { ...f.mastery, star: { ...f.mastery.star, [key]: f.mastery.star[key] + by } } });
+    expect(errors(bump('weight', 1))).toEqual(['fog.mastery the bodies\' weights must add up to the files\' weights']);
+    expect(errors(bump('clearWeight', -1))).toEqual(['fog.mastery the bodies\' clear weights must add up to the clear files\' weights']);
+    const light = (f: typeof miniFog) => ({ ...f, mastery: { ...f.mastery, planets: f.mastery.planets.map((b, i) => (i === web ? { ...b, weight: 24, clearWeight: 24 } : b)),
+      star: { ...f.mastery.star, weight: f.mastery.star.weight + 102, clearWeight: f.mastery.star.clearWeight + 72 } } });
+    expect(errors(light)).toEqual(['fog.mastery.planets[1] must weigh at least 1 per file and per clear file']); // 25 files can't weigh 24
+  });
+});
+
 describe('tokenFromHash', () => {
   const T = 'aB3-_cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ5a'; // 43 chars: 32 bytes in base64url, as #32 makes it
   it('reads #t=<token>', () => {

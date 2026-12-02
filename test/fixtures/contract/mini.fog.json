@@ -424,12 +424,6 @@
           "path": "smoke.test.ts",
           "state": "fogged",
           "weight": 9
-        },
-        {
-          "fileId": "f_000000000011",
-          "path": "test/data/sample.json",
-          "state": "haze",
-          "weight": 3
         }
       ],
       "weight": 24

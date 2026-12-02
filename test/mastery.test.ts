@@ -12,7 +12,9 @@ import type { FogView } from '../src/core/contract/fog.js';
 import { emptyChart, fileIdOf, fogBase, fogFrom, fogView, type ChartState } from '../src/core/fog/index.js';
 import { fileWeight, isqrt, learningOrder, MASTERY, masteryPercent, startHere, trivialKind, type Learnable, type TrivialKind } from '../src/core/mastery.js';
 import type { CoChangePair, SnapshotV02 } from '../src/core/snapshot/types.js';
+import { readScanPair } from '../src/state/chart.js';
 import { AGENT, MATE, Model, YOURS } from './fixtures/fog-model.js';
+import { realTempDir } from './fixtures/tmp.js';
 
 const GOLDEN = join(import.meta.dirname, 'golden/mastery.json');
 
@@ -197,5 +199,58 @@ describe('fog mastery (#210): weights from git, mastery by weight, the start lis
     // clearing the trivial tsconfig barely moves it
     const trivial = core(fogFrom(base, quiz('core/tsconfig.json')));
     expect(masteryPercent(trivial.clearWeight, trivial.weight)).toBe(1);
+  });
+});
+
+describe('fog mastery, PR #275 round 1', () => {
+  it('weights are a function of the snapshot alone: a rename history that can\'t be read never changes them (Qodo 17d3f38b)', () => {
+    const { m, snapshot } = fixture();
+    m.commit({ who: MATE, cls: 'human' }, [{ op: 'rename', from: 'core/util.ts', to: 'core/helpers.ts', edit: true }]);
+    m.commit(YOURS, [{ op: 'edit', path: 'core/helpers.ts' }]);
+    const s = snapshot();
+    const snap = { ...s, files: s.files.map((f) => ({ ...f, loc: f.path === 'core/helpers.ts' ? 40 : f.loc })), cochange: undefined } as unknown as SnapshotV02;
+    // a transient failure to read the history fogs more (lineage-unknown), but weighs every file and body the same
+    const weights = (h: ReturnType<typeof m.history> | null) => {
+      const x = fogView(snap, emptyChart(), h).mastery;
+      return { files: x.files, bodies: [...x.planets, x.star].map((b) => b.weight) };
+    };
+    expect(weights(null)).toEqual(weights(m.history()));
+    // the renamed file counts the changes under its name at HEAD: the rename with its edit, and the edit after it
+    expect(weightOf(fogView(snap, emptyChart(), m.history()), 'core/helpers.ts')).toBe(1 + 6 + 3 * 2);
+  });
+
+  it('never suggests test data or a file the map doesn\'t draw: only files a user can be sent to (Qodo c29f7d9a)', () => {
+    const m = new Model();
+    m.commit(YOURS, ['core/a.ts', 'core/b.ts', 'core/c.ts', 'test/fixtures/big.json', 'README.md'].map((path) => ({ op: 'add' as const, path })));
+    for (let k = 0; k < 6; k++) m.commit(AGENT, [{ op: 'edit', path: 'test/fixtures/big.json' }, { op: 'edit', path: 'core/c.ts' }]);
+    const s = m.snapshot();
+    const snap = { ...s, files: s.files.map((f) => ({ ...f, loc: f.path === 'test/fixtures/big.json' ? 4000 : 10 })) };
+    const fog = fogView(snap, emptyChart(), m.history());
+    expect(weightOf(fog, 'test/fixtures/big.json')).toBeGreaterThan(weightOf(fog, 'README.md')); // heavy, but test data: counted on the star, never drawn
+    expect(fog.mastery.star.start.map((f) => f.path)).toEqual(['README.md']);
+    expect(fog.mastery.star.weight).toBe(weightOf(fog, 'test/fixtures/big.json') + weightOf(fog, 'README.md')); // still weighed
+    // given what the layout draws, a file it doesn't (a full surface's overflow) is left out too
+    const drawn = new Set([fileIdOf('core/a.ts'), fileIdOf('core/b.ts'), fileIdOf('README.md')]);
+    const onMap = fogFrom(fogBase(snap, m.history(), [], drawn), emptyChart());
+    expect(onMap.mastery.planets[0]!.start.map((f) => f.path)).toEqual(['core/a.ts', 'core/b.ts']); // core/c.ts, the heaviest, isn't drawn
+    expect(onMap.mastery.planets[0]!.weight).toBe(fog.mastery.planets[0]!.weight);
+  });
+});
+
+describe('the files the layout draws, for the start lists (#210, Qodo c29f7d9a)', () => {
+  it('fog reads them from the layout beside the snapshot: its settlements, test moons and moonlets; null when it can\'t tell', async () => {
+    const dir = realTempDir('commet-mastery-state-');
+    const head = 'a'.repeat(40);
+    writeFileSync(join(dir, 'snapshot.json'), JSON.stringify({ schemaVersion: '0.2', repo: { head, repoId: 'r', selfPersonIds: [] }, files: [], dirs: [], commits: [] }), { mode: 0o600 });
+    const write = (body: object) => writeFileSync(join(dir, 'layout.json'), JSON.stringify({ schemaVersion: 'layout.1', source: { repoId: 'r', head, roots: [] }, ...body }), { mode: 0o600 });
+    const drawn = async () => { const d = (await readScanPair(dir)).drawn; return d === null ? null : [...d].sort(); };
+    expect((await readScanPair(dir)).drawn).toBeNull(); // no layout yet
+    const planet = (settlements: string[], moons: string[]) => ({ surface: { settlements: settlements.map((fileId) => ({ fileId })) }, moons: moons.map((fileId) => ({ fileId })) });
+    write({ star: { moonlets: [{ fileId: 'f_000000000001' }] }, planets: [planet(['f_00000000000a', 'f_00000000000b'], ['f_0000000000a1'])] });
+    expect(await drawn()).toEqual(['f_000000000001', 'f_00000000000a', 'f_00000000000b', 'f_0000000000a1']);
+    for (const bad of [{}, { star: {}, planets: [] }, { star: { moonlets: [] }, planets: [{ moons: [] }] }, { star: { moonlets: [{ fileId: 7 }] }, planets: [] }]) {
+      write(bad);
+      expect(await drawn(), JSON.stringify(bad)).toBeNull(); // unknown: test data is still left out, by its path
+    }
   });
 });

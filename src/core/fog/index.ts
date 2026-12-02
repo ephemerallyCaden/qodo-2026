@@ -10,7 +10,7 @@ import { sha256Hex } from '../hash.js';
 import { fileWeight, startHere } from '../mastery.js';
 import type { PathHistory, Unrowed } from '../renames.js';
 import type { Commit, CommitFile, DirId, FileEntry, FileId, PersonId, Sha, SnapshotV02 } from '../snapshot/types.js';
-import { folderHome, planetHome, type Home, type LineageCommit } from '../structure.js';
+import { folderHome, isTestData, planetHome, type Home, type LineageCommit } from '../structure.js';
 import { byEntry, type ChartEntry, type ChartState } from './chart-state.js';
 
 export { emptyChart, parseChartAction, parseChartState, type ChartEntry, type ChartState } from './chart-state.js';
@@ -99,6 +99,11 @@ export interface FogBase {
   readonly names: ReadonlyMap<FileId, readonly Name[]>;
   /** #210 (U12): per file, its weight (fileWeight: size, content changes in the window, co-change partners). */
   readonly weights: readonly number[];
+  /**
+   * #210: per file, whether a "start here" list may suggest it: a file the map draws (when the layout's drawn
+   * files are known) and never test data, which is counted on the star and never drawn.
+   */
+  readonly startable: readonly boolean[];
 }
 
 const isContent = (row: CommitFile) => row[1] + row[2] > 0;
@@ -119,7 +124,7 @@ function bySeqOf<T extends { seq: number }>(items: readonly T[]): Map<number, T[
  * must cover the snapshot's window; anything else counts as no history. `roots` are the content
  * roots of the layout beside the snapshot (#71), so fog counts the planets the view draws.
  */
-export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, roots: readonly string[] = []): FogBase {
+export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, roots: readonly string[] = [], drawn: ReadonlySet<FileId> | null = null): FogBase {
   const files = [...snapshot.files].sort((a, b) => byCodepoint(a.id, b.id));
   const self = new Set<PersonId>(snapshot.repo.selfPersonIds);
   const bySeq = new Map(snapshot.commits.map((c) => [c.seq, c]));
@@ -202,20 +207,29 @@ export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, root
   }
   // Still here after undoing the window's first commit: the file had this name before the window too.
   for (const i of byPath.values()) endName(i, minSeq - 1);
-  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, seqOf, shaAt, touches, unknownAt, names, weights: weightsOf(snapshot, files, touches) };
+  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, seqOf, shaAt, touches, unknownAt, names, weights: weightsOf(snapshot, files),
+    startable: files.map((f) => !isTestData(f.path) && (drawn === null || drawn.has(f.id))) };
 }
 
 /**
- * #210 (U12): each file's weight from git alone: its lines at HEAD, the window's commits that changed its
- * content (renames followed, through the touches above) and its co-change partners at HEAD (#211; none
- * in a snapshot from before it).
+ * #210 (U12): each file's weight from the snapshot alone (Rule 3: a rename history that can't be read
+ * never changes it, Qodo 17d3f38b): its lines at HEAD, the window's commits whose row changed its content
+ * under its path at HEAD (a change under an older name isn't counted) and its co-change partners at HEAD
+ * (#211, renames followed by the scan; none in a snapshot from before it).
  */
-function weightsOf(snapshot: SnapshotV02, files: readonly FileEntry[], touches: readonly (readonly Touch[])[]): number[] {
+function weightsOf(snapshot: SnapshotV02, files: readonly FileEntry[]): number[] {
   const partners = new Map<FileId, Set<FileId>>();
   const link = (a: FileId, b: FileId) => { const s = partners.get(a); if (s) s.add(b); else partners.set(a, new Set([b])); };
   for (const p of snapshot.cochange?.pairs ?? []) { link(p.a, p.b); link(p.b, p.a); }
-  return files.map((f, i) => fileWeight({ path: f.path, loc: f.loc, changes: new Set(touches[i]!.filter((t) => t.content).map((t) => t.seq)).size,
-    links: partners.get(f.id)?.size ?? 0 }));
+  const at = new Map(files.map((f, i) => [f.path, i]));
+  const changed = files.map(() => new Set<number>());
+  for (const c of snapshot.commits) {
+    for (const row of c.files) {
+      const i = at.get(row[0]);
+      if (i !== undefined && isContent(row)) changed[i]!.add(c.seq);
+    }
+  }
+  return files.map((f, i) => fileWeight({ path: f.path, loc: f.loc, changes: changed[i]!.size, links: partners.get(f.id)?.size ?? 0 }));
 }
 
 /** The HEAD file a chart entry reviewed and the entry's seq; null when it can't be placed in the window. */
@@ -329,7 +343,7 @@ export function fogFrom(base: FogBase, chart: ChartState): FogView {
     body.counts[f.state]++;
     body.weight += weight;
     if (f.state === 'clear') body.clearWeight += weight;
-    else body.files.push({ fileId: f.fileId, path: base.files[i]!.path, state: f.state, weight });
+    else if (base.startable[i]) body.files.push({ fileId: f.fileId, path: base.files[i]!.path, state: f.state, weight });
   });
   const mastery = (b: Body): BodyMastery => ({ weight: b.weight, clearWeight: b.clearWeight, start: startHere(b.files) });
   const sorted = [...planets].sort((a, b) => byCodepoint(a[0], b[0]));

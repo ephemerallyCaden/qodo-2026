@@ -79,8 +79,8 @@ describe('the review panel\'s "start here" list (#210 AC2)', () => {
     expect(root.all().filter((e) => e.tag === 'li').flatMap((li) => li.all()).some((e) => (e.dataset['key'] ?? '').startsWith('start:'))).toBe(false);
     p.select(null, null); // free flight: the star's files
     await flush();
-    expect(startButtons().map((b) => b.dataset['key'])).toEqual(['start:f_000000000003', 'start:f_000000000011']);
-    expect(names()[1]).toBe('Start here, 2 of 2: test/data/sample.json, misted, weight 3. Focus it on the map.');
+    expect(startButtons().map((b) => b.dataset['key'])).toEqual(['start:f_000000000003']); // its misted test data is never drawn, so never listed
+    expect(names()).toEqual(['Start here, 1 of 1: smoke.test.ts, fogged, weight 9. Focus it on the map.']);
   });
 
   it('hands a clicked file to the map with its body', async () => {

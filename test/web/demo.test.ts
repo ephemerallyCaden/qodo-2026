@@ -189,7 +189,9 @@ describe('demo client', () => {
     // docs' surface overflow: in the fog, not in the layout. Fogged here, so it's only in docs' unseen list.
     const overflow = 'f_000000000010';
     const fog: FogView = { ...miniFog, files: miniFog.files.map((f) => (f.fileId === overflow ? { fileId: overflow, state: 'fogged', reasons: ['agent'], since: HEAD } : f)),
-      planets: miniFog.planets.map((p) => (p.dirId === DOCS ? { ...p, fogged: 1, haze: 0 } : p)) };
+      planets: miniFog.planets.map((p) => (p.dirId === DOCS ? { ...p, fogged: 1, haze: 0 } : p)),
+      // #210: its start entry reads fogged too, or the view's check refuses the fog (Qodo 448eb51f)
+      mastery: { ...miniFog.mastery, planets: miniFog.mastery.planets.map((b) => (b.dirId === DOCS ? { ...b, start: b.start.map((x) => ({ ...x, state: 'fogged' as const })) } : b)) } };
     const d = dataset({ [unseenKey(DOCS)]: { ok: true, at: HEAD, home: DOCS, files: [{ fileId: overflow, path: 'docs/more.md', since: HEAD, reasons: ['agent'] }] } });
     const c = demoClient(memorySource(d.manifest, { ...d.files, 'fog.json': JSON.stringify(fog) }));
     const r = await c.chart({ kind: 'chart', fileId: overflow, at: HEAD });

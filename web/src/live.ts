@@ -16,7 +16,7 @@ import { planetLines, summaryText } from './model/describe.js';
 import { FPS } from './model/motion.js';
 import { PIXEL_HEIGHT } from './model/pixels.js';
 import { surfaceDirection } from './model/system.js';
-import { startPlace, type Place } from './tree/model.js';
+import { startPlace, startText, type Place } from './tree/model.js';
 import { TreePanel } from './tree/panel.js';
 import { byId } from './ui/dom.js';
 import type { Hud } from './ui/hud.js';
@@ -90,7 +90,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
     announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
     beaconTicket: () => beacons.ticket(), applyBeacons: (b, t) => beacons.apply(b, drawnHead, t), // #79: a note left with a chart
     focusFile: (id) => { view.focusFile = id; view.focusSince = shown(); summarise(); redraw(); }, // #211: the open diff's constellation
-    openStart: (f, home) => openPlace(startPlace(view.model, f.fileId, home), `start here: focused ${f.path}, ${f.state === 'haze' ? 'misted (read)' : 'fogged'}, weight ${f.weight}`) }); // #210
+    openStart: (f, home) => { const place = startPlace(view.model, f.fileId, home); openPlace(place, startText(f, place, view.model)); } }); // #210
   // #209: the directory view, which hands a file or folder to the map (openPlace).
   const tree = new TreePanel({ client, open: (place, said) => openPlace(place, said), announce: (t) => hud.announce(t),
     release: () => view.pass.canvas.focus({ preventScroll: true }) });

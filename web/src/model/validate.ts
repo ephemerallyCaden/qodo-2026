@@ -250,6 +250,35 @@ function mastery(c: Checker, f: Obj): void {
     bodyMastery(c, x, at);
   });
   bodyMastery(c, m['star'], 'fog.mastery.star');
+  if (c.errors.length === 0) reconcile(c, f as unknown as FogView);
+}
+
+/**
+ * #210 (Qodo 448eb51f): a well-formed mastery block that disagrees with the fog's own files is refused too.
+ * The bodies' weights add up to the files' weights and their clear weights to the clear files', each body
+ * weighs at least 1 per file and per clear file it counts, and every start file is one of `fog.files` not yet
+ * clear, at that file's own level and weight, listed once, heaviest first. (Which body a file is on needs the
+ * server's map, so that isn't checked here.)
+ */
+function reconcile(c: Checker, fog: FogView): void {
+  const m = fog.mastery;
+  const file = new Map(fog.files.map((x, i) => [x.fileId as string, { state: x.state, weight: m.files[i]!.weight }]));
+  let weight = 0, clear = 0;
+  m.files.forEach((x, i) => { weight += x.weight; if (fog.files[i]!.state === 'clear') clear += x.weight; });
+  const bodies = [...m.planets.map((b, i) => ({ b, counts: fog.planets[i]!, at: `fog.mastery.planets[${i}]` })), { b: m.star, counts: fog.star, at: 'fog.mastery.star' }];
+  if (bodies.reduce((n, x) => n + x.b.weight, 0) !== weight) c.fail('fog.mastery', 'the bodies\' weights must add up to the files\' weights');
+  if (bodies.reduce((n, x) => n + x.b.clearWeight, 0) !== clear) c.fail('fog.mastery', 'the bodies\' clear weights must add up to the clear files\' weights');
+  for (const { b, counts, at } of bodies) {
+    if (b.weight < counts.total || b.clearWeight < counts.clear) c.fail(at, 'must weigh at least 1 per file and per clear file');
+    const seen = new Set<string>();
+    b.start.forEach((s, k) => {
+      const x = file.get(s.fileId);
+      if (!x || x.state === 'clear' || x.state !== s.state || x.weight !== s.weight) c.fail(`${at}.start[${k}]`, 'must be a file of fog.files not yet clear, at its level and weight');
+      else if (seen.has(s.fileId)) c.fail(`${at}.start[${k}]`, 'must not repeat a file');
+      seen.add(s.fileId);
+    });
+    if (b.start.some((s, k) => k > 0 && s.weight > b.start[k - 1]!.weight)) c.fail(`${at}.start`, 'must be heaviest first');
+  }
 }
 
 // ---- #75: the unseen list, the diff and chart write results ----
