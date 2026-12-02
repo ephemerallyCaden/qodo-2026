@@ -127,6 +127,9 @@ export class View {
     return m && this.beaconView && this.beaconHead === this.layoutHead ? beaconSpots(this.beaconView, m) : null;
   }
 
+  /** #212: the co-change view drawn over the current layout (the connections panel's "changes together"), or null. */
+  get coChange(): CoChangeView | null { return this.coView && this.coHead === this.layoutHead ? this.coView : null; }
+
   /** The fog drawn: the last one applied. null: no usable fog view, so every file is drawn fogged (Rule 1). */
   get fog(): FogView | null { return this.fogs.fog; }
 

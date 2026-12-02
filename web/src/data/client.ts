@@ -3,6 +3,7 @@
 import { API, STAR_HOME, TOKEN_HEADER, type ChartResult, type DiffResult, type LiveEvent, type UnseenResult } from '../../../src/core/contract/api.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
+import type { ImportView } from '../../../src/core/contract/imports.js';
 import type { ChartAction, FogView } from '../../../src/core/contract/fog.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
 import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core/contract/debris.js';
@@ -10,6 +11,7 @@ import type { DroneDetailResult, DroneView } from '../../../src/core/contract/dr
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';
+import { checkImports } from '../connections/check.js';
 import { checkCrew, checkCrewDetail } from '../crew/check.js';
 import { checkDebris, checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail, checkDrones } from '../drones/check.js';
@@ -55,6 +57,8 @@ export interface DataClient {
   beacon(action: BeaconAction): Promise<BeaconResult>;
   /** #211: co-change links and the missing-pair flags at the server's head. A failure is announced, not fatal. */
   cochange(): Promise<CoChangeView>;
+  /** #212: the import edges behind the connections panel, at the server's head. A failure is said in the panel, not fatal. */
+  imports(): Promise<ImportView>;
   /**
    * #209: the snapshot's folder and file paths at the server's head, for the directory view (from the
    * snapshot route; nothing else of the snapshot is kept). A failure is said in the tree, not fatal.
@@ -100,6 +104,7 @@ export const parseCrew = (text: string, source: string): CrewView => parseChecke
 export const parseBeacons = (text: string, source: string): BeaconView => parseChecked(text, 'beacon view', source, checkBeacons);
 export const parseDebris = (text: string, source: string): DebrisView => parseChecked(text, 'debris view', source, checkDebris);
 export const parseCoChange = (text: string, source: string): CoChangeView => parseChecked(text, 'co-change view', source, checkCoChange);
+export const parseImports = (text: string, source: string): ImportView => parseChecked(text, 'import view', source, checkImports);
 export const parseTreeSource = (text: string, source: string): TreeSource => parseChecked(text, 'file list', source, checkTreeSource);
 
 /** Statuses whose JSON body is an answer the view acts on (a refusal it can explain), not an error. */
@@ -150,6 +155,7 @@ export function serverClient(token: string): DataClient {
     beacons: async () => parseBeacons(await get(API.beacons), API.beacons),
     beacon: (action) => answer(API.beacon, API.beacon, 'beacon answer', checkBeaconResult, JSON.stringify(action)),
     cochange: async () => parseCoChange(await get(API.cochange), API.cochange),
+    imports: async () => parseImports(await get(API.imports), API.imports),
     files: async () => parseTreeSource(await get(API.snapshot), API.snapshot),
     follow(onEvent, onStatus) {
       const abort = new AbortController();

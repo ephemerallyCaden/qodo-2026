@@ -266,6 +266,8 @@ export function demoClient(source: DemoSource): DemoClient {
     beacons: beaconsNow,
     beacon,
     cochange,
+    // #212: the demo dataset bakes no import view yet: said, never drawn as a file with no connections (Rule 1).
+    imports: () => Promise.reject(missing('import data')),
     files: async () => {
       if (!has(API.snapshot)) throw missing('file list');
       return filesOf();

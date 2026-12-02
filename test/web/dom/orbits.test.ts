@@ -102,6 +102,7 @@ async function live(reduced = false) {
     beacon: async () => ({ ok: false, error: 'not used' }),
     cochange: async () => ({ schemaVersion: 'cochange.1', head: miniLayout.source.head, needsRescan: false, links: [], flags: [], dismissed: 0, files: [] }),
     files: async () => ({ head: miniLayout.source.head, dirs: [], files: [] }),
+    imports: async () => ({ schemaVersion: 'imports.1', head: miniLayout.source.head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
   };
   // runLive sets onReducedMotion: what the HUD's reduce-motion checkbox calls
   const hud = { announce: () => {}, summary: () => {}, scale: () => {}, clearError: () => {}, error: () => {}, setReducedMotion: () => {}, onReducedMotion: (() => {}) as (on: boolean) => void };

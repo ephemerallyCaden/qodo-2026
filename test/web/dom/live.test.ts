@@ -109,6 +109,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     beacon: async () => ({ ok: false, error: 'not used' }),
     cochange: () => { coCalls++; return (coAnswers.shift() ?? (async () => coAt(head)))(); },
     files: async () => ({ head, dirs: [], files: [] }),
+    imports: async () => ({ schemaVersion: 'imports.1', head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
   };
   let model: SystemModel | null = null;
   const view = {

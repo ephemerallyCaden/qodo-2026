@@ -455,6 +455,7 @@ async function live(reduced: boolean) {
     beacons: async () => ({ schemaVersion: 'beacons.1', head: miniLayout.source.head, beacons: [], unplaced: 0 }),
     beacon: async () => ({ ok: false, error: 'not used' }), files: async () => miniTree,
     cochange: async () => ({ schemaVersion: 'cochange.1', head: miniLayout.source.head, needsRescan: false, links: [], flags: [], dismissed: 0, files: [] }),
+    imports: async () => ({ schemaVersion: 'imports.1', head: miniLayout.source.head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
   };
   const hud = { announce: (t: string) => status.push(t), summary: () => {}, scale: () => {}, clearError: () => {}, error: () => {}, setReducedMotion: () => {} };
   await runLive(view as unknown as View, hud as unknown as Hud, client);
