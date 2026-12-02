@@ -90,6 +90,9 @@ export class TreePanel {
     this.root.replaceChildren(top, this.note, this.list);
   }
 
+  /** #212: called each time the tree opens, however it was opened (the toggle, or a panel handing back), so what shares its corner can close. */
+  onOpen?: () => void;
+
   get isOpen(): boolean { return !this.root.hidden; }
 
   /** The toggle's bitmap text at the label scale (device px per font px), as the HUD's. */
@@ -116,6 +119,7 @@ export class TreePanel {
   }
 
   open(): void {
+    this.onOpen?.();
     this.root.hidden = false;
     this.toggle.setAttribute('aria-expanded', 'true');
     this.render();

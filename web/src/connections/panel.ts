@@ -13,7 +13,7 @@ import { palette } from '../../../src/core/palette.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import type { Look } from '../model/system.js';
 import { byId } from '../ui/dom.js';
-import { columnLabels, COLUMN_ROWS, connectionsOf, groups, placeOf, type Connections, type ConnFile, type ConnRow, type Home } from './model.js';
+import { columnLabels, COLUMN_ROWS, connectionsOf, groups, placeOf, UNREAD_TEXT, type Connections, type ConnFile, type ConnRow, type Home } from './model.js';
 import type { Place } from '../tree/model.js';
 
 export interface ConnectionsHost {
@@ -133,7 +133,7 @@ export class ConnectionsPanel {
     } catch (e) {
       if (stale()) return;
       this.loadNote = `imports unavailable: ${say(e)}`;
-      this.host.announce(this.loadNote);
+      this.tell(this.loadNote);
       this.render(false);
       return;
     }
@@ -141,13 +141,18 @@ export class ConnectionsPanel {
     if (got.head !== layout.source.head) {
       // a scan landed between the layout and this fetch: its edges aren't this map's (#64); the next layout asks again
       this.loadNote = `imports not shown: they are of ${short(got.head)} but the map of ${short(layout.source.head)} (different scans); waiting for the next update`;
-      this.host.announce(this.loadNote);
+      this.tell(this.loadNote);
       this.render(false);
       return;
     }
     this.loadNote = got.needsRescan ? 'imports need a rescan: run `commet scan`' : '';
     this.imports = got;
     this.render(false);
+  }
+
+  /** Announces only while open: an answer that lands after the panel closed is kept for next time, never said (Qodo db1522c7). */
+  private tell(text: string): void {
+    if (this.isOpen) this.host.announce(text);
   }
 
   private reset(): void {
@@ -247,14 +252,16 @@ export class ConnectionsPanel {
       box.append(more);
     }
     if (key === 'out') {
-      if (c.outUnknown !== null) box.append(el('p', c.outUnknown === 'language' ? 'imports not read for this language' : 'imports not read: over the size limit', 'note'));
+      if (c.outUnknown !== null) box.append(el('p', c.outUnknown === 'language' ? 'imports not read for this language' : `imports not read: ${UNREAD_TEXT[c.outUnknown]}`, 'note'));
       else if (c.external > 0) {
         const ext = el('p', `external: ${c.external}`, 'external');
         ext.title = 'packages, the standard library, aliases or anything that names no single file here';
         box.append(ext);
       }
     }
-    if (col.rows.length === 0 && !(key === 'out' && (c.outUnknown !== null || c.external > 0))) box.append(el('p', 'none', 'note'));
+    // a view that isn't there is unknown, never "none" (Qodo e13da86f); the file's own unread reason says itself above
+    const known = key === 'together' ? c.known.cochange : c.known.imports;
+    if (col.rows.length === 0 && !(key === 'out' && (c.outUnknown !== null || c.external > 0))) box.append(el('p', known ? 'none' : 'unknown', 'note'));
     this.items[key] = items;
     return box;
   }
@@ -268,6 +275,7 @@ export class ConnectionsPanel {
   }
 
   private trailEl(): HTMLElement {
+    this.crumbEls = [];
     const nav = el('nav', undefined, 'trail');
     nav.setAttribute('aria-label', 'the files you walked through');
     this.trail.forEach((f, i) => {
@@ -285,6 +293,7 @@ export class ConnectionsPanel {
       b.title = f.path;
       b.setAttribute('aria-label', `back to ${f.path}`);
       b.addEventListener('click', () => this.back(i));
+      this.crumbEls.push(b);
       nav.append(b);
     });
     return nav;
@@ -293,13 +302,17 @@ export class ConnectionsPanel {
   /** Rebuilds the panel. `focusRow` moves the keyboard to the active row (after opening, following or going back); otherwise focus stays where it was when that's inside the panel. */
   private render(focusRow: boolean): void {
     if (!this.isOpen) return;
+    // Where the keyboard was, to put it back after the rebuild: a row (the active one), the close button or a crumb (Qodo e7e744b2).
     const active = document.activeElement;
-    const hadFocus = focusRow || (active !== null && this.root.contains(active));
+    const onClose = active === this.closeButton;
+    const crumb = active !== null && !onClose && this.root.contains(active) ? this.crumbIndex(active) : -1;
+    const hadFocus = focusRow || (active !== null && this.root.contains(active) && !onClose && crumb < 0);
     const c = this.connections();
     const top = el('div', undefined, 'top');
     top.append(el('h2', 'connections'), this.closeButton);
     const parts: HTMLElement[] = [top];
     if (this.trail.length > 1) parts.push(this.trailEl());
+    else this.crumbEls = [];
     if (this.loadNote) parts.push(el('p', this.loadNote, 'note'));
     if (c) {
       const labels = columnLabels(c, this.shown);
@@ -314,6 +327,16 @@ export class ConnectionsPanel {
     }
     this.root.replaceChildren(...parts);
     this.place(hadFocus);
+    if (focusRow) return;
+    if (onClose) this.closeButton.focus({ preventScroll: true });
+    else if (crumb >= 0) (this.crumbEls[crumb] ?? this.closeButton).focus({ preventScroll: true });
+  }
+
+  /** The crumb buttons of the breadcrumb drawn, in order (the current file is a span, not one of them). */
+  private crumbEls: HTMLElement[] = [];
+
+  private crumbIndex(e: Element): number {
+    return this.crumbEls.indexOf(e as HTMLElement);
   }
 
   /** Puts the roving tabindex on the active item (clamped, or the next column with items), focusing it when the panel had the keyboard. */

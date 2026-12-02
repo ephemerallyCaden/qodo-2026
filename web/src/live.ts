@@ -113,9 +113,14 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
     fileFocus(reviewFile);
     if (connectionsFromTree) { connectionsFromTree = false; tree.open(); }
   };
+  // The two share the bottom left, so opening either closes the other, however it was opened (Qodo e2bfd70b).
+  tree.onOpen = () => {
+    connectionsFromTree = false; // the tree is back: closing the connections later doesn't reopen it
+    connections.close(false);
+  };
   const openConnections = (f: ConnFile, fromTree: boolean) => {
     connectionsFromTree = fromTree;
-    if (fromTree) tree.close(false); // the two share the bottom left
+    tree.close(false);
     connections.open(f);
     fileFocus(f.fileId);
     hud.announce(`connections of ${f.path}`);

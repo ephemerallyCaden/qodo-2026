@@ -86,6 +86,9 @@ beforeEach(() => {
   tree.hidden = true; // as index.html has it
   page.els.set('tree', tree);
   page.els.set('tree-toggle', new FakeEl('button'));
+  const connections = new FakeEl('aside');
+  connections.hidden = true; // as index.html has it (#212)
+  page.els.set('connections', connections);
   selected.length = 0;
   vi.stubGlobal('devicePixelRatio', 1);
   vi.stubGlobal('document', {
@@ -571,3 +574,19 @@ describe('the start-here hand-off to the map (#210, Qodo 39998fb9)', () => {
     expect(l.status.at(-1)).toBe('start here: test/misc.test.ts, fogged, weight 9: showing the star; the file is one of its moonlets');
   });
 });
+
+describe('the directory view and the connections panel share the bottom left (#212, Qodo e2bfd70b)', () => {
+  it('C on a file opens its connections in the tree\'s place, and the files toggle closes them again: never both open', async () => {
+    await live(true);
+    expect(treeEl().hidden).toBe(false);
+    row('README.md').focus();
+    press('c');
+    expect(treeEl().hidden).toBe(true);
+    expect(byId('connections').hidden).toBe(false);
+    toggle().fire('click');
+    await flush();
+    expect(treeEl().hidden).toBe(false);
+    expect(byId('connections').hidden).toBe(true);
+  });
+});
+

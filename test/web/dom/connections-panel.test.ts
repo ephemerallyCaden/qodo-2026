@@ -209,4 +209,59 @@ describe('the connections panel (#212)', () => {
     await settle();
     expect(calls).toBe(2);
   });
+
+  it('shows import data it doesn\'t have as unknown, never "none", for loading, failed and needs-a-rescan views (Qodo e13da86f)', async () => {
+    for (const imports of [() => Promise.reject(new ViewError('The server is unreachable.')), async () => ({ ...IMPORTS, needsRescan: true, links: [], external: [], unread: [], files: [] })]) {
+      root = new FakeEl('aside');
+      const { p } = panel(imports);
+      p.open(FOG);
+      await settle();
+      for (const c of ['in', 'out']) {
+        expect(col(c).text(), c).toContain('unknown');
+        expect(col(c).text(), c).not.toContain('none');
+      }
+      expect(col('in').getAttribute('aria-label')).toBe('what imports it is unknown');
+      expect(col('out').getAttribute('aria-label')).toBe('what it imports is unknown');
+    }
+  });
+
+  it('says why a file\'s own imports weren\'t read: the size limit, the read budget or a failed read (Qodo 9980b3da)', async () => {
+    for (const [why, text] of [['size', 'over the size limit'], ['budget', 'past the scan\'s read budget'], ['failed', 'the read failed']] as const) {
+      root = new FakeEl('aside');
+      const { p } = panel(async () => ({ ...IMPORTS, unread: [{ fileId: FOG.fileId, why }] }));
+      p.open(FOG);
+      await settle();
+      expect(col('out').text()).toContain(`imports not read: ${text}`);
+      expect(col('out').getAttribute('aria-label')).toContain(text);
+    }
+  });
+
+  it('keeps the keyboard on the close button or a crumb when its data refreshes, never moving it to a row (Qodo e7e744b2)', async () => {
+    const { p } = panel();
+    p.open(FOG);
+    await settle();
+    const close = root.all().find((e) => e.tag === 'button' && e.textContent === 'close')!;
+    close.focus();
+    p.refresh(false);
+    expect(doc.activeElement).toBe(close);
+    p.refresh(true); // refetched: rebuilt twice, loading then loaded
+    await settle();
+    expect(doc.activeElement).toBe(close);
+    rowsOf('in')[0]!.click();
+    root.all().find((e) => e.className === 'crumb')!.focus();
+    p.refresh(false);
+    expect(doc.activeElement!.className).toBe('crumb');
+    expect(doc.activeElement!.textContent).toBe('fog.ts');
+  });
+
+  it('a closed panel never announces an answer that lands after it closed (Qodo db1522c7)', async () => {
+    let fail: (e: unknown) => void = () => {};
+    const h = panel(() => new Promise((_, reject) => { fail = reject; }));
+    h.p.open(FOG);
+    key('Escape');
+    fail(new ViewError('The server is unreachable.'));
+    await settle();
+    expect(h.said).toEqual([]);
+  });
 });
+
