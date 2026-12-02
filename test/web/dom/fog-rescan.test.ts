@@ -22,6 +22,7 @@ import type { FileFogAt } from '../../../web/src/model/fog.js';
 import { startPose } from '../../../web/src/camera/pose.js';
 import type { SystemScene } from '../../../web/src/render/scene.js';
 import { miniLayout } from '../../fixtures/contract/mini.js';
+import { checkFog } from '../../../web/src/model/validate.js';
 
 const gl = vi.hoisted(() => ({
   /** Each compile waits here until the test resolves it; null resolves at once. */
@@ -61,12 +62,21 @@ function fogAt(head: string, level: (id: string) => 'fogged' | 'haze' | 'clear' 
     const n = (l: string) => list.filter((id) => level(id) === l).length;
     return { total: list.length, fogged: n('fogged'), haze: n('haze'), clear: n('clear') };
   };
+  const planets = [...miniLayout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1));
+  const starIds = miniLayout.star.moonlets.map((m) => m.fileId as string);
+  /** #210: every file weighs 1, so each body weighs its file count and its clear count (no "start here" list). */
+  const body = (list: string[]) => ({ weight: list.length, clearWeight: list.filter((id) => level(id) === 'clear').length, start: [] });
   return {
     schemaVersion: 'fog.2', head, baseline: null, charted: true,
     files: all.map((fileId) => (level(fileId) === 'fogged' ? { fileId: fileId as never, state: 'fogged' as const, reasons: ['agent' as const], since: head }
       : { fileId: fileId as never, state: level(fileId) as 'haze' | 'clear', reasons: [], since: null })),
-    planets: [...miniLayout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1)).map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
-    star: count(miniLayout.star.moonlets.map((m) => m.fileId as string)),
+    planets: planets.map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
+    star: count(starIds),
+    mastery: {
+      files: all.map((fileId) => ({ fileId: fileId as never, weight: 1 })),
+      planets: planets.map((p) => ({ dirId: p.dirId, ...body(ids(p)) })),
+      star: body(starIds),
+    },
   };
 }
 
@@ -178,5 +188,14 @@ describe('#128 AC1: a refog that arrives with a rescan rolls in and is counted',
     console.log(`#128 via #120: fogChange=${JSON.stringify(v.fogChange)}, ONE drawn ${JSON.stringify(drawn(v, ONE, FRAME + 1))}`);
     expect(v.fogChange).toEqual({ cleared: 0, refogged: 1 });
     expect(drawn(v, ONE, FRAME + 1)).toEqual({ level: 2, front: 2 });
+  });
+});
+
+describe('fixture', () => {
+  it('its fog views pass the view\'s own check, the #210 mastery block included', () => {
+    for (const fog of [fogAt(A), fogAt(B, (id) => (id === ONE ? 'fogged' : id === TWO ? 'haze' : 'clear'))]) {
+      const c = checkFog(fog);
+      expect(c.ok ? [] : c.errors).toEqual([]);
+    }
   });
 });
