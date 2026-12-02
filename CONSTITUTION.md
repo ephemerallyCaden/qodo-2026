@@ -1,6 +1,6 @@
 # CONSTITUTION
 
-*Approved by the human on 2026-11-04. Principle 4 amended at the human's direction on 2026-11-09 (planet looks encode code health). Only the human may change this document.*
+*Approved by the human on 2026-11-04. Principle 4 amended at the human's direction on 2026-11-09 (planet looks encode code health). Principle 1 and the Tech stack amended at the human's direction on 2026-12-02 (own-agent opt-in; import-line matching). Only the human may change this document.*
 
 ## Mission
 Build **Commet** (working title). It's a local-first, pixel-art 3D explorer that helps a solo developer working with AI coding agents keep a real mental model of their own codebase. Teammates can be shown too, but only ever on your own machine.
@@ -8,14 +8,14 @@ Build **Commet** (working title). It's a local-first, pixel-art 3D explorer that
 Build it with an agent software factory: coding agents, project standards, tests, and Qodo review, taking an idea to a reviewed PR. This is the entry for Qodo's "Build a Software Factory in 30 Days" hackathon (Nov 2 – Dec 2, 2026; solo entry).
 
 ## Product principles (non-negotiable)
-1. **Client-side only.** No remote server, no telemetry, no uploads, and nothing posted to GitHub. The only server is Commet's own hardened local one (see Requires human approval). The app only reads local git data and writes local files. Optional read-only GitHub API calls must be explicit opt-ins. *Roadmap exception, not v1:* opt-in peer-to-peer live presence, which needs a minimal signalling relay, would require amending this principle first.
+1. **Client-side only.** No remote server, no telemetry, no uploads, and nothing posted to GitHub. The only server is Commet's own hardened local one (see Requires human approval). The app only reads local git data and writes local files. Optional read-only GitHub API calls must be explicit opt-ins. *Roadmap exception, not v1:* opt-in peer-to-peer live presence, which needs a minimal signalling relay, would require amending this principle first. *Opt-in exception (understanding mode), approved by the human 2026-12-02:* after a one-time, per-repo opt-in recorded locally, Commet may pipe selected file contents on stdin to the user's own coding-agent CLI (e.g. `claude -p`), run with no tools, to write quiz questions and summaries. Secrets and scan-excluded files are never sent. Commet itself uploads nothing, and every non-AI feature works without the opt-in.
 2. **Understanding, not output.** No XP for commits or PRs, no streaks, no leaderboards, no per-person scores. Fog clears through review and comprehension.
 3. **Deterministic.** The same repo always gives the same snapshot, layout and frame. A frame is a pure function of (snapshot, chart state, camera, frame number). `Math.random` is banned in pipeline, layout and render code.
 4. **Readable pixel art.** Visual properties either encode data or are seeded variety that stays inside one meaning. A planet's look encodes its code health in ordered bands; size, moons, fog, drones, debris and constellations encode the rest (the art direction §6 lists every channel). Nothing decorative may look like a data signal. Labels and UI render crisp, outside the pixel pass.
 
 ## Tech stack (pinned at scaffold, then locked by the lockfile)
 - TypeScript (strict), Node ≥ 20, npm.
-- **CLI:** Node with native `git` via child_process. No language parsers.
+- **CLI:** Node with native `git` via child_process. No language parsers. *Exception (approved by the human 2026-12-02):* line-level text matching of import/require/use lines for the connections panel (#212). It is not a parser.
 - **Shape:** one `commet` npm package (scanner, CLI, terminal mode) plus one web bundle, served by `commet open`. A VS Code extension wraps the same bundle later.
 - **Web:** Vite-built static bundle, three.js `WebGLRenderer` (not WebGPU), GLSL.
 - **Tests:** Vitest (unit, golden, property). Playwright with SwiftShader for golden images.
