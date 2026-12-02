@@ -8,6 +8,7 @@ import type { CrewDetailQuery } from '../core/contract/crew.js';
 import type { DebrisDetailQuery } from '../core/contract/debris.js';
 import type { DroneDetailQuery } from '../core/contract/drones.js';
 import type { ChartAction } from '../core/contract/fog.js';
+import type { TourSeenAction } from '../core/contract/tour.js';
 import { isSha } from '../core/sha.js';
 import type { DebrisId, DirId, FileId, PersonId, SessionKey } from '../core/snapshot/types.js';
 
@@ -148,4 +149,11 @@ export function parseAgentConsent(value: unknown): AgentConsent | null {
   const o = value as Record<string, unknown>;
   if (Object.keys(o).join() !== 'consent') return null;
   return o['consent'] === 'granted' || o['consent'] === 'declined' ? o['consent'] : null;
+}
+
+/** A `TourSeenAction` (onboarding O5): exactly `{ "seen": true }`, or null. Nothing else is taken, not even `false`. */
+export function parseTourSeenAction(value: unknown): TourSeenAction | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const o = value as Record<string, unknown>;
+  return Object.keys(o).join(',') === 'seen' && o['seen'] === true ? { seen: true } : null;
 }

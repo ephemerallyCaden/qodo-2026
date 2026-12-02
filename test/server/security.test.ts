@@ -193,7 +193,7 @@ describe('R14 server on a real socket', () => {
         [API.chart, 'POST'], [API.beacon, 'POST'], [API.beacons, 'GET'], [API.cochange, 'GET'], [API.imports, 'GET'], [`${API.unseen}?home=star&at=${AT}`, 'GET'],
         [`${API.diff}?fileId=f_000000000001&at=${AT}`, 'GET'], [`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, 'GET'], [API.crew, 'GET'],
         [`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, 'GET'], [API.debris, 'GET'], [`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, 'GET'],
-        ['/api/nope', 'GET']];
+        [API.tour, 'GET'], [API.tourSeen, 'POST'], ['/api/nope', 'GET']];
       for (const [path, method] of routes) {
         for (const headers of [{}, { [TOKEN_HEADER]: wrong }, { [TOKEN_HEADER]: '' }, { [TOKEN_HEADER]: 'x' }]) {
           const r = await req(f.port, { method, path, headers });
@@ -237,6 +237,8 @@ describe('R14 server on a real socket', () => {
         expect((await api(`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, headers)).status).toBe(403);
         expect((await api(API.debris, headers)).status).toBe(403);
         expect((await api(`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, headers)).status).toBe(403);
+        expect((await api(API.tour, headers)).status).toBe(403);
+        expect((await api(API.tourSeen, { ...headers, 'content-type': 'application/json' }, 'POST', '{"seen":true}')).status).toBe(403);
       }
       // Our own origin reaches the route (501 until R5 is wired).
       expect((await api(API.chart, { origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
@@ -254,6 +256,7 @@ describe('R14 server on a real socket', () => {
         ['GET', `${API.crewDetail}/`, 404], ['GET', `${API.crew}/p_0123456789ab`, 404],
         ['POST', API.debris, 405], ['PUT', API.debris, 405], ['DELETE', API.debris, 405], ['POST', API.debrisDetail, 405], ['DELETE', API.debrisDetail, 405],
         ['GET', `${API.debrisDetail}/`, 404], ['GET', `${API.debris}/x_0123456789ab`, 404],
+        ['POST', API.tour, 405], ['DELETE', API.tour, 405], ['GET', API.tourSeen, 405], ['PUT', API.tourSeen, 405], ['GET', `${API.tour}/`, 404],
       ];
       for (const [method, path, status] of cases) expect((await api(path, {}, method)).status, `${method} ${path}`).toBe(status);
       for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE']) {

@@ -17,7 +17,9 @@ import type { LayoutV1 } from './layout.js';
  * UnseenQuery and DiffQuery. So does `droneDetail` (#148): see DroneDetailQuery. `cochange` (#211, R9) is
  * the co-change view (GET). `crew` (#207) is the crew view (GET) and `crewDetail` one member's panel: see
  * CrewDetailQuery. `debris` (R13) is the debris view (GET) and `debrisDetail` one piece's panel: see
- * DebrisDetailQuery. `imports` (#212, U14) is the import view behind the connections panel (GET).
+ * DebrisDetailQuery. `imports` (#212, U14) is the import view behind the connections panel (GET). `tour`
+ * (onboarding O5) says whether this repo's first-run tour was seen (GET), and `tourSeen` records that it was
+ * (POST a TourSeenAction, JSON body; contract/tour.ts).
  */
 export const API = {
   snapshot: '/api/snapshot',
@@ -37,6 +39,8 @@ export const API = {
   events: '/api/events',
   unseen: '/api/unseen',
   diff: '/api/diff',
+  tour: '/api/tour',
+  tourSeen: '/api/tour-seen',
 } as const;
 
 /** The per-launch secret goes in this header. The opened URL carries it in the fragment (`#t=<token>`), which browsers never send to the server. */

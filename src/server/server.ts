@@ -12,6 +12,7 @@ import type { DebrisDetailQuery, DebrisDetailResult, DebrisView } from '../core/
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
 import type { ChartAction, FogView } from '../core/contract/fog.js';
 import type { ImportView } from '../core/contract/imports.js';
+import { TOUR_BODY_MAX, type TourResult, type TourView } from '../core/contract/tour.js';
 import { CommetError } from '../core/errors.js';
 import { isSha } from '../core/sha.js';
 import { BEACONS_FILE } from '../state/beacons.js';
@@ -19,7 +20,8 @@ import { CHART_FILE } from '../state/chart.js';
 import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
-  BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery, parseUnseenQuery, sameOrigin, tokenMatches,
+  BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery,
+  parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
 } from './guard.js';
 import { watchState, type StateWatcher } from './watch.js';
 
@@ -74,6 +76,10 @@ export interface ServerOptions {
    * it, `GET /api/agent` and `POST /api/agent/consent` answer 501. The status carries no path.
    */
   agent?: { status: () => Promise<AgentStatus>; consent: (consent: AgentConsent) => Promise<AgentStatus> };
+  /** Onboarding O5: whether this repo's first-run tour was seen. Without it, `GET /api/tour` answers 501. */
+  tour?: () => Promise<TourView>;
+  /** Onboarding O5: records the tour as seen. Without it, `POST /api/tour-seen` answers 501 (after its body is checked). */
+  tourSeen?: () => Promise<TourView>;
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
   diffTimeoutMs?: number;
   /** Fallback poll for state changes, in ms (fs.watch is the fast path). */
@@ -201,6 +207,13 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
       },
     }],
     [AGENT_API.agentConsent, { method: 'POST', handle: (req, res) => agentConsent(req, res) }],
+    [API.tour, {
+      method: 'GET',
+      handle: async (_req, res) => o.tour
+        ? sendJson(res, 200, await o.tour())
+        : sendJson(res, 501, { error: 'tour state not available' }),
+    }],
+    [API.tourSeen, { method: 'POST', handle: (req, res) => tourSeen(req, res) }],
   ]);
 
   /** 200, 409 for a head that isn't the current one (refetch the fog), 404 for an id it doesn't have. */
@@ -276,11 +289,11 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
    * Bytes that aren't UTF-8 are refused (#184): decoding them would turn each into U+FFFD, so a note
    * would be stored rewritten, not as sent.
    */
-  async function jsonBody(req: IncomingMessage, res: ServerResponse, what: string): Promise<unknown> {
+  async function jsonBody(req: IncomingMessage, res: ServerResponse, what: string, limit = MAX_BODY): Promise<unknown> {
     const type = (req.headers['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase();
     if (type !== 'application/json') return void sendJson(res, 415, { ok: false, error: `${what} are application/json` });
-    const raw = await readBody(req, MAX_BODY);
-    if (raw === null) return void sendJson(res, 413, { ok: false, error: `${what} are at most ${MAX_BODY} bytes` }, { connection: 'close' });
+    const raw = await readBody(req, limit);
+    if (raw === null) return void sendJson(res, 413, { ok: false, error: `${what} are at most ${limit} bytes` }, { connection: 'close' });
     if (!isUtf8(raw)) return void sendJson(res, 400, { ok: false, error: 'body is not UTF-8' });
     try {
       return JSON.parse(raw.toString('utf8'));
@@ -332,6 +345,18 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     if (!consent) return sendJson(res, 400, { ok: false, error: 'expected exactly {"consent": "granted"|"declined"}' });
     if (!o.agent) return sendJson(res, 501, { ok: false, error: 'agent bridge not available' });
     sendJson(res, 200, await o.agent.consent(consent));
+  }
+
+  /**
+   * Onboarding O5: the tour ended, so it isn't started on its own again. The body is exactly `{"seen":true}`
+   * (at most TOUR_BODY_MAX bytes), refused otherwise; nothing it sent is echoed back.
+   */
+  async function tourSeen(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const parsed = await jsonBody(req, res, 'tour actions', TOUR_BODY_MAX);
+    if (parsed === undefined) return;
+    if (!parseTourSeenAction(parsed)) return sendJson(res, 400, { ok: false, error: 'not a tour action' } satisfies TourResult);
+    if (!o.tourSeen) return sendJson(res, 501, { ok: false, error: 'tour state not available' } satisfies TourResult);
+    sendJson(res, 200, { ok: true, tour: await o.tourSeen() } satisfies TourResult);
   }
 
   async function events(req: IncomingMessage, res: ServerResponse): Promise<void> {

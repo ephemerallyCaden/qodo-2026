@@ -18,6 +18,7 @@ import { readCrew, readCrewDetail } from '../state/crew.js';
 import { readDebrisDetail, readDebrisView } from '../state/debris.js';
 import { readDiff, readUnseen } from '../state/diff.js';
 import { readStateBytes } from '../state/io.js';
+import { markTourSeen, readTour } from '../state/tour.js';
 import { defaultPaths } from './hook.js';
 import type { Io } from './main.js';
 import { startRescans, type RescanCommand, type RescanResult } from './rescan.js';
@@ -83,7 +84,9 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       // #75: reviewing from the view. Diffs come from local git on demand and are never stored.
       unseen: (q) => readUnseen(io.cwd, q), diff: (q, signal) => readDiff(io.cwd, q, signal),
       // #202 (U11): the agent bridge's status and the one-time opt-in, in .git/commet/agent.json.
-      agent: { status: () => agentStatus(dir), consent: (c) => setAgentConsent(dir, c) } };
+      agent: { status: () => agentStatus(dir), consent: (c) => setAgentConsent(dir, c) },
+      // Onboarding O5: the first-run tour's "seen" flag, in the state dir (src/state/tour.ts).
+      tour: () => readTour(dir), tourSeen: () => markTourSeen(dir) };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
