@@ -1,7 +1,7 @@
 // What may reach the user's own agent (agent bridge §9): every secret path and content shape in the contract's
 // list is refused whole, and so is text that isn't plain UTF-8; ordinary code is not.
 import { describe, expect, it } from 'vitest';
-import { blobRefusal, diffRefusal, secretContent, secretPath, SEND_LIMITS, unsendableText } from '../src/core/send-rules.js';
+import { blobRefusal, diffRefusal, pathNameRefusal, secretContent, secretPath, SEND_LIMITS, unsendableText } from '../src/core/send-rules.js';
 
 describe('secretPath', () => {
   it.each([
@@ -60,5 +60,23 @@ describe('unsendableText and the refusals', () => {
     expect(diffRefusal('yarn.lock', null, ['@@ -1 +1 @@'], true)).toBe('excluded');
     expect(diffRefusal('src/a.ts', null, ['@@ -1 +1 @@', '+\uFFFD'], false)).toBe('excluded');
     expect(diffRefusal('src/a.ts', null, ['@@ -0,0 +1 @@', `+${'x'.repeat(SEND_LIMITS.bytes * 2)}`], false)).toBeNull();
+  });
+});
+
+describe('a path as the agent would read it (Qodo PR #286 0901c2ab)', () => {
+  it('is refused with a control or format character, a line separator, or bytes that were not UTF-8', () => {
+    for (const p of ['a\nb.ts', 'a\tb.ts', 'a\u0001b.ts', 'a\u007fb.ts', 'a\u202eb.ts', 'a\u2028b.ts', 'caf\uFFFD.ts']) expect(pathNameRefusal(p), JSON.stringify(p)).toBe('excluded');
+    for (const p of ['src/a b.ts', 'src/café.ts', 'docs/字.md', 'x/(renamed).ts']) expect(pathNameRefusal(p), p).toBeNull();
+    expect(pathNameRefusal(`keys/AKIA${'Q'.repeat(16)}.txt`)).toBe('secret');
+    expect(pathNameRefusal('deploy/.env.local')).toBe('secret');
+  });
+
+  it("refuses a diff for its path's shape or characters, as for its lines", () => {
+    const lines = ['@@ -0,0 +1 @@', '+ok'];
+    expect(diffRefusal(`keys/AKIA${'Q'.repeat(16)}.txt`, null, lines, false)).toBe('secret');
+    expect(diffRefusal('src/ok.ts', `old/ghp_${'a'.repeat(36)}.ts`, lines, false)).toBe('secret');
+    expect(diffRefusal('src/new\nline.ts', null, lines, false)).toBe('excluded');
+    expect(diffRefusal('src/ok.ts', 'src/old\u0001.ts', lines, false)).toBe('excluded');
+    expect(diffRefusal('src/ok.ts', null, lines, false)).toBeNull();
   });
 });

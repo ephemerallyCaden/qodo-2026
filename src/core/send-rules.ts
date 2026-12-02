@@ -59,12 +59,31 @@ export function blobRefusal(path: string, text: string, excluded: boolean): NotS
 }
 
 /**
- * Why one file's diff lines can't be sent, or null (§9 "the same per-file refusals"). A diff isn't refused
- * for its size: the r1x renderer cuts it to its fair share.
+ * A character no path the agent is shown may hold (Qodo PR #286 0901c2ab): a control character (a newline,
+ * a tab, U+0001…), a format character (a bidi override), a line or paragraph separator, or U+FFFD (bytes
+ * that weren't UTF-8). A rendered path is one line of the input: any of these could forge a line of it.
+ */
+const NOT_A_NAME = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFFFD]/u;
+
+/**
+ * Why a path can't be named to the agent, or null: a secret by the path rules or by its shape (a key in a
+ * file name is a secret too), or a character that could forge a line. The diff renderer's files and the
+ * bridge's check of every path a rendered diff names both use it, so the two agree.
+ */
+export function pathNameRefusal(path: string): NotSendableWhy | null {
+  if (secretPath(path) || secretContent(path)) return 'secret';
+  return NOT_A_NAME.test(path) ? 'excluded' : null;
+}
+
+/**
+ * Why one file's diff can't be sent, or null (§9 "the same per-file refusals"): its path or old path by
+ * `pathNameRefusal`, then its lines. A diff isn't refused for its size: the r1x renderer cuts it to its
+ * fair share.
  */
 export function diffRefusal(path: string, oldPath: string | null, lines: readonly string[], excluded: boolean): NotSendableWhy | null {
+  const named = (oldPath === null ? [path] : [path, oldPath]).map(pathNameRefusal);
   const text = lines.join('\n');
-  if (secretPath(path) || (oldPath !== null && secretPath(oldPath)) || secretContent(text)) return 'secret';
-  if (excluded || unsendableText(text)) return 'excluded';
+  if (named.includes('secret') || secretContent(text)) return 'secret';
+  if (excluded || named.includes('excluded') || unsendableText(text)) return 'excluded';
   return null;
 }

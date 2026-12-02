@@ -156,6 +156,11 @@ describe('c0fcdf7c: a summary never sends a secret or excluded diff section, wha
     ['a lockfile section', '=== package-lock.json\n@@ -1 +1 @@\n-a\n+b\n', 'excluded'],
     ['a vendored section', '=== vendor/lib/x.js\n@@ -1 +1 @@\n-a\n+b\n', 'excluded'],
     ['a git header', 'diff --git a/.env b/.env\n+X=1\n', 'secret'],
+    // Qodo PR #286 0901c2ab: a path that could forge a line of the input, as the renderer refuses it
+    ['a section path with a tab', '=== src/a\tb.ts\n@@ -0,0 +1 @@\n+x\n', 'excluded'],
+    ['a file-list line with U+0001', '- src/a\u0001b.ts (new, +1 -0)\n', 'excluded'],
+    ['a rename from a bidi override', '=== src/ok.ts (renamed from src/\u202eold.ts)\n@@ -1 +1 @@\n-x\n+y\n', 'excluded'],
+    ['a path that was not UTF-8', '=== src/caf\uFFFD.ts\n@@ -0,0 +1 @@\n+x\n', 'excluded'],
   ])('%s is refused before any call', async (_name, section, why) => {
     const s = await setup(['summary-ok']);
     expect(await s.bridge.teammateSummary(s.dir, input(`${ok}\n${section}`))).toEqual({ ok: false, reason: 'not-sendable', detail: why });

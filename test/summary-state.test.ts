@@ -251,3 +251,26 @@ describe('PR #286 round 1 (Qodo): what a commit\'s diff may never send', () => {
     expect(input.rendered).not.toContain('zz-late');
   });
 });
+
+describe('PR #286 round 2 (Qodo)', () => {
+  const KEYNAME = `engine/AKIA${'K'.repeat(16)}.ts`;
+  const BAD = ['engine/tab\there.ts', 'engine/new\nline.ts', 'engine/ctl\u0001x.ts', 'engine/bidi\u202ex.ts', KEYNAME];
+  let dir: string;
+  let head: string;
+  beforeAll(async () => {
+    dir = (await buildCrewRepo(realTempDir('commet-summary-'))).dir;
+    await commitAs(dir, ADA, 'odd names', Object.fromEntries([...BAD, 'engine/fine.ts'].map((p) => [p, 'export const x = 1;\n'])));
+    head = await scan(dir);
+  });
+
+  it("never names a path with a control or format character, or a secret's shape; counts it (0901c2ab)", async () => {
+    const input = await summaryInput(dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error('refused');
+    expect(input.rendered).toContain('=== engine/fine.ts');
+    for (const bad of ['tab', 'line.ts', 'ctl', 'bidi', 'AKIA', '\t', '\u0001', '\u202e']) expect(input.rendered, JSON.stringify(bad)).not.toContain(bad);
+    expect(input.rendered).toMatch(/\[5 more changed files left out/);
+    // no line of the input is anything but what the renderer wrote: a forged "=== " line can't appear
+    const lines = input.rendered.split('\n');
+    for (const h of lines.filter((l) => l.startsWith('=== '))) expect(lines.some((l) => l.startsWith(`- ${h.slice(4)} (`)), h).toBe(true);
+  });
+});

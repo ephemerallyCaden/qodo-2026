@@ -42,8 +42,9 @@ const excludedPath = (p: string, binary: boolean) => exclusionOf(p, binary) !== 
  * One commit's sections as the renderer takes them. Counts come from the snapshot's numstat rows (exact
  * even past a cut). Left out and counted, never named or sent: a file the scan excludes, under
  * test/golden/ or binary, by its path or (a rename) its old path; a symlink or a submodule (by git file
- * mode); every §9 refusal; and every section past a cut, which was never read. The last section read
- * before a cut is sent marked partial.
+ * mode); a path no line of the input may hold (a control or format character, bytes that weren't UTF-8, a
+ * secret's shape) and every other §9 refusal; and every section past a cut, which was never read. The
+ * last section read before a cut is sent marked partial.
  */
 function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 'modes' | 'read'>): ReadCommit {
   const rows = new Map(c.files.map(([path, added, removed]) => [path, { added, removed }]));
