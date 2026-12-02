@@ -8,7 +8,7 @@ import {
   agentEnv, agentRecord, claudeArgs, fixPrompt, fixResult, implementPrompt, implementResult, isPrTitle, readClaude,
   systemPrompt, unmetCriteria, type AgentCall, type Disposition, type FixInput, type ImplementResult,
 } from './agent.js';
-import { LABELS, localDenies, machinePaths, ticksFile, type Config } from './config.js';
+import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { guarded, GuardError } from './guard.js';
 import { redact, RunLog, stamp, type Clock } from './log.js';
@@ -44,9 +44,9 @@ export type Outcome =
 /** Ends a claimed run with `agent-needs-help` and this reason (R7). */
 class Stop extends Error {}
 
-const CHECKS: [string, string[]][] = [
-  ['npm run build', ['run', 'build']], ['npm run typecheck', ['run', 'typecheck']],
-  ['npm run lint', ['run', 'lint']], ['npm test', ['test']],
+const CHECKS: [string, string[], keyof CheckTimeouts][] = [
+  ['npm run build', ['run', 'build'], 'build'], ['npm run typecheck', ['run', 'typecheck'], 'typecheck'],
+  ['npm run lint', ['run', 'lint'], 'lint'], ['npm test', ['test'], 'test'],
 ];
 const PROTECTED = [/^\.github\//, /^\.claude\//, /^CONSTITUTION\.md$/];
 const QODO_BOT = 'qodo-code-review[bot]';
@@ -392,8 +392,9 @@ class Tick {
     this.log.event('worktree', { branch: this.branch, path: this.worktree });
     // S5: with the network open no repo code runs (no lifecycle scripts); the install scripts then run offline.
     for (const [what, args, mode] of [['npm ci', ['ci', '--ignore-scripts'], 'install'], ['npm rebuild', ['rebuild'], 'check']] as const) {
-      const res = await this.npm([...args], cfg.timeouts.npmCi, mode);
-      if (res.code !== 0) throw new Stop(`${what} failed in the worktree${res.timedOut ? ' (timed out)' : ''}: ${firstLine(tail(res.stderr, 5))}`);
+      const res = await this.npm([...args], cfg.checkTimeouts.npmCi, mode);
+      if (res.timedOut) throw new Stop(`check timed out: ${what}`);
+      if (res.code !== 0) throw new Stop(`${what} failed in the worktree: ${firstLine(tail(res.stderr, 5))}`);
     }
 
     const call = await this.agent(implementPrompt(t, this.criteria), cfg.maxTurns, cfg.maxBudgetUsd, cfg.timeouts.agent);
@@ -481,10 +482,12 @@ class Tick {
     if (dirty) return [{ check: 'git status', output: `Uncommitted changes:\n${dirty}` }];
     const sha = await this.revHead();
     this.checks = [];
-    for (const [name, args] of CHECKS) {
-      const res = await this.npm(args, cfg.timeouts.check);
+    for (const [name, args, key] of CHECKS) {
+      const res = await this.npm(args, cfg.checkTimeouts[key]);
       this.checks.push({ check: name, ok: res.code === 0 });
-      if (res.code !== 0) return [{ check: name, output: res.timedOut ? `timed out after ${cfg.timeouts.check / 60_000} min` : tail(res.stdout + '\n' + res.stderr) }];
+      // A hung check is the machine's or the sandbox's problem more often than the code's (#201): no fix round buys it back.
+      if (res.timedOut) throw new Stop(`check timed out: ${name}`);
+      if (res.code !== 0) return [{ check: name, output: tail(res.stdout + '\n' + res.stderr) }];
     }
     // The checks may move this run's own branch (factory/sandbox.ts), so only the commit they checked is pushed.
     const after = await this.revHead();

@@ -58,6 +58,7 @@ export interface Call {
   /** What the call got on stdin, if anything. */
   input?: string;
   env: NodeJS.ProcessEnv | undefined;
+  timeoutMs: number;
 }
 
 type Claude = (w: World, args: string[]) => ExecResult;
@@ -214,6 +215,8 @@ export class World {
   remoteHead: string | null = null;
   pushTimes = new Map<string, number>();
   checkFailures: Record<string, number> = {};
+  /** Checks (`npm ci`, `npm rebuild`, `npm test`…) that run until their timer kills them. */
+  hangs = new Set<string>();
   /** Runs inside each of the runner's checks, as repo code would (e.g. a test script that commits). */
   onCheck: ((name: string, w: World) => void) | null = null;
   claude: Claude[] = [];
@@ -345,7 +348,7 @@ export class World {
   }
 
   readonly exec: Exec = async (cmd, args, opts) => {
-    this.calls.push({ cmd, args: [...args], cwd: opts.cwd, env: opts.env, ...(opts.input !== undefined ? { input: opts.input } : {}) });
+    this.calls.push({ cmd, args: [...args], cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeoutMs, ...(opts.input !== undefined ? { input: opts.input } : {}) });
     return this.route(cmd.split('/').at(-1)!, [...args], opts);
   };
 
@@ -597,8 +600,10 @@ export class World {
   }
 
   private npm(args: string[]): ExecResult {
+    if (this.hangs.has(`npm ${args[0]}`)) return { code: null, stdout: '', stderr: '', timedOut: true };
     if (args[0] === 'ci' || args[0] === 'rebuild' || args[0] === '--version') return ok('10.9.0\n');
     const name = args[0] === 'test' ? 'npm test' : `npm run ${args[1]}`;
+    if (this.hangs.has(name)) return { code: null, stdout: '', stderr: '', timedOut: true };
     this.onCheck?.(name, this);
     if ((this.checkFailures[name] ?? 0) > 0) {
       this.checkFailures[name]!--;

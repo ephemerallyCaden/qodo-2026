@@ -51,7 +51,9 @@ export function killAllChildren(signal: NodeJS.Signals): void {
 /**
  * Spawns each command in its own process group, so the kill timer also takes down anything it
  * started (a login prompt under the agent CLI, a test runner's workers). SIGTERM first,
- * SIGKILL after `killGraceMs`.
+ * SIGKILL after `killGraceMs`, then, after another `killGraceMs`, it stops waiting: a process
+ * that left the group (its own session) can hold the output pipes open forever (#201's
+ * `npm test` ran 55 min past a 15 min timer), so a timed-out command always returns.
  */
 export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule): Exec {
   return (cmd, args, opts) => new Promise<ExecResult>((resolve) => {
@@ -59,6 +61,7 @@ export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule)
     let stderr = '';
     let timedOut = false;
     let cancelHardKill: (() => void) | undefined;
+    let cancelAbandon: (() => void) | undefined;
     const child = spawn(cmd, args, {
       cwd: opts.cwd, env: opts.env ?? process.env, detached: true,
       stdio: opts.inherit ? 'inherit' : [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -74,7 +77,14 @@ export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule)
       timedOut = true;
       if (pid === undefined) return;
       killGroup(pid, 'SIGTERM');
-      cancelHardKill = schedule(() => killGroup(pid, 'SIGKILL'), killGraceMs);
+      cancelHardKill = schedule(() => {
+        killGroup(pid, 'SIGKILL');
+        cancelAbandon = schedule(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish(null);
+        }, killGraceMs);
+      }, killGraceMs);
     }, opts.timeoutMs);
     child.stdout?.setEncoding('utf8').on('data', (d: string) => { if (stdout.length < MAX_OUTPUT) stdout += d; });
     child.stderr?.setEncoding('utf8').on('data', (d: string) => { if (stderr.length < MAX_OUTPUT) stderr += d; });
@@ -84,6 +94,7 @@ export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule)
       done = true;
       cancelTimer();
       cancelHardKill?.();
+      cancelAbandon?.();
       if (pid !== undefined) {
         // Reap anything the command left behind in its group.
         killGroup(pid, 'SIGKILL');

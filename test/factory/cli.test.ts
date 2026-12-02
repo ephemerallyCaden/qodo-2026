@@ -398,7 +398,9 @@ describe('timers (R13)', () => {
     // The longest a run can take: the sandbox self-test, npm ci and npm rebuild, the implement call,
     // a 4-check verify per agent call, every fix round and a review wait per push. The outer cap must sit above it.
     const verifies = 1 + c.maxFixRounds;
-    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + 2 * c.timeouts.npmCi + c.timeouts.agent + verifies * 4 * c.timeouts.check + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
+    const t = c.checkTimeouts;
+    const verify = t.build + t.typecheck + t.lint + t.test;
+    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
     // Then the findings sweep: its budget, plus one judge call or qodo read started just before it ran out.
     const sweep = c.sweepBudgetMs + Math.max(c.timeouts.judge, c.timeouts.qodo, c.timeouts.gh);
     expect(worst + sweep).toBeLessThan(RUN_CAP_MS);
