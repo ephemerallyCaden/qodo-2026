@@ -40,6 +40,10 @@ const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
 const none = (): void => {};
 
 const textSize: Spec<TextSize> = { initial: '100', valid: oneOf(TEXT_SIZES), apply: rootData('textSize', '100') };
+/** Tier 2 (T1, settings/camera.ts): the camera and mouse speed, as a multiple of the default. Nothing on the page. */
+export const CAMERA_SPEEDS = ['0.5', '0.75', '1', '1.5', '2'] as const;
+export type CameraSpeed = (typeof CAMERA_SPEEDS)[number];
+const cameraSpeed: Spec<CameraSpeed> = { initial: '1', valid: oneOf(CAMERA_SPEEDS), apply: () => {} };
 const spacing: Spec<Spacing> = { initial: 'normal', valid: oneOf(SPACINGS), apply: rootData('spacing', 'normal') };
 const contrast: Spec<Contrast> = { initial: 'normal', valid: oneOf(CONTRASTS), apply: rootData('contrast', 'normal') };
 /** Reduce motion: null follows the system's prefers-reduced-motion, true or false is the reader's choice, which wins over it. */
@@ -50,6 +54,7 @@ const noFlashes: Spec<boolean> = { initial: false, valid: isBool, apply: none };
 /** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
 const SPECS = {
   font,
+  cameraSpeed,
   textSize, spacing, contrast,
   reduceMotion, pauseAnimation, noFlashes,
 };

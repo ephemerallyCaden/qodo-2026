@@ -8,6 +8,7 @@ import { PARKED_POSE, type OrbitPose } from './camera/pose.js';
 import type { ConnFile } from './connections/model.js';
 import { ConnectionsPanel } from './connections/panel.js';
 import { FreeFlightRig, GLIDE_MS } from './camera/rig.js';
+import { followCameraSpeed } from './settings/camera.js';
 import { ViewError, type DataClient } from './data/client.js';
 import { ensureAgentConsent } from './agent/consent.js';
 import { Crew } from './crew/controller.js';
@@ -92,6 +93,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   /** #95: what the HUD says while the server's own rescans fail; null once one works again. */
   let rescanFailed: string | null = null;
   const rig = new FreeFlightRig(PARKED_POSE); // replaced by the start pose once a layout loads
+  followCameraSpeed(rig); // T1: the reader's camera and mouse speed
   /**
    * The start pose the camera was last put at (first load, Home), while the user hasn't moved it since: a crew
    * that arrives or changes then reframes it, so Home's framing includes the ship (#207). Null once moved.
