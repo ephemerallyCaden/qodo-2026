@@ -27,8 +27,8 @@ export function consentCopy(s: Pick<AgentStatus, 'consent' | 'model' | 'dailyCap
     ],
     sent: "Sent, only when you start a quiz or a summary: the chosen file's committed text, or a teammate's diffs.",
     // Exactly what the send filter refuses (src/agent/send.ts): secret-looking files and known key formats, not every secret.
-    never: 'Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.',
-    caution: "Other committed text is sent as is, so don't start an AI mission on a file that holds a password.",
+    never: "Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, and commit authors' names, emails and commit messages.",
+    caution: "Everything else in the committed text you choose is sent as is, so don't start an AI mission on a file that holds a password or personal data.",
     yes: on ? 'Keep on' : 'Turn on',
     no: on ? 'Turn off' : 'Not now',
   };

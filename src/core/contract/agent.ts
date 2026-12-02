@@ -159,7 +159,7 @@ export interface SummaryInput {
   person: PersonId;
   /** The newest window commit's SHA: a new commit is a new key. */
   newestSha: Sha;
-  /** The r1x-rendered diffs (no names, emails or commit messages). */
+  /** The r1x-rendered diffs: no commit authors' names or emails, and no commit messages (the diffs' own text is sent as is). */
   rendered: string;
   range: { from: Sha; to: Sha; commits: number };
 }

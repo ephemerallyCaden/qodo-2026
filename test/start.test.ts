@@ -309,8 +309,8 @@ describe('the AI step (#202, U11): asked once at a real terminal, never under --
     const on = await offer(status({ model: 'haiku', dailyCap: 25 }), ['yes']);
     expect(on.asked).toEqual([AI_QUESTION]);
     expect(on.text).toContain("Sent, only when you start one: the chosen file's committed text, or a teammate's diffs, to your agent CLI under your own login.");
-    expect(on.text).toContain('Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.');
-    expect(on.text).toContain("Other committed text is sent as is, so don't start an AI mission on a file that holds a password.");
+    expect(on.text).toContain("Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, and commit authors' names, emails and commit messages.");
+    expect(on.text).toContain("Everything else in the committed text you choose is sent as is, so don't start an AI mission on a file that holds a password or personal data.");
     expect(on.text).toContain('Model haiku, at most 25 calls a day. Everything else works without it');
     expect(on.recorded).toEqual(['granted']);
     expect(on.lines.at(-1)).toMatch(/^AI features \(quizzes, summaries\): on, through your own agent CLI \(model haiku, at most 40 calls a day\)/);

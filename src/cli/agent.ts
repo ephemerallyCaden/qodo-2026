@@ -65,8 +65,8 @@ function describe(s: AgentStatus): string {
   if (s.modelWarning) lines.push(`note: ${s.modelWarning}`);
   if (s.consent !== 'declined') {
     lines.push('Sent when you start a quiz or a summary: the chosen file as last committed, or a teammate\'s diffs.',
-      'Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.',
-      "Other committed text is sent as is, so don't start an AI mission on a file that holds a password. Everything else works without it.");
+      "Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, and commit authors' names, emails and commit messages.",
+      "Everything else in the committed text you choose is sent as is, so don't start an AI mission on a file that holds a password or personal data. Everything else works without it.");
   }
   return `${lines.join('\n')}\n`;
 }
