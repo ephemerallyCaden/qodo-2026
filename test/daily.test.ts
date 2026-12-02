@@ -178,6 +178,31 @@ describe('readDaily: a done mission and a newer pick stand (Qodo d3f136c7, 6e38b
     expect(later).toMatchObject({ mission: a.mission, done: true });
   });
 
+  it('stays done for the day after its file is deleted, and a deleted file that wasn\'t done is picked again (#376)', async () => {
+    const r = await setup();
+    r.commit({ 'aa/one.ts': 'one\n', 'bb/two.ts': 'two\n', 'cc/three.ts': 'three\n' });
+    await r.rescan();
+    const a = await readDaily(r.dir, '2026-12-02');
+    const fog = await readFog(r.dir);
+    expect((await writeQuizPass(await openFogSource(r.dir), { fileId: a.mission!.fileId, at: fog.head })).ok).toBe(true);
+    expect((await readDaily(r.dir, '2026-12-02')).done).toBe(true);
+    // The done mission's file is deleted the same day: still today's mission, still done.
+    r.git('rm', '-q', a.mission!.path);
+    r.commit({});
+    await r.rescan();
+    expect(await readDaily(r.dir, '2026-12-02')).toMatchObject({ mission: a.mission, done: true });
+    // A new day's mission, not done, whose file is then deleted: picked again, never the gone file.
+    const b = await readDaily(r.dir, '2026-12-03');
+    expect(b).toMatchObject({ done: false });
+    r.git('rm', '-q', b.mission!.path);
+    r.commit({});
+    await r.rescan();
+    const c = await readDaily(r.dir, '2026-12-03');
+    expect(c.done).toBe(false);
+    expect(c.mission).not.toBeNull();
+    expect([a.mission!.fileId, b.mission!.fileId]).not.toContain(c.mission!.fileId);
+  });
+
   it('a server still on an older head never overwrites the pick made at a newer one (Qodo 6e38be61)', async () => {
     const r = await setup();
     const older = r.commit({ 'aa/one.ts': 'one\n', 'bb/two.ts': 'two\n' });

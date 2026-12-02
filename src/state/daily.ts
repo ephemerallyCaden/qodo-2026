@@ -43,11 +43,15 @@ export async function readDaily(repoDir: string, day: string): Promise<DailyView
   const write = (st: DailyState) => writeAtomic(join(src.dir, DAILY_FILE), canonicalJson(st));
   return withDailyLock(src.dir, async () => {
     const kept = await readDailyState(src.dir);
+    // Done once is done for the day (Qodo d3f136c7), even after its file is deleted (#376).
+    if (kept && kept.day === day && kept.done === true) return view(kept.mission, true);
     if (kept && kept.day === day && level.has(kept.mission.fileId)) {
-      // Done once is done for the day (Qodo d3f136c7): recorded the first time its file is seen clear.
-      const done = kept.done === true || level.get(kept.mission.fileId)?.state === 'clear';
-      if (done && kept.done !== true) write({ ...kept, done: true });
-      if (kept.head === fog.head || done) return view(kept.mission, done);
+      // Recorded the first time its file is seen clear.
+      if (level.get(kept.mission.fileId)?.state === 'clear') {
+        write({ ...kept, done: true });
+        return view(kept.mission, true);
+      }
+      if (kept.head === fog.head) return view(kept.mission, false);
       // A pick made at a newer head than this one (a scan this server hasn't read yet) is kept (Qodo 6e38be61).
       if (await newer(repoDir, kept.head, fog.head)) return view(kept.mission, false);
     }
