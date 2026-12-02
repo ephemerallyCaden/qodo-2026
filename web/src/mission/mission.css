@@ -34,3 +34,9 @@
 #mission .line.active { outline: 1px solid var(--accent); outline-offset: -1px; }
 #mission .cite .lines { margin: 2px 0 0; padding: 4px; overflow: auto; max-height: 30vh; border-top: 1px solid var(--rule); white-space: pre; tab-size: 4; }
 @media (max-width: 720px) { #mission { top: auto; bottom: 8px; left: 8px; width: auto; max-height: 60vh; } }
+/* Today's mission (#205): a chip in the HUD's column, under its controls. */
+#daily { max-width: min(40ch, 40vw); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#daily[hidden] { display: none; }
+#daily button { background: var(--space); color: var(--ink); border: 1px solid var(--accent); padding: 2px 6px; cursor: pointer; font: inherit; text-align: left; overflow-wrap: anywhere; }
+#daily button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#daily .done { margin: 0; color: var(--dim); overflow-wrap: anywhere; }

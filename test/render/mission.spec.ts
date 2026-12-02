@@ -14,6 +14,7 @@ import { newToken } from '../../src/server/guard.js';
 import { quizRoutes } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { applyChart, readFog } from '../../src/state/chart.js';
+import { readDaily } from '../../src/state/daily.js';
 import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { fakeBridge, poolFor, RIGHT_CHOICE } from '../fixtures/quiz.js';
@@ -55,6 +56,7 @@ async function fixture(): Promise<{ dir: string; server: CommetServer }> {
     fog: () => readFog(dir), unseen: (q) => readUnseen(dir, q), diff: (q, s) => readDiff(dir, q, s), chart: (a) => applyChart(dir, a),
     agent: { status: async () => granted, consent: async () => granted },
     quiz: quizRoutes({ repoDir: dir, stateDir, bridge: fakeBridge(), readFile }),
+    daily: () => readDaily(dir, '2026-12-02'),
   });
   servers.push(server);
   return { dir, server };
@@ -164,5 +166,35 @@ test.describe('#203 missions', () => {
     // Escape ends it; focus returns to the panel's button.
     await page.keyboard.press('Escape');
     await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-key'))).toBe('mission');
+  });
+
+  test('today\'s mission (#205): a HUD chip that starts the quiz, done once passed', async ({ page }) => {
+    const f = await fixture();
+    const want = (await readDaily(f.dir, '2026-12-02')).mission!;
+    const lines = execFileSync('git', ['cat-file', 'blob', `HEAD:${want.path}`], { cwd: f.dir, encoding: 'utf8' }).replace(/\n$/, '').split('\n');
+    const pool = poolFor(want.path, lines);
+    await page.goto(f.server.url);
+    await page.waitForSelector('#daily:not([hidden]) button');
+    expect(await page.$eval('#daily button', (b) => b.textContent)).toBe(`Today's mission: chart ${want.path}`);
+    // In the HUD's column, inside the window at 1280×720, clear of every HUD control and of the review panel (#250).
+    const chip = await rect(page, '#daily');
+    expect(chip.right).toBeLessThanOrEqual(1280);
+    const apart = (a: typeof chip, b: typeof chip) => a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
+    for (const sel of ['#pixel-control', '#motion-control', '#tree-toggle', '#panel']) expect(apart(await rect(page, sel), chip), sel).toBe(true);
+    await page.click('#daily button');
+    await page.waitForSelector('#mission .prompt');
+    expect(await page.$eval('#mission h2', (h) => h.textContent)).toBe(`Mission: chart ${want.path}`);
+    for (let n = 0; n < 5 && !(await page.$('#mission .win')); n++) {
+      const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
+      const q = pool.find((x) => x.prompt === prompt)!;
+      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${RIGHT_CHOICE}"]`);
+      else {
+        await page.waitForSelector(`#mission .line[data-line="${q.cite.startLine}"]`);
+        await page.click(`#mission .line[data-line="${q.cite.startLine}"]`);
+      }
+      await page.click('#mission button[data-key="continue"]');
+    }
+    await page.waitForSelector('#mission .win');
+    await expect.poll(() => page.$eval('#daily', (d) => d.textContent ?? ''), { timeout: 10_000 }).toBe(`Today's mission done: ${want.path}`);
   });
 });

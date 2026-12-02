@@ -19,6 +19,7 @@ import { droneView } from '../../fixtures/drones.js';
 // The review panel (#75) and the drone panel need a DOM: no-ops here, as in live.test.ts.
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
+vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} } })); // #205
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} } }));
 // The crew panel (#207) has its own DOM test (crew-panel.test.ts).
 vi.mock('../../../web/src/crew/panel.js', () => ({ CrewPanel: class { onClose = () => {}; open = false; show() {} hide() {} showDetail() {} } }));

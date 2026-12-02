@@ -28,6 +28,7 @@ import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
 import { ensureAgentConsent } from './agent/consent.js';
+import { DailyChip } from './mission/daily.js';
 import { MissionPanel } from './mission/panel.js';
 import { missionFile } from './mission/target.js';
 import type { View } from './view.js';
@@ -139,6 +140,15 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // #203: missions. A pass refetches the fog, so its front clears the file on the map.
   const mission = new MissionPanel({ quiz: client.quiz, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
     refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }) });
+  // #205: today's mission, a HUD chip that starts the file quiz; refetched with every layout load and fog event.
+  const daily = new DailyChip((m) => void mission.start({ mode: 'file', fileId: m.fileId, path: m.path }));
+  let dailyGen = 0;
+  const refreshDaily = async () => {
+    if (!client.daily) return;
+    const gen = ++dailyGen;
+    const v = await client.daily().catch(() => null); // a chip that can't be read just isn't shown
+    if (gen === dailyGen) daily.set(v && v.head === drawnHead ? v : null);
+  };
   /** File paths by id at the drawn head (the directory view's source), fetched when a mission first needs them. */
   let pathsAt: { head: string; paths: Map<FileId, string> } | null = null;
   const startMission = async (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
@@ -288,6 +298,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       void tour.rescan(); // a tour on show is rebuilt for the new map once its things are in (Qodo 77686829)
       void beacons.refresh(drawnHead);
       void cochange.refresh(drawnHead);
+      void refreshDaily(); // #205
       redraw();
     } catch (e) {
       const err = describeError(e);
@@ -419,7 +430,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       hud.announce(rescanFailed ?? 'automatic rescan works again');
     } else if (ev.type === 'layout' || ev.type === 'fog') {
       void update(ev.type);
-      if (ev.type === 'fog') void cochange.refresh(drawnHead); // #211: a chart may have dismissed a flag
+      if (ev.type === 'fog') { void cochange.refresh(drawnHead); void refreshDaily(); } // #211: a chart may have dismissed a flag; #205: a pass may have done today's mission
     } else if (ev.type === 'snapshot' && ev.head === drawnHead) { void drones.refresh(drawnHead); void crew.refresh(drawnHead); void debris.refresh(drawnHead); void beacons.refresh(drawnHead); void cochange.refresh(drawnHead); connections.refresh(true); } // a new head's layout event refetches for itself
     else if (ev.type === 'beacons') void beacons.refresh(drawnHead); // #79: a note left here or by `commet beacon`
   }, (status) => {

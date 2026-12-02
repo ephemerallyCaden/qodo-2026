@@ -3,6 +3,7 @@
 import { API, STAR_HOME, TOKEN_HEADER, type ChartResult, type DiffResult, type LiveEvent, type UnseenResult } from '../../../src/core/contract/api.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
+import { DAILY_API, type DailyView } from '../../../src/core/contract/daily.js';
 import type { ImportView } from '../../../src/core/contract/imports.js';
 import type { ChartAction, FogView } from '../../../src/core/contract/fog.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
@@ -19,6 +20,7 @@ import { checkCrew, checkCrewDetail } from '../crew/check.js';
 import { checkDebris, checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail, checkDrones } from '../drones/check.js';
 import { checkQuizAnswer, checkQuizFile, checkQuizFlag, checkQuizStart } from '../mission/check.js';
+import { checkDaily } from '../mission/daily.js';
 import { checkBeaconResult, checkBeacons } from '../model/beacons.js';
 import { checkChartResult, checkDiff, checkFog, checkLayout, checkTreeSource, checkUnseen, type Checked } from '../model/validate.js';
 import { checkTour, checkTourResult } from '../tour/check.js';
@@ -90,6 +92,8 @@ export interface DataClient {
   tourSeen?(): Promise<TourView | null>;
   /** #203: missions. Absent where there is no quiz (the dev fixtures): the view says missions need `commet open`. */
   quiz?: QuizClient;
+  /** #205: today's mission at the server's head, for its local date. Absent: no chip. */
+  daily?(): Promise<DailyView>;
 }
 
 const HINTS: Record<number, string> = {
@@ -219,6 +223,7 @@ export function serverClient(token: string): DataClient {
       if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
       return r.tour;
     },
+    daily: async () => parseChecked(await get(DAILY_API), 'daily mission', DAILY_API, checkDaily),
     quiz: {
       start: (body) => answer(AGENT_API.quizStart, AGENT_API.quizStart, 'quiz', checkQuizStart, JSON.stringify(body)),
       answer: (body) => answer(AGENT_API.quizAnswer, AGENT_API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),
