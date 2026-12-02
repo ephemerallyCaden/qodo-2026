@@ -107,7 +107,7 @@ export function tourSteps(f: TourFacts): TourStep[] {
     ],
   });
 
-  const finish = 'The help button explains every colour and shape, and replays this tour. Clear skies, captain.';
+  const finish = 'The help button explains every colour and shape, and replays this tour. The gear opens the accessibility settings: font, text size, contrast and motion, where reduce motion lives now. Clear skies, captain.';
   const body = planet === null ? 'the star' : f.planets[planet]!.path;
   if (f.startHere) {
     // the review panel's start-here list (#210) for the body the camera is on: the fog card's planet

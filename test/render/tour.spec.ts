@@ -23,7 +23,7 @@ const index = JSON.parse(readFileSync(join(DATA, 'showcase.manifest.json'), 'utf
 const baked = <T>(file: string): T => JSON.parse(readFileSync(join(DATA, file), 'utf8')) as T;
 const item = async <T>(map: Record<string, string>, id: string, missing: T): Promise<T> => (map[id] ? baked<T>(map[id]!) : missing);
 /** The HUD's controls: none may ever be under the card. */
-const CONTROLS = ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle'];
+const CONTROLS = ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle']; // reduce motion is in the accessibility settings
 /** The panels: none may be under the card while it's open either. */
 const PANELS = ['#panel', '#drone-panel', '#crew-panel', '#debris-panel', '#tree', '#connections'];
 

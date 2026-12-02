@@ -48,7 +48,7 @@ export const LEGEND_ENTRIES: readonly Entry[] = [
   },
 ];
 
-const HOW = 'Click a planet or press [ ] to focus one · drag to look · W A S D to fly · R F up and down · wheel to zoom · H for home · Esc for free flight · the files button opens the directory view.';
+const HOW = 'Click a planet or press [ ] to focus one · drag to look · W A S D to fly · R F up and down · wheel to zoom · H for home · Esc for free flight · the files button opens the directory view · the gear, or O, opens the accessibility settings (font, text size, contrast, motion).';
 
 /** The legend's elements: its panel, the buttons that open and close it, and the id its heading takes (the panel's aria-labelledby). */
 export interface LegendParts { root: HTMLElement; toggles: readonly HTMLButtonElement[]; titleId: string }

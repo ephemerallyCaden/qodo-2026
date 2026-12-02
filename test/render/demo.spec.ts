@@ -256,7 +256,7 @@ test.describe('demo site', () => {
       if (!c) return ['no card'];
       const win = page.viewportSize()!;
       const out = c.x < 0 || c.y < 0 || c.x + c.w > win.width || c.y + c.h > win.height ? ['outside the window'] : [];
-      for (const sel of ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle', '#demo-badge', '#panel', '#drone-panel', '#crew-panel', '#debris-panel']) {
+      for (const sel of ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle', '#demo-badge', '#panel', '#drone-panel', '#crew-panel', '#debris-panel']) {
         const b = await box(sel);
         if (b && Math.min(c.x + c.w, b.x + b.w) > Math.max(c.x, b.x) && Math.min(c.y + c.h, b.y + b.h) > Math.max(c.y, b.y)) out.push(`covers ${sel}`);
       }
