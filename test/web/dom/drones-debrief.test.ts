@@ -1,7 +1,7 @@
 // The debrief through the live drone controller over the real view (#213 AC 1–3): the panel's button starts a
 // debrief mission on its session; a session that appears after a rescan is offered once by the notice, never
-// on the first load, held while a mission is open and shown when it closes; a passed
-// debrief marks its drone's label and panel at once.
+// on the first load, held while a mission, the help legend or a tour card is open and shown when they close;
+// a passed debrief marks its drone's label and panel at once.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DroneSession, DroneView } from '../../../src/core/contract/drones.js';
 import type { MissionTarget } from '../../../web/src/mission/text.js';
@@ -55,6 +55,8 @@ describe('the debrief through the drone controller', () => {
   let notice: FakeNotice;
   let started: MissionTarget[];
   let missionOpen: boolean;
+  let helpOpen: boolean;
+  let tourOpen: boolean;
   let current: DroneView;
   const refresh = async (v: DroneView) => { current = v; await ctl.refresh(head); };
   const labels = () => ((view as unknown as { system: { fleet: { entries: { key: string; label: string | null }[] } } }).system.fleet.entries).map((e) => [e.key, e.label]);
@@ -65,12 +67,14 @@ describe('the debrief through the drone controller', () => {
     shown.marks = [];
     started = [];
     missionOpen = false;
+    helpOpen = false;
+    tourOpen = false;
     view = new View({} as HTMLCanvasElement, {} as HTMLCanvasElement);
     await view.load(miniLayout);
     notice = new FakeNotice();
     const client = { drones: async () => current, droneDetail: () => new Promise<never>(() => {}) };
     ctl = new Drones({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0,
-      debrief: (t) => started.push(t), fog: () => null, missionOpen: () => missionOpen }, notice as never);
+      debrief: (t) => started.push(t), fog: () => null, missionOpen: () => missionOpen, helpOpen: () => helpOpen, tourOpen: () => tourOpen }, notice as never);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -109,6 +113,20 @@ describe('the debrief through the drone controller', () => {
     ctl.offerHeld();
     expect(notice.shownText).toHaveLength(1);
     ctl.offerHeld(); // shown once
+    expect(notice.shownText).toHaveLength(1);
+  });
+
+  it('holds the offer while the help legend or a tour card is open, which it would cover, and shows it once both close (AC 2)', async () => {
+    await refresh(miniDrones);
+    helpOpen = true;
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    expect(notice.shownText).toEqual([]);
+    helpOpen = false;
+    tourOpen = true; // "replay the tour": the legend closed and a tour card opened
+    ctl.offerHeld();
+    expect(notice.shownText).toEqual([]);
+    tourOpen = false;
+    ctl.offerHeld();
     expect(notice.shownText).toHaveLength(1);
   });
 

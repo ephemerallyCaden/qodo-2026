@@ -55,9 +55,12 @@ describe('the notice', () => {
     expect(noticeFor([session(6, { endedAt: '2026-12-02T15:00:00Z' }), session(5, { endedAt: '2026-12-02T15:00:00Z' })], seen)?.key).toBe(session(5).key);
   });
 
-  it('never shows while a mission is open', () => {
-    expect(noticeAllowed({ missionOpen: false })).toBe(true);
-    expect(noticeAllowed({ missionOpen: true })).toBe(false);
+  it('never shows while a mission, the help legend or a tour card is open', () => {
+    const none = { missionOpen: false, helpOpen: false, tourOpen: false };
+    expect(noticeAllowed(none)).toBe(true);
+    expect(noticeAllowed({ ...none, missionOpen: true })).toBe(false);
+    expect(noticeAllowed({ ...none, helpOpen: true })).toBe(false);
+    expect(noticeAllowed({ ...none, tourOpen: true })).toBe(false);
   });
 
   it('says what is new and where, in plain words', () => {

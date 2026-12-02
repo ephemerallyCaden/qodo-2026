@@ -231,6 +231,26 @@ describe('the tour\'s state machine', () => {
     expect(c.shown).toHaveLength(2);
   });
 
+  it('tells its host once it has ended, finished or skipped, never while it runs (#213: a held debrief notice shows then)', () => {
+    const h = fakeHost();
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    const ends: boolean[] = [];
+    h.host.ended = () => { ends.push(tour.running); };
+    tour.start();
+    c.press().next();
+    expect(ends).toEqual([]);
+    c.press().skip();
+    expect(ends).toEqual([false]); // told after it stopped running
+    tour.skip(); // not running: nothing to end
+    expect(ends).toEqual([false]);
+    tour.start();
+    for (let i = 1; i < 7; i++) c.press().next();
+    expect(ends).toEqual([false]);
+    c.press().next(); // Finish
+    expect(ends).toEqual([false, false]);
+  });
+
   it('replays from the first card, rebuilt for what the scan holds now, even while running', () => {
     const has = { drones: true, crew: true, debris: true };
     const h = fakeHost({ has });

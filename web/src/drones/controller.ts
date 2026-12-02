@@ -39,6 +39,10 @@ export interface DronesHost {
   fog(): FogView | null;
   /** #213: whether a mission is open (the notice never interrupts one). */
   missionOpen(): boolean;
+  /** #213: whether the help legend (`#help-panel`) is open; the notice never covers it. */
+  helpOpen(): boolean;
+  /** #213: whether a tour card (`#tour`) is open; the notice never covers it. */
+  tourOpen(): boolean;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -115,11 +119,11 @@ export class Drones {
     if (s) this.panel.showDebrief(this.debriefed(s));
   }
 
-  /** #213: shows a held notice once no mission is open (call it when one closes). */
+  /** #213: shows a held notice once no mission, help legend or tour card is open (call it when one closes). */
   offerHeld(): void {
     const s = this.pending;
     if (!s) return;
-    if (!noticeAllowed({ missionOpen: this.host.missionOpen() })) return;
+    if (!noticeAllowed({ missionOpen: this.host.missionOpen(), helpOpen: this.host.helpOpen(), tourOpen: this.host.tourOpen() })) return;
     this.pending = null;
     if (!this.data?.sessions.some((x) => x.key === s.key)) return; // gone with a rescan meanwhile
     const text = noticeText(s, this.homeName(s));

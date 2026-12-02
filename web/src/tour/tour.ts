@@ -50,6 +50,8 @@ export interface TourHost {
    * run. Off again before the keyboard goes back to it.
    */
   modal?(on: boolean): void;
+  /** Told once the tour ends, finished or skipped, after its card hid (a held debrief notice may show then, #213). */
+  ended?(): void;
 }
 
 /** The class a pointed-at element wears while its card shows (style.css). */
@@ -237,6 +239,7 @@ export class Tour {
     if (this.held) { this.held = false; this.host.modal?.(false); } // before the keyboard goes back to the map
     this.card.hide(() => this.host.release());
     this.host.announce(how === 'finished' ? 'tour finished' : 'tour skipped: the help button replays it');
+    this.host.ended?.();
     void this.markSeen();
   }
 

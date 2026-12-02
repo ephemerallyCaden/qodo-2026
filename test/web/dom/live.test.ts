@@ -40,8 +40,10 @@ vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {}
 // The connections panel (#212) has its own DOM test: a no-op here.
 vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
 // The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
-vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
-vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { release = () => {}; replay = null; scale() {} rescale() {} } }));
+// Each stand-in records itself, so the debrief notice's tests (#213) can open and close them.
+const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; replay: (() => void) | null }[] }));
+vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); } show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
 
 const HEAD = miniLayout.source.head;
 const OTHER = 'b'.repeat(40);
@@ -524,6 +526,70 @@ describe('drones in live mode (#80)', () => {
     await vi.waitFor(() => expect(l.layouts.length).toBe(0));
     await vi.waitFor(() => expect(l.view.selectedDrone).toBeNull());
     slow.resolve(droneView(OTHER, []));
+  });
+});
+
+describe('the debrief notice waits out the help legend and the tour, which it would cover (#213)', () => {
+  const [a] = miniLayout.planets.map((p) => p.dirId);
+  /** The notice's element as DebriefNotice finds it by id; its text and buttons are made with document.createElement. */
+  type Fake = { textContent: string; hidden: boolean; children: Fake[] };
+  let notice: Fake;
+  beforeEach(() => {
+    const el = () => ({ textContent: '', className: '', type: '', hidden: true, children: [] as Fake[],
+      append(...c: Fake[]) { this.children.push(...c); }, replaceChildren(...c: Fake[]) { this.children = c; }, addEventListener() {} });
+    notice = el();
+    els.set('debrief-notice', notice);
+    Object.assign(document, { createElement: el, querySelector: () => null }); // the notice's parts; the tour finds no marked target here
+    vi.stubGlobal('HTMLElement', class {}); // the tour's card keeps clear of shown panels: no stand-in here is one
+  });
+  const offered = () => !notice.hidden && notice.children[0]?.textContent.startsWith('A new claude-code session changed files on ');
+  /** Live mode whose next drone refresh brings a session it hasn't drawn (the first load drew none). */
+  const withNewSession = async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD) });
+    // what the tour's card avoids reads the label canvas: none laid out here
+    Object.assign(l.view.labels, { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } });
+    const arrive = async () => {
+      l.droneAnswers.push(async () => droneView(HEAD, [session(7, a!)]));
+      l.send({ type: 'snapshot', head: HEAD });
+      await vi.waitFor(() => expect(l.view.drawn.length).toBe(1));
+      await new Promise((r) => setTimeout(r, 10));
+    };
+    return { l, arrive, legend: onboarding.legends.at(-1)!, card: () => onboarding.cards.at(-1)! };
+  };
+
+  it('holds it while the legend is open and shows it once the legend closes', async () => {
+    const { l, arrive, legend } = await withNewSession();
+    legend.isOpen = true;
+    await arrive();
+    expect(offered()).toBe(false);
+    expect(l.status.some((t) => t.startsWith('A new'))).toBe(false);
+    legend.isOpen = false;
+    legend.release(); // it closed
+    await Promise.resolve();
+    expect(offered()).toBe(true);
+    expect(l.last()).toMatch(/^A new claude-code session changed files on /);
+  });
+
+  it('holds it while a tour card is open and shows it once the tour ends', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    legend.replay!(); // the help control's "replay the tour"
+    await arrive();
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
+  });
+
+  it('a "replay the tour" from the open legend holds it through the tour, not just the legend', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    legend.isOpen = true;
+    await arrive();
+    legend.isOpen = false; // the replay button closes the legend, then starts the tour
+    legend.release();
+    legend.replay!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
   });
 });
 

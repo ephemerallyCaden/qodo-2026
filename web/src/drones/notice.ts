@@ -1,5 +1,6 @@
 // The debrief notice (#213 AC 2): a small, dismissable offer to debrief a new agent session of yours, shown
-// at most once per session (only one first drawn after a rescan) and never while a mission is open. It never
+// at most once per session (only one first drawn after a rescan) and never while a mission, the help legend or
+// a tour card is open (it's held, and shown once they close: it would cover the last two). It never
 // takes the keyboard (it's said once instead). There's no "don't offer again": `commet open` serves each launch
 // on a new port, so a browser-kept switch wouldn't hold for the repo, and the offer is rare enough without one
 // (the lead, 2026-12-02). Crisp DOM outside the pixel pass, every string set with textContent.

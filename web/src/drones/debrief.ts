@@ -44,8 +44,11 @@ export function noticeFor(sessions: readonly DroneSession[], seen: ReadonlySet<s
   return fresh[0] ?? null;
 }
 
-/** Whether the notice may show now: never while a mission is open (it never interrupts one). */
-export const noticeAllowed = (o: { missionOpen: boolean }): boolean => !o.missionOpen;
+/** What the notice waits out: an open mission (it never interrupts one), the help legend or a tour card (it never covers them). */
+export interface NoticeBlockers { missionOpen: boolean; helpOpen: boolean; tourOpen: boolean }
+
+/** Whether the notice may show now: only while nothing it waits out is open. */
+export const noticeAllowed = (o: NoticeBlockers): boolean => !o.missionOpen && !o.helpOpen && !o.tourOpen;
 
 /** The notice's words: what's new and where, and what pressing it does. */
 export function noticeText(s: DroneSession, homeName: string): string {
