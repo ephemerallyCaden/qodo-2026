@@ -193,9 +193,10 @@ test.describe('demo site', () => {
     expect(await page.locator('#demo-title canvas').evaluateAll((cs) => cs.map((c) => c.id))).toEqual(['title-pixels']);
     await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
     expect(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
-    // the card fits 1280×720 in OpenDyslexic too, its spacing in internal pixels (title-logo W2; about 19 px to spare)
-    await page.evaluate(() => document.fonts.ready);
-    await expect.poll(() => page.$eval('#demo-title .card', (c) => c.scrollHeight - c.clientHeight)).toBeLessThanOrEqual(0);
+    // the card fits 1280×720 in OpenDyslexic too, its spacing in internal pixels (title-logo W2; about 7 px to spare),
+    // measured once the font is in (until then the fallback font's lines are taller)
+    await page.waitForFunction(() => document.fonts.check('12px OpenDyslexic'), null, { timeout: 30_000 });
+    await expect.poll(() => page.$eval('#demo-title .card', (c) => c.scrollHeight - c.clientHeight), { timeout: 15_000 }).toBeLessThanOrEqual(0);
     expect(await page.$eval('#demo-title .fine', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
     await expect(page.locator('#demo-title .fine').first()).toContainText('nothing you do leaves it'); // R10: true with the remembered font
     await page.evaluate(() => document.fonts.ready);
@@ -226,8 +227,9 @@ test.describe('demo site', () => {
 
   // The title card on the view's grid (title-logo W1 W2 W4 W5): concept E's wordmark, DEMO and Play are painted into
   // one layer the size of the view canvas, at internal-pixel places; the pitch at the labels' (finer) scale.
-  // 960×540 takes whichever lockup the rule picks: its card fits stacked with about 8 px to spare in pixel mode, so one
-  // more line of text on a machine with wider fonts makes it side by side, and it fits either way.
+  // 960×540 takes whichever lockup the rule picks: its stacked card is 1 px too tall in pixel mode here (507 in 506), so
+  // it's side by side with 56 px to spare, and a line less of text on another machine's fonts could make it stacked; it
+  // fits either way.
   for (const [w, h, k, lockup, fits] of [[1280, 720, 4, 'stacked', true], [960, 540, 3, null, true], [640, 360, 2, 'side', false]] as const) {
     test.describe(`the title at ${w}×${h}`, () => {
       test.use({ viewport: { width: w, height: h } });
