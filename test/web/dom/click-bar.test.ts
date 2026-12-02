@@ -110,9 +110,9 @@ describe('a fly button by pointer, keyboard or switch (T3)', () => {
     const input = new Input(map as unknown as HTMLElement, { wake: () => {}, click: () => {}, cycle: () => {}, release: () => {}, home: () => {} });
     for (const type of ['mouse', 'touch', 'pen'] as const) {
       pointerDown(button(rise.does), type);
-      expect(input.take().keys.has('up'), `${type}: rise is still held`).toBe(true);
+      expect(input.take().keys?.has('up'), `${type}: rise is still held`).toBe(true);
       button(rise.does).dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
-      expect(input.take().keys.has('up'), `${type}: let go`).toBe(false);
+      expect(input.take().keys?.has('up'), `${type}: let go`).toBe(false);
     }
   });
 
