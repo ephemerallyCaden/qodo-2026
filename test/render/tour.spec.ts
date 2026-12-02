@@ -25,7 +25,7 @@ const item = async <T>(map: Record<string, string>, id: string, missing: T): Pro
 /** The HUD's controls: none may ever be under the card. */
 const CONTROLS = ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle'];
 /** The panels: none may be under the card while it's open either. */
-const PANELS = ['#panel', '#drone-panel', '#crew-panel', '#debris-panel', '#tree'];
+const PANELS = ['#panel', '#drone-panel', '#crew-panel', '#debris-panel', '#tree', '#connections'];
 
 const servers: CommetServer[] = [];
 test.afterEach(async () => { for (const s of servers.splice(0)) await s.close(); });

@@ -37,7 +37,7 @@ export interface LiveTourDeps {
 }
 
 /** The elements the card stays clear of: the HUD's controls and counts, every panel and the demo's badge. */
-export const AVOID = ['hud', 'counts', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree', 'help-panel', 'demo-badge'] as const;
+export const AVOID = ['hud', 'counts', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree', 'connections', 'help-panel', 'demo-badge'] as const;
 
 /** An element's box when it's shown and laid out, else null. */
 function shownBox(e: Element | null): Box | null {
@@ -105,8 +105,9 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
       if (!stage) return;
       if (on) { wasInert = stage.inert; stage.inert = true; } else stage.inert = wasInert;
     },
-    // the user is exploring once the camera moved, something is selected, or the legend or the directory view is open
+    // the user is exploring once the camera moved, something is selected, or the legend, the directory view or the
+    // connections panel (#212) is open
     idle: () => d.still() && d.view.selectedDrone === null && d.view.selectedPerson === null && d.view.debris.selected === null
-      && !shownBox(document.getElementById('help-panel')) && !shownBox(document.getElementById('tree')),
+      && !['help-panel', 'tree', 'connections'].some((id) => shownBox(document.getElementById(id))),
   };
 }

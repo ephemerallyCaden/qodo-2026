@@ -428,7 +428,7 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     getBoundingClientRect() { return this.hidden ? { left: 0, top: 0, width: 0, height: 0 } : { left: 8, top: 400, width: 300, height: 200 }; }
     closest() { return null; }
   }
-  const page = { 'help-panel': new Box(), tree: new Box() } as Record<string, Box & { inert?: boolean }>;
+  const page = { 'help-panel': new Box(), tree: new Box(), connections: new Box() } as Record<string, Box & { inert?: boolean }>;
   beforeEach(() => {
     for (const b of Object.values(page)) b.hidden = true;
     vi.stubGlobal('HTMLElement', Box);
@@ -457,10 +457,21 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     page['tree']!.hidden = false; // the directory view
     expect(host().h.idle!()).toBe(false);
     page['tree']!.hidden = true;
+    page['connections']!.hidden = false; // the connections panel (#212), in the directory view's place
+    expect(host().h.idle!()).toBe(false);
+    page['connections']!.hidden = true;
     expect(host(false).h.idle!()).toBe(false); // the camera moved
     const { h, view } = host();
     view.selectedDrone = 's_0123456789abcd';
     expect(h.idle!()).toBe(false);
+  });
+
+  it('keeps the card off the connections panel (#212) as off every other panel', () => {
+    page['connections']!.hidden = false;
+    const { h } = host();
+    expect(h.avoid()).toContainEqual({ x: 8, y: 400, w: 300, h: 200 });
+    page['connections']!.hidden = true;
+    expect(h.avoid()).not.toContainEqual({ x: 8, y: 400, w: 300, h: 200 });
   });
 
   it('makes the map inert while a card is open, so a click or a key never reaches it, and gives back what it had (Qodo ee4e995e)', () => {
