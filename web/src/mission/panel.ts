@@ -136,7 +136,8 @@ export class MissionPanel {
         if (gen !== this.gen) return; // closed or restarted while the fog was refetched (Qodo 63e2cfd1)
         return this.show({ kind: 'problem', ...problem! });
       }
-      this.run = { quizId: r.quizId, mode: r.mode, at, files: r.files, recorded: r.recorded === true, marks: [] };
+      // The file to point at is read at the quiz's own commit: a debrief's is its session's newest (Qodo e85f8d07).
+      this.run = { quizId: r.quizId, mode: r.mode, at: r.at, files: r.files, recorded: r.recorded === true, marks: [] };
       this.host.announce(`${missionTitle(target, r.mode)}. Question 1: ${r.question.prompt}`);
       this.show({ kind: 'question', q: r.question, feedback: null });
     } catch (e) {

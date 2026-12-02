@@ -75,6 +75,7 @@ export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
   const e: string[] = [];
   if (typeof v['quizId'] !== 'string' || !QUIZ_ID.test(v['quizId'])) e.push('quizId must be an id');
   if (!['file', 'change', 'debrief'].includes(v['mode'] as string)) e.push('mode must be file, change or debrief');
+  if (typeof v['at'] !== 'string' || !SHA.test(v['at'])) e.push('at must be the commit the quiz is on');
   if (v['recorded'] !== undefined && v['recorded'] !== true) e.push('recorded is true or absent');
   const files = v['files'];
   if (!Array.isArray(files) || files.length === 0 || files.length > 16 || !files.every((f) => isObj(f) && typeof f['fileId'] === 'string' && FILE_ID.test(f['fileId']) && str(f['path'], MAX_PATH))) {

@@ -39,7 +39,7 @@ export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>,
       const quizId = `demo${++n}`;
       const r = { rec, state };
       quizzes.set(quizId, r);
-      return { ok: true, quizId, mode: 'file', files: [{ fileId: rec.fileId, path: rec.path }], question: view(r), recorded: true };
+      return { ok: true, quizId, mode: 'file', at, files: [{ fileId: rec.fileId, path: rec.path }], question: view(r), recorded: true };
     },
     async answer(body): Promise<QuizAnswerResult> {
       const r = quizzes.get(body.quizId);

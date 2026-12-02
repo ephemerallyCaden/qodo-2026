@@ -16,6 +16,7 @@ import { AGENT_API, QUIZ_FLAGS_FILE } from '../../src/core/contract/agent.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { readQuizFlags } from '../../src/state/agent.js';
+import * as scanDiff from '../../src/scan/diff.js';
 import * as chart from '../../src/state/chart.js';
 import { sessionKey } from '../../src/core/hash.js';
 import type { SnapshotV02 } from '../../src/core/snapshot/types.js';
@@ -32,6 +33,14 @@ vi.mock('../../src/state/chart.js', async (orig) => {
   return { ...real, writeQuizPass: vi.fn(real.writeQuizPass) };
 });
 const passes = vi.mocked(chart.writeQuizPass);
+// fileDiff passes through; a test can make one answer come back cut off (Qodo 42de74e7).
+vi.mock('../../src/scan/diff.js', async (orig) => {
+  const real = await orig<typeof import('../../src/scan/diff.js')>();
+  return { ...real, fileDiff: vi.fn(real.fileDiff) };
+});
+const diffs = vi.mocked(scanDiff.fileDiff);
+/** The next fileDiff answers as git would past DIFF_LIMITS: cut off. */
+const cutNextDiff = () => diffs.mockImplementationOnce(async (...a) => ({ ...(await vi.importActual<typeof import('../../src/scan/diff.js')>('../../src/scan/diff.js')).fileDiff(...a), truncated: true }));
 
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude-203') };
 const LINES = ['export function main() {', '  const a = 1;', '', '  return a + 1;', '}', '// tail', 'export const b = 2;', 'export const c = 3;'];
@@ -441,7 +450,7 @@ describe('#203 the debrief (U15): a quiz on what one agent session changed', () 
     const cleared = last!.ok ? last!.done!.cleared : [];
     expect(cleared.length).toBeGreaterThan(0);
     expect(passes).toHaveBeenCalledTimes(1); // one all-or-nothing write for every cleared file (Qodo 3f60a407)
-    expect(passes.mock.calls[0]![1]).toEqual(cleared.map((fileId) => ({ fileId, at: head })));
+    expect(passes.mock.calls[0]![1]).toEqual(cleared.map((fileId) => ({ fileId, at: s.at }))); // at the session's newest commit (Qodo e85f8d07)
     const fog = await chart.readFog(dir);
     for (const id of cleared) expect(fog.files.find((f) => f.fileId === id)?.state).toBe('clear');
     expect(await quiz.start({ mode: 'debrief', at: head, session: 's_00000000000000' })).toEqual({ ok: false, error: 'not-found' });
@@ -517,5 +526,77 @@ describe('#203 Qodo 3f60a407: a debrief\'s passes are all or nothing', () => {
     expect(fog.files.find((f) => f.fileId === fileIdOf('src/a.ts'))?.state).not.toBe('clear');
     const chartFile = join(state, 'chart.json');
     expect(existsSync(chartFile) ? (JSON.parse(readFileSync(chartFile, 'utf8')) as { clears: unknown[] }).clears : []).toEqual([]);
+  });
+});
+
+describe('#203 round 2: change quizzes and debriefs on partial or later input', () => {
+  const SID = '7a7a7a7a-7a7a-4a7a-8a7a-7a7a7a7a7a7a';
+  const at = (t: string) => `2026-10-10T${t}.000Z`;
+  const L = (tag: string) => [1, 2, 3, 4, 5].map((i) => `export const ${tag}${i} = ${i};`);
+  const files = { 'src/a.ts': L('a'), 'src/b.ts': L('b') };
+  let dir = '';
+  let sessionNewest = '';
+  let head = '';
+  let state = '';
+  let sessionLinesA: string[] = [];
+
+  beforeAll(async () => {
+    const repo = miniRepo(Object.entries(files).map(([path, lines], i) => ({ id: `c${i}`, at: at(`09:0${i}:00`).replace('.000Z', 'Z'), path, lines })));
+    dir = repo.dir;
+    const s = session(SID, dir);
+    const edit = (n: number, t: string, path: keyof typeof files) => [
+      s.call(`a${n}`, at(t), 'Write', { file_path: join(dir, path) }),
+      s.result(`r${n}`, `a${n}`, at(t.replace(/:(\d\d)$/, (_, x: string) => `:${String(Number(x) + 1).padStart(2, '0')}`)), createResult(join(dir, path), files[path])),
+    ];
+    const projects = miniClaude({ [SID]: [s.user('u1', at('08:00:00')), ...edit(1, '08:10:10', 'src/a.ts'), ...edit(2, '08:20:10', 'src/b.ts'), s.user('u9', at('08:30:00'))] });
+    const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+    sessionNewest = g('rev-parse', 'HEAD');
+    sessionLinesA = files['src/a.ts'];
+    // A teammate edits a.ts after the session: not the session's change.
+    writeFileSync(join(dir, 'src/a.ts'), `${['// teammate', ...files['src/a.ts']].join('\n')}\n`);
+    execFileSync('git', ['commit', '-qam', 'teammate'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_NAME: 'Other', GIT_AUTHOR_EMAIL: 'other@example.com', GIT_AUTHOR_DATE: '2026-10-10T11:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T11:00:00Z' } });
+    expect((await cli(['scan'], dir, { ...process.env, CLAUDE_CONFIG_DIR: dirname(projects) })).code).toBe(0);
+    state = join(dir, '.git', 'commet');
+    const snap = JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) as SnapshotV02;
+    head = snap.repo.head;
+    snap.sessions.find((x) => x.key === sessionKey('claude-code', SID))!.commits = snap.commits.filter((c) => c.sha !== head).map((c) => c.sha);
+    writeAtomic(join(state, 'snapshot.json'), JSON.stringify(snap));
+  });
+
+  const routes = (bridge = fakeBridge()) => ({ bridge, quiz: quizRoutes({ repoDir: dir, stateDir: state, bridge, readFile: (path, rev) => headBlob(dir, path, rev) }) });
+
+  it('a debrief diffs and reads the session\'s own commits, not the HEAD others moved since (Qodo e85f8d07)', async () => {
+    const { bridge, quiz } = routes();
+    const s = await quiz.start({ mode: 'debrief', at: head, session: sessionKey('claude-code', SID) });
+    if (!s.ok) throw new Error(JSON.stringify(s));
+    expect(s.at).toBe(sessionNewest);
+    const a = bridge.debrief[0]!.files.find((f) => f.path === 'src/a.ts')!;
+    expect(a.lines).toEqual(sessionLinesA); // the session's version, without the teammate's line
+    expect(a.ranges).toEqual([[1, 5]]);
+    // The file view of the quiz is at its own commit.
+    expect(await quiz.file({ fileId: fileIdOf('src/a.ts'), at: s.at })).toMatchObject({ ok: true, lines: sessionLinesA });
+  });
+
+  it('never quizzes a cut-off diff: a debrief is refused (Qodo 42de74e7)', async () => {
+    const { bridge, quiz } = routes();
+    cutNextDiff();
+    expect(await quiz.start({ mode: 'debrief', at: head, session: sessionKey('claude-code', SID) })).toEqual({ ok: false, error: 'not-sendable', why: 'too-large' });
+    expect(bridge.debrief).toHaveLength(0);
+  });
+
+  it('a change quiz on a cut-off diff is refused, and a file start quizzes the whole file (Qodo 42de74e7)', async () => {
+    const { bridge, quiz } = routes();
+    // Clear a.ts at the commit before the teammate's, so it has a change since its pass.
+    const older = execFileSync('git', ['rev-parse', 'HEAD~1'], { cwd: dir, encoding: 'utf8' }).trim();
+    expect((await chart.writeQuizPass(await chart.openFogSource(dir), { fileId: fileIdOf('src/a.ts'), at: older })).ok).toBe(true);
+    cutNextDiff();
+    expect(await quiz.start({ mode: 'change', at: head, fileId: fileIdOf('src/a.ts') })).toEqual({ ok: false, error: 'not-sendable', why: 'too-large' });
+    cutNextDiff();
+    const f = await quiz.start({ mode: 'file', at: head, fileId: fileIdOf('src/a.ts') });
+    expect(f).toMatchObject({ ok: true, mode: 'file' });
+    expect(bridge.quiz.at(-1)!.change).toBeUndefined();
+    // Without the cut, the same start is the change quiz.
+    const c = await quiz.start({ mode: 'file', at: head, fileId: fileIdOf('src/a.ts') });
+    expect(c).toMatchObject({ ok: true, mode: 'change' });
   });
 });

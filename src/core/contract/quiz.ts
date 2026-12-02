@@ -4,7 +4,7 @@
 // QuestionView, with no answer and no cite; both come back only in the answer to it. The pool, the answers
 // and the session live in the server's memory (src/server/quiz.ts), or in the demo's page, never in a file.
 import type { AgentQuestion, QuizAnswerResult as BridgeAnswer, QuizMode, QuizStartResult as BridgeStart } from './agent.js';
-import type { FileId } from '../snapshot/types.js';
+import type { FileId, Sha } from '../snapshot/types.js';
 
 export type {
   NotSendableWhy, QuestionView, QuizAnswerBody, QuizDone, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody,
@@ -18,10 +18,11 @@ export const QUIZ_MAX = 5;
  * `POST /api/quiz/start`'s answer. `mode` says which quiz it became: a file quiz on a file that was cleared
  * and has changed since is asked about the change only (U2). `no-change`: a change quiz on a file with no
  * change since its last pass. `no-questions`: the pool left nothing to ask (flags used it up); the next
- * start asks the agent for a fresh one. `not-recorded` (the demo only): no recorded pool for that file.
+ * start asks the agent for a fresh one. `not-recorded` (the demo only): no recorded pool for that file. `at`
+ * is the commit the quiz is on, for `GET /api/quiz/file`: the head, or a debrief's session's newest commit.
  */
 export type QuizStartResult =
-  | (Extract<BridgeStart, { ok: true }> & { mode: QuizMode })
+  | (Extract<BridgeStart, { ok: true }> & { mode: QuizMode; at: Sha })
   | Exclude<BridgeStart, { ok: true }>
   | { ok: false; error: 'no-change' | 'no-questions'; head?: undefined }
   /** The demo only: no recorded questions for this file; `files` are the paths that have them. */

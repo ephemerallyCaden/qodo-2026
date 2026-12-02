@@ -73,7 +73,7 @@ function fakeQuiz(start?: QuizStartResult) {
   const view = () => questionView(s!, () => FILE)!;
   const calls: string[] = [];
   const quiz: QuizClient = {
-    async start() { calls.push('start'); if (start) return start; s = startQuiz(pool); return { ok: true, quizId: 'q1', mode: 'file', files: [{ fileId: FILE, path: PATH }], question: view() }; },
+    async start() { calls.push('start'); if (start) return start; s = startQuiz(pool); return { ok: true, quizId: 'q1', mode: 'file', at: HEAD, files: [{ fileId: FILE, path: PATH }], question: view() }; },
     async answer(b): Promise<QuizAnswerResult> {
       calls.push('answer');
       const q = s!.pool[s!.asked.at(-1)!.q]!;

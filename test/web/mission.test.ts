@@ -28,7 +28,7 @@ describe('missionFile (#203 AC1)', () => {
 
 describe('the quiz answers\' checks', () => {
   const q = { questionId: '0', kind: 'choice', difficulty: 1, prompt: 'p', choices: ['a', 'b', 'c', 'd'], index: 1, max: 5 };
-  const start = { ok: true, quizId: 'abc', mode: 'file', files: [{ fileId: id(1), path: 'aa/z.ts' }], question: q };
+  const start = { ok: true, quizId: 'abc', mode: 'file', at: 'a'.repeat(40), files: [{ fileId: id(1), path: 'aa/z.ts' }], question: q };
   it('takes a well-formed start and every known refusal', () => {
     expect(checkQuizStart(start).ok).toBe(true);
     for (const r of [{ ok: false, error: 'unknown-head', head: 'b'.repeat(40) }, { ok: false, error: 'unavailable', reason: 'timeout' }, { ok: false, error: 'not-sendable', why: 'secret' },

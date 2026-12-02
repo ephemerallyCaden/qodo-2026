@@ -83,7 +83,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
   const view = (quiz: Quiz): QuestionView | null => questionView(quiz.state, (path) => quiz.files.find((f) => f.path === path)?.fileId);
 
   /** A checked pool, served: the quiz, or why there isn't one. */
-  async function begin(src: FogSource, mode: QuizMode, files: Quiz['files'], key: string, got: QuestionsResult): Promise<QuizStartResult> {
+  /** `at`: the commit the quiz is on (HEAD for a file or change quiz; a debrief's session's newest commit). */
+  async function begin(src: FogSource, mode: QuizMode, files: Quiz['files'], key: string, got: QuestionsResult, at: Sha = src.base.snapshot.repo.head): Promise<QuizStartResult> {
     if (!got.ok) {
       if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: 'excluded' };
       // The bridge's own refusal of an empty change (no call made): this module checks first, so only a race reaches it.
@@ -96,7 +97,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     // Checked again by the bridge's own rule (§5): a cite in a sent file, in bounds, and in a change quiz or debrief inside its hunks.
     const pool = got.questions.filter((q) => !flagged.has(questionHash(q)) && questionProblem(q, files, { change }) === null);
     const state = startQuiz(pool);
-    const quiz: Quiz = { mode, at: src.base.snapshot.repo.head, files, change, state, key };
+    const quiz: Quiz = { mode, at, files, change, state, key };
     if (state.done) {
       // Nothing left to ask from this pool (flags used it up): the next start asks for a fresh one.
       finish('', quiz);
@@ -105,7 +106,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const id = newId();
     quizzes.set(id, quiz);
     while (quizzes.size > MAX_QUIZZES) quizzes.delete(quizzes.keys().next().value!);
-    return { ok: true, quizId: id, mode, files: files.map((f) => ({ fileId: f.fileId, path: f.path })), question: view(quiz)! };
+    return { ok: true, quizId: id, mode, at, files: files.map((f) => ({ fileId: f.fileId, path: f.path })), question: view(quiz)! };
   }
 
   async function startFile(src: FogSource, fileId: FileId, mode: 'file' | 'change'): Promise<QuizStartResult> {
@@ -120,7 +121,11 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     let ranges: LineRange[] = [];
     if (since) {
       const diff = await fileDiff(git(), since.base, head, since.oldPath ? [entry.path, since.oldPath] : [entry.path]);
-      ranges = newSideRanges(diff.sections.find((s) => s.path === entry.path)?.hunks ?? []);
+      // A cut-off diff is partial input (Qodo 42de74e7): never a change quiz. A `change` start is refused; a `file`
+      // start quizzes the whole file, which a pass then clears as a whole.
+      if (diff.truncated) {
+        if (mode === 'change') return { ok: false, error: 'not-sendable', why: 'too-large' };
+      } else ranges = newSideRanges(diff.sections.find((s) => s.path === entry.path)?.hunks ?? []);
     }
     // A change with no new-side hunk (a rename, a deletion of the whole content) is quizzed as the whole file.
     if (mode === 'change' && ranges.length === 0) return { ok: false, error: 'no-change' };
@@ -137,29 +142,35 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const head = src.base.snapshot.repo.head;
     const s = (src.base.snapshot.sessions ?? []).find((x) => x.key === sessionKey);
     if (!s || s.inferred !== false) return { ok: false, error: 'not-found' };
-    // The session's oldest commit in the window: its changes are what lies between that commit's parent and HEAD.
+    // The session's own commits in the window: its changes lie between its oldest commit's parent and its newest
+    // commit, never up to a HEAD others moved since (Qodo e85f8d07). The quiz is on that version: the files are
+    // read there, and a pass clears them as of it, so a later change by someone else mists them again.
     const seqs = s.commits.map((c) => src.base.seqOf.get(c)).filter((n): n is number => n !== undefined);
     if (seqs.length === 0) return { ok: false, error: 'no-change' };
-    const oldest = src.base.snapshot.commits.find((c) => c.seq === Math.min(...seqs))!.sha;
+    const shaOf = (seq: number) => src.base.snapshot.commits.find((c) => c.seq === seq)!.sha;
+    const oldest = shaOf(Math.min(...seqs));
+    const newest = shaOf(Math.max(...seqs));
     const base = (await firstParent(git(), oldest)) ?? emptyTreeFor(head);
     const byId = new Map(src.base.files.map((f) => [f.id, f]));
     const entries = s.files.map((id) => byId.get(id)).filter((f) => f !== undefined).slice(0, MAX_DEBRIEF_FILES);
     if (entries.length === 0) return { ok: false, error: 'no-change' };
-    const diff = await fileDiff(git(), base, head, entries.map((f) => f.path));
+    const diff = await fileDiff(git(), base, newest, entries.map((f) => f.path));
+    // A cut-off diff is partial input (Qodo 42de74e7): no debrief on it.
+    if (diff.truncated) return { ok: false, error: 'not-sendable', why: 'too-large' };
     const files: (Quiz['files'][number] & { ranges: LineRange[] })[] = [];
     let refused: NotSendableWhy | null = null;
     for (const f of entries) {
       const hunks = diff.sections.find((x) => x.path === f.path)?.hunks ?? [];
       const ranges = newSideRanges(hunks);
       if (ranges.length === 0) continue;
-      const sent = await deps.readFile(f.path, head);
+      const sent = await deps.readFile(f.path, newest);
       if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent.why; continue; } // refused whole, never redacted (§9)
       files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha, ranges });
     }
     if (files.length === 0) return refused ? { ok: false, error: 'not-sendable', why: refused } : { ok: false, error: 'no-change' };
     const key = `debrief\0${sessionKey}\0${sorted(files, (f) => f.fileId).map((f) => `${f.fileId}:${f.blobSha}`).join(',')}`;
     const got = await deps.bridge.debriefQuestions({ sessionKey, files: files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, lines: [...f.lines], ranges: f.ranges })) });
-    return begin(src, 'debrief', files, key, got);
+    return begin(src, 'debrief', files, key, got, newest);
   }
 
   /** The files a passed quiz clears: its one file, or, for a debrief, each file a right answer cited. */
@@ -230,10 +241,11 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     async file(q) {
       const src = await openFogSource(deps.repoDir);
       const head = src.base.snapshot.repo.head;
-      if (q.at !== head) return { ok: false, error: 'unknown-head', head };
+      // HEAD, or the commit a debrief is on (its start's `at`): any commit of the window (Qodo e85f8d07).
+      if (!src.base.seqOf.has(q.at)) return { ok: false, error: 'unknown-head', head };
       const entry = src.base.files.find((f) => f.id === q.fileId);
       if (!entry) return { ok: false, error: 'not-found' };
-      const sent = await deps.readFile(entry.path, head);
+      const sent = await deps.readFile(entry.path, q.at);
       if (!sent.ok) return sent;
       return { ok: true, fileId: q.fileId, path: entry.path, lines: sent.lines };
     },
