@@ -112,6 +112,21 @@ describe('View.setDrones: the newest fleet wins (#229)', () => {
     expect(await second).toBe(true);
     expect(drawnKeys(view)).toEqual(keysOf(NEWER));
   });
+
+  it('relabelling the drones drawn changes their labels only, and never drops a fleet still compiling (#213, Qodo 9c85ccbd)', async () => {
+    const first = view.setDrones(fleetOf(OLDER), head);
+    gl.gates![0]!();
+    await first;
+    const labels = () => (view as unknown as { system: { fleet: { entries: FleetEntry[] } } }).system.fleet.entries.map((e) => e.label);
+    const compiling = view.setDrones(fleetOf(NEWER), head);
+    expect(view.relabelDrones(head, () => ({ label: 'debriefed', selectedLabel: 'x debriefed' }))).toBe(true);
+    expect(labels().every((l) => l === 'debriefed')).toBe(true);
+    expect(drawnKeys(view)).toEqual(keysOf(OLDER)); // the same drones, relabelled
+    gl.gates![1]!();
+    expect(await compiling, 'the newer fleet still draws').toBe(true);
+    expect(drawnKeys(view)).toEqual(keysOf(NEWER));
+    expect(view.relabelDrones('b'.repeat(40), () => ({ label: 'x', selectedLabel: 'x' }))).toBe(false); // drones of another head
+  });
 });
 
 // The same race end to end through the live drone controller (drones/controller.ts) over the real view: two

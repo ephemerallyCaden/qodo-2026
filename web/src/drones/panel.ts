@@ -7,7 +7,7 @@ import { textPx, textSize } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
 import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
-import { DEBRIEF_BUTTON, DEBRIEFED } from './debrief.js';
+import { DEBRIEF_BUTTON } from './debrief.js';
 import { DOCK_INSET, type Dock } from './dock.js';
 import { droneRows } from './select.js';
 
@@ -112,8 +112,8 @@ export class DronePanel {
     });
   }
 
-  /** `debrief`: whether the session can be debriefed (a real session of yours with files at HEAD), and whether it is. */
-  show(session: DroneSession, homeName: string, takeFocus = true, debrief: { offer: boolean; mark: boolean } = { offer: false, mark: false }): void {
+  /** `debrief`: whether the session can be debriefed (a real session of yours with files at HEAD), and its mark's line (debrief.ts markText), or null. */
+  show(session: DroneSession, homeName: string, takeFocus = true, debrief: { offer: boolean; mark: string | null } = { offer: false, mark: null }): void {
     const title = el('h2', 'agent session');
     const close = el('button', 'close');
     close.type = 'button';
@@ -133,18 +133,18 @@ export class DronePanel {
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
   }
 
-  /** #213: the debrief button, and the mark once the session is debriefed (its files clear, or its debrief passed). */
-  showDebrief(mark: boolean): void {
+  /** #213: the debrief button, and the mark's line (debrief.ts markText: what the fog shows of it), or null for none. */
+  showDebrief(mark: string | null): void {
     if (this.debriefBox) this.fillDebrief(mark);
   }
 
-  private fillDebrief(mark: boolean): void {
+  private fillDebrief(mark: string | null): void {
     const box = this.debriefBox!;
     const hadFocus = box.contains(document.activeElement);
     const button = el('button', DEBRIEF_BUTTON, 'debrief');
     button.type = 'button';
     button.addEventListener('click', () => this.onDebrief());
-    box.replaceChildren(button, ...(mark ? [el('p', `${DEBRIEFED}: what it changed has been quizzed and cleared`, 'note mark')] : []));
+    box.replaceChildren(button, ...(mark !== null ? [el('p', mark, 'note mark')] : []));
     if (hadFocus) button.focus({ preventScroll: true });
   }
 

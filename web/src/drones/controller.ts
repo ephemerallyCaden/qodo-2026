@@ -6,9 +6,9 @@
 // offers it when a new session appears after a rescan; a debriefed session's drone and panel say so.
 import type { DroneDetailResult, DroneSession, DroneView } from '../../../src/core/contract/drones.js';
 import type { FogView } from '../../../src/core/contract/fog.js';
-import type { FileId } from '../../../src/core/snapshot/types.js';
+import type { FileId, SessionKey } from '../../../src/core/snapshot/types.js';
 import type { MissionTarget } from '../mission/text.js';
-import { clearByFog, debriefable, debriefTarget, noticeAllowed, noticeFor, noticeText } from './debrief.js';
+import { debriefable, debriefMark, debriefTarget, markText, noticeAllowed, noticeFor, noticeText, type DebriefMark } from './debrief.js';
 import { DebriefNotice } from './notice.js';
 import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
@@ -18,7 +18,7 @@ import type { View } from '../view.js';
 import { detailAnnouncement, detailState, INFERRED_NOTE, LOADING, type DetailState } from './detail.js';
 import { chooseDock, discBoxes, DOCK_INSET, dockBox, dockRoom, droneTrack } from './dock.js';
 import { DronePanel } from './panel.js';
-import { droneStatus, entryWith, selectDrones } from './select.js';
+import { droneLabels, droneStatus, entryWith, selectDrones } from './select.js';
 
 export interface DronesHost {
   view: View;
@@ -69,8 +69,10 @@ export class Drones {
   private detailGen = 0;
   /** #213: every session key this visit has drawn, so only a later one is new; null until the first drone view lands. */
   private seen: Set<string> | null = null;
-  /** #213: sessions whose debrief passed this visit, with the head it passed at. */
-  private readonly passed = new Map<string, string>();
+  /** #213: debriefs passed this visit, by session: the files they cleared (the server's answer), for a partial mark's count. */
+  private readonly cleared = new Map<string, Set<FileId>>();
+  /** #213: a session's files at HEAD, for its mark: from its panel's detail, or asked for once its debrief passed; with the head they're of. */
+  private readonly filesOf = new Map<string, { head: string; files: readonly FileId[] }>();
   /** #213: the new session a held notice offers once no mission is open. */
   private pending: DroneSession | null = null;
   private readonly notice: DebriefNotice;
@@ -94,29 +96,49 @@ export class Drones {
   }
 
   /**
-   * Whether a session is debriefed: its debrief passed this visit at the drawn head, or the fog shows every
-   * file it edited at HEAD clear (its panel's list, once loaded). Never guessed (Rule 1).
+   * A session's mark at `head` (debrief.ts debriefMark): always from the fog the map draws over its files at
+   * HEAD, never from a pass remembered alone (Qodo cd19b254, 83c95675), so the panel and the label say the same.
+   * Its files unknown (no panel opened, no debrief passed): no mark (Rule 1).
    */
-  private debriefed(s: DroneSession): boolean {
-    const head = this.data?.head;
-    if (head !== undefined && this.passed.get(s.key) === head) return true;
-    const d = this.detail;
-    if (!d || d.key !== s.key || d.head !== head || d.state.kind !== 'ready') return false;
-    return clearByFog(d.state.detail.files.map((f) => f.fileId as FileId), this.host.fog());
+  private mark(s: DroneSession, head = this.data?.head): DebriefMark {
+    const f = this.filesOf.get(s.key);
+    if (head === undefined || !f || f.head !== head) return null;
+    return debriefMark(f.files, this.cleared.get(s.key) ?? null, this.host.fog());
   }
 
-  /** #213: a mission passed. A debrief's session takes its mark at once (its panel row and its drone's label). */
-  missionPassed(target: MissionTarget): void {
+  /** The label marks only a whole debrief: every file it edited clear. */
+  private labelled(s: DroneSession, head?: string): boolean { return this.mark(s, head)?.kind === 'debriefed'; }
+
+  /**
+   * #213: a mission passed (after the fog was refetched). A debrief's files it cleared are kept for its mark, and
+   * its files at HEAD asked for when no panel loaded them, so its drone's label can say it too.
+   */
+  missionPassed(target: MissionTarget, cleared: readonly FileId[]): void {
+    if (target.mode !== 'debrief') return;
+    this.cleared.set(target.session, new Set([...(this.cleared.get(target.session) ?? []), ...cleared]));
     const head = this.data?.head;
-    if (target.mode !== 'debrief' || head === undefined) return;
-    this.passed.set(target.session, head);
-    void this.relabel();
+    if (head !== undefined && this.filesOf.get(target.session)?.head !== head) void this.learnFiles(target.session, head);
+    this.marksChanged();
   }
 
-  /** #213: the fog changed (a pass, a chart): the open panel's mark follows it. */
-  fogChanged(): void {
+  /** #213: the fog changed (a pass, a chart, a rescan): the marks follow it. */
+  fogChanged(): void { this.marksChanged(); }
+
+  /** #213: a mark may have changed: the open panel's line and every drawn label follow. */
+  private marksChanged(): void {
     const s = this.openAgentSession();
-    if (s) this.panel.showDebrief(this.debriefed(s));
+    if (s) this.panel.showDebrief(markText(this.mark(s)));
+    this.relabel();
+  }
+
+  /** #213: a session's files at HEAD for its mark, without its panel (a debrief started from the notice). None on a failure: no mark. */
+  private async learnFiles(key: string, head: string): Promise<void> {
+    let got: DroneDetailResult;
+    try { got = await this.host.client.droneDetail(key as SessionKey, head); } catch { return; }
+    const state = detailState(got, key, head);
+    if (state.kind !== 'ready' || this.data?.head !== head) return;
+    this.filesOf.set(key, { head, files: state.detail.files.map((f) => f.fileId as FileId) });
+    this.marksChanged();
   }
 
   /** #213: shows a held notice once no mission, help legend or tour card is open (call it when one closes). */
@@ -136,11 +158,19 @@ export class Drones {
     this.host.announce(text);
   }
 
-  /** Redraws the drones' labels (a mark changed): the same view, at the drawn head. */
-  private async relabel(): Promise<void> {
+  /**
+   * Redraws the drawn drones' labels (a mark changed), and only them: no refresh generation is taken and nothing is
+   * compiled, so a refresh on its way is never dropped by it (Qodo 9c85ccbd).
+   */
+  private relabel(): void {
     const head = this.data?.head;
     if (head === undefined) return;
-    await this.apply(this.data, head, ++this.gen);
+    const byKey = new Map(this.shown.map((s) => [s.key, s]));
+    const relabelled = this.host.view.relabelDrones(head, (e) => {
+      const s = byKey.get(e.key as SessionKey);
+      return s ? droneLabels(s, this.labelled(s)) : e;
+    });
+    if (relabelled) this.host.redraw();
   }
 
   /**
@@ -159,6 +189,7 @@ export class Drones {
     if (this.data && this.data.head !== head) { // a layout of another scan: its sessions are gone from the scene, so are their details
       this.data = null;
       this.shown = [];
+      this.filesOf.clear(); // each session's files at HEAD are of the old one
       this.deselect();
     }
     let got: DroneView | Error;
@@ -183,7 +214,7 @@ export class Drones {
     let drawn: boolean;
     try {
       // a refresh begun while this one compiles owns the state, so this fleet isn't drawn either (#229)
-      drawn = await this.host.view.setDrones(sel ? sel.shown.map((s) => entryWith(s, this.passed.get(s.key) === head)) : [], head, () => gen === this.gen);
+      drawn = await this.host.view.setDrones(sel ? sel.shown.map((s) => entryWith(s, this.labelled(s, head))) : [], head, () => gen === this.gen);
     } catch (e) {
       if (gen !== this.gen) return;
       this.host.announce(`drones not drawn: ${describe(e)}`);
@@ -209,7 +240,7 @@ export class Drones {
 
   /** `selected`: the user picked it (say its answer); otherwise a refresh rebuilds it (say only a failure). */
   private showPanel(s: DroneSession, takeFocus = true, selected = takeFocus): void {
-    this.panel.show(s, this.homeName(s), takeFocus, { offer: debriefable(s), mark: this.debriefed(s) });
+    this.panel.show(s, this.homeName(s), takeFocus, { offer: debriefable(s), mark: markText(this.mark(s)) });
     this.showDetail(s, selected);
   }
 
@@ -255,8 +286,10 @@ export class Drones {
     const state = detailState(got, key, head);
     this.detail = { key, head, state, gen };
     this.panel.showDetail(state);
-    const s = this.openAgentSession();
-    if (s) this.panel.showDebrief(this.debriefed(s)); // its files are known now: the fog can prove the mark
+    if (state.kind === 'ready') { // its files are known now: the fog can prove its mark, on the panel and the label
+      this.filesOf.set(key, { head, files: state.detail.files.map((f) => f.fileId as FileId) });
+      this.marksChanged();
+    }
     this.say(state, selected);
   }
 

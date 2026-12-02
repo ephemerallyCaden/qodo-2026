@@ -84,6 +84,7 @@ async function live(reduced = false) {
     async load() { model = systemModel(miniLayout); },
     selectedDrone: null,
     setDrones: async () => true,
+    relabelDrones: () => true, // #213
     selectedPerson: null,
     selectedName: '',
     setCrew: async () => true,

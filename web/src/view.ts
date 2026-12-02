@@ -308,6 +308,18 @@ export class View {
   }
 
   /**
+   * New label texts for the drones of `head` drawn now (#213: a debriefed mark changed). Nothing is rebuilt or
+   * compiled, so a setDrones still compiling is never dropped by it (Qodo 9c85ccbd). False when the drones
+   * drawn are of another head.
+   */
+  relabelDrones(head: string, label: (e: FleetEntry) => Pick<FleetEntry, 'label' | 'selectedLabel'>): boolean {
+    if (this.dronesHead !== head) return false;
+    this.drones = this.drones.map((e) => ({ ...e, ...label(e) }));
+    this.system?.fleet.relabel(label);
+    return true;
+  }
+
+  /**
    * Draws this crew (#207): `seats[i]` rides in seat i (seat 0 the captain's; null empty), `extra` more are
    * counted in a "+N" label; they belong to the scan `head`. The ship's shaders are compiled first, on a ship
    * that isn't in the scene. Returns false, changing nothing, when the drawn layout is of another scan or was

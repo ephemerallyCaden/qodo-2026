@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DroneSession } from '../../../src/core/contract/drones.js';
 import type { SessionKey } from '../../../src/core/snapshot/types.js';
-import { DEBRIEF_BUTTON } from '../../../web/src/drones/debrief.js';
+import { DEBRIEF_BUTTON, markText } from '../../../web/src/drones/debrief.js';
 import { DebriefNotice } from '../../../web/src/drones/notice.js';
 import { DronePanel } from '../../../web/src/drones/panel.js';
 
@@ -56,7 +56,7 @@ describe('the drone panel offers the debrief (#213 AC 1, 3)', () => {
     const p = new DronePanel();
     let asked = 0;
     p.onDebrief = () => { asked++; };
-    p.show(session, 'src/core', true, { offer: true, mark: false });
+    p.show(session, 'src/core', true, { offer: true, mark: null });
     expect(root.children.map((c) => c.className || c.tag)).toEqual(['top', 'dl', 'debrief', 'detail']);
     expect(debriefRow()!.text()).toBe(DEBRIEF_BUTTON);
     debriefRow()!.button(DEBRIEF_BUTTON)!.click();
@@ -67,16 +67,18 @@ describe('the drone panel offers the debrief (#213 AC 1, 3)', () => {
     const p = new DronePanel();
     p.show({ ...session, inferred: true }, 'src/core');
     expect(debriefRow()).toBeUndefined();
-    p.showDebrief(true); // nothing to mark
+    p.showDebrief(markText({ kind: 'debriefed' })); // nothing to mark
     expect(debriefRow()).toBeUndefined();
   });
 
-  it('says "debriefed" once it is, and keeps the button for another round', () => {
+  it('says "debriefed" once it is, how many files a partial debrief cleared, and keeps the button for another round', () => {
     const p = new DronePanel();
-    p.show(session, 'src/core', true, { offer: true, mark: false });
-    p.showDebrief(true);
+    p.show(session, 'src/core', true, { offer: true, mark: null });
+    p.showDebrief(markText({ kind: 'debriefed' }));
     expect(debriefRow()!.text()).toBe(`${DEBRIEF_BUTTON} debriefed: what it changed has been quizzed and cleared`);
-    p.showDebrief(false);
+    p.showDebrief(markText({ kind: 'partly', cleared: 2, total: 3 }));
+    expect(debriefRow()!.text()).toBe(`${DEBRIEF_BUTTON} debriefed: 2 of 3 files cleared`);
+    p.showDebrief(null);
     expect(debriefRow()!.text()).toBe(DEBRIEF_BUTTON);
   });
 });

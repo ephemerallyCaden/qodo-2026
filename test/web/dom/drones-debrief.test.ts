@@ -1,11 +1,13 @@
 // The debrief through the live drone controller over the real view (#213 AC 1–3): the panel's button starts a
 // debrief mission on its session; a session that appears after a rescan is offered once by the notice, never
 // on the first load, held while a mission, the help legend or a tour card is open and shown when they close;
-// a passed debrief marks its drone's label and panel at once.
+// the mark on a drone's label and panel says only what the fog shows of the session's files.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DroneSession, DroneView } from '../../../src/core/contract/drones.js';
+import { DETAIL_BUCKETS, type DroneDetailResult, type DroneSession, type DroneView } from '../../../src/core/contract/drones.js';
+import type { FogView } from '../../../src/core/contract/fog.js';
+import type { FileId } from '../../../src/core/snapshot/types.js';
 import type { MissionTarget } from '../../../web/src/mission/text.js';
-import { miniDrones, miniLayout } from '../../fixtures/contract/mini.js';
+import { miniDrones, miniFog, miniLayout } from '../../fixtures/contract/mini.js';
 
 vi.mock('../../../web/src/render/pixel.js', () => ({
   PixelPass: class {
@@ -21,16 +23,16 @@ vi.mock('../../../web/src/labels/overlay.js', async (original) => ({
   ...(await original<typeof import('../../../web/src/labels/overlay.js')>()),
   LabelLayer: class { px = 2; canvas = {}; },
 }));
-const shown = vi.hoisted(() => ({ panel: null as null | { onDebrief: () => void }, offers: [] as { offer: boolean; mark: boolean }[], marks: [] as boolean[] }));
+const shown = vi.hoisted(() => ({ panel: null as null | { onDebrief: () => void }, offers: [] as { offer: boolean; mark: string | null }[], marks: [] as (string | null)[] }));
 vi.mock('../../../web/src/drones/panel.js', () => ({
   DronePanel: class {
     onClose = () => {};
     onDebrief = () => {};
     constructor() { shown.panel = this; }
-    show(_s: unknown, _h: unknown, _f: unknown, d: { offer: boolean; mark: boolean }) { shown.offers.push(d); }
+    show(_s: unknown, _h: unknown, _f: unknown, d: { offer: boolean; mark: string | null }) { shown.offers.push(d); }
     hide() {}
     showDetail() {}
-    showDebrief(m: boolean) { shown.marks.push(m); }
+    showDebrief(m: string | null) { shown.marks.push(m); }
   },
 }));
 
@@ -39,6 +41,11 @@ const { Drones } = await import('../../../web/src/drones/controller.js');
 
 const head = miniLayout.source.head;
 const NEW: DroneSession = { ...miniDrones.sessions[0]!, key: 's_dddddddddddd' as DroneSession['key'], endedAt: '2026-10-05T10:00:00Z' };
+/** Two of the mini fixture's files: the ones the sessions here edited at HEAD. */
+const [F1, F2] = miniFog.files.map((f) => f.fileId) as [FileId, FileId];
+/** The mini fog with these files at these levels, every other file fogged. */
+const fogWith = (levels: Partial<Record<FileId, 'fogged' | 'haze' | 'clear'>>): FogView =>
+  ({ ...miniFog, files: miniFog.files.map((f) => ({ ...f, state: levels[f.fileId] ?? 'fogged' })) });
 
 /** A notice that records what it was asked to show. */
 class FakeNotice {
@@ -58,7 +65,16 @@ describe('the debrief through the drone controller', () => {
   let helpOpen: boolean;
   let tourOpen: boolean;
   let current: DroneView;
+  /** How the next drone view request answers (by default, `current` at once). */
+  let dronesAnswer: () => Promise<DroneView>;
+  let fog: FogView | null;
+  /** Each session's files at HEAD, as its detail says them. */
+  let detailFiles: FileId[];
+  let detailAsked: string[];
+  let said: string[];
   const refresh = async (v: DroneView) => { current = v; await ctl.refresh(head); };
+  const open = (s: DroneSession) => { view.selectedDrone = s.key; (ctl as unknown as { showPanel(s: DroneSession): void }).showPanel(s); };
+  const settle = () => new Promise((r) => setTimeout(r, 0));
   const labels = () => ((view as unknown as { system: { fleet: { entries: { key: string; label: string | null }[] } } }).system.fleet.entries).map((e) => [e.key, e.label]);
 
   beforeEach(async () => {
@@ -66,15 +82,27 @@ describe('the debrief through the drone controller', () => {
     shown.offers = [];
     shown.marks = [];
     started = [];
+    dronesAnswer = async () => current;
+    fog = null;
+    detailFiles = [F1, F2];
+    detailAsked = [];
+    said = [];
     missionOpen = false;
     helpOpen = false;
     tourOpen = false;
     view = new View({} as HTMLCanvasElement, {} as HTMLCanvasElement);
     await view.load(miniLayout);
     notice = new FakeNotice();
-    const client = { drones: async () => current, droneDetail: () => new Promise<never>(() => {}) };
-    ctl = new Drones({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0,
-      debrief: (t) => started.push(t), fog: () => null, missionOpen: () => missionOpen, helpOpen: () => helpOpen, tourOpen: () => tourOpen }, notice as never);
+    const client = {
+      drones: () => dronesAnswer(),
+      droneDetail: async (key: string, at: string): Promise<DroneDetailResult> => {
+        detailAsked.push(key);
+        return { ok: true, schemaVersion: 'drone-detail.1', head: at, key: key as DroneSession['key'], startedAt: '2026-10-01T09:00:00Z', endedAt: '2026-10-01T10:30:00Z',
+          files: detailFiles.map((fileId, i) => ({ fileId, path: `src/${i}.ts`, edits: 1 })), otherFiles: 0, otherEdits: 0, buckets: new Array<number>(DETAIL_BUCKETS).fill(0), spanMs: 1, needsRescan: false } as DroneDetailResult;
+      },
+    };
+    ctl = new Drones({ view, client: client as never, announce: (t) => said.push(t), redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0,
+      debrief: (t) => started.push(t), fog: () => fog, missionOpen: () => missionOpen, helpOpen: () => helpOpen, tourOpen: () => tourOpen }, notice as never);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -83,13 +111,13 @@ describe('the debrief through the drone controller', () => {
     const s = miniDrones.sessions[0]!;
     view.selectedDrone = s.key;
     (ctl as unknown as { showPanel(s: DroneSession): void }).showPanel(s);
-    expect(shown.offers.at(-1)).toEqual({ offer: true, mark: false });
+    expect(shown.offers.at(-1)).toEqual({ offer: true, mark: null });
     shown.panel!.onDebrief();
     expect(started).toEqual([{ mode: 'debrief', session: s.key, title: expect.stringContaining('claude-code session on src') }]);
     // a session with nothing at HEAD has no debrief to offer
     const none = miniDrones.sessions.find((x) => x.home === null)!;
     (ctl as unknown as { showPanel(s: DroneSession): void }).showPanel(none);
-    expect(shown.offers.at(-1)).toEqual({ offer: false, mark: false });
+    expect(shown.offers.at(-1)).toEqual({ offer: false, mark: null });
   });
 
   it('offers a new session once, after a rescan, never on the first load (AC 2)', async () => {
@@ -130,17 +158,81 @@ describe('the debrief through the drone controller', () => {
     expect(notice.shownText).toHaveLength(1);
   });
 
-  it('marks a passed debrief on its drone and panel at once (AC 3)', async () => {
+  it('marks a debrief that cleared every file on its drone and panel at once, and nothing for another mission (AC 3)', async () => {
     await refresh(miniDrones);
     const s = miniDrones.sessions[0]!;
-    view.selectedDrone = s.key;
-    (ctl as unknown as { showPanel(s: DroneSession): void }).showPanel(s);
-    ctl.missionPassed({ mode: 'file', fileId: 'f_000000000001' as never, path: 'x' }); // not a debrief: nothing
-    await Promise.resolve();
+    open(s);
+    await settle(); // its files load
+    ctl.missionPassed({ mode: 'file', fileId: F1, path: 'x' }, [F1]); // not a debrief: nothing
     expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull();
-    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' });
-    await vi.waitFor(() => expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed'));
-    expect(shown.offers.at(-1)).toEqual({ offer: true, mark: true });
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' }); // the pass's fog, refetched before the panel tells of it
+    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' }, [F1, F2]);
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed');
+    expect(shown.marks.at(-1)).toBe('debriefed: what it changed has been quizzed and cleared');
     expect(labels().filter(([, l]) => l === 'debriefed')).toHaveLength(1);
+  });
+
+  it("never marks a pass whose files aren't clear in the fog drawn now: one changed since its session's newest commit (Qodo cd19b254)", async () => {
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    open(s);
+    await settle();
+    fog = fogWith({ [F1]: 'clear', [F2]: 'haze' }); // F2 was cleared at the session's newest commit, then changed by a later one
+    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' }, [F1, F2]);
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull();
+    expect(shown.marks.at(-1)).toBe('debriefed: 1 of 2 files cleared');
+    fog = fogWith({}); // a rescan's fog: both refogged
+    ctl.fogChanged();
+    expect(shown.marks.at(-1)).toBeNull();
+  });
+
+  it('says how many files a partial debrief cleared, and labels the drone only once every file is clear (Qodo 06a6df48)', async () => {
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    open(s);
+    await settle();
+    fog = fogWith({ [F1]: 'clear' });
+    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' }, [F1]); // a right answer cited F1 only
+    expect(shown.marks.at(-1)).toBe('debriefed: 1 of 2 files cleared');
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull();
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' }); // F2 cleared by its own quiz later
+    ctl.fogChanged();
+    expect(shown.marks.at(-1)).toBe('debriefed: what it changed has been quizzed and cleared');
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed');
+  });
+
+  it("labels a drone debriefed from the fog alone, once its files are known, as its panel says (Qodo 83c95675)", async () => {
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' }); // every file it edited already understood: no debrief this visit
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull(); // its files aren't known yet: no evidence
+    open(s);
+    await settle();
+    expect(shown.marks.at(-1)).toBe('debriefed: what it changed has been quizzed and cleared');
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed');
+  });
+
+  it("learns a session's files after its debrief passed with no panel open (from the notice), so its drone is labelled", async () => {
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' });
+    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' }, [F1, F2]);
+    await vi.waitFor(() => expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed'));
+    expect(detailAsked).toEqual([s.key]);
+  });
+
+  it('redraws a mark without dropping a drone refresh on its way (Qodo 9c85ccbd)', async () => {
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    open(s);
+    await settle();
+    let answer!: (v: DroneView) => void;
+    dronesAnswer = () => new Promise((r) => { answer = r; });
+    const pending = ctl.refresh(head);
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' });
+    ctl.fogChanged(); // a mark changes while the refresh waits for its answer
+    answer({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    await pending;
+    expect(labels().map(([k]) => k)).toContain(NEW.key); // the refresh still drew its view
   });
 });

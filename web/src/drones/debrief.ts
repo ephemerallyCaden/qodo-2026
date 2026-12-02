@@ -10,7 +10,7 @@ import type { MissionTarget } from '../mission/text.js';
 import { plain, utc } from './select.js';
 
 export const DEBRIEF_BUTTON = 'quiz me on what this session changed';
-/** The mark a debriefed session's panel row and label carry. */
+/** The mark a debriefed session's panel row and label carry (the label only once every file is clear). */
 export const DEBRIEFED = 'debriefed';
 
 /** Whether a session can be debriefed: a real session (never inferred) with files at HEAD (a placed drone). */
@@ -22,14 +22,28 @@ export function debriefTarget(s: DroneSession, homeName: string): Extract<Missio
 }
 
 /**
- * Whether the fog proves a session debriefed: every file it edited at HEAD is clear (a quiz passed on this
- * version of it). Without the fog, or a file the fog doesn't list, it isn't (Rule 1: no reassuring mark
- * without evidence). An empty list proves nothing.
+ * What a session's mark says, from the fog alone (Rule 1: no reassuring mark without evidence): "debriefed" once
+ * every file it edited at HEAD is clear (a quiz passed on this version of each); after a debrief of it that
+ * cleared only some (`cleared`, the server's answer), how many of those are still clear of its files; else
+ * nothing. Its files unknown, an empty list, no fog or a file the fog doesn't list prove nothing. A file cleared
+ * at the session's newest commit and changed by a later one is not clear at HEAD, so it never counts (Qodo cd19b254).
  */
-export function clearByFog(files: readonly FileId[], fog: Pick<FogView, 'files'> | null): boolean {
-  if (!fog || files.length === 0) return false;
+export type DebriefMark = { kind: 'debriefed' } | { kind: 'partly'; cleared: number; total: number } | null;
+
+export function debriefMark(files: readonly FileId[] | null, cleared: ReadonlySet<FileId> | null, fog: Pick<FogView, 'files'> | null): DebriefMark {
+  if (!files || files.length === 0 || !fog) return null;
   const level = new Map(fog.files.map((f) => [f.fileId, f.state]));
-  return files.every((id) => level.get(id) === 'clear');
+  const clear = files.filter((id) => level.get(id) === 'clear');
+  if (clear.length === files.length) return { kind: 'debriefed' };
+  const still = cleared ? clear.filter((id) => cleared.has(id)).length : 0;
+  return still > 0 ? { kind: 'partly', cleared: still, total: files.length } : null;
+}
+
+/** The panel's line for a mark (Qodo 06a6df48: never more than it is), or null for none. */
+export function markText(m: DebriefMark): string | null {
+  if (m === null) return null;
+  if (m.kind === 'debriefed') return `${DEBRIEFED}: what it changed has been quizzed and cleared`;
+  return `${DEBRIEFED}: ${m.cleared} of ${m.total} ${m.total === 1 ? 'file' : 'files'} cleared`;
 }
 
 /**

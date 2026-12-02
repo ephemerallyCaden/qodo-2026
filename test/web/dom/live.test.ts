@@ -144,6 +144,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     selectedDrone: null as string | null,
     drawn: [] as readonly FleetEntry[],
     setDrones: async (e: readonly FleetEntry[]) => { view.drawn = e; return true; },
+    relabelDrones: (_head: string, label: (e: FleetEntry) => Pick<FleetEntry, 'label' | 'selectedLabel'>) => { view.drawn = view.drawn.map((e) => ({ ...e, ...label(e) })); return true; }, // #213
     selectedPerson: null as string | null,
     selectedName: '',
     setCrew: async () => true,

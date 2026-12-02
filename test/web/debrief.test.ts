@@ -1,11 +1,12 @@
 // The agent debrief's rules (#213 AC 1–4): which sessions can be debriefed (only real ones of yours with files
-// at HEAD, never inferred: Rule 6), the mission it starts, when the fog proves one debriefed (every file it
-// edited clear; never without evidence, Rule 1), which new session the notice offers and when it may show.
+// at HEAD, never inferred: Rule 6), the mission it starts, what its mark says (debriefed once the fog shows
+// every file it edited clear, how many a partial debrief cleared; never without evidence, Rule 1), which new
+// session the notice offers and when it may show.
 import { describe, expect, it } from 'vitest';
 import type { DroneSession } from '../../src/core/contract/drones.js';
 import type { FogView } from '../../src/core/contract/fog.js';
 import type { FileId, SessionKey } from '../../src/core/snapshot/types.js';
-import { clearByFog, debriefable, debriefTarget, noticeAllowed, noticeFor, noticeText } from '../../web/src/drones/debrief.js';
+import { debriefable, debriefMark, debriefTarget, markText, noticeAllowed, noticeFor, noticeText } from '../../web/src/drones/debrief.js';
 import { droneLabels, entryOf, entryWith } from '../../web/src/drones/select.js';
 
 const session = (n: number, o: Partial<DroneSession> = {}): DroneSession => ({
@@ -31,13 +32,30 @@ describe('debriefable and the mission it starts', () => {
   });
 });
 
-describe('clearByFog', () => {
-  it('is true only when the fog shows every file the session edited clear', () => {
-    expect(clearByFog([F(1), F(2)], fog({ [F(1)]: 'clear', [F(2)]: 'clear', [F(3)]: 'fogged' }))).toBe(true);
-    expect(clearByFog([F(1), F(2)], fog({ [F(1)]: 'clear', [F(2)]: 'haze' }))).toBe(false); // read, not understood
-    expect(clearByFog([F(1), F(2)], fog({ [F(1)]: 'clear' }))).toBe(false); // a file the fog doesn't list: no evidence
-    expect(clearByFog([F(1)], null)).toBe(false);
-    expect(clearByFog([], fog({}))).toBe(false); // nothing to prove
+describe("a session's debrief mark, from the fog alone", () => {
+  it('is "debriefed" only when the fog shows every file the session edited at HEAD clear', () => {
+    expect(debriefMark([F(1), F(2)], null, fog({ [F(1)]: 'clear', [F(2)]: 'clear', [F(3)]: 'fogged' }))).toEqual({ kind: 'debriefed' });
+    expect(debriefMark([F(1), F(2)], null, fog({ [F(1)]: 'clear', [F(2)]: 'haze' }))).toBeNull(); // read, not understood
+    expect(debriefMark([F(1), F(2)], null, fog({ [F(1)]: 'clear' }))).toBeNull(); // a file the fog doesn't list: no evidence
+    expect(debriefMark([F(1)], new Set([F(1)]), null)).toBeNull();
+    expect(debriefMark([], new Set(), fog({}))).toBeNull(); // nothing to prove
+    expect(debriefMark(null, new Set([F(1)]), fog({ [F(1)]: 'clear' }))).toBeNull(); // the session's files unknown
+  });
+
+  it("after a debrief that cleared only some files, says how many of the session's files it cleared that are still clear (Qodo 06a6df48)", () => {
+    expect(debriefMark([F(1), F(2), F(3)], new Set([F(1), F(2)]), fog({ [F(1)]: 'clear', [F(2)]: 'clear', [F(3)]: 'fogged' }))).toEqual({ kind: 'partly', cleared: 2, total: 3 });
+    // a file it cleared that changed since (a later commit): no longer counted (Qodo cd19b254)
+    expect(debriefMark([F(1), F(2), F(3)], new Set([F(1), F(2)]), fog({ [F(1)]: 'clear', [F(2)]: 'haze', [F(3)]: 'fogged' }))).toEqual({ kind: 'partly', cleared: 1, total: 3 });
+    expect(debriefMark([F(1), F(2)], new Set([F(1)]), fog({ [F(1)]: 'haze', [F(2)]: 'fogged' }))).toBeNull();
+    // clear by another quiz, with no debrief of it: no partial mark
+    expect(debriefMark([F(1), F(2)], null, fog({ [F(1)]: 'clear', [F(2)]: 'fogged' }))).toBeNull();
+  });
+
+  it('is worded for what it is', () => {
+    expect(markText({ kind: 'debriefed' })).toBe('debriefed: what it changed has been quizzed and cleared');
+    expect(markText({ kind: 'partly', cleared: 2, total: 3 })).toBe('debriefed: 2 of 3 files cleared');
+    expect(markText({ kind: 'partly', cleared: 1, total: 1 })).toBe('debriefed: 1 of 1 file cleared');
+    expect(markText(null)).toBeNull();
   });
 });
 
