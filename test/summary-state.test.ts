@@ -137,7 +137,7 @@ describe("a teammate's summary input", () => {
     expect(asked).toEqual([]);
   });
 
-  it('sends the agent none of it through the real bridge: the canary key, .env, names, emails, messages or paths (§9)', async () => {
+  it('sends the agent none of it through the real bridge (the canary key, .env, names, emails, messages, paths), then answers from its cache (§9, §3)', async () => {
     const ok = replay(recording('summary-ok'));
     const cli = JSON.parse(ok.stdout) as Record<string, unknown>;
     const answer = { ...ok, stdout: JSON.stringify({ ...cli, structured_output: { bullets: BULLETS } }) };
@@ -146,7 +146,11 @@ describe("a teammate's summary input", () => {
     const fake = fakeExec([answer]);
     const bridge = createBridge({ exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: bin }, home, today: () => '2026-12-02' });
     const got = await readTeammateSummary(dir, { person: ADA_ID, at: head }, (input) => bridge.teammateSummary(state, input));
-    expect(got).toMatchObject({ ok: true, bullets: BULLETS });
+    expect(got).toMatchObject({ ok: true, bullets: BULLETS, cached: false });
+    // the bridge's own cache: asked again before she commits, nothing runs
+    const runs = fake.calls.length;
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: head }, (input) => bridge.teammateSummary(state, input))).toMatchObject({ ok: true, cached: true });
+    expect(fake.calls.length).toBe(runs);
     const sent = fake.calls.filter((c) => c.opts.input !== undefined).map((c) => `${c.args.join('\n')}\n${c.opts.input}`).join('\n');
     expect(sent).toContain('=== engine/net.ts');
     for (const never of ['hunter2', KEY, '.env', 'package-lock.json', 'logo.png', SUBJECT, 'merge side', dir, home]) expect(sent, never).not.toContain(never);
