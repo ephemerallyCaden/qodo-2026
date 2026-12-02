@@ -70,6 +70,8 @@ export class ConsentCard {
   private readonly note = el('p', '', 'note');
   private readonly buttons: HTMLButtonElement[];
   private readonly returnTo: Element | null;
+  /** While the answer is being saved: Escape waits, so what the caller hears is what the server recorded. */
+  private saving = false;
   private done!: (v: boolean) => void;
 
   constructor(private readonly c: AgentClient, status: AgentStatus) {
@@ -110,7 +112,7 @@ export class ConsentCard {
   private key(e: KeyboardEvent): void {
     if (e.key === 'Escape') {
       e.preventDefault();
-      this.close(false);
+      if (!this.saving) this.close(false);
       return;
     }
     if (e.key !== 'Tab') return;
@@ -122,12 +124,15 @@ export class ConsentCard {
   }
 
   private async answer(consent: 'granted' | 'declined'): Promise<void> {
+    if (this.saving) return;
+    this.saving = true;
     for (const b of this.buttons) b.disabled = true;
     this.note.textContent = consent === 'granted' ? 'turning on…' : 'saving…';
     try {
       const s = await this.c.consent(consent);
       this.close(s.consent === 'granted');
     } catch (e) {
+      this.saving = false;
       this.note.textContent = `Couldn't save that: ${e instanceof Error ? e.message.split('\n').join(' ') : 'the server did not answer'}`;
       for (const b of this.buttons) b.disabled = false;
       this.buttons[1]!.focus();

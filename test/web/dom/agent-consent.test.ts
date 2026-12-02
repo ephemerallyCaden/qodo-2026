@@ -148,6 +148,23 @@ describe('the consent card', () => {
     expect(body.children).toHaveLength(0);
   });
 
+  it('ab348331: Escape does nothing while the answer is being saved, so the result is what the server recorded', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const { c, posted } = fakeClient(status());
+    const slow: AgentClient = { status: c.status, consent: async (x) => (await gate, c.consent(x)) };
+    setAgentClient(slow);
+    const p = ensureAgentConsent();
+    await tick();
+    buttons()[0]!.click();
+    card().key('Escape');
+    expect(body.children).toHaveLength(1);
+    release();
+    expect(await p).toBe(true);
+    expect(posted).toEqual(['granted']);
+    expect(body.children).toHaveLength(0);
+  });
+
   it('one card at a time; a failed save keeps it open and says why', async () => {
     const { c } = fakeClient(status(), true);
     setAgentClient(c);
