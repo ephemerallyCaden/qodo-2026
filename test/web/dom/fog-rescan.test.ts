@@ -23,12 +23,17 @@ import { startPose } from '../../../web/src/camera/pose.js';
 import type { SystemScene } from '../../../web/src/render/scene.js';
 import { miniLayout } from '../../fixtures/contract/mini.js';
 
+const gl = vi.hoisted(() => ({
+  /** Each compile waits here until the test resolves it; null resolves at once. */
+  gates: null as (() => void)[] | null,
+}));
+
 vi.mock('../../../web/src/render/pixel.js', () => ({
   PixelPass: class {
     height = 180;
     scale = 4;
     canvas = { width: 1280, height: 720, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
-    renderer = { info: { programs: [] }, compileAsync: () => Promise.resolve() };
+    renderer = { info: { programs: [] }, compileAsync: () => (gl.gates ? new Promise<void>((r) => gl.gates!.push(r)) : Promise.resolve()) };
     takeShaderErrors() { return []; }
     compileOverlay() {}
   },
@@ -81,6 +86,7 @@ const drawn = (v: V, id: string, frame: number) => {
 
 let v: V;
 beforeEach(async () => {
+  gl.gates = null;
   v = new View({} as HTMLCanvasElement, {} as HTMLCanvasElement);
 });
 
@@ -115,6 +121,27 @@ describe('#120: a panel fog of a newer scan than the drawn layout', () => {
     console.log(`#120 after the reload of ${B.slice(0, 7)} with its own fog: view.fog=${v.fog === null ? 'null' : v.fog.head.slice(0, 7)}, levels ${all.join(',')}`);
     expect(v.fog?.head, 'layout B is drawn with fog B, the newest fog the view was given').toBe(B);
     expect(all).toEqual([1, 1, 0]);
+  });
+});
+
+describe('#120 and PR #262\'s R1 class: a fog answer that lands while View.load compiles', () => {
+  // View.load moves the ledger to the new layout's head only after its compile (view.ts: fogs.setLayout after
+  // compileAsync), so an applyFog during the compile is judged against the outgoing layout, like the setters
+  // #262 fixed for drones, crew and beacons. Here the panel's answer is of the very scan being loaded.
+  it('a fog of the layout being loaded, applied mid-compile, is drawn once the layout is swapped in', async () => {
+    const before = fogAt(A, (id) => (id === ONE ? 'fogged' : id === TWO ? 'haze' : 'clear'));
+    const after = fogAt(B, (id) => (id === ONE || id === TWO ? 'haze' : 'clear'));
+    await v.load(layoutAt(A), before, { animate: false });
+    gl.gates = [];
+    const reload = v.fogTicket();
+    const load = v.load(layoutAt(B), after, { ticket: reload, animate: false }); // compiling
+    expect(gl.gates.length, 'the load is waiting on its compile').toBe(1);
+    v.applyFog(after, v.fogTicket()); // the chart's answer, of B, while B compiles
+    const mid = v.fog;
+    gl.gates[0]!();
+    await load;
+    console.log(`mid-compile: view.fog during the compile=${mid === null ? 'null' : mid.head.slice(0, 7)}; after the swap=${v.fog === null ? 'null' : v.fog.head.slice(0, 7)}, levels ${planetFog(v, 1).map((f) => f.level).join(',')}`);
+    expect(v.fog?.head, 'layout B is drawn with fog B: both answers it was given are of B').toBe(B);
   });
 });
 
