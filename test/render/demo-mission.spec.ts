@@ -4,6 +4,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import type { DemoDrill } from '../../src/core/contract/drill.js';
 import type { DemoQuiz } from '../../src/core/contract/quiz.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import type { FogView } from '../../src/core/contract/fog.js';
@@ -93,5 +94,33 @@ test.describe('#203 the demo\'s recorded missions', () => {
     await page.click('#panel button[data-key="mission"]');
     await expect(page.locator('#mission')).toContainText('This demo has recorded questions for a few files only');
     for (const p of recorded) await expect(page.locator('#mission')).toContainText(p);
+  });
+});
+
+test.describe('#206 the demo\'s recorded incident drill', () => {
+  test('a drill on its recorded bug: says "recorded", planet then file then line, the diff, the file cleared in the page', async ({ page }) => {
+    const route = Object.keys(manifest().routes).find((r) => r.startsWith('/api/drill/start?'));
+    test.skip(route === undefined, 'the dataset has no recorded drill');
+    const rec = baked<DemoDrill>(route!);
+    const layout = baked<LayoutV1>('/api/layout');
+    const index = layout.planets.findIndex((p) => rec.path.startsWith(`${p.path}/`));
+    const v = await visit(page);
+    await page.click('#panel button[data-key="drill"]');
+    await page.waitForSelector('#drill .prompt');
+    await expect(page.locator('#drill .tag')).toHaveText('recorded');
+    await expect(page.locator('#drill .prompt')).toHaveText(`Incident: ${rec.drill.symptom}`);
+    if (index >= 0) {
+      await page.focus('#view');
+      for (let i = 0; i <= index; i++) await page.keyboard.press(']');
+      await expect(page.locator('#drill button[data-key="here"]')).toHaveText(`it's on ${layout.planets[index]!.path}`);
+    }
+    await page.click('#drill button[data-key="here"]');
+    await page.click(`#drill button[data-key="file:${rec.fileId}"]`);
+    await page.click(`#drill .line[data-line="${rec.drill.bug.startLine}"]`);
+    await expect(page.locator('#drill .win')).toHaveText(`Bug found in ${rec.path}. Fog cleared over it.`);
+    await expect(page.locator('#drill .diff .add')).toContainText(rec.drill.patch.lines[0]!.trim());
+    expect(v.posts).toEqual([]);
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
   });
 });
