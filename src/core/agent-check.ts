@@ -169,17 +169,27 @@ export const pointHits = (cite: AgentCite, line: number): boolean => isInt(line)
 const backticked = (s: string): string[] => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
 
 /**
- * §5's re-check of a summary: 2..5 plain one-line bullets of at most 160 characters, and every
- * backticked name must appear in the input the agent was given (so it can't name what it never saw).
+ * Path-like tokens outside backticks: anything with a `/` (`src/x.ts`, `lib/`), or a file name with an
+ * extension of 2–8 characters starting with a letter (`zoom.ts`, `config.yaml`; not `e.g.` or `3.14`).
  */
-export function checkSummary(answer: unknown, input: string): { ok: true; bullets: string[] } | { ok: false; why: string } {
+const PATHISH = /(?<![\w./-])((?:[\w.-]+\/)+[\w.-]*|[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{1,7})(?![\w/-])/g;
+const pathish = (s: string): string[] => [...s.replace(/`[^`]*`/g, ' ').matchAll(PATHISH)].map((m) => m[1]!.replace(/\.+$/, '')).filter((p) => p !== '');
+
+/**
+ * §5's re-check of a summary: 2..5 plain one-line bullets of at most 160 characters. A bullet naming
+ * anything the input never mentions, backticked or a bare path or file name, is dropped and counted (it
+ * names what the agent never saw: Qodo 54792e46); fewer than 2 left is an unusable answer.
+ */
+export function checkSummary(answer: unknown, input: string): { ok: true; bullets: string[]; dropped: number } | { ok: false; why: string } {
   if (!isObject(answer) || Object.keys(answer).join() !== 'bullets' || !Array.isArray(answer['bullets'])) return { ok: false, why: 'summary shape' };
   const bullets = answer['bullets'] as unknown[];
   if (bullets.length < MIN_BULLETS || bullets.length > MAX_BULLETS) return { ok: false, why: 'bullet count' };
+  const kept: string[] = [];
   for (const b of bullets) {
     if (!plainText(b, MAX_BULLET, false)) return { ok: false, why: 'bullet text' };
     if (b.split('`').length % 2 === 0) return { ok: false, why: 'unbalanced backticks' };
-    if (backticked(b).some((name) => !input.includes(name))) return { ok: false, why: 'names something not in the input' };
+    if ([...backticked(b), ...pathish(b)].every((name) => input.includes(name))) kept.push(b);
   }
-  return { ok: true, bullets: bullets as string[] };
+  if (kept.length < MIN_BULLETS) return { ok: false, why: 'names something not in the input' };
+  return { ok: true, bullets: kept, dropped: bullets.length - kept.length };
 }

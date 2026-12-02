@@ -165,15 +165,15 @@ describe('classification (§2) and the cap (§3)', () => {
     expect(usage(dir)?.calls ?? 0).toBe(0);
   });
 
-  it('unknown option: too-old when the help lacks --safe-mode, refused from then on without running it; else agent-error', async () => {
-    const old = await setup(['unknown-option'], { help: 'Usage: claude [options]\n  --print\n' });
+  it('unknown option: too-old when the CLI refuses --safe-mode, refused from then on without running it; another failure is agent-error', async () => {
+    const old = await setup(['unknown-option']);
     expect(await old.bridge.quizQuestions(old.dir, quizInput())).toMatchObject({ ok: false, reason: 'too-old' });
     expect(usage(old.dir)?.calls ?? 0).toBe(0);
     expect(await old.bridge.agentStatus(old.dir)).toMatchObject({ available: false, reason: 'too-old' });
     expect(await old.bridge.quizQuestions(old.dir, quizInput({ round: 1 }))).toMatchObject({ ok: false, reason: 'too-old' });
     expect(old.fake.calls).toHaveLength(1);
-    const current = await setup(['unknown-option']);
-    expect(await current.bridge.quizQuestions(current.dir, quizInput())).toMatchObject({ ok: false, reason: 'agent-error' });
+    const other = await setup([{ code: 1, stdout: '', stderr: "error: unknown option '--frobnicate'\n", timedOut: false }], { help: 'Usage: claude [options]\n  --print\n' });
+    expect(await other.bridge.quizQuestions(other.dir, quizInput())).toMatchObject({ ok: false, reason: 'agent-error' });
   });
 
   it('timeout: counted, no retry', async () => {

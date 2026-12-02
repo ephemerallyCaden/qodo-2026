@@ -208,7 +208,8 @@ export interface AgentRecording {
 
 // ---- Quiz routes (§7, #203) ----
 
-export type NotSendableWhy = 'secret' | 'excluded' | 'too-large';
+/** `empty`: nothing but blank lines, so nothing to ask about (no call is spent on it). */
+export type NotSendableWhy = 'secret' | 'excluded' | 'too-large' | 'empty';
 
 /** Why `readSendable` (src/agent/send.ts, §9) gives no file: a send refusal, no such file at HEAD, or a symlink there. */
 export type SendableWhy = NotSendableWhy | 'not-found' | 'symlink';

@@ -3,7 +3,6 @@
 // ~/.local/bin/claude. Each must resolve (realpath) to an executable regular file. No shell.
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join, normalize } from 'node:path';
-import type { AgentExec } from '../core/contract/agent.js';
 
 export interface FindOptions {
   /** agent.json's `cli`, when set. */
@@ -49,21 +48,23 @@ export function findAgentCli(o: FindOptions): string | null {
 /** The flags §1 needs that older CLIs lack: without them, the call is refused (`too-old`), never weakened. */
 export const REQUIRED_FLAGS = ['--safe-mode', '--json-schema'] as const;
 
-const HELP_TIMEOUT_MS = 15_000;
+/** Whether a failed run's stderr is the CLI refusing one of REQUIRED_FLAGS as an unknown option (commander's wording). */
+export const refusesRequiredFlag = (stderr: string): boolean =>
+  REQUIRED_FLAGS.some((f) => new RegExp(`unknown option\\W+${f}(?![\\w-])`, 'i').test(stderr));
 
-export interface HelpProbe {
-  /** Runs `<cli> --help`: true when it lacks a required flag, null when the help couldn't be read. */
-  probe(cli: string): Promise<boolean | null>;
-  /** The last verdict for this binary (same real path, size and mtime), without running it. */
-  known(cli: string): boolean | undefined;
+export interface TooOldMemo {
+  /** Records that this binary refused a required flag. */
+  mark(cli: string): void;
+  /** Whether this binary (same path, size and mtime) refused one before, without running it. */
+  known(cli: string): boolean;
 }
 
 /**
- * Asked only after a call gave no JSON (§2). Kept per binary (its real path, size and mtime), so an
- * update is noticed, and the status can say `too-old` without running anything.
+ * Remembers the CLIs that refused a required flag (§2), per binary: its path, size and mtime, so an
+ * update is noticed. Only an actual refusal marks one; the CLI's help text is never read for it.
  */
-export function helpProbe(exec: AgentExec, env: Record<string, string>, cwd: string): HelpProbe {
-  const verdicts = new Map<string, boolean>();
+export function tooOldMemo(): TooOldMemo {
+  const old = new Set<string>();
   const id = (cli: string) => {
     try {
       const st = statSync(cli);
@@ -73,17 +74,13 @@ export function helpProbe(exec: AgentExec, env: Record<string, string>, cwd: str
     }
   };
   return {
-    async probe(cli) {
-      const res = await exec(cli, ['--help'], { timeoutMs: HELP_TIMEOUT_MS, cwd, env });
-      if (res.timedOut || res.error !== undefined || res.stdout === '') return null;
-      const old = REQUIRED_FLAGS.some((f) => !res.stdout.includes(f));
+    mark(cli) {
       const key = id(cli);
-      if (key !== null) verdicts.set(key, old);
-      return old;
+      if (key !== null) old.add(key);
     },
     known(cli) {
       const key = id(cli);
-      return key === null ? undefined : verdicts.get(key);
+      return key !== null && old.has(key);
     },
   };
 }

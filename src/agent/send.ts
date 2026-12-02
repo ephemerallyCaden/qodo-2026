@@ -8,7 +8,8 @@ import type { AgentContext, AgentNotFound, LineRange, NotSendable, NotSendableWh
 import { fileId } from '../core/hash.js';
 import { secretContent, secretPath, SEND_LIMITS } from '../core/send-rules.js';
 import { exclusionOf } from '../scan/exclusions.js';
-import { gitBytes } from '../scan/git.js';
+import { DIFF_OPTS, gitBytes } from '../scan/git.js';
+import { emptyTreeFor } from '../scan/repo.js';
 
 export const MAX_SEND_BYTES = SEND_LIMITS.bytes;
 export const MAX_SEND_LINES = SEND_LIMITS.lines;
@@ -46,6 +47,8 @@ export function sendable(path: string, bytes: Uint8Array): Sendable {
   if (hasSecret(text)) return refuse('secret');
   const lines = linesOf(text);
   if (lines.length > MAX_SEND_LINES) return refuse('too-large');
+  // Nothing to ask about: no call is spent on it (Qodo 130b0293).
+  if (text.trim() === '') return refuse('empty');
   return { ok: true, text, lines };
 }
 
@@ -81,6 +84,9 @@ export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: str
   if (mode === '120000') return no('symlink');
   if (type !== 'blob' || (mode !== '100644' && mode !== '100755')) return no(type === 'tree' ? 'not-found' : 'excluded');
   if (Number(size) > MAX_SEND_BYTES) return no('too-large');
+  // The scan's binary verdict (exclusions.ts `numstat:-`, as headFiles reads it): a file git treats as
+  // binary, by an attribute (`binary`, `-diff`) as well as by content, is excluded (Qodo 8c6784ec).
+  if (await gitBinary(ctx.repoDir, sha!, path)) return no('excluded');
   let bytes: Buffer;
   try {
     bytes = await gitBytes(ctx.repoDir, ['cat-file', 'blob', sha!], MAX_SEND_BYTES + 1);
@@ -89,6 +95,16 @@ export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: str
   }
   const s = sendable(path, bytes);
   return s.ok ? { ok: true, fileId: fileId(path), path, blobSha: sha!, lines: s.lines } : no(s.why);
+}
+
+/** Whether git's numstat of the file at HEAD against the empty tree says binary (`-`), or can't be read (refused too). */
+async function gitBinary(repoDir: string, blobSha: string, path: string): Promise<boolean> {
+  try {
+    const out = await gitBytes(repoDir, ['--literal-pathspecs', 'diff', '--numstat', '-z', ...DIFF_OPTS, emptyTreeFor(blobSha), 'HEAD', '--', path], 1 << 20);
+    return out.toString('utf8').startsWith('-\t');
+  } catch {
+    return true;
+  }
 }
 
 /** readSendable in the route answers' shapes: a symlink is `excluded`, no file `not-found` (404). */

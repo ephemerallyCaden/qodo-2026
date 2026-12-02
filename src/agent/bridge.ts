@@ -8,14 +8,14 @@ import { checkQuestions, checkSummary, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type Ch
 import {
   AGENT_TIMEOUT_MS, DEFAULT_DAILY_CAP, DEFAULT_MODEL, PROMPT_VERSIONS,
   type AgentConsent, type AgentDir, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
-  type DebriefInput, type LineRange, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
+  type DebriefInput, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
 import { sha256Hex } from '../core/hash.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
-import { findAgentCli, helpProbe } from './find.js';
-import { fenceFile, hasSecret, MAX_SEND_TOTAL, sendableLines } from './send.js';
+import { findAgentCli, refusesRequiredFlag, tooOldMemo } from './find.js';
+import { fenceFile, hasSecret, MAX_SEND_TOTAL, pathRefusal, sendableLines } from './send.js';
 
 // ---- Prompts ----
 
@@ -95,14 +95,17 @@ export type Classified =
 /** A short token the CLI gives (a subtype), safe to show; anything else is left out. */
 const token = (v: unknown) => (typeof v === 'string' && /^[a-z_]{1,40}$/.test(v) ? v : null);
 
-/** §2: what one run of the CLI amounts to. `tooOld` asks the CLI's help, only when it printed no JSON. */
-export async function classify(res: { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }, tooOld: () => Promise<boolean | null>): Promise<Classified> {
+/**
+ * §2: what one run of the CLI amounts to. With no JSON, it's `too-old` only when the CLI itself refused
+ * `--safe-mode` or `--json-schema` as an unknown option; its help text is never taken for that (Qodo f894544d).
+ */
+export function classify(res: { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }): Classified {
   if (res.error !== undefined) return { ok: false, reason: 'not-installed', billed: false, detail: "the agent CLI couldn't start" };
   if (res.timedOut) return { ok: false, reason: 'timeout', billed: true };
   const o = cliJson(res.stdout);
   if (o === null || (typeof o.is_error !== 'boolean' && typeof o.subtype !== 'string')) {
-    return (await tooOld()) === true
-      ? { ok: false, reason: 'too-old', billed: false, detail: 'this Claude Code lacks --safe-mode or --json-schema' }
+    return refusesRequiredFlag(res.stderr)
+      ? { ok: false, reason: 'too-old', billed: false, detail: TOO_OLD }
       : { ok: false, reason: 'agent-error', billed: false, detail: `the agent CLI exited ${res.code ?? 'abnormally'} without a result` };
   }
   const costUsd = typeof o.total_cost_usd === 'number' && Number.isFinite(o.total_cost_usd) && o.total_cost_usd > 0 ? o.total_cost_usd : 0;
@@ -122,6 +125,8 @@ export async function classify(res: { code: number | null; stdout: string; stder
   const models = typeof o.modelUsage === 'object' && o.modelUsage !== null && !Array.isArray(o.modelUsage) ? Object.keys(o.modelUsage).sort() : [];
   return { ok: true, output: o.structured_output, costUsd, models };
 }
+
+const TOO_OLD = 'this Claude Code lacks --safe-mode or --json-schema';
 
 const FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'];
 
@@ -168,15 +173,58 @@ interface Job<T> {
   retryNote: string;
   /** The checked value, or null for an unusable answer. */
   check(answer: unknown): T | null;
+  /** The checked value in the schema's shape: what the cache keeps (never the raw answer, §3), and `check` reads back. */
+  toAnswer(value: T): unknown;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const isRanges = (r: unknown): r is LineRange[] => Array.isArray(r) && r.every((x) => Array.isArray(x) && x.length === 2
-  && Number.isSafeInteger(x[0]) && Number.isSafeInteger(x[1]) && x[0] >= 1 && x[0] <= x[1]);
+const isRange = (x: unknown): x is LineRange => Array.isArray(x) && x.length === 2
+  && Number.isSafeInteger(x[0]) && Number.isSafeInteger(x[1]) && x[0] >= 1 && x[0] <= x[1];
+const isRanges = (r: unknown): r is LineRange[] => Array.isArray(r) && r.every(isRange);
+/** A change's hunks: at least one (no change, nothing to ask about: Qodo 38a7048e). */
+const isChange = (r: unknown): r is LineRange[] => isRanges(r) && r.length > 0;
+const NOTHING_CHANGED = 'nothing changed';
+
+/**
+ * The paths a rendered diff names (#208's r1x renderer: `=== <path>` and `=== <path> (renamed from <old>)`
+ * sections, `- <path> (<status>, +a -r[, in n commits])` file lines; git's own `diff --git a/x b/y`
+ * headers too). A rename line is checked both whole and split, since a path may hold the marker text.
+ */
+export function renderedPaths(rendered: string): string[] {
+  const out: string[] = [];
+  for (const line of rendered.split('\n')) {
+    const section = /^=== (.+)$/.exec(line)?.[1];
+    if (section !== undefined) {
+      out.push(section);
+      const renamed = /^(.+) \(renamed from (.+)\)$/.exec(section);
+      if (renamed) out.push(renamed[1]!, renamed[2]!);
+      continue;
+    }
+    const listed = /^- (.+) \([a-z]+, \+\d+ -\d+(?:, in \d+ commits?)?\)$/.exec(line)?.[1];
+    if (listed !== undefined) {
+      out.push(listed);
+      continue;
+    }
+    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (header) out.push(header[1]!, header[2]!);
+  }
+  return out;
+}
+
+/** §9's per-file refusal for a rendered diff: the first path it names that may never be sent, or null (Qodo c0fcdf7c). */
+function renderedRefusal(rendered: string): NotSendableWhy | null {
+  let excluded = false;
+  for (const path of renderedPaths(rendered)) {
+    const why = pathRefusal(path);
+    if (why === 'secret') return 'secret';
+    if (why) excluded = true;
+  }
+  return excluded ? 'excluded' : null;
+}
 
 export function createBridge(deps: BridgeDeps): Bridge {
   const env = agentEnv(deps.env);
-  const help = helpProbe(deps.exec, env, deps.home);
+  const tooOld = tooOldMemo();
   const warnings = new Map<string, string>();
   const inflight = new Map<string, Promise<unknown>>();
   let queue: Promise<unknown> = Promise.resolve();
@@ -197,7 +245,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     else {
       const cli = findAgentCli({ configured: cfg.cli, env: deps.env, home: deps.home });
       if (cli === null) reason = 'not-installed';
-      else if (help.known(cli) === true) reason = 'too-old';
+      else if (tooOld.known(cli)) reason = 'too-old';
       else if (capLeft === 0) reason = 'cap-reached';
     }
     const warning = warnings.get(dir);
@@ -212,23 +260,33 @@ export function createBridge(deps: BridgeDeps): Bridge {
     return agentStatus(dir);
   }
 
-  /** consent → cache → cap → spawn → classify → check (one retry) → cache + warning. */
-  async function run<T>(dir: string, job: Job<T> | AgentFailure): Promise<{ ok: true; value: T; cached: boolean; model: string } | AgentFailure> {
+  type Ran<T> = { ok: true; value: T; cached: boolean; model: string } | AgentFailure;
+  const keyFor = (job: Job<unknown>, model: string) => sha256Hex(`${job.kind}|${PROMPT_VERSIONS[job.kind]}|${model}|${job.inputKey}`);
+
+  /** A cached answer for this job and model that still passes the checks (an older, laxer one is a miss and is replaced). */
+  async function cached<T>(dir: string, job: Job<T>, model: string): Promise<Ran<T> | null> {
+    const hit = await readCache(dir, job.kind, keyFor(job as Job<unknown>, model));
+    const value = hit ? job.check(hit.output) : null;
+    return hit && value !== null ? { ok: true, value, cached: true, model: hit.model } : null;
+  }
+
+  /** The settings as they are now: consent, cap, model, CLI. Null with the refusal when AI is off. */
+  async function granted(dir: string): Promise<{ cfg: NonNullable<Awaited<ReturnType<typeof readAgentConfig>>> } | AgentFailure> {
     const cfg = await readAgentConfig(dir);
     if (!cfg) return fail('unasked');
     if (cfg.consent !== 'granted') return fail('declined');
+    return { cfg };
+  }
+
+  /** consent → cache → (one at a time) settings again → cap → spawn → classify → check (one retry) → cache + warning. */
+  async function run<T>(dir: string, job: Job<T> | AgentFailure): Promise<Ran<T>> {
+    const g = await granted(dir);
+    if ('ok' in g) return g;
     if ('ok' in job) return job;
-    const key = sha256Hex(`${job.kind}|${PROMPT_VERSIONS[job.kind]}|${cfg.model}|${job.inputKey}`);
-    const coalesce = `${dir}\0${key}`;
+    const coalesce = `${dir}\0${keyFor(job as Job<unknown>, g.cfg.model)}`;
     const running = inflight.get(coalesce);
-    if (running) return running as Promise<{ ok: true; value: T; cached: boolean; model: string } | AgentFailure>;
-    const p = (async () => {
-      const hit = await readCache(dir, job.kind, key);
-      // An entry that no longer passes the checks (they got stricter) is a miss and gets replaced.
-      const cachedValue = hit ? job.check(hit.output) : null;
-      if (hit && cachedValue !== null) return { ok: true as const, value: cachedValue, cached: true, model: hit.model };
-      return serial(() => call(dir, cfg.model, cfg.dailyCap, cfg.cli, key, job));
-    })();
+    if (running) return running as Promise<Ran<T>>;
+    const p = (async () => (await cached(dir, job, g.cfg.model)) ?? serial(() => call(dir, job)))();
     inflight.set(coalesce, p);
     try {
       return await p;
@@ -237,18 +295,33 @@ export function createBridge(deps: BridgeDeps): Bridge {
     }
   }
 
-  async function call<T>(dir: string, model: string, cap: number, configured: string | undefined, key: string, job: Job<T>) {
-    const cli = findAgentCli({ configured, env: deps.env, home: deps.home });
-    if (cli === null) return fail('not-installed');
-    if (help.known(cli) === true) return fail('too-old', 'this Claude Code lacks --safe-mode or --json-schema');
-    const args = agentArgs(model, job.system, job.schema);
+  /**
+   * Runs the job's call, one at a time. The settings are read again right before each attempt, the retry
+   * too: a call queued behind another, or a retry, sends nothing once the user turned AI off, and keeps
+   * to a cap or model changed meanwhile (Qodo 2d3c74e5).
+   */
+  async function call<T>(dir: string, job: Job<T>): Promise<Ran<T>> {
     for (let attempt = 0; attempt < 2; attempt++) {
+      const g = await granted(dir);
+      if ('ok' in g) return g;
+      const { model, dailyCap, cli: configured } = g.cfg;
+      // A call queued behind another for the same answer finds it here.
+      if (attempt === 0) {
+        const hit = await cached(dir, job, model);
+        if (hit) return hit;
+      }
+      const cli = findAgentCli({ configured, env: deps.env, home: deps.home });
+      if (cli === null) return fail('not-installed');
+      if (tooOld.known(cli)) return fail('too-old', TOO_OLD);
       const day = deps.today();
-      if (!(await reserveCall(dir, day, cap))) return fail('cap-reached');
-      const res = await deps.exec(cli, args, { timeoutMs: AGENT_TIMEOUT_MS[job.kind], cwd: deps.home, env, input: attempt === 0 ? job.stdin : job.stdin + job.retryNote });
-      const c = await classify(res, () => help.probe(cli));
+      if (!(await reserveCall(dir, day, dailyCap))) return fail('cap-reached');
+      const res = await deps.exec(cli, agentArgs(model, job.system, job.schema), {
+        timeoutMs: AGENT_TIMEOUT_MS[job.kind], cwd: deps.home, env, input: attempt === 0 ? job.stdin : job.stdin + job.retryNote,
+      });
+      const c = classify(res);
       if (!c.ok) {
         if (!c.billed) await releaseCall(dir, day);
+        if (c.reason === 'too-old') tooOld.mark(cli);
         if (c.retry) continue;
         return fail(c.reason, c.detail);
       }
@@ -258,8 +331,9 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const warning = modelWarning(model, c.models);
       if (warning) warnings.set(dir, warning);
       else warnings.delete(dir);
-      writeCache(dir, job.kind, key, { output: c.output, model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
-      return { ok: true as const, value, cached: false, model: ran };
+      // Only the checked value is kept (§3, Qodo e05888cf): a dropped question never reaches the cache.
+      writeCache(dir, job.kind, keyFor(job as Job<unknown>, model), { output: job.toAnswer(value), model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
+      return { ok: true, value, cached: false, model: ran };
     }
     return fail('invalid-output', 'the agent gave no usable answer twice');
   }
@@ -288,6 +362,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
         const r = checkQuestions(answer, files, { change, avoid });
         return r.retry ? null : r.questions;
       },
+      toAnswer: (questions) => ({ questions }),
     };
   };
 
@@ -308,6 +383,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const bad = !SHA.test(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines)
         || (i.change !== undefined && (!SHA.test(i.change.base) || !isRanges(i.change.ranges)));
       if (bad) return refused(dir, fail('agent-error', 'bad quiz input'));
+      if (i.change !== undefined && !isChange(i.change.ranges)) return refused(dir, fail('agent-error', NOTHING_CHANGED));
       const files: CheckFile[] = [{ path: i.path, lines: i.lines, ...(i.change ? { ranges: i.change.ranges } : {}) }];
       const intro = i.change
         ? `Write quiz questions about what changed in the file below since an earlier version: only about its changed lines (the changed attribute). Round ${i.round}.`
@@ -320,6 +396,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if (!Array.isArray(i.files) || i.files.length === 0 || !i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines) && isRanges(f.ranges))) {
         return refused(dir, fail('agent-error', 'bad debrief input'));
       }
+      if (!i.files.every((f) => isChange(f.ranges))) return refused(dir, fail('agent-error', NOTHING_CHANGED));
       const files: CheckFile[] = i.files.map((f) => ({ path: f.path, lines: f.lines, ranges: f.ranges }));
       const inputKey = `${i.sessionKey}|${i.files.map((f) => `${f.fileId}:${f.blobSha}`).sort().join(',')}`;
       const intro = `An AI coding session just changed the ${files.length === 1 ? 'file' : `${files.length} files`} below. Write a debrief quiz about what it changed.`;
@@ -331,9 +408,12 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if (!SHA.test(i.newestSha) || !SHA.test(range.from) || !SHA.test(range.to) || !Number.isSafeInteger(range.commits) || typeof i.rendered !== 'string') {
         return refused(dir, fail('agent-error', 'bad summary input'));
       }
+      // The renderer filters too, but the bridge doesn't trust it: every path the text names is checked (§9).
+      const byPath = renderedRefusal(i.rendered);
       const job: Job<string[]> | AgentFailure = i.rendered.length > MAX_SUMMARY_INPUT ? fail('not-sendable', 'too-large')
         : hasSecret(i.rendered) ? fail('not-sendable', 'secret')
-          : {
+          : byPath ? fail('not-sendable', byPath)
+            : {
             kind: 'summary', inputKey: `${i.person}|${i.newestSha}|${range.from}|${range.commits}`, system: SUMMARY_SYSTEM, schema: SUMMARY_SCHEMA,
             retryNote: SUMMARY_RETRY_NOTE,
             stdin: summaryPrompt(i.rendered),
@@ -341,6 +421,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
               const r = checkSummary(answer, i.rendered);
               return r.ok ? r.bullets : null;
             },
+            toAnswer: (bullets) => ({ bullets }),
           };
       const r = await run(dir, job);
       return r.ok ? { ok: true, bullets: r.value, range, cached: r.cached, model: r.model } : r;

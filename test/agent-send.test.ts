@@ -161,7 +161,7 @@ describe('output checks (§5)', () => {
 
   it('summaries: 2–5 plain bullets ≤ 160, backticked names only from the input', () => {
     const input = 'export function clampZoom() {}';
-    expect(checkSummary({ bullets: ['Added `clampZoom`.', 'Tidied up.'] }, input)).toEqual({ ok: true, bullets: ['Added `clampZoom`.', 'Tidied up.'] });
+    expect(checkSummary({ bullets: ['Added `clampZoom`.', 'Tidied up.'] }, input)).toEqual({ ok: true, bullets: ['Added `clampZoom`.', 'Tidied up.'], dropped: 0 });
     expect(checkSummary({ bullets: ['Added `stepZoom`.', 'b'] }, input)).toMatchObject({ ok: false });
     expect(checkSummary({ bullets: ['Unbalanced `clampZoom.', 'b'] }, input)).toMatchObject({ ok: false });
     expect(checkSummary({ bullets: ['one'] }, input)).toMatchObject({ ok: false });

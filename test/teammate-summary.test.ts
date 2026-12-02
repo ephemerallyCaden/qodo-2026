@@ -60,10 +60,13 @@ describe('checkedBullets', () => {
     expect(checkedBullets([1, 2, 3, 4, 5, 6].map(ok), INPUT)).toEqual({ bullets: [1, 2, 3, 4, 5].map(ok), dropped: 1 });
   });
 
-  it("adds the bare-path rule to the bridge's own check, which refuses an answer with an unseen backticked name", () => {
+  it("matches the bridge's own check, which drops a bullet naming an unseen name or bare path too (Qodo 54792e46)", () => {
     expect(checkSummary({ bullets: ['Added `nope` here and there in the code.', 'Changed `retryFetch` to retry three times.'] }, INPUT)).toMatchObject({ ok: false });
     const bare = ['Changed the code in lib/ghost.ts to retry three times on failure.', 'Changed `retryFetch` to retry three times.'];
-    expect(checkSummary({ bullets: bare }, INPUT)).toMatchObject({ ok: true });
+    // One bullet left of two: the bridge asks again.
+    expect(checkSummary({ bullets: bare }, INPUT)).toMatchObject({ ok: false });
     expect(checkedBullets(bare, INPUT).bullets).toEqual(['Changed `retryFetch` to retry three times.']);
+    const three = [...bare, 'Added `retryFetch` tests for the limit.'];
+    expect(checkSummary({ bullets: three }, INPUT)).toEqual({ ok: true, bullets: three.slice(1), dropped: 1 });
   });
 });
