@@ -122,7 +122,7 @@ function sample(regions: readonly string[]): { boxes: Boxes; probes: Record<stri
     }
   }
   const panel = document.getElementById('panel');
-  const heading = panel && !panel.hidden ? (panel.querySelector('h2 .sr')?.textContent ?? null) : null;
+  const heading = panel && !panel.hidden ? (panel.querySelector('h2')?.textContent ?? null) : null; // any font: the sr name, or the words (readable-fonts R3)
   const attrs: string[] = [];
   for (const el of Array.from(document.querySelectorAll('*'))) for (const a of Array.from(el.attributes)) attrs.push(a.value);
   for (const el of Array.from(document.querySelectorAll('input, textarea'))) attrs.push((el as HTMLInputElement).value);
@@ -319,7 +319,8 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
       await b.click();
       await settle();
     },
-    heading: () => page.evaluate(() => { const p = document.getElementById('panel'); return p && !p.hidden ? (p.querySelector('h2 .sr')?.textContent ?? null) : null; }),
+    // the heading's text: its screen-reader name beside the bitmap, or in a reading font the words themselves (readable-fonts R3)
+    heading: () => page.evaluate(() => { const p = document.getElementById('panel'); return p && !p.hidden ? (p.querySelector('h2')?.textContent ?? null) : null; }),
     async focusPlanet(path) {
       if (!layout.planets.some((p) => p.path === path)) ctx.fail(`the layout has no planet ${path} (it has ${layout.planets.map((p) => p.path).join(', ')})`);
       await page.focus('#view');
