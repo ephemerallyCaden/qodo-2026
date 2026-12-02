@@ -48,7 +48,11 @@ test.describe('accessibility settings', () => {
     await expect(dialog(page)).toBeHidden();
     await expect(gear).toBeFocused();
 
+    // O is a key of the map's: it opens the dialog only while the map has the keyboard, so see that it does (no tour
+    // card holding it, the map not inert) before pressing it
+    await expect(page.locator('#tour')).toBeHidden();
     await page.locator('#view').focus();
+    await expect(page.locator('#view')).toBeFocused();
     await page.keyboard.press('o');
     await expect(dialog(page)).toBeVisible();
     await page.keyboard.press('Escape');
