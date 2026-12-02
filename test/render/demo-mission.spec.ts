@@ -39,6 +39,8 @@ async function visit(page: Page): Promise<{ posts: string[]; offsite: string[]; 
 
 test.describe('#203 the demo\'s recorded missions', () => {
   test('a planet\'s mission runs on its recorded pool, says "recorded", and clears the file in the page', async ({ page }) => {
+    // Bounded work (Play, SwiftShader's shader compile, then 3–5 answers): 1.1 min unloaded, near the 120 s cap while local gates run under heavy load (CI out).
+    test.slow();
     const quizzes = Object.keys(manifest().routes).filter((r) => r.startsWith('/api/quiz/start?'));
     test.skip(quizzes.length === 0, 'the dataset has no recorded quiz');
     const layout = baked<LayoutV1>('/api/layout');
