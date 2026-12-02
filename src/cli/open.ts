@@ -92,7 +92,7 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       tour: () => readTour(dir), tourSeen: () => markTourSeen(dir),
       // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
       quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path) => headBlob(io.cwd, path),
-        bridge: { quizQuestions: (input) => quizQuestions(dir, input), debriefQuestions: (input) => debriefQuestions(dir, input) } }),
+        bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input) } }),
       // #205: today's mission, for the server's local date (the view never reads a clock).
       daily: () => readDaily(io.cwd, localDay()) };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;

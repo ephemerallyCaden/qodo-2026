@@ -29,7 +29,7 @@ try {
     const fileId = fileIdOf(path);
     const blob = await headBlob(repoDir, path);
     if (!blob.ok) throw new Error(`${path} can't be sent (${blob.error === 'not-sendable' ? blob.why : blob.error})`);
-    const r = await quizQuestions(dir, { fileId, path, blobSha: blob.blobSha, lines: blob.lines, round: 0, avoid: [] });
+    const r = await quizQuestions({ repoDir, stateDir: dir }, { fileId, path, blobSha: blob.blobSha, lines: blob.lines, round: 0, avoid: [] });
     if (!r.ok) throw new Error(`${path}: the agent call failed (${r.reason}${r.detail ? `: ${r.detail}` : ''})`);
     // The bridge checked them already; checked once more here, so a recording can't hold what the server would drop.
     const checked = checkQuestions({ questions: r.questions }, [{ path, lines: blob.lines }], { change: false });

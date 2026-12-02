@@ -41,6 +41,7 @@ const WHY: Record<NotSendableWhy, string> = {
   secret: 'This file looks like it holds a secret, so it is never sent to an agent.',
   excluded: 'The scan leaves this file out (generated, vendored, binary or a link), so it is never sent to an agent.',
   'too-large': 'This file is too large to send to an agent (over 64 KiB or 1,500 lines).',
+  empty: 'This file is empty (or only blank lines), so there is nothing to ask about.',
 };
 
 /** Why a mission couldn't start, plainly, with the next step. Null for an ok start. */

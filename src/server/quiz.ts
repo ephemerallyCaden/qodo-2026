@@ -80,7 +80,12 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
 
   /** A checked pool, served: the quiz, or why there isn't one. */
   async function begin(src: FogSource, mode: QuizMode, files: Quiz['files'], key: string, got: QuestionsResult): Promise<QuizStartResult> {
-    if (!got.ok) return got.reason === 'not-sendable' ? { ok: false, error: 'not-sendable', why: 'excluded' } : { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
+    if (!got.ok) {
+      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: 'excluded' };
+      // The bridge's own refusal of an empty change (no call made): this module checks first, so only a race reaches it.
+      if (got.reason === 'agent-error' && got.detail === 'nothing changed') return { ok: false, error: 'no-change' };
+      return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
+    }
     const flags = await readQuizFlags(deps.stateDir);
     const flagged = new Set(files.flatMap((f) => flags[f.blobSha] ?? []));
     const change = mode !== 'file';

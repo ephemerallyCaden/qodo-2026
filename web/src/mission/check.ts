@@ -19,7 +19,7 @@ const str = (v: unknown, max: number, empty = false): v is string => typeof v ==
 const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 
 const REASONS: readonly string[] = AGENT_REASONS;
-const WHY = ['secret', 'excluded', 'too-large'];
+const WHY = ['secret', 'excluded', 'too-large', 'empty'];
 
 function questionProblems(v: unknown): string[] {
   if (!isObj(v)) return ['the question must be an object'];
