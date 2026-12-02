@@ -4,12 +4,13 @@
 // High), #305 (an open High and Medium), #149 (skip runs) and #93 (a run still going), and the Merge Risk
 // blocks of Qodo's summary comments on #230 (Low), #288 (Medium) and #245 (High).
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main, type CliDeps } from '../../factory/cli.js';
 import type { Exec, ExecResult } from '../../factory/exec.js';
 import { evaluateGate, gateCommand, mergeRisk, type GateInput, type GateResult } from '../../factory/gate.js';
+import { tempDir } from '../fixtures/tmp.js';
 
 const DIR = join(import.meta.dirname, '../fixtures/qodo-gate');
 const ROOT = join(import.meta.dirname, '../..');
@@ -43,10 +44,14 @@ function input(over: Partial<GateInput> & { export?: unknown } = {}): GateInput 
 
 // ----- the jq twin -----
 
-/** GATE_JQ's program, as the workflow's block scalar holds it. */
-function gateJq(): string {
-  const lines = readFileSync(join(ROOT, '.github/workflows/qodo-gate.yml'), 'utf8').split('\n');
-  const at = lines.findIndex((l) => l.trim() === 'GATE_JQ: |');
+const WORKFLOW = join(ROOT, '.github/workflows/qodo-gate.yml');
+
+/** The block scalar `<key>: |` that follows `after` in the workflow, dedented. */
+function block(key: string, after = ''): string {
+  const lines = readFileSync(WORKFLOW, 'utf8').split('\n');
+  const from = after ? lines.findIndex((l) => l.trim() === after) : 0;
+  const at = lines.findIndex((l, i) => i > from && l.trim() === `${key}: |`);
+  expect(from).toBeGreaterThanOrEqual(0);
   expect(at).toBeGreaterThan(0);
   const indent = (l: string) => l.length - l.trimStart().length;
   const body: string[] = [];
@@ -57,6 +62,7 @@ function gateJq(): string {
   const cut = Math.min(...body.filter((l) => l.trim()).map(indent));
   return body.map((l) => l.slice(cut)).join('\n');
 }
+const gateJq = () => block('GATE_JQ');
 
 const HAS_JQ = spawnSync('jq', ['--version']).status === 0;
 const PROGRAM = HAS_JQ ? gateJq() : '';
@@ -277,10 +283,14 @@ describe('GATE_JQ', () => {
   // Every gate() call above also runs the workflow's jq; CI must not skip that silently.
   it.runIf(process.env['CI'])('has jq to check against in CI', () => expect(HAS_JQ).toBe(true));
   it('the workflow runs only read commands on the PR, never its code (AGENTS.md security, the lead\'s 2026-12-02 brief)', () => {
-    const yml = readFileSync(join(ROOT, '.github/workflows/qodo-gate.yml'), 'utf8');
+    const yml = readFileSync(WORKFLOW, 'utf8');
     const code = yml.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
-    expect(code).toMatch(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled, unlabeled\]\n {4}branches: \[session\/week1, main\]$/m);
-    expect(code).not.toMatch(/pull_request_target|actions\/checkout|^\s*-?\s*uses:/m);
+    expect(code).toMatch(/^ {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, labeled, unlabeled\]\n {4}branches: \[session\/week1, main\]$/m);
+    expect(code).not.toMatch(/^ {2}pull_request:|actions\/checkout|^\s*-?\s*uses:|\bref:/m);
+    // Same repository only: a fork's PR never spends the key.
+    expect(code).toMatch(/github\.event_name == 'pull_request_target' &&\s+github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+    // The job's own limit covers the wait.
+    expect(Number(/timeout-minutes: (\d+)/.exec(code)![1])).toBeGreaterThanOrEqual(Number(/POLL_MINUTES: '(\d+)'/.exec(code)![1]) + 5);
     expect(code).toMatch(/^permissions: \{\}$/m);
     expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n/);
     expect(code).toMatch(/vars\.QODO_GATE == 'on'/);
@@ -292,7 +302,7 @@ describe('GATE_JQ', () => {
   });
 
   it.runIf(HAS_JQ)('is the program the workflow passes to jq', () => {
-    const yml = readFileSync(join(ROOT, '.github/workflows/qodo-gate.yml'), 'utf8');
+    const yml = readFileSync(WORKFLOW, 'utf8');
     expect(yml).toMatch(/--arg head "\$HEAD_SHA" --arg slug "\$REPO" --argjson pr "\$PR" "\$GATE_JQ"/);
     expect(PROGRAM).toMatch(/^# The jq twin of factory\/gate\.ts evaluateGate/);
   });
@@ -399,5 +409,159 @@ describe('npm run factory -- gate', () => {
     expect(await main(['gate', '--pr', '230'], d)).toBe(0);
     expect(out.join('')).toMatch(/pass \(tier low\)/);
     expect(f.calls.some((c) => c.cmd.endsWith('lockf'))).toBe(false);
+  });
+});
+
+// ----- the workflow's own steps, run by bash with stub gh, qodo, timeout and sleep -----
+
+interface Step {
+  /** qodo's stdout on read 1, 2, …; the last one repeats. An empty list makes every read exit 7. */
+  reads: unknown[];
+  /** The PR as `gh api repos/…/pulls/N` returns it on read 1, 2, …; the last one repeats. */
+  prs?: Json[];
+  comments?: unknown[];
+  env?: Record<string, string>;
+}
+
+const prJson = (over: Json = {}): Json => ({
+  head: { sha: H230, repo: { full_name: SLUG } }, base: { ref: 'session/week1' }, state: 'open', labels: [], ...over,
+});
+const withRun = (run: Json) => {
+  const o = clean();
+  o.review_runs = [{ run_id: 9, commit_sha: H230, started_at: '2026-12-02T23:00:00Z', ...run }, ...o.review_runs.slice(1)];
+  return o;
+};
+const RUNNING = withRun({ status: 'started', review_effort: null });
+const DONE = clean();
+
+/** Runs one step's `run:` script as the job would, and returns its exit code, statuses posted, output and reads. */
+function runStep(stepId: string, s: Step) {
+  const dir = tempDir('qodo-gate-step-');
+  const bin = join(dir, 'bin');
+  const home = join(dir, 'home');
+  mkdirSync(bin);
+  mkdirSync(join(home, '.qodo/bin'), { recursive: true });
+  const write = (path: string, text: string, exec = false) => {
+    writeFileSync(path, text);
+    if (exec) chmodSync(path, 0o755);
+  };
+  s.reads.forEach((r, i) => write(join(dir, `read.${i + 1}.json`), JSON.stringify(r)));
+  (s.prs ?? [prJson()]).forEach((p, i) => write(join(dir, `pr.${i + 1}.json`), JSON.stringify(p)));
+  write(join(dir, 'comments.ndjson'), (s.comments ?? LOW).map((c) => `${JSON.stringify(c)}\n`).join(''));
+  // Picks file <name>.<n>.json for call n of <counter>, else the highest one there is.
+  const nth = `nth() { local n=$(( $(cat "$SIM/$1.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/$1.n"
+  while [ "$n" -gt 0 ] && [ ! -f "$SIM/$2.$n.json" ]; do n=$((n - 1)); done; [ "$n" -gt 0 ] && echo "$SIM/$2.$n.json"; }\n`;
+  write(join(bin, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n', true);
+  write(join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', true);
+  write(join(bin, 'gh'), `#!/bin/bash\n${nth}case "$*" in
+  *"--method POST"*)
+    while [ $# -gt 0 ]; do case "$1" in state=*) st="\${1#state=}" ;; description=*) de="\${1#description=}" ;; esac; shift; done
+    printf '%s\\t%s\\n' "$st" "$de" >> "$SIM/posts.tsv" ;;
+  *"/comments"*) cat "$SIM/comments.ndjson" ;;
+  *"/pulls/"*) f=$(nth pr pr); if [[ "$*" == *--jq* ]]; then jq -r .head.sha "$f"; else cat "$f"; fi ;;
+  *) exit 9 ;;
+esac\n`, true);
+  write(join(home, '.qodo/bin/qodo'), `#!/bin/bash\n${nth}[ -n "$QODO_API_KEY" ] || exit 3
+f=$(nth qodo read) || exit 7
+cat "$f"\n`, true);
+  const script = join(dir, 'step.sh');
+  write(script, block('run', `id: ${stepId}`));
+  const out = join(dir, 'output');
+  write(out, '');
+  // A loop that never ends (a broken exit) fails the test instead of hanging the run.
+  const r = spawnSync('bash', [script], {
+    encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL',
+    env: {
+      PATH: `${bin}:${process.env['PATH'] ?? '/usr/bin:/bin'}`, HOME: home, SIM: dir, RUNNER_TEMP: dir,
+      REPO: SLUG, PR: '230', HEAD_SHA: H230, PREFIX: '', ACTION: 'synchronize', QODO_API_KEY: 'stub-key', QODO_BASE_URL: 'https://sdk.qodo.ai',
+      GATE_JQ: PROGRAM, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), RUN_URL: 'https://example.test/run',
+      POLL_SECONDS: '0', POLL_MINUTES: '25', ...s.env,
+    },
+  });
+  const read = (name: string) => { try { return readFileSync(join(dir, name), 'utf8'); } catch { return ''; } };
+  const posts = read('posts.tsv').split('\n').filter(Boolean).map((l) => l.split('\t') as [string, string]);
+  return { code: r.status, posts, log: r.stdout + r.stderr, output: read('output'), reads: Number(read('qodo.n') || 0) };
+}
+
+describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
+  it('a push waits while Qodo runs, then posts the verdict once two reads agree', () => {
+    const r = runStep('gate', { reads: [RUNNING, RUNNING, DONE] });
+    expect(r.code).toBe(0);
+    expect(r.reads).toBe(4);
+    expect(r.posts).toEqual([
+      ['pending', 'waiting for Qodo on 5448eb7'],
+      ['pending', 'Qodo finished on 5448eb7; confirming its findings'],
+      ['success', expect.stringMatching(/^pass, tier low: /)],
+    ]);
+    expect(r.output).toMatch(/^posted=true$/m);
+  });
+
+  it('never passes on findings that are still landing: a later read with an open High fails', () => {
+    const late = clean();
+    findingsOf(late)[0]!['attribution_status'] = 'pending';
+    const r = runStep('gate', { reads: [DONE, late] });
+    expect(r.posts.at(-1)).toEqual(['failure', expect.stringMatching(/^fail, tier low: High finding 9761c8da is unsettled/)]);
+    expect(r.posts.some(([state]) => state === 'success')).toBe(false);
+    expect(r.reads).toBe(3);
+  });
+
+  it('times out to failure "review incomplete", never success and never pending', () => {
+    const r = runStep('gate', { reads: [RUNNING], env: { POLL_MINUTES: '0' } });
+    expect(r.code).toBe(0);
+    expect(r.posts).toEqual([
+      ['pending', 'waiting for Qodo on 5448eb7'],
+      ['failure', 'review incomplete after 0 min: a Qodo review is still running on 5448eb7'],
+    ]);
+  });
+
+  it('a label posts at once when Qodo is done, so human-read takes effect straight away', () => {
+    const r = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: [{ name: 'human-read' }] })], env: { ACTION: 'labeled' } });
+    expect(r.reads).toBe(1);
+    expect(r.posts).toEqual([['success', expect.stringMatching(/^pass, tier high: /)]]);
+    const off = runStep('gate', { reads: [DONE], comments: HIGH, env: { ACTION: 'unlabeled' } });
+    expect(off.posts).toEqual([['failure', expect.stringMatching(/^fail, tier high: Merge Risk High: the human reads/)]]);
+  });
+
+  it('a label while Qodo is still going waits like a push (it cancelled the push\'s wait)', () => {
+    const r = runStep('gate', { reads: [RUNNING, DONE], env: { ACTION: 'labeled' } });
+    expect(r.posts.map(([state]) => state)).toEqual(['pending', 'pending', 'success']);
+  });
+
+  it('a newer push: the head moved, so nothing marks the old one', () => {
+    const r = runStep('gate', { reads: [RUNNING], prs: [prJson(), prJson({ head: { sha: 'e'.repeat(40), repo: { full_name: SLUG } } })] });
+    expect(r.code).toBe(0);
+    expect(r.posts).toEqual([['pending', 'waiting for Qodo on 5448eb7']]);
+    expect(r.log).toMatch(/the head moved to eeeeeee; not marking 5448eb7/);
+  });
+
+  it('fails after three failed qodo reads in a row, and on a missing key', () => {
+    const r = runStep('gate', { reads: [] });
+    expect(r.code).toBe(1);
+    expect(r.posts.at(-1)).toEqual(['failure', 'qodo read failed (exit 7), 3 times in a row']);
+    const k = runStep('gate', { reads: [DONE], env: { QODO_API_KEY: '' } });
+    expect(k.code).toBe(1);
+    expect(k.posts).toEqual([['failure', 'the QODO_API_KEY secret is missing']]);
+    expect(k.reads).toBe(0);
+  });
+
+  it('prefixes "report only: " on PRs into main', () => {
+    const r = runStep('gate', { reads: [DONE], env: { PREFIX: 'report only: ', ACTION: 'labeled' } });
+    expect(r.posts).toEqual([['success', expect.stringMatching(/^report only: pass, tier low/)]]);
+  });
+});
+
+describe.runIf(HAS_JQ)('the workflow\'s Read the PR step', () => {
+  it.each<[string, Json, string]>([
+    ['an open same-repo PR into session/week1', prJson(), `head=${H230}\n`],
+    ['one into main reports only', prJson({ base: { ref: 'main' } }), `head=${H230}\nprefix=report only: \n`],
+    ['a fork\'s PR: never spends the key', prJson({ head: { sha: H230, repo: { full_name: 'someone/qodo-2026' } } }), ''],
+    ['a PR whose fork is gone', prJson({ head: { sha: H230, repo: null } }), ''],
+    ['a closed PR', prJson({ state: 'closed' }), ''],
+    ['a PR into another branch', prJson({ base: { ref: 'feature/x' } }), ''],
+  ])('%s', (_, pr, output) => {
+    const r = runStep('pr', { reads: [], prs: [pr] });
+    expect(r.code).toBe(0);
+    expect(r.output).toBe(output);
+    expect(r.posts).toEqual([]);
   });
 });
