@@ -69,13 +69,14 @@ function viaJq(g: GateInput): GateResult {
   return JSON.parse(r.stdout) as GateResult;
 }
 
-/** evaluateGate's result, after checking the workflow's jq gives the same verdict and tier. */
+/** evaluateGate's result, after checking the workflow's jq gives the same verdict, tier and waiting. */
 function gate(g: GateInput): GateResult {
   const r = evaluateGate(g);
   expect(r.reasons.length).toBeGreaterThan(0);
   if (HAS_JQ) {
     const j = viaJq(g);
-    expect({ verdict: j.verdict, tier: j.tier }, `GATE_JQ disagrees: ${JSON.stringify(j.reasons)}`).toEqual({ verdict: r.verdict, tier: r.tier });
+    expect({ verdict: j.verdict, tier: j.tier, waiting: j.waiting }, `GATE_JQ disagrees: ${JSON.stringify(j.reasons)}`)
+      .toEqual({ verdict: r.verdict, tier: r.tier, waiting: r.waiting });
     expect(j.reasons.length).toBeGreaterThan(0);
   }
   return r;
@@ -86,7 +87,7 @@ const reasonsOf = (r: GateResult) => r.reasons.join('\n');
 describe('the review of the head (AGENTS.md "Working with Qodo")', () => {
   it('passes a completed review of the head with every High and Medium settled (PR #230)', () => {
     const r = gate(input());
-    expect(r).toMatchObject({ verdict: 'pass', tier: 'low' });
+    expect(r).toMatchObject({ verdict: 'pass', tier: 'low', waiting: false });
     expect(reasonsOf(r)).toMatch(/run 2167808 \(extended\) completed on 5448eb7/);
     expect(reasonsOf(r)).toMatch(/Merge Risk Low/);
   });
@@ -107,7 +108,7 @@ describe('the review of the head (AGENTS.md "Working with Qodo")', () => {
 
   it('fails a skip review: a skip covers nothing (PR #149)', () => {
     const r = gate(input({ export: fixture('pr149-r2.findings.json'), head: 'd09b236930022159a0301faa6406dcb553690b61', pr: 149 }));
-    expect(r.verdict).toBe('fail');
+    expect(r).toMatchObject({ verdict: 'fail', waiting: false });
     expect(reasonsOf(r)).toMatch(/skipped the review of d09b236 \(run 1990492\)/);
     // Skipped alone, with nothing else open.
     const o = clean();
@@ -117,10 +118,10 @@ describe('the review of the head (AGENTS.md "Working with Qodo")', () => {
     expect(s.reasons).toEqual([expect.stringMatching(/skipped the review of 5448eb7/)]);
   });
 
-  it('fails when the only reviews are of older commits', () => {
+  it('fails when the only reviews are of older commits, and waits for Qodo', () => {
     const head = 'b'.repeat(40);
     const r = gate(input({ head, comments: riskOn('pr230.comments.json', head) }));
-    expect(r.verdict).toBe('fail');
+    expect(r).toMatchObject({ verdict: 'fail', waiting: true });
     expect(r.reasons).toEqual([`no Qodo review run on the head ${'b'.repeat(7)}`]);
   });
 
@@ -128,13 +129,13 @@ describe('the review of the head (AGENTS.md "Working with Qodo")', () => {
     const o = clean();
     o.review_runs = [{ ...o.review_runs[0]!, status: 'aborted', review_effort: null }, ...o.review_runs.slice(1)];
     const r = gate(input({ export: o }));
-    expect(r.verdict).toBe('fail');
+    expect(r).toMatchObject({ verdict: 'fail', waiting: true });
     expect(reasonsOf(r)).toMatch(/no completed Qodo review of 5448eb7 \(aborted\)/);
   });
 
   it('is pending while a review is still running on the head (PR #93), even beside a finished one', () => {
     const r = gate(input({ export: fixture('pr93-r2.findings.json'), head: '6a16cfa66089c0cbb75f9ebbb1a3ce8492606f87', pr: 93 }));
-    expect(r).toMatchObject({ verdict: 'pending', reasons: [expect.stringMatching(/run 1919954 is still running on 6a16cfa/)] });
+    expect(r).toMatchObject({ verdict: 'pending', waiting: true, reasons: [expect.stringMatching(/run 1919954 is still running on 6a16cfa/)] });
     const o = clean();
     o.review_runs = [{ run_id: 9, commit_sha: H230, status: 'started', review_effort: null }, ...o.review_runs];
     expect(gate(input({ export: o })).verdict).toBe('pending');
@@ -197,7 +198,7 @@ describe('fails closed on anything unexpected', () => {
     ['another PR\'s export', broken((o) => ((o as Json)['pr_url'] = `https://github.com/${SLUG}/pull/231`)), /for another PR/],
   ])('%s', (_, o, reason) => {
     const r = gate(input({ export: o }));
-    expect(r.verdict).toBe('fail');
+    expect(r).toMatchObject({ verdict: 'fail', waiting: false });
     expect(reasonsOf(r)).toMatch(reason);
   });
 
@@ -231,8 +232,8 @@ describe('risk tiers (Qodo Merge Risk)', () => {
   it('reads the real comments: #288 is Medium overall though its blast radius part says High', () => {
     const real = fixture('pr288.comments.json') as Comment[];
     expect(real[0]!.body).toMatch(/<summary>Blast radius <code>🔴 High<\/code>/);
-    expect(mergeRisk(real, '39f59cb1f8651dbd81ef48c0a24734c958e0c529', SLUG)).toEqual({ level: 'Medium', why: 'Merge Risk Medium' });
-    expect(mergeRisk(fixture('pr245.comments.json') as Comment[], '82d5e88c0174e09e7d686c1b2afe433ca5736a89', SLUG).level).toBe('High');
+    expect(mergeRisk(real, [], '39f59cb1f8651dbd81ef48c0a24734c958e0c529', SLUG)).toEqual({ level: 'Medium', why: 'Merge Risk Medium' });
+    expect(mergeRisk(fixture('pr245.comments.json') as Comment[], [], '82d5e88c0174e09e7d686c1b2afe433ca5736a89', SLUG).level).toBe('High');
   });
 
   it.each<[string, Comment[], RegExp]>([
@@ -246,9 +247,25 @@ describe('risk tiers (Qodo Merge Risk)', () => {
     ['two levels in one block', LOW.map((c) => ({ ...c, body: c.body.replace('</summary>', '</summary><summary>Merge Risk <code>🔴 High</code></summary>') })), /unreadable Merge Risk/],
     ['a block without its end marker', LOW.map((c) => ({ ...c, body: c.body.replace('<!-- /qodo-describe-risk -->', '') })), /no Merge Risk assessed/],
   ])('treats %s as unknown, so High', (_, comments, why) => {
-    expect(mergeRisk(comments, H230, SLUG).why).toMatch(why);
+    expect(mergeRisk(comments, [], H230, SLUG).why).toMatch(why);
     const r = gate(input({ comments }));
     expect(r).toMatchObject({ verdict: 'fail', tier: 'high' });
+  });
+
+  it.each<[string, Comment[], string[], GateResult['verdict'], GateResult['tier'], RegExp]>([
+    ['a Risk label alone', [], ['Risk: Low'], 'pass', 'low', /^Merge Risk Low$/m],
+    ['a Risk label that agrees with the comment', MEDIUM, ['Risk: Medium'], 'pass', 'medium', /^Merge Risk Medium: a pass/m],
+    ['a label lower than the comment: the higher counts', HIGH, ['Risk: Low'], 'fail', 'high', /Merge Risk High \(the label says Low, Qodo's comment on 5448eb7 High; the higher counts\)/],
+    ['a label higher than the comment', LOW, ['Risk: High'], 'fail', 'high', /Merge Risk High \(the label says High/],
+    ['a label over an unreadable comment', LOW.map((c) => ({ ...c, body: c.body.replace('🟢 Low', '🟣 Odd') })), ['Risk: Medium'], 'pass', 'medium', /^Merge Risk Medium: a pass/m],
+    ['an unreadable Risk label, whatever the comment says', LOW, ['Risk: Critical'], 'fail', 'high', /unreadable Merge Risk label "Risk: Critical", treated as High/],
+    ['a lowercase risk label', LOW, ['risk: low'], 'fail', 'high', /unreadable Merge Risk label "risk: low"/],
+    ['two Risk labels that disagree', LOW, ['Risk: Low', 'Risk: High'], 'fail', 'high', /unreadable Merge Risk label/],
+    ['a Risk label Medium with "Qodo approved"', [], ['Risk: Medium', 'Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label/],
+  ])('reads Qodo\'s Risk label first: %s', (_, comments, labels, verdict, tier, reason) => {
+    const r = gate(input({ comments, labels }));
+    expect(r).toMatchObject({ verdict, tier });
+    expect(reasonsOf(r)).toMatch(reason);
   });
 
   it('agrees blocks that repeat the same level, e.g. the summary comment edited in place', () => {
@@ -259,6 +276,21 @@ describe('risk tiers (Qodo Merge Risk)', () => {
 describe('GATE_JQ', () => {
   // Every gate() call above also runs the workflow's jq; CI must not skip that silently.
   it.runIf(process.env['CI'])('has jq to check against in CI', () => expect(HAS_JQ).toBe(true));
+  it('the workflow runs only read commands on the PR, never its code (AGENTS.md security, the lead\'s 2026-12-02 brief)', () => {
+    const yml = readFileSync(join(ROOT, '.github/workflows/qodo-gate.yml'), 'utf8');
+    const code = yml.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+    expect(code).toMatch(/^ {2}pull_request:\n {4}types: \[opened, synchronize, reopened, labeled, unlabeled\]\n {4}branches: \[session\/week1, main\]$/m);
+    expect(code).not.toMatch(/pull_request_target|actions\/checkout|^\s*-?\s*uses:/m);
+    expect(code).toMatch(/^permissions: \{\}$/m);
+    expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n/);
+    expect(code).toMatch(/vars\.QODO_GATE == 'on'/);
+    expect(code).toMatch(/cancel-in-progress: true/);
+    expect(code.match(/secrets\.QODO_API_KEY/g)).toHaveLength(1);
+    expect(code).not.toMatch(/set -x|--api-key|echo "?\$\{?QODO_API_KEY/);
+    const qodoCalls = [...code.matchAll(/"\$HOME\/\.qodo\/bin\/qodo" (\S+)/g)].map((m) => m[1]);
+    expect(new Set(qodoCalls)).toEqual(new Set(['read', '--version)"']));
+  });
+
   it.runIf(HAS_JQ)('is the program the workflow passes to jq', () => {
     const yml = readFileSync(join(ROOT, '.github/workflows/qodo-gate.yml'), 'utf8');
     expect(yml).toMatch(/--arg head "\$HEAD_SHA" --arg slug "\$REPO" --argjson pr "\$PR" "\$GATE_JQ"/);
