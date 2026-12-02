@@ -1,0 +1,11 @@
+/* The agent opt-in card (#202): crisp DOM over the view, palette colours only (AGENTS.md Rule 5). */
+.agent-consent { position: fixed; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%); box-sizing: border-box; width: min(56ch, 92vw); max-height: 90vh; overflow-y: auto; padding: 10px 12px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.agent-consent h2 { margin: 0 0 6px; font-size: 13px; }
+.agent-consent p { margin: 4px 0; overflow-wrap: anywhere; }
+.agent-consent ul { margin: 6px 0; padding-left: 2ch; }
+.agent-consent li { margin: 2px 0; }
+.agent-consent .note { color: var(--dim); }
+.agent-consent .actions { display: flex; gap: 8px; margin-top: 8px; }
+.agent-consent button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 3px 8px; cursor: pointer; font: inherit; }
+.agent-consent button:disabled { cursor: default; color: var(--dim); }
+.agent-consent button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

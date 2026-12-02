@@ -2,7 +2,10 @@
 // otherwise the live view reads its token from `#t=<token>` and fetches from the local server.
 import 'virtual:commet-palette.css';
 import './style.css';
+import './agent/consent.css';
 import { TEST_MODE_PARAM, type RenderHook } from '../../src/core/contract/api.js';
+import { agentClient } from './agent/client.js';
+import { setAgentClient } from './agent/consent.js';
 import { serverClient, type DataClient } from './data/client.js';
 import { tokenFromHash } from './data/token.js';
 import { brokenHook, renderHook } from './hook.js';
@@ -25,7 +28,11 @@ function makeView(): View | string {
 
 async function chooseClient(params: URLSearchParams): Promise<DataClient | null> {
   const token = tokenFromHash(location.hash);
-  if (token) return serverClient(token);
+  if (token) {
+    // #202: the AI features' opt-in and status, through the same gated server.
+    setAgentClient(agentClient(token));
+    return serverClient(token);
+  }
   // Dev server only: the contract fixtures, through the same checks. Compiled out of dist/web.
   if (import.meta.env.DEV && params.has('fixture')) {
     const { fixtureClient } = await import('./data/fixtures.js');
