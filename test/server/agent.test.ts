@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBridge } from '../../src/agent/bridge.js';
 import { TOKEN_HEADER } from '../../src/core/contract/api.js';
 import { AGENT_API, type AgentStatus } from '../../src/core/contract/agent.js';
-import { parseAgentConsent } from '../../src/server/guard.js';
+import { parseAgentConsent } from '../../src/server/routes/agent.js';
 import { startServer } from '../../src/server/server.js';
 import { writeAgentConfig } from '../../src/state/agent.js';
 import { agentHome, fakeExec } from '../fixtures/agent.js';
