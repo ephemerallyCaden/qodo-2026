@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "ceefd92ccc50217dabaa70be0bd0051292bb89c2b2e7b36773106a8b1984a75a",
+  "exitCode": 0,
+  "stderr": "Warning: Claude Code --safe-mode disables the credential MCP. Launching Claude Code directly.\n",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 3,
+    "result": "{\"questions\":[{\"kind\":\"choice\",\"difficulty\":1,\"prompt\":\"What range does wrapAngle map an angle into?\",\"choices\":[\"[-π, π]\",\"[0, 2π)\",\"[0, 2π]\",\"[0, 1)\"],\"answer\":1,\"cite\":{\"path\":\"src/zoom.ts\",\"startL",
+    "structured_output": {
+      "questions": [
+        {
+          "kind": "choice",
+          "difficulty": 1,
+          "prompt": "What range does wrapAngle map an angle into?",
+          "choices": [
+            "[-π, π]",
+            "[0, 2π)",
+            "[0, 2π]",
+            "[0, 1)"
+          ],
+          "answer": 1,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 11,
+            "endLine": 15
+          },
+          "explanation": "The doc comment and the double modulo both produce a value from 0 up to but not including 2π."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 1,
+          "prompt": "What does stepZoom do on each call?",
+          "choices": [
+            "Moves current 20% of the remaining gap toward the clamped target, snapping once close.",
+            "Jumps current directly to the clamped target.",
+            "Clamps current into [0.5, 8] and returns it unchanged.",
+            "Doubles current each call until it reaches the target."
+          ],
+          "answer": 0,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 17,
+            "endLine": 21
+          },
+          "explanation": "The step is a fixed 0.2 fraction of the distance to the clamped target, and it snaps only when within 0.001 of the raw target."
+        },
+        {
+          "kind": "point",
+          "difficulty": 2,
+          "prompt": "Click the line that makes stepZoom ease toward the clamped destination rather than the raw target value.",
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 19,
+            "endLine": 19
+          },
+          "explanation": "The gap is computed against clampZoom(target), so an out-of-range target still moves the camera toward a legal zoom."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 2,
+          "prompt": "What does wrapAngle(-Math.PI / 2) return?",
+          "choices": [
+            "-π/2, unchanged",
+            "π/2",
+            "3π/2",
+            "0"
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 12,
+            "endLine": 15
+          },
+          "explanation": "Adding 2π before the final modulo shifts the negative value into the [0, 2π) range, giving 3π/2."
+        },
+        {
+          "kind": "point",
+          "difficulty": 2,
+          "prompt": "Click the line that keeps a negative angle from coming out negative after the modulo.",
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 14,
+            "endLine": 14
+          },
+          "explanation": "JavaScript's % keeps the sign of the dividend, so a plain a % t can be negative; the +t and second % fix that."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "What does stepZoom(1, 20) do with its snap branch?",
+          "choices": [
+            "Returns exactly 8 on the first call, because the target is clamped first.",
+            "Returns 20 on the first call, because the snap check uses the raw target.",
+            "The snap never fires; the check uses raw 20, which the value never nears, so it only eases toward 8.",
+            "Returns 0.5 because targets above the range are rejected."
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 18,
+            "endLine": 21
+          },
+          "explanation": "The snap test uses the unclamped target, but the easing can never get near 20 since it heads toward 8, so the value just approaches 8 without snapping."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "What does stepZoom(NaN, 2) return?",
+          "choices": [
+            "MIN_ZOOM, because the current value gets clamped.",
+            "2, because the target wins when current is invalid.",
+            "NaN, since the NaN current propagates and the snap check is false.",
+            "0, because the snap check fails and resets to zero."
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 18,
+            "endLine": 21
+          },
+          "explanation": "Only the target passes through clampZoom, so a NaN current makes next NaN, and NaN fails the snap comparison, so NaN is returned."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "If the NaN guard at the top of clampZoom were deleted, what would clampZoom(NaN) return?",
+          "choices": [
+            "MAX_ZOOM, since NaN compares as the largest value.",
+            "MIN_ZOOM, since Math.max ignores NaN arguments.",
+            "NaN, because Math.max and Math.min propagate NaN.",
+            "It would throw a TypeError at runtime."
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 6,
+            "endLine": 9
+          },
+          "explanation": "Math.max and Math.min return NaN when any argument is NaN, so without the guard NaN would flow into the camera zoom."
+        }
+      ]
+    },
+    "total_cost_usd": 0.005054625,
+    "modelUsage": {
+      "claude-haiku-5-5": {
+        "inputTokens": 4,
+        "outputTokens": 7801,
+        "cacheReadInputTokens": 2585,
+        "cacheCreationInputTokens": 9023,
+        "webSearchRequests": 0,
+        "costUSD": 0.005054625,
+        "contextWindow": 1000000,
+        "maxOutputTokens": 128000,
+        "thinkingTokens": 4649,
+        "cacheCreationEphemeral5mInputTokens": 9023,
+        "cacheCreationEphemeral1hInputTokens": 0,
+        "canonicalModel": "claude-haiku-5-5",
+        "provider": "bedrock",
+        "costBasis": "list"
+      }
+    },
+    "terminal_reason": "completed"
+  }
+}

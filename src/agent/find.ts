@@ -1,8 +1,8 @@
 // Which agent CLI runs (docs/contracts/agent-bridge.md §1), first match wins: agent.json's `cli` (set by
 // `commet agent --cli` only, never served), then COMMET_AGENT_CLI, then `claude` on PATH, then
-// ~/.local/bin/claude. Each is resolved with realpath and must be an executable regular file. No shell.
+// ~/.local/bin/claude. Each must resolve (realpath) to an executable regular file. No shell.
 import { accessSync, constants, realpathSync, statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, isAbsolute, join, normalize } from 'node:path';
 import type { AgentExec } from '../core/contract/agent.js';
 
 export interface FindOptions {
@@ -12,20 +12,25 @@ export interface FindOptions {
   home: string;
 }
 
-/** The real path of an executable regular file, or null. */
+/**
+ * `path` (absolute, normalised) when its real path is an executable regular file, else null. The link
+ * itself is what runs, not its target: launchers such as a toolbox shim are one binary behind many
+ * links that dispatch on the name they were run by (probed 2026-12-02: run by its real path, the
+ * shim refuses with "doesn't appear to be associated with any tool").
+ */
 export function executable(path: string): string | null {
   if (!isAbsolute(path)) return null;
   try {
     const real = realpathSync.native(path);
     if (!statSync(real).isFile()) return null;
     accessSync(real, constants.X_OK);
-    return real;
+    return normalize(path);
   } catch {
     return null;
   }
 }
 
-/** The agent CLI's real path, or null (not installed). */
+/** The agent CLI's absolute path, or null (not installed). */
 export function findAgentCli(o: FindOptions): string | null {
   const candidates: string[] = [];
   if (o.configured) candidates.push(o.configured);

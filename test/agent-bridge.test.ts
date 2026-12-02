@@ -123,6 +123,17 @@ describe('invocation (§1)', () => {
     expect(findAgentCli({ env: { COMMET_AGENT_CLI: 'claude', PATH: `relative:${bin}` }, home })).toBe(onPath); // relative entries skipped
     expect(findAgentCli({ env: { PATH: '/nonexistent' }, home })).toBe(join(local, 'claude'));
     expect(findAgentCli({ env: {}, home: join(home, 'nowhere') })).toBeNull();
+    // A launcher behind a link runs as the link (it dispatches on its name); a dangling link is skipped.
+    const shim = join(home, 'toolbox-exec');
+    writeFileSync(shim, '#!/bin/sh\n', { mode: 0o755 });
+    const links = join(home, 'links');
+    mkdirSync(links);
+    symlinkSync(shim, join(links, 'claude'));
+    expect(findAgentCli({ env: { PATH: links }, home: join(home, 'nowhere') })).toBe(join(links, 'claude'));
+    const dangling = join(home, 'dangling');
+    mkdirSync(dangling);
+    symlinkSync(join(home, 'gone'), join(dangling, 'claude'));
+    expect(findAgentCli({ env: { PATH: `${dangling}:${links}` }, home: join(home, 'nowhere') })).toBe(join(links, 'claude'));
   });
 });
 
@@ -133,6 +144,17 @@ describe('classification (§2) and the cap (§3)', () => {
     expect(r).toMatchObject({ ok: true, cached: false, model: 'claude-haiku-4-5-20251001' });
     expect(r.ok && r.questions.length).toBe(6);
     expect(usage(dir)).toMatchObject({ day: DAY, calls: 1 });
+    expect((await bridge.agentStatus(dir)).modelWarning).toBeUndefined();
+  });
+
+  it('the real recording (claude 2.1.330, haiku, 2026-12-02) passes every check, from the same stdin the bridge builds today', async () => {
+    const real = recording('quiz-real');
+    const { bridge, dir, fake } = await setup(['quiz-real']);
+    const r = await bridge.quizQuestions(dir, quizInput());
+    expect(r).toMatchObject({ ok: true, model: 'claude-haiku-5-5' });
+    expect(r.ok && r.questions.length).toBe(8);
+    // A prompt change without a PROMPT_VERSIONS bump would reuse old cache entries: re-record and bump.
+    expect(sha256Hex(fake.calls[0]!.opts.input!)).toBe(real.inputSha256);
     expect((await bridge.agentStatus(dir)).modelWarning).toBeUndefined();
   });
 
