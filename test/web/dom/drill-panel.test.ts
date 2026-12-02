@@ -191,6 +191,83 @@ describe('the incident drill panel (#206)', () => {
     expect(button(`file:${FILE}`)).not.toBeNull();
   });
 
+  it('an old drill\'s copy that arrives after a restart never lands on the new drill (Qodo 44167ef5)', async () => {
+    const { host, panel } = setup({ home: HOME, name: 'aa' });
+    let give: (r: Awaited<ReturnType<DrillClient['file']>>) => void = () => {};
+    const real = host.drill!;
+    const said: string[] = [];
+    host.announce = (t) => { said.push(t); };
+    host.drill = { ...real, file: () => new Promise((resolve) => { give = resolve; }) };
+    await panel.start();
+    button('here')!.fire('click');
+    await flush();
+    button(`file:${FILE}`)!.fire('click');
+    await flush();
+    host.drill = real;
+    await panel.start(); // a new drill while the old copy is loading
+    said.length = 0;
+    give({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: LINES });
+    await flush();
+    expect(button('here') !== null, 'the new drill\'s planet step').toBe(true);
+    expect(button('file') === null, 'no old copy').toBe(true);
+    expect(said).toEqual([]);
+  });
+
+  it('a hint is for the step it was asked on, and the panel is busy until it comes (Qodo 68d27973)', async () => {
+    const { host, sent, panel } = setup({ home: HOME, name: 'aa' });
+    let give: (r: Awaited<ReturnType<DrillClient['hint']>>) => void = () => {};
+    const real = host.drill!;
+    host.drill = { ...real, hint: () => new Promise((resolve) => { give = resolve; }) };
+    await panel.start();
+    button('hint')!.fire('click');
+    await flush();
+    expect(root.getAttribute('aria-busy')).toBe('true');
+    button('here')!.fire('click'); // busy: not sent
+    await flush();
+    expect(sent).toEqual([]);
+    give({ ok: true, step: 'planet', hint: 'about the planet', hintsUsed: 1 });
+    await flush();
+    expect(root.getAttribute('aria-busy')).toBe('false');
+    expect(root.text()).toContain('Hint: about the planet');
+    // The next step starts with no hint; one for another step than the panel's is never shown.
+    button('here')!.fire('click');
+    await flush();
+    expect(root.text()).not.toContain('Hint:');
+    button('hint')!.fire('click');
+    await flush();
+    give({ ok: true, step: 'planet', hint: 'about the planet', hintsUsed: 1 });
+    await flush();
+    expect(root.text()).not.toContain('Hint: about the planet');
+    // And one that comes after a restart is dropped.
+    button('hint')!.fire('click');
+    await flush();
+    host.drill = real;
+    await panel.start();
+    give({ ok: true, step: 'planet', hint: 'stale', hintsUsed: 2 });
+    await flush();
+    expect(root.text()).not.toContain('Hint: stale');
+    expect(root.text()).toContain('hints used: 0');
+  });
+
+  it('a copy that can\'t be loaded says so plainly, with a way out (Qodo 94c72c78)', async () => {
+    for (const fail of [async () => ({ ok: false as const, error: 'not-found' as const }), async () => { throw new Error('offline'); }]) {
+      const { host, panel } = setup({ home: HOME, name: 'aa' });
+      host.drill = { ...host.drill!, file: fail };
+      await panel.start();
+      button('here')!.fire('click');
+      await flush();
+      button(`file:${FILE}`)!.fire('click');
+      await flush();
+      expect(button('file') === null, 'no empty copy to point at').toBe(true);
+      expect(root.text()).toContain('The read-only copy couldn\'t be loaded');
+      expect(button('retry')).not.toBeNull();
+      expect(button('done')).not.toBeNull();
+      button('retry')!.fire('click');
+      await flush();
+      expect(button('here')).not.toBeNull(); // a new drill
+    }
+  });
+
   it('loads a copy with a very long line and shortens it on screen only', async () => {
     const { host, panel } = setup({ home: HOME, name: 'aa' });
     const long = `x${'y'.repeat(5000)}`;

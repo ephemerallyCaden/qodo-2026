@@ -25,7 +25,8 @@ export interface DrillHost {
 type Screen =
   | { kind: 'loading' }
   | { kind: 'problem'; text: string; next: string; retry: boolean }
-  | { kind: 'step'; note: string | null; hint: string | null }
+  /** `hint`: the one asked for, with the step it was asked on (shown only while that step is current). */
+  | { kind: 'step'; note: string | null; hint: { step: DrillStep; text: string } | null }
   | { kind: 'done'; done: DrillDone };
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
@@ -51,6 +52,11 @@ export class DrillPanel {
   /** The generation of the request out (-1: none): an old drill's pending request never blocks a new one (as the mission panel, Qodo fe7fd4bf). */
   private busyGen = -1;
   private get busy(): boolean { return this.busyGen === this.gen; }
+  /** An answer or a hint is out (`gen`), or none is (-1): nothing else is sent until it's back, and the panel says it's busy (Qodo 68d27973). */
+  private hold(gen: number): void {
+    this.busyGen = gen;
+    this.root.setAttribute('aria-busy', String(this.busy));
+  }
   private opener: { el: HTMLElement; panel: string | null; key: string | null } | null = null;
 
   constructor(private readonly host: DrillHost, root?: HTMLElement) {
@@ -142,7 +148,7 @@ export class DrillPanel {
     const v = this.view;
     if (!drill || !v || this.busy) return;
     const gen = this.gen;
-    this.busyGen = gen;
+    this.hold(gen);
     try {
       const r: DrillAnswerResult = await drill.answer(body);
       if (gen !== this.gen) return;
@@ -170,28 +176,40 @@ export class DrillPanel {
         this.files = r.files ?? [];
         this.host.announce(`Right planet. Now the file: ${this.files.length} files here.`);
       } else if (r.step === 'line') {
-        const f = await drill.file(v.drillId);
-        this.lines = f.ok ? f.lines : null;
+        const f = await drill.file(v.drillId).catch(() => null);
+        if (gen !== this.gen) return; // restarted or closed meanwhile (Qodo 44167ef5)
+        // No empty copy to point at (Qodo 94c72c78): the drill can't go on, so say so and offer a new one.
+        if (!f?.ok) return this.show({ kind: 'problem', text: 'The read-only copy couldn\'t be loaded: this drill may have ended on the server (it may have restarted).', next: 'Start a new drill.', retry: true });
+        this.lines = f.lines;
         this.active = 1;
         this.host.announce('Right file. Now the line, in the read-only copy with the planted bug.');
       }
-      if (gen === this.gen) this.show({ kind: 'step', note: null, hint: null });
+      this.show({ kind: 'step', note: null, hint: null });
     } catch (e) {
       if (gen === this.gen) this.show({ kind: 'problem', text: `The answer wasn't sent: ${say(e)}`, next: 'Start a new drill.', retry: true });
     } finally {
-      if (this.busyGen === gen) this.busyGen = -1;
+      if (this.busyGen === gen) this.hold(-1);
     }
   }
 
+  /** The current step's hint. It's tied to the step it was asked on: one that comes back on another step, or another drill, is dropped (Qodo 68d27973). */
   private async hint(): Promise<void> {
     const drill = this.host.drill;
     const v = this.view;
     if (!drill || !v || this.busy) return;
-    const r = await drill.hint({ drillId: v.drillId }).catch(() => null);
-    if (!r || !r.ok || this.view !== v) return;
-    v.hintsUsed = r.hintsUsed;
-    this.host.announce(`Hint: ${r.hint}`);
-    this.show({ kind: 'step', note: this.screen.kind === 'step' ? this.screen.note : null, hint: r.hint });
+    const gen = this.gen;
+    const step = v.step;
+    this.hold(gen);
+    try {
+      const r = await drill.hint({ drillId: v.drillId }).catch(() => null);
+      if (gen !== this.gen || this.view !== v || v.step !== step || this.screen.kind !== 'step') return;
+      if (!r?.ok || r.step !== step) { this.host.announce('The hint couldn\'t be loaded.'); return; }
+      v.hintsUsed = r.hintsUsed;
+      this.host.announce(`Hint: ${r.hint}`);
+      this.show({ kind: 'step', note: this.screen.note, hint: { step, text: r.hint } });
+    } finally {
+      if (this.busyGen === gen) this.hold(-1);
+    }
   }
 
   // ---- DOM ----
@@ -217,7 +235,7 @@ export class DrillPanel {
     steps.setAttribute('aria-label', `step: find ${STEP_TEXT[v.step]}`);
     out.push(steps, el('p', `hints used: ${v.hintsUsed}`, 'note dim'));
     if (s.note) out.push(el('p', s.note, 'verdict wrong'));
-    if (s.hint) out.push(el('p', `Hint: ${s.hint}`, 'note'));
+    if (s.hint?.step === v.step) out.push(el('p', `Hint: ${s.hint.text}`, 'note'));
     if (v.step === 'planet') {
       const f = this.host.focused();
       out.push(el('p', 'Fly to the planet you think it\'s on: click it in the map, or use the bracket keys. Free flight means the root files (the star).', 'note dim'));
@@ -338,6 +356,7 @@ export class DrillPanel {
       focus = 'done';
     }
     const had = this.root.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset['key'] : undefined;
+    this.root.setAttribute('aria-busy', String(this.busy));
     this.root.replaceChildren(...parts);
     const key = takeFocus ? focus : had;
     if (key) this.root.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true });
