@@ -99,6 +99,12 @@ Checks:
 - `GET  /api/quiz/file?fileId=&at=` → the HEAD blob's lines, for the point-at-a-line view, under the same sendable and size rules.
 - `POST /api/summary {person, at}` → `{ok, bullets, range}` or a refusal.
 - Generation routes are POST: they cost money and write state, and are never prefetched. The view shows a loading state that says it takes about 30 s (amended 2026-12-02: the real haiku call took 33 s, with about 4.6k thinking tokens).
+- **Quiz extensions (#203, `src/core/contract/quiz.ts`, on top of `agent.ts`; the quiz's own file, so the bridge's is never edited by both):**
+  - A start's ok answer has `mode`: the quiz it became. A `file` start on a file cleared before and changed since is asked about the change only (U2) and answers `mode: 'change'`, its hunks from the diff since the latest pass (`changeSinceClear`, src/core/fog).
+  - Two more start refusals, 400: `{error:'no-change'}` (a `change` start on a file with nothing changed since its pass, or the bridge's own "nothing changed") and `{error:'no-questions'}` (flags left nothing in the pool; the next start asks for a fresh round). The demo alone answers `{error:'not-recorded', files}` (no recorded pool for that file).
+  - An answered choice question's answer carries `answer`: the right choice, shown after a wrong one.
+  - Status codes: 200 ok, 409 `unknown-head`, 404 `not-found`, 400 any other refusal. Quizzes are kept in memory (at most 32), round and `avoid` per mode, file and blob. `quiz-flags.json` holds `questionHash`es (src/state/agent.ts).
+- `GET /api/daily` (#205): today's mission, `DailyView` (`src/core/contract/daily.ts`): the server's local `day`, `head`, `mission: {fileId, path, home, why:'foggiest'|'changed'} | null` and `done`. The pick (`src/core/daily.ts`) is seeded by sha256(day, head); `.git/commet/daily.json` keeps the day's pick so passing it shows done (a new day, or a new head while it isn't done, picks again). No streak or day count.
 
 ## 8. Quiz passes
 - Quiz sessions live in server memory: quizId → questions with answers, `at` and history. Answers never leave the server before the user answers.
