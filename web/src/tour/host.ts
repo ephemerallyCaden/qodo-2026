@@ -53,7 +53,7 @@ const marked = (kind: 'start-here' | 'mission'): HTMLElement | null => {
 
 const suggestion = (kind: 'start-here' | 'mission'): Suggestion | null => {
   const e = marked(kind);
-  return e ? { text: e.dataset['tourText'] ?? (kind === 'start-here' ? 'the first planet on it' : 'it is beside the map') } : null;
+  return e ? { text: e.dataset['tourText'] ?? (kind === 'start-here' ? 'its heaviest files you haven\'t understood yet, in order' : 'it is beside the map') } : null;
 };
 
 export function liveTourHost(d: LiveTourDeps): TourHost {

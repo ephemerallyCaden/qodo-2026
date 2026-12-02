@@ -156,8 +156,15 @@ export class Tour {
   }
 
   private show(): void {
-    const step = this.steps[this.index]!;
+    let step = this.steps[this.index]!;
     this.host.go(step.stop);
+    // The last card says what the view shows once the camera is there (#210's start-here list is per body, so
+    // it's only on the page for the planet in focus): it's rebuilt from the page as it is now.
+    if (step.id === 'start') {
+      const f = this.facts();
+      const fresh = f ? tourSteps(f).at(-1) : undefined;
+      if (fresh) step = this.steps[this.index] = fresh; // every version of it stops at the same place, the fog card's planet
+    }
     this.point(step.point);
     this.card.show(step, this.index, this.steps.length);
     this.card.moveTo(placeCard(this.card.size(), this.host.window(), this.host.avoid(), this.host.prefer?.() ?? []));

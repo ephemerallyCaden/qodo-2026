@@ -97,6 +97,11 @@ test.describe('the first-run tour', () => {
       if (t === 'the crew') await expect(page.locator('#crew-panel')).toBeVisible();
       if (t === 'space debris') await expect(page.locator('#debris-panel')).toBeVisible();
       if (t === 'clearing the fog') await expect(page.locator('#panel')).toHaveClass(/tour-target/);
+      // the last card points at the review panel's real start-here list (#210) for the planet in focus
+      if (t === 'start here') {
+        await expect(page.locator('#panel [data-tour="start-here"]')).toHaveClass(/tour-target/);
+        await expect(page.locator('#tour-text')).toContainText('the start-here list in the review panel shows');
+      }
       // Tab never leaves the card
       for (let i = 0; i < 4; i++) {
         await page.keyboard.press('Tab');

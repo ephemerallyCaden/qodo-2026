@@ -10,9 +10,7 @@ export type Stop =
   | { kind: 'planet'; index: number }
   | { kind: 'drone' }
   | { kind: 'crew' }
-  | { kind: 'debris' }
-  /** The camera stays where the last card put it. */
-  | { kind: 'stay' };
+  | { kind: 'debris' };
 
 /** What a card points at, outlined while it shows: the review panel, the start-here list, today's mission, the help control. */
 export type Point = 'review' | 'start-here' | 'mission' | 'help';
@@ -28,7 +26,7 @@ export interface TourFacts {
   /** The drawn system's planets, by index: each one's path and fogged files (null: no usable fog view). */
   planets: readonly { path: string; fogged: number | null }[];
   /** The whole repo's files by level, or null when no usable fog view is drawn (every file under cloud, Rule 1). */
-  fog: FogTally | null;
+  fog: Pick<FogTally, 'fogged' | 'haze' | 'clear' | 'total'> | null;
   /** Whether this scan draws any drones, anyone aboard the ship, any debris. */
   drones: boolean;
   crew: boolean;
@@ -107,10 +105,12 @@ export function tourSteps(f: TourFacts): TourStep[] {
   });
 
   const finish = 'The help button explains every colour and shape, and replays this tour. Clear skies, captain.';
+  const body = planet === null ? 'the star' : f.planets[planet]!.path;
   if (f.startHere) {
-    steps.push({ id: 'start', title: 'start here', stop: { kind: 'stay' }, point: 'start-here', text: [`The start-here list suggests where to begin: ${f.startHere.text}.`, finish] });
+    // the review panel's start-here list (#210) for the body the camera is on: the fog card's planet
+    steps.push({ id: 'start', title: 'start here', stop: atPlanet, point: 'start-here', text: [`Start with ${body}: the start-here list in the review panel shows ${f.startHere.text}.`, finish] });
   } else if (f.mission) {
-    steps.push({ id: 'start', title: 'start here', stop: { kind: 'stay' }, point: 'mission', text: [`Today's mission: ${f.mission.text}.`, finish] });
+    steps.push({ id: 'start', title: 'start here', stop: atPlanet, point: 'mission', text: [`Today's mission: ${f.mission.text}.`, finish] });
   } else {
     // Never "all clear" without a fog view that says so (Rule 1).
     const p = planet === null ? null : f.planets[planet]!;

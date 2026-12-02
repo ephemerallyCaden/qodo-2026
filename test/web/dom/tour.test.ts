@@ -62,11 +62,11 @@ describe('the tour\'s cards', () => {
 
   it('ends on the start-here list (#210) or today\'s mission (#205) once the view has them, and only then mentions missions', () => {
     expect(all(tourSteps(facts()))).not.toMatch(/mission/i);
-    const listed = tourSteps(facts({ startHere: { text: 'src/core' }, mission: { text: 'read the scanner' } }));
-    expect(listed.at(-1)).toMatchObject({ point: 'start-here', stop: { kind: 'stay' } });
-    expect(listed.at(-1)!.text[0]).toBe('The start-here list suggests where to begin: src/core.');
+    const listed = tourSteps(facts({ startHere: { text: 'its heaviest files you haven\'t understood yet, in order' }, mission: { text: 'read the scanner' } }));
+    expect(listed.at(-1)).toMatchObject({ point: 'start-here', stop: { kind: 'planet', index: 1 } }); // the fog card's planet, whose list the panel shows
+    expect(listed.at(-1)!.text[0]).toBe('Start with src/b: the start-here list in the review panel shows its heaviest files you haven\'t understood yet, in order.');
     const mission = tourSteps(facts({ mission: { text: 'read the scanner' } }));
-    expect(mission.at(-1)).toMatchObject({ point: 'mission', text: ['Today\'s mission: read the scanner.', expect.any(String)] });
+    expect(mission.at(-1)).toMatchObject({ point: 'mission', stop: { kind: 'planet', index: 1 }, text: ['Today\'s mission: read the scanner.', expect.any(String)] });
     expect(mission.find((s) => s.id === 'clear')!.text.join(' ')).toMatch(/mission/);
   });
 
@@ -225,6 +225,24 @@ describe('the tour\'s state machine', () => {
     has.debris = false;
     tour.start();
     expect(c.shown.at(-1)).toEqual({ id: 'welcome', index: 0, count: 5 });
+  });
+
+  it('builds its last card from the page as it is when shown: the start-here list the panel draws for the planet in focus (#210)', () => {
+    const h = fakeHost();
+    let list = false; // the review panel draws its start-here list only once the planet is focused
+    h.host.suggestions = () => ({ startHere: list ? { text: 'its heaviest files you haven\'t understood yet, in order' } : null, mission: null });
+    const go = h.host.go;
+    h.host.go = (s) => { go(s); list = s.kind === 'planet'; };
+    const pointed: string[] = [];
+    const target = h.host.target;
+    h.host.target = (p) => { pointed.push(p); return target(p); };
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    tour.start(); // at home: no list on the page yet
+    for (let i = 1; i < 7; i++) c.press().next();
+    expect(tour.step).toMatchObject({ id: 'start', point: 'start-here' });
+    expect(tour.step!.text[0]).toMatch(/^Start with .+: the start-here list in the review panel shows its heaviest files/);
+    expect(pointed.at(-1)).toBe('start-here');
   });
 
   it('places its card inside the window clear of what the host says to avoid, and moves it only when that changes', () => {
