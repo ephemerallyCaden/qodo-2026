@@ -202,8 +202,13 @@ export function datasetProblems(d: Dataset): string[] {
  * any (vite.demo.config.ts), unless `DEMO_PLACEHOLDERS=allow`: the render tests' own build, which is never published.
  */
 export function placeholderRoutes(d: Dataset): string[] {
-  return Object.keys(d.manifest.routes).filter((route) => route.split('?', 1)[0] === AGENT_API.summary
-    && dataFile(d, d.manifest.routes[route]!).includes(`"${RECORDING_PLACEHOLDER}`));
+  // The bullets as the page shows them, never the JSON text, so an escaped marker ("\u005bplaceholder]") or
+  // a leading space can't slip past, and a real bullet that quotes the marker isn't one (Qodo PR #286 0f7fd610).
+  const marked = (text: string): boolean => {
+    const bullets = (JSON.parse(text) as { bullets?: unknown } | null)?.bullets;
+    return Array.isArray(bullets) && bullets.some((b) => typeof b === 'string' && b.trimStart().startsWith(RECORDING_PLACEHOLDER));
+  };
+  return Object.keys(d.manifest.routes).filter((route) => route.split('?', 1)[0] === AGENT_API.summary && marked(dataFile(d, d.manifest.routes[route]!)));
 }
 
 /** Why a build of `d` mustn't write a site (placeholder recordings), or null. `allow` is `DEMO_PLACEHOLDERS`. */

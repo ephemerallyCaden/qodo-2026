@@ -2,7 +2,7 @@
 // writes kept in memory with the answers the real server would give after them, and nothing fetched for
 // a write or from another origin. Plus the build's boundaries: the product never imports the demo, and
 // the demo page carries every element the view needs.
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_API } from '../../src/core/contract/agent.js';
@@ -15,6 +15,7 @@ import { demoClient } from '../../web/src/demo/client.js';
 import { checkManifest, MANIFEST_SCHEMA, memorySource, RECORDING_PLACEHOLDER, routeKey, staticSource, unseenKey, type DemoManifest } from '../../web/src/demo/source.js';
 import { placeholderProblem, placeholderRoutes, dataFile as siteDataFile, dataset as siteDataset, SHOWCASE_DIR, SHOWCASE_INDEX } from '../../web/demo/site.js';
 import { miniCrew, miniDebris, miniDrones, miniFog, miniLayout } from '../fixtures/contract/mini.js';
+import { tempDir } from '../fixtures/tmp.js';
 import { DEBRIS_WARNINGS, type DebrisDetail } from '../../src/core/contract/debris.js';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -344,6 +345,26 @@ describe('demo build boundaries', () => {
     const demo = new Set(ids(readFileSync(join(ROOT, 'web/demo/index.html'), 'utf8')));
     expect(product.length).toBeGreaterThan(10);
     expect(product.filter((id) => !demo.has(id))).toEqual([]);
+  });
+});
+
+describe('the placeholder gate (#208)', () => {
+  it('reads the bullets as the page would, so an escaped or spaced marker is still a placeholder (Qodo PR #286 0f7fd610)', () => {
+    const dir = tempDir('commet-demo-placeholder-');
+    const body = (bullets: string[]) => JSON.stringify({ ok: true, bullets, range: { from: HEAD, to: HEAD, commits: 1 }, cached: false, recorded: true });
+    const files: Record<string, string> = {
+      'plain.json': body([`${RECORDING_PLACEHOLDER} not recorded yet`]),
+      'escaped.json': body(['x']).replace('"x"', `"\\u005bplaceholder] not recorded yet"`),
+      'spaced.json': body([` ${RECORDING_PLACEHOLDER} not recorded yet`]),
+      'second.json': body(['A real point about the change.', `${RECORDING_PLACEHOLDER} not recorded yet`]),
+      'real.json': body(['A real point that quotes the text "[placeholder] in a string".']),
+    };
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(dir, f), text);
+    const routes = Object.fromEntries(Object.keys(files).map((f) => [`${AGENT_API.summary}?person=${f}`, f]));
+    const manifest: DemoManifest = { schemaVersion: MANIFEST_SCHEMA, routes };
+    const d = { name: 'placeholders', dir, manifest };
+    expect(JSON.parse(files['escaped.json']!).bullets[0]).toMatch(/^\[placeholder\]/);
+    expect(placeholderRoutes(d).sort()).toEqual(['escaped', 'plain', 'second', 'spaced'].map((f) => `${AGENT_API.summary}?person=${f}.json`));
   });
 });
 
