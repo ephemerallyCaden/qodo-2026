@@ -7,6 +7,7 @@ import type { CrewDetailQuery } from '../core/contract/crew.js';
 import type { DebrisDetailQuery } from '../core/contract/debris.js';
 import type { DroneDetailQuery } from '../core/contract/drones.js';
 import type { ChartAction } from '../core/contract/fog.js';
+import { isSha } from '../core/sha.js';
 import type { DebrisId, DirId, FileId, PersonId, SessionKey } from '../core/snapshot/types.js';
 
 /** The only address the server binds. Deliberately not configurable (CONSTITUTION, "Requires human approval"). */
@@ -59,8 +60,6 @@ const SESSION_KEY = /^s_[0-9a-f]{12,64}$/;
 const PERSON_ID = /^p_[0-9a-f]{12,64}$/;
 /** A debris item id: `x_` and 12 hex (R13). */
 const DEBRIS_ID = /^x_[0-9a-f]{12}$/;
-/** A full commit SHA: 40 hex, or 64 in a SHA-256 repo. */
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** Longest query string the read routes take; theirs are two ids. */
 const MAX_QUERY = 256;
 
@@ -81,13 +80,13 @@ function exactQuery<K extends string>(target: string, keys: readonly K[]): Recor
 /** `GET /api/diff` parameters (#75): a file id and the head the view shows. Null for anything else. */
 export function parseDiffQuery(target: string): DiffQuery | null {
   const q = exactQuery(target, ['fileId', 'at']);
-  return q && FILE_ID.test(q.fileId) && SHA.test(q.at) ? { fileId: q.fileId as FileId, at: q.at } : null;
+  return q && FILE_ID.test(q.fileId) && isSha(q.at) ? { fileId: q.fileId as FileId, at: q.at } : null;
 }
 
 /** `GET /api/unseen` parameters (#75): a planet's DirId or `star`, and the head the view shows. */
 export function parseUnseenQuery(target: string): UnseenQuery | null {
   const q = exactQuery(target, ['home', 'at']);
-  if (!q || !SHA.test(q.at)) return null;
+  if (!q || !isSha(q.at)) return null;
   if (q.home === STAR_HOME) return { home: null, at: q.at };
   return DIR_ID.test(q.home) ? { home: q.home as DirId, at: q.at } : null;
 }
@@ -95,19 +94,19 @@ export function parseUnseenQuery(target: string): UnseenQuery | null {
 /** `GET /api/drone-detail` parameters (#148): a session key and the head the view shows. Null for anything else. */
 export function parseDroneDetailQuery(target: string): DroneDetailQuery | null {
   const q = exactQuery(target, ['key', 'at']);
-  return q && SESSION_KEY.test(q.key) && SHA.test(q.at) ? { key: q.key as SessionKey, at: q.at } : null;
+  return q && SESSION_KEY.test(q.key) && isSha(q.at) ? { key: q.key as SessionKey, at: q.at } : null;
 }
 
 /** `GET /api/crew-detail` parameters (#207): a person id and the head the view shows. Null for anything else. */
 export function parseCrewDetailQuery(target: string): CrewDetailQuery | null {
   const q = exactQuery(target, ['person', 'at']);
-  return q && PERSON_ID.test(q.person) && SHA.test(q.at) ? { person: q.person as PersonId, at: q.at } : null;
+  return q && PERSON_ID.test(q.person) && isSha(q.at) ? { person: q.person as PersonId, at: q.at } : null;
 }
 
 /** `GET /api/debris-detail` parameters (R13): a debris id and the head the view shows. Null for anything else. */
 export function parseDebrisDetailQuery(target: string): DebrisDetailQuery | null {
   const q = exactQuery(target, ['id', 'at']);
-  return q && DEBRIS_ID.test(q.id) && SHA.test(q.at) ? { id: q.id as DebrisId, at: q.at } : null;
+  return q && DEBRIS_ID.test(q.id) && isSha(q.at) ? { id: q.id as DebrisId, at: q.at } : null;
 }
 
 /**
@@ -119,7 +118,7 @@ export function parseChartAction(value: unknown): ChartAction | null {
   const o = value as Record<string, unknown>;
   const keys = Object.keys(o).sort().join(',');
   const at = o['at'];
-  if (typeof at !== 'string' || !SHA.test(at)) return null;
+  if (!isSha(at)) return null;
   if (o['kind'] === 'chart') {
     const fileId = o['fileId'];
     return keys === 'at,fileId,kind' && typeof fileId === 'string' && FILE_ID.test(fileId)
@@ -138,6 +137,6 @@ export function parseBeaconAction(value: unknown): BeaconAction | null {
   const o = value as Record<string, unknown>;
   if (Object.keys(o).sort().join(',') !== 'at,fileId,text') return null;
   const { at, fileId, text } = o;
-  return typeof at === 'string' && SHA.test(at) && typeof fileId === 'string' && FILE_ID.test(fileId) && typeof text === 'string'
+  return isSha(at) && typeof fileId === 'string' && FILE_ID.test(fileId) && typeof text === 'string'
     ? { fileId: fileId as FileId, at, text } : null;
 }

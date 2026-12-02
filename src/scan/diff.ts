@@ -4,7 +4,7 @@
 // --literal-pathspecs, so no value can act as an option or as pathspec magic. The output is parsed and
 // returned, never stored: the raw listing NUL-framed (AGENTS.md Rule 7), the patch by its hunk counts.
 import { DIFF_LIMITS, type DiffHunk, type DiffSection, type DiffStatus } from '../core/contract/api.js';
-import { isSha } from '../core/qodo.js';
+import { isSha } from '../core/sha.js';
 import type { Sha } from '../core/snapshot/types.js';
 import { DIFF_OPTS, type Git } from './git.js';
 

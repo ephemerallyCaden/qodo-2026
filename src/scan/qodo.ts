@@ -5,7 +5,8 @@
 import { execFile } from 'node:child_process';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { count, isSha, parseCache, parsePrFindings, type PrFindings, type QodoCache, type QodoFetch } from '../core/qodo.js';
+import { count, parseCache, parsePrFindings, type PrFindings, type QodoCache, type QodoFetch } from '../core/qodo.js';
+import { isSha } from '../core/sha.js';
 import type { QodoReason } from '../core/snapshot/types.js';
 
 /** More PRs than this can't be listed in one read, so the list may be incomplete: unknown. */

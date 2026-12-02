@@ -11,6 +11,7 @@ import type { DebrisDetailQuery, DebrisDetailResult, DebrisView } from '../core/
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
 import type { ChartAction, FogView } from '../core/contract/fog.js';
 import { CommetError } from '../core/errors.js';
+import { isSha } from '../core/sha.js';
 import { BEACONS_FILE } from '../state/beacons.js';
 import { CHART_FILE } from '../state/chart.js';
 import { readStateBytes } from '../state/io.js';
@@ -89,7 +90,6 @@ export interface CommetServer {
 const NO_LAYOUT = 'layout not available yet: run `commet scan` to write it';
 const MAX_BODY = 4096;
 const MAX_STREAMS = 32;
-const SHA = /^[0-9a-f]{40,64}$/;
 /** At most this many diffs run at once (#75); past it, 503. */
 const MAX_DIFFS = 4;
 /** One diff gets this long before git is stopped and the answer is 503. */
@@ -422,7 +422,7 @@ function liveEvent(name: string, body: Buffer): ResourceEvent | null {
   }
   const d = doc as { repo?: { head?: unknown }; source?: { head?: unknown } } | null;
   const [type, head] = name === STATE_FILES.snapshot ? ['snapshot', d?.repo?.head] as const : ['layout', d?.source?.head] as const;
-  return typeof head === 'string' && SHA.test(head) ? { type, head } : null;
+  return isSha(head) ? { type, head } : null;
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {
