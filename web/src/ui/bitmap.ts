@@ -14,7 +14,9 @@ const dprNow = () => devicePixelRatio || 1;
  * colour for `.accent`, and keeps its own text as its accessible name (screen-reader only). In a reading
  * font it is DOM text the bitmap's height instead, said and present once: a control (a button or link) shows
  * the same short words, named by its own text (aria-label); anything else shows its own text, its name. A
- * `.logo` (the wordmark) stays bitmap in every font. The name is kept as `data-name` from the first draw.
+ * `.logo` stays bitmap in every font. The name is kept as `data-name` from the first draw. A host with
+ * `data-scale` (the demo title card's) gets its name here and, in the bitmap font, its pixels from
+ * demo/title.ts, on the view's grid (title-logo W4).
  */
 export function paintBitmap(el: HTMLElement, dpr = dprNow()): void {
   const text = el.dataset['text'];
@@ -40,6 +42,7 @@ export function paintBitmap(el: HTMLElement, dpr = dprNow()): void {
     el.replaceChildren(sr);
   }
   el.querySelector(':scope > canvas.bitmap')?.remove();
+  if (el.dataset['scale']) return; // the title card's: drawn on the view's grid by demo/title.ts (title-logo W4)
   const c = textCanvas(text, px, dpr, el.classList.contains('accent') ? UI_COLOURS.accent : UI_COLOURS.ink);
   c.classList.add('bitmap');
   el.prepend(c);

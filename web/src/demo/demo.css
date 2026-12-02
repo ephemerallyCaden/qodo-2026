@@ -11,6 +11,11 @@
 
 .noscript { position: fixed; inset: auto 16px 16px; margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); text-align: center; }
 
+/* The title's pixels (title.ts, title-logo W1 W4): one layer the view canvas's size, over the card, never taking input;
+   each .title-slot only holds its mark's place in the card. */
+#title-pixels { position: fixed; z-index: 3; pointer-events: none; image-rendering: pixelated; }
+#demo-title .title-slot { display: block; }
+
 /* Title screen: a card over the still first frame, which stays visible around it. */
 #demo-title { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; box-sizing: border-box; z-index: 2; }
 #demo-title[hidden] { display: none; }
@@ -39,5 +44,5 @@
 #help-panel { bottom: 40px; }
 
 /* Reading fonts (docs/features/readable-fonts.md, style.css): the title card's own DOM text in --ui-font. Its bitmap
-   hosts follow style.css's rule for every .bitmap-host; the COMMET wordmark is a logo and stays bitmap. */
+   hosts follow style.css's rule for every .bitmap-host; the wordmark (title.ts) stays pixels in every font. */
 html[data-font] :is(#demo-title .lede, #demo-title .fine) { font-family: var(--ui-font); }

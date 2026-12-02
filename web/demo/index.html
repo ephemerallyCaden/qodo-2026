@@ -43,15 +43,16 @@
   <div id="error" role="alert" hidden></div>
 
   <noscript><p class="noscript">The Commet demo needs JavaScript and WebGL 2. Everything it shows is invented; nothing is sent anywhere.</p></noscript>
-  <!-- The demo's own parts (web/src/demo/page.ts draws their bitmap text). -->
+  <!-- The demo's own parts (web/src/ui/bitmap.ts draws their bitmap text; web/src/demo/title.ts the title card's, on the view's grid,
+       with the wordmark: data-scale is scene, one font pixel per internal pixel, or label, the labels' scale). -->
   <section id="demo-title" role="dialog" aria-modal="true" aria-labelledby="demo-name" aria-describedby="demo-pitch demo-label">
     <div class="card">
-      <h1 id="demo-name" class="bitmap-host logo" data-text="COMMET" data-px="8">Commet</h1>
-      <p id="demo-pitch" class="bitmap-host" data-text="your codebase as a pocket universe" data-px="2">Your codebase as a pocket universe.</p>
+      <h1 id="demo-name" class="logo"><span class="sr">Commet</span></h1>
+      <p id="demo-pitch" class="bitmap-host" data-text="your codebase as a pocket universe" data-px="2" data-scale="label">Your codebase as a pocket universe.</p>
       <p class="lede">A pixel-art star system of a code repository. Agent-written code starts under cloud, and you chart it by reading the change. Fly around, open the planets, read a diff, and watch the fog clear.</p>
-      <p id="demo-label" class="bitmap-host accent" data-text="DEMO: invented data" data-px="4">DEMO: invented data</p>
+      <p id="demo-label" class="bitmap-host accent" data-text="DEMO: invented data" data-px="4" data-scale="scene">DEMO: invented data</p>
       <p class="fine">Every repository, person and agent session here is made up. The demo runs entirely in your browser, and nothing you do leaves it. Only your display settings, such as the font, are remembered, in this browser.</p>
-      <button id="demo-play" type="button" class="bitmap-host" data-text="&gt; play" data-px="4" autofocus>Play</button>
+      <button id="demo-play" type="button" class="bitmap-host" data-text="&gt; play" data-px="4" data-scale="scene">Play</button>
       <p class="fine"><button id="demo-settings" type="button" class="link">accessibility settings</button></p>
       <p class="fine"><a href="https://github.com/ephemerallyCaden/qodo-2026" rel="noopener noreferrer">The source, on GitHub</a>. Made for Qodo's "Build a Software Factory in 30 Days".</p>
     </div>

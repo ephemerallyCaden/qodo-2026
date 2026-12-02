@@ -13,7 +13,7 @@ import { startQuiz } from '../../src/core/quiz.js';
 import { AGENT_API } from '../../src/core/contract/agent.js';
 import { API } from '../../src/core/contract/api.js';
 import { fileIdOf } from '../../src/core/fog/index.js';
-import { palette } from '../../src/core/palette.js';
+import { FAVICON } from '../src/demo/wordmark.js';
 import { checkCrewDetail, checkSummaryResult } from '../src/crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource } from '../src/data/client.js';
 import { checkDebrisDetail } from '../src/debris/check.js';
@@ -392,24 +392,22 @@ export function siteHits(dir: string): Hit[] {
 }
 
 /**
- * The site's icon (favicon.svg): a small lit ocean planet with a green continent, whole pixels in the
- * world palette's own colours (art-direction §4), so the tab doesn't ask Pages for a favicon.ico it lacks.
+ * The site's icon (favicon.svg): the title wordmark's 16 px comet (title-logo W6, wordmark.ts FAVICON) on its
+ * rounded space tile, whole pixels in the palette's own colours, as runs of one colour per row; the corners
+ * stay clear. Inline and self-only, so the tab doesn't ask Pages for a favicon.ico it lacks.
  */
 export function faviconSvg(): string {
-  const { ocean, land, space } = palette.world;
-  const n = 16, r = 6.6, light = [-0.55, 0.6, 0.58].map((v, _, a) => v / Math.hypot(...a));
+  const { w, h, px } = FAVICON;
   const rects: string[] = [];
-  for (let y = 0; y < n; y++) {
-    for (let x = 0; x < n; x++) {
-      const dx = (x + 0.5 - n / 2) / r, dy = (n / 2 - y - 0.5) / r, d2 = dx * dx + dy * dy;
-      if (d2 > 1) continue;
-      const lit = dx * light[0]! + dy * light[1]! + Math.sqrt(1 - d2) * light[2]!;
-      const band = lit > 0.62 ? 2 : lit > 0.12 ? 1 : 0;
-      const isLand = (x - 6) ** 2 / 9 + (y - 6) ** 2 / 5 <= 1 || (x - 10) ** 2 / 4 + (y - 11) ** 2 / 2 <= 1;
-      const colour = isLand ? [land[1], land[2], land[3]][band]! : [ocean[0], ocean[2], ocean[3]][band]!;
-      rects.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${colour}"/>`);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w;) {
+      const colour = px[y * w + x];
+      let end = x + 1;
+      while (end < w && px[y * w + end] === colour) end++;
+      if (colour) rects.push(`<rect x="${x}" y="${y}" width="${end - x}" height="1" fill="${colour}"/>`);
+      x = end;
     }
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><rect width="${n}" height="${n}" rx="3" fill="${space}"/>${rects.join('')}</svg>\n`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges">${rects.join('')}</svg>\n`;
 }
 
