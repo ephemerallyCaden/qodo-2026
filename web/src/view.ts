@@ -58,6 +58,9 @@ const starBlockers = (s: SystemScene, frame: number): Occluder[] => starOccluder
 /** The crew's ship hides the planets and drones behind it from picking (#207, Qodo PR #227). */
 const hullBlockers = (s: SystemScene, frame: number): Occluder[] => hullOccluders(s.model, s.crew.spec, frame);
 
+/** Whether a label box overlaps any of the open panels' boxes (#169), label canvas device px. */
+const underAny = (b: Rect, covers: readonly Rect[]): boolean => covers.some((c) => b.x < c.x + c.w && c.x < b.x + b.w && b.y < c.y + c.h && c.y < b.y + b.h);
+
 export class View {
   readonly pass: PixelPass;
   readonly labels: LabelLayer;
@@ -419,10 +422,9 @@ export class View {
     const drones = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS).map((l) => this.clear([l], covers, W, H)[0]!);
     // a planet label under an open panel moves clear of it too (#198), and the constellation names stacked under it follow;
     // one clear of every panel stays exactly where placeLabels put it
-    const underCover = (b: Rect) => covers.some((c) => b.x < c.x + c.w && c.x < b.x + b.w && b.y < c.y + c.h && c.y < b.y + b.h);
     const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
       const label: Label = { text: s.model.planets[l.i]!.path, x: l.x, y: l.y, align: 'centre', colour: ink };
-      if (!underCover(labelBox(label, px))) return l;
+      if (!underAny(labelBox(label, px), covers)) return l;
       const [moved] = this.clear([label], covers, W, H);
       return { ...l, x: moved!.x, y: moved!.y };
     });
@@ -468,7 +470,11 @@ export class View {
       return { x: ((at.x + 1) / 2) * W, y: ((1 - at.y) / 2) * H + projectedRadius(s.model.star.radius, at.depth, fovOf(pose)) * (H / 2) + 2 * px };
     };
     const stack = (at: { x: number; y: number } | null, lines: [string, string][]) => {
-      if (at) lines.forEach(([text, colour], k) => out.push({ text, x: at.x, y: at.y + k * lh, align: 'centre', colour }));
+      if (!at) return;
+      const group = lines.map(([text, colour], k): Label => ({ text, x: at.x, y: at.y + k * lh, align: 'centre', colour }));
+      // a name wider than the planet label it hangs under can reach under an open panel that label is clear of: then the
+      // stack moves clear as one, like the label (#198, Qodo c7c25156); one clear of every panel stays where it is
+      out.push(...(group.some((l) => underAny(labelBox(l, px), covers)) ? this.clear(group, covers, W, H) : group));
     };
     const f = plan.focus;
     const file = f?.file ? this.coIndex.files.get(f.file) : undefined;
