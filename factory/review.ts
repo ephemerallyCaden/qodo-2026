@@ -97,6 +97,20 @@ export function qodoMarker(commentBodies: string, slug: string): string | null {
   return last;
 }
 
+/**
+ * Qodo's Merge Risk tier ("Low", "Medium", "High"…) from the bodies of its PR comments, the last
+ * one shown (`<summary>Merge Risk <code>🟡 Medium</code></summary>`), or null. A minimal read: the
+ * one place to swap for a fuller gate (factory/gate.ts) later.
+ */
+export function qodoMergeRisk(commentBodies: string): string | null {
+  let last: string | null = null;
+  for (const m of commentBodies.matchAll(/<summary>\s*Merge Risk\s*<code>([^<]{1,40})<\/code>/gi)) {
+    const words = m[1]!.replace(/[^A-Za-z -]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (words) last = words;
+  }
+  return last;
+}
+
 export type QodoState =
   | { kind: 'pending'; why: string; ids?: string[] }
   | { kind: 'skipped'; run: ReviewRun }

@@ -258,6 +258,8 @@ export class World {
   qodoAnswerDelayMs = 2 * 60_000;
   /** Whether Qodo opens a review thread for each finding it reports. */
   qodoThreads = true;
+  /** The Merge Risk tier Qodo's PR comment shows (null: none). */
+  mergeRisk: string | null = '🟢 Low';
   /** GitHub's author search lets other people's PRs through (the runner must filter them itself). */
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
@@ -499,7 +501,8 @@ export class World {
       }
       if (/issues\/\d+\/comments$/.test(path)) {
         const h = this.remoteHead;
-        return ok(h && this.reviewStarted(h) ? `<h3>Code Review by Qodo</h3>\n<!-- https://github.com/${SLUG}/commit/${h} -->\n` : '');
+        const risk = this.mergeRisk ? `<summary>Merge Risk <code>${this.mergeRisk}</code></summary>\n` : '';
+        return ok(h && this.reviewStarted(h) ? `<h3>Code Review by Qodo</h3>\n${risk}<!-- https://github.com/${SLUG}/commit/${h} -->\n` : '');
       }
       const pulls = /pulls\/(\d+)\/comments(?:\/(\d+)\/replies)?/.exec(path);
       if (pulls) return this.pullComments(args, pulls[2] ? Number(pulls[2]) : null);

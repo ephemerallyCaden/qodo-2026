@@ -18,7 +18,7 @@ import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
 import { dispositionsComment, prBody, summaryComment, type CheckResult } from './report.js';
 import {
-  ciState, isBlocking, isHigh, parseQodo, unknownLevels, qodoMarker, qodoState, shortSha,
+  ciState, isBlocking, isHigh, parseQodo, unknownLevels, qodoMarker, qodoMergeRisk, qodoState, shortSha,
   type CheckRun, type CiState, type Finding, type QodoState, type ReviewRun,
 } from './review.js';
 import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfile, worktreeGit, type SandboxPaths } from './sandbox.js';
@@ -145,6 +145,8 @@ class Tick {
   private notes: NotesResult | null = null;
   /** Findings the agent rejected, disputed with @qodo in their review threads. */
   private disputes: Dispute[] = [];
+  /** Qodo's Merge Risk tier on the last completed review (null: not shown), with that review's head. */
+  private risk: { head: string; tier: string | null } | null = null;
   /** Stops the heartbeat's timer; set while a claimed run is live. */
   private stopBeat: (() => void) | null = null;
 
@@ -859,12 +861,22 @@ class Tick {
       if (qs.kind === 'skipped') throw new Stop(`review skipped: Qodo's run on ${shortSha(head)} has review_effort=skip, which is not a clean review`);
       // A poll admitted before the deadline can return after it (Qodo PR #93 ff427862): that's a timeout, not a review.
       if (deps.clock.now() > deadline) break;
-      if (prOk && ci.kind === 'complete' && qs.kind === 'complete') return { ci: ci.runs, failed: ci.failed, run: qs.run, findings: qs.findings };
+      if (prOk && ci.kind === 'complete' && qs.kind === 'complete') {
+        await this.readRisk(head);
+        return { ci: ci.runs, failed: ci.failed, run: qs.run, findings: qs.findings };
+      }
     }
     const ciWhy = ci.kind === 'pending' ? ci.why : `done, ${ci.failed.length} failed`;
     const qWhy = qs.kind === 'pending' ? qs.why : qs.kind;
     throw new Stop(`review incomplete: no finished CI + Qodo review of ${shortSha(head)} within ${cfg.reviewTimeoutMs / 60_000} min ` +
       `(CI: ${ciWhy}; Qodo: ${qWhy}; PR: ${prOk ? 'open on head' : 'state unavailable'})`);
+  }
+
+  /** Qodo's Merge Risk tier for the review that just completed on `head`, from its PR comments. */
+  private async readRisk(head: string): Promise<void> {
+    const res = await this.gh(['api', '--paginate', `repos/${this.cfg.slug}/issues/${this.pr!.number}/comments`, '--jq', `.[] | select(.user.login == "${QODO_BOT}") | .body`]);
+    this.risk = { head, tier: res.code === 0 ? qodoMergeRisk(res.stdout) : null };
+    this.log.event('merge-risk', { head, tier: this.risk.tier, ...(res.code === 0 ? {} : { exit: res.code }) });
   }
 
   private async failedLog(run: CheckRun): Promise<string> {
@@ -901,7 +913,9 @@ class Tick {
 
   /** The runner's own gates, for the PR body and the run's summary. */
   private checkLines(): string[] {
-    return [wisdomLine(this.wisdom), notesLine(this.notes), disputesLine(this.disputes, this.cfg.disputeWaitMs / 60_000)];
+    const risk = !this.risk ? 'Merge Risk (Qodo): no completed review'
+      : `Merge Risk (Qodo): ${this.risk.tier ?? 'not shown'}, on the review of \`${shortSha(this.risk.head)}\``;
+    return [wisdomLine(this.wisdom), notesLine(this.notes), disputesLine(this.disputes, this.cfg.disputeWaitMs / 60_000), risk];
   }
 
   private summary(state: 'done' | 'needs-help', reason: string | null): string {

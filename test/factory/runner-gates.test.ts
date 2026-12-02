@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
 import { realExec } from '../../factory/exec.js';
 import { assertGhAllowed, assertQodoAllowed, GuardError } from '../../factory/guard.js';
+import { qodoMergeRisk } from '../../factory/review.js';
 import { decisionsSection } from '../../factory/ticket.js';
 import { parseWisdom, wisdomCall, wisdomReads } from '../../factory/wisdom.js';
 import { tempDir } from '../fixtures/tmp.js';
@@ -675,3 +676,53 @@ describe('disputes through @qodo', () => {
   });
 });
 
+
+describe('Qodo\'s Merge Risk tier in the run\'s summary', () => {
+  it('once Qodo completes on the head, the PR and issue summaries give its Merge Risk tier and the head it covers', async () => {
+    const w = world();
+    w.mergeRisk = '🟡 Medium';
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const line = `Merge Risk (Qodo): Medium, on the review of \`${w.commits.at(-1)!.slice(0, 7)}\``;
+    expect(w.prs[0]!.comments.at(-1)).toContain(line);
+    expect(w.issues.get(24)!.comments.at(-1)).toContain(line);
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.find((e) => e['event'] === 'merge-risk')).toMatchObject({ head: w.commits.at(-1), tier: 'Medium' });
+  });
+
+  it('follows the latest completed review after a fix round', async () => {
+    const w = world();
+    w.findings = firstHeadOnly([finding('f1')], []);
+    w.addIssue(24);
+    w.claude.push(implementDone(), fixDone());
+    // High on the first head's review, Low on the fixed head's.
+    Object.defineProperty(w, 'mergeRisk', { get: () => (w.remoteHead === w.commits[0] ? '🔴 High' : '🟢 Low') });
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.filter((e) => e['event'] === 'merge-risk').map((e) => e['tier'])).toEqual(['High', 'Low']);
+    expect(w.prs[0]!.comments.at(-1)).toContain(`Merge Risk (Qodo): Low, on the review of \`${w.commits.at(-1)!.slice(0, 7)}\``);
+  });
+
+  it('says so when Qodo shows no tier, and when no review completed', async () => {
+    const w = world();
+    w.mergeRisk = null;
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    await w.tick();
+    expect(w.prs[0]!.comments.at(-1)).toMatch(/Merge Risk \(Qodo\): not shown, on the review of/);
+    const v = world();
+    v.qodoDelayMs = null;
+    v.addIssue(24);
+    v.claude.push(implementDone());
+    expect(await v.tick()).toMatchObject({ state: 'needs-help', reason: expect.stringContaining('review incomplete') });
+    expect(v.prs[0]!.comments.at(-1)).toContain('Merge Risk (Qodo): no completed review');
+  });
+
+  it('reads the tier minimally: the last one shown, letters only', () => {
+    expect(qodoMergeRisk('<summary>Merge Risk <code>🟢 Low</code></summary> … <summary>Merge Risk <code>🔴 High</code></summary>')).toBe('High');
+    expect(qodoMergeRisk('<details>\n<summary>Merge Risk <code>🟡 Medium</code></summary>')).toBe('Medium');
+    expect(qodoMergeRisk('<summary>Blast radius <code>🟡 Medium</code></summary>')).toBeNull();
+    expect(qodoMergeRisk('')).toBeNull();
+  });
+});
