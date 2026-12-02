@@ -16,6 +16,8 @@ export const MAX_SEND_BYTES = SEND_LIMITS.bytes;
 export const MAX_SEND_LINES = SEND_LIMITS.lines;
 /** All files of one call together (a debrief sends several). */
 export const MAX_SEND_TOTAL = 192 * 1024;
+/** A file's share of MAX_SEND_TOTAL, as the bridge counts it: its text's length. */
+export const sendLength = (lines: readonly string[]): number => lines.join('\n').length;
 
 /** Why a path may never be sent, or null: §9's secret names (src/core/send-rules.ts), then the scan's exclusions. */
 export function pathRefusal(path: string): NotSendableWhy | null {

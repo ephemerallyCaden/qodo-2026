@@ -16,7 +16,7 @@ import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, Qu
 import { changeSinceClear, fileIdOf } from '../core/fog/index.js';
 import { answer, askedPrompts, current, flag, flagAnswered, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
 import type { FileId, SessionKey, Sha } from '../core/snapshot/types.js';
-import type { HeadBlob } from '../agent/send.js';
+import { MAX_SEND_TOTAL, sendLength, type HeadBlob } from '../agent/send.js';
 import { emptyTreeFor } from '../scan/repo.js';
 import { fileDiff, firstParent } from '../scan/diff.js';
 import { gitRunner } from '../scan/git.js';
@@ -250,13 +250,17 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const start = await deps.readFile(entry.path, head);
     if (!start.ok) return start;
     const edges = src.base.snapshot.imports?.edges ?? [];
-    // Each neighbour as §9 allows it; one it refuses is left out, never redacted (it can't be a hop then).
+    // Each neighbour as §9 allows it; one it refuses is left out, never redacted (it can't be a hop then). So is
+    // one that would take the call past the bridge's budget for all its files (Qodo 412789cd): the start always fits.
     const files: (CheckFile & { fileId: FileId; blobSha: string })[] = [{ fileId: entry.id, path: entry.path, lines: start.lines, blobSha: start.blobSha }];
+    let total = sendLength(start.lines);
     for (const id of chainNeighbourhood(edges, entry.id)) {
       if (files.length > CHAIN.maxFiles) break;
       const f = byId.get(id);
       const sent = f && await deps.readFile(f.path, head);
-      if (f && sent?.ok) files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha });
+      if (!f || !sent?.ok || total + sendLength(sent.lines) > MAX_SEND_TOTAL) continue;
+      total += sendLength(sent.lines);
+      files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha });
     }
     if (files.length < 2) return { ok: false, error: 'no-chain' };
     const index = new Map(files.map((f, i) => [f.fileId, i]));

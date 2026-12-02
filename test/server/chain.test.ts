@@ -13,7 +13,7 @@ import { AGENT_API, type AgentChain, type ChainInput, type ChainResult } from '.
 import type { ChainAnswerResult, ChainStartResult, HopTarget } from '../../src/core/contract/chain.js';
 import { fileIdOf } from '../../src/core/fog/index.js';
 import type { DirId } from '../../src/core/snapshot/types.js';
-import type { HeadBlob } from '../../src/agent/send.js';
+import { MAX_SEND_TOTAL, type HeadBlob } from '../../src/agent/send.js';
 import { newToken } from '../../src/server/guard.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
@@ -77,14 +77,17 @@ describe('#204 the call-chain routes', () => {
     head = git('rev-parse', 'HEAD');
     expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
   });
+  const bridge: QuizBridge = {
+    quizQuestions: async () => ({ ok: false, reason: 'agent-error' }), debriefQuestions: async () => ({ ok: false, reason: 'agent-error' }),
+    chainHops: async (i) => { sent.push(i); return answer(i); },
+  };
+  /** The routes without the socket, for answers that must overlap exactly. */
+  const routes = (read = readFile) => quizRoutes({ repoDir: dir, stateDir: join(dir, '.git', 'commet'), bridge, readFile: read });
+
   beforeEach(async () => {
     passes.mockClear();
     sent = [];
     answer = (i) => ({ ok: true, chain: chainOver(i), cached: false, model: 'claude-haiku-4-5' });
-    const bridge: QuizBridge = {
-      quizQuestions: async () => ({ ok: false, reason: 'agent-error' }), debriefQuestions: async () => ({ ok: false, reason: 'agent-error' }),
-      chainHops: async (i) => { sent.push(i); return answer(i); },
-    };
     token = newToken();
     server = await startServer({ stateDir: join(dir, '.git', 'commet'), webRoot: join(dir, 'no-web'), port: 0, token, pollMs: 100,
       fog: () => chart.readFog(dir), quiz: quizRoutes({ repoDir: dir, stateDir: join(dir, '.git', 'commet'), bridge, readFile }) });
@@ -126,6 +129,19 @@ describe('#204 the call-chain routes', () => {
     expect(passes.mock.calls[0]![1]).toEqual(['api/app.ts', 'core/router.ts', 'db/store.ts'].map((p) => ({ fileId: fileIdOf(p), at: head })));
     for (const p of ['api/app.ts', 'core/router.ts', 'db/store.ts']) expect(await level(p)).toBe('clear');
     expect(await level('db/alone.ts')).toBe('fogged');
+  });
+
+  it('sends neighbours only while they fit the bridge\'s one-call budget, the start always (Qodo 412789cd)', async () => {
+    // A reader that ignores §9's per-file cap: two ~100 KiB neighbours can't both go with the start.
+    const big = Array.from({ length: 1000 }, (_, i) => `// ${String(i).padStart(4, '0')} ${'x'.repeat(91)}`);
+    const read = async (path: string): Promise<HeadBlob> => {
+      const r = await readFile(path);
+      return r.ok && path !== 'api/app.ts' ? { ...r, lines: big } : r;
+    };
+    await routes(read).chainStart({ at: head, fileId: fileIdOf('api/app.ts') });
+    expect(sent[0]!.files.map((f) => f.path)).toEqual(['api/app.ts', 'core/router.ts']); // db/store.ts would pass the budget: left out
+    expect(sent[0]!.edges).toEqual([[0, 1]]);
+    expect(sent[0]!.files.reduce((n, f) => n + f.lines.join('\n').length, 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
   });
 
   it('refuses a chain naming a file it wasn\'t sent, a file with nothing to follow, another head, an unknown file or hop, and malformed bodies', async () => {
