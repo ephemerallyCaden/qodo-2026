@@ -25,7 +25,7 @@ import { gitRunner, tryGit, type Git } from './git.js';
 import { fetchQodo, readQodoCache } from './qodo.js';
 import { readDebris, readDebrisGit } from './debris.js';
 import { readImports } from './imports.js';
-import { addedLines, headFiles, PatchLines, readRepo, windowCommits, type NumstatRow, type RawCommit } from './repo.js';
+import { addedLines, addedLinesEach, headFiles, PatchLines, readRepo, windowCommits, type NumstatRow, type RawCommit } from './repo.js';
 import { debtCounts, lineageLog, mergeSides, unmergedBranches } from './structure.js';
 
 export interface ScanOptions {
@@ -146,7 +146,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   // never makes one human (Rule 1); it only merges people in the crew.
   const mine = new Set(repo.selfEmails);
   const isSelf = (c: RawCommit) => mine.has(c.email);
-  const rawP = windowCommits(git, repo.head, since);
+  const rawP = windowCommits(git, repo.head, since, repo.partial);
   // Only with the opt-in; it runs alongside the git reads and never rejects.
   const qodoP = o.qodo?.fetch ? fetchQodo(o.repoDir, o.qodo.timeoutMs, signal) : null;
   // Commits that could come out human bound which outside sessions discovery searches first.
@@ -155,11 +155,19 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   // must not reject unhandled and crash the CLI past its error path (Qodo PR10 #8).
   selfTimes.catch(() => undefined);
   const headRef = repo.branch === 'HEAD' ? '' : `refs/heads/${repo.branch}`;
+  // #353: a read that finds renames needs both blobs of an edited one. In a partial clone missing one, it is read
+  // again with renames found by blob id only (never fetched), and the snapshot says so.
+  let exactRenames = false;
+  const renamesRead = <T>(read: (exact: boolean) => Promise<T>): Promise<T> => read(exactRenames).catch((e: unknown) => {
+    if (!repo.partial || exactRenames) throw e;
+    exactRenames = true;
+    return read(true);
+  });
   const [head, raw, found, history, debt, rawBranches, debrisGit] = await Promise.all([
-    headFiles(git, repo.head, repo.emptyTree),
+    headFiles(git, repo.head, repo.emptyTree, repo.partial),
     rawP,
     o.ingest ? discoverClaude(o.claudeProjectsDir, repo.commonDir, repo.worktreeRoots, o.maxTranscriptBytes, selfTimes) : null,
-    lineageLog(git, repo.head),
+    renamesRead((exact) => lineageLog(git, repo.head, exact)),
     debtCounts(git, repo.head),
     unmergedBranches(git, repo.head, headRef),
     readDebrisGit(git, repo.head, repo.headMs / 1000, headRef, repo.worktrees),
@@ -185,7 +193,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   const lineage = buildLineage(history, lineageExcluded, asked.roots);
   // Folders born in a merge are looked through to the merged branch's own commits (#18 AC8), for
   // content planets too (#71).
-  const sides = await mergeSides(git, history, lineage, lineageExcluded);
+  const sides = await renamesRead((exact) => mergeSides(git, history, lineage, lineageExcluded, exact));
   const births = topBirthInfo(lineage, sides.tops);
   const { targets: testOf, bulkSkipped } = matchTests(headPaths, lineage.paths);
   const structure = dirsAtHead(lineage, headPaths, births);
@@ -202,18 +210,22 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   // earlier than the window, so every record it holds is a window commit's.
   // R13: the refs that could be debris, read while the transcripts parse.
   const debrisPlan = planDebris(debrisGit, undefined, new Map([...rawBranches.work].map(([ref, w]) => [ref, w.aheadCount])));
+  const patchSince = fromMs === undefined ? 0 : Math.max(sinceMs, fromMs - DAY_MS);
+  // #353: with unread commits in the window, a partial clone's patches are read commit by commit, those left out.
+  const unread = raw.filter((c) => c.unread).length;
   const [patches, ingest, qodo, debrisReads] = await Promise.all([
-    fromMs !== undefined && fromMs <= repo.headMs
-      ? addedLines(git, repo.head, isoUtc(Math.max(sinceMs, fromMs - DAY_MS)), new Set(raw.map((c) => c.sha)))
-      : new PatchLines(),
+    fromMs === undefined || fromMs > repo.headMs ? new PatchLines()
+      : unread > 0 ? addedLinesEach(git, raw.filter((c) => !c.unread && c.dateMs >= Math.floor(patchSince / 1000) * 1000).map((c) => c.sha))
+      : addedLines(git, repo.head, isoUtc(patchSince), new Set(raw.map((c) => c.sha))),
     found ? parseClaude(found, knownPaths, hash) : null,
     readQodo(o, git, repo.commonDir, repo.head, headPaths, qodoP),
     readDebris(git, debrisPlan, rawBranches.work, repo.head, repo.emptyTree),
   ]);
   const files: SnapshotV02['files'] = kept.map(([path, row]) => {
     const target = testOf.get(path);
-    // Only source code carries debt (AC13); a file that isn't source counts 0 even if unread.
-    const counted = debtCounted(path) ? debt?.get(path) ?? (debt ? zeroDebt() : null) : zeroDebt();
+    // Only source code carries debt (AC13); a file that isn't source counts 0 even if unread. A blob this partial
+    // clone doesn't store has unknown debt (#353).
+    const counted = debtCounted(path) ? (head.missing.has(path) ? null : debt?.get(path) ?? (debt ? zeroDebt() : null)) : zeroDebt();
     return { id: fileId(path), path, loc: row.added, debt: counted,
       isTest: target !== undefined, testOf: !target ? null : target.dir ? dirIdOf.get(target.path)! : fileId(target.path),
       qodo: qodo.perFile.get(path) ?? null };
@@ -243,7 +255,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
       }
       return { sha: c.sha, dateMs: c.dateMs, isSelf: isSelf(c), isMerge: c.isMerge,
         covered: within(coverage, c.dateMs) && !within(blind, c.dateMs), partial: within(partial, c.dateMs), added,
-        patchIncomplete: patches.incomplete.has(c.sha), ranBy: ranBy.get(c.sha) ?? new Set(), ranByCommand: ranByCommand.get(c.sha) ?? new Set() };
+        patchIncomplete: c.unread || patches.incomplete.has(c.sha), ranBy: ranBy.get(c.sha) ?? new Set(), ranByCommand: ranByCommand.get(c.sha) ?? new Set() };
     });
     return matchCommits(matchInput, ingest?.events ?? []);
   };
@@ -285,7 +297,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
     files,
     branches,
     unreadable: { dirs: structure.unreadable, files: files.filter((f) => f.debt === null).length, branches: rawBranches.unreadable,
-      bulkCommits: bulkSkipped },
+      bulkCommits: bulkSkipped,
+      ...(head.missing.size > 0 || unread > 0 || exactRenames ? { blobs: { files: head.missing.size, commits: unread, exactRenames } } : {}) },
     qodo: qodo.source,
     people: crew.people.map((p) => ({ ...p, displayName: redactPaths(p.displayName) })),
     commits,

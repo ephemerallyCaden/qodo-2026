@@ -177,6 +177,12 @@ export interface Unreadable {
    * name match, so that test's `testOf: null` may be missing evidence.
    */
   bulkCommits: number;
+  /**
+   * #353: what needed a blob this partial clone doesn't store, which is never fetched. `files`: HEAD files read as 0
+   * lines with unknown debt; `commits`: window commits whose changes are unread (no rows, never `human`);
+   * `exactRenames`: renames were found only where the blob is unchanged. Absent when every blob was read.
+   */
+  blobs?: { files: number; commits: number; exactRenames: boolean };
 }
 
 /** #211 (R9): one co-change pair, `a` < `b` by codepoint: commits with both (`both`) over commits with either, ×1000, floored. */

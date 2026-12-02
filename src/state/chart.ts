@@ -194,7 +194,9 @@ async function readHistory(repoDir: string, s: SnapshotV02): Promise<PathHistory
   if (s.commits.length === 0) return null;
   const first = s.commits.reduce((a, c) => (c.seq < a.seq ? c : a));
   try {
-    const log = await lineageLog(gitRunner(repoDir), first.seq > 0 ? `${first.sha}^..${s.repo.head}` : s.repo.head);
+    // Renames found as the scan found them: by blob id alone where a partial clone lacked a blob (#353).
+    const log = await lineageLog(gitRunner(repoDir), first.seq > 0 ? `${first.sha}^..${s.repo.head}` : s.repo.head,
+      s.unreadable.blobs?.exactRenames ?? false);
     if (log.at(-1)?.sha !== s.repo.head || !s.commits.every((c) => log[c.seq - first.seq]?.sha === c.sha)) return null;
     const excluded = (p: string) => exclusionOf(p) !== null;
     return { ...pathHistory(log, first.seq, excluded), unrowed: unrowedChanges(s, log, first.seq, excluded) };

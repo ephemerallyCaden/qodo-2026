@@ -30,9 +30,18 @@ export type Git = ((args: string[]) => Promise<string>) & {
   bytes?: (args: string[], input: string, maxBytes: number, signal?: AbortSignal) => Promise<Buffer>;
 };
 
+/**
+ * Every git Commet runs reads only what is on disk (CONSTITUTION principle 1, #353). In a partial clone git would
+ * fetch a missing blob from the promisor remote on demand: `GIT_NO_LAZY_FETCH` (git 2.44+) refuses that, and an
+ * empty `GIT_ALLOW_PROTOCOL` allows no transport at all, so an older git can't fetch either. The read fails instead,
+ * and the scan counts what needed the blob as unread (Rule 1).
+ */
+const gitEnv = () => ({ ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0',
+  GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' });
+
 /** Async runner so independent git queries can run in parallel. */
 export function gitRunner(cwd: string): Git {
-  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+  const env = gitEnv();
   const run = (args: string[]) => new Promise<string>((resolve, reject) => {
     const child = execFile('git', [...CONFIG, ...args], { cwd, env, encoding: 'utf8', maxBuffer: 1 << 30 },
       (err, stdout) => (err ? reject(err) : resolve(stdout)));
@@ -74,7 +83,7 @@ export function gitRunner(cwd: string): Git {
  * bridge's send filter refuses those, so it must see them undecoded). Fails past `maxBytes`.
  */
 export function gitBytes(cwd: string, args: string[], maxBytes: number): Promise<Buffer> {
-  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+  const env = gitEnv();
   return new Promise<Buffer>((resolve, reject) => {
     const child = execFile('git', [...CONFIG, ...args], { cwd, env, encoding: 'buffer', maxBuffer: maxBytes },
       (err, stdout) => (err ? reject(err) : resolve(stdout)));

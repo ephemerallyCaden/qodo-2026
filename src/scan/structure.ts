@@ -15,9 +15,15 @@ import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
  * r2 #2). A git that lists a merge once per parent repeats its header; only the first
  * (first-parent) diff is kept (Qodo local r3 #1).
  */
-export function lineageLog(git: Git, head: string): Promise<LineageCommit[]> {
-  return logChanges(git, ['log', ...LOG_OPTS, '--reverse', '--name-status', '-z', '--format=%x00%H%x00%ct', head]);
+export function lineageLog(git: Git, head: string, exactRenames = false): Promise<LineageCommit[]> {
+  return logChanges(git, ['log', ...LOG_OPTS, ...exact(exactRenames), '--reverse', '--name-status', '-z', '--format=%x00%H%x00%ct', head]);
 }
+
+/**
+ * #353: `-M100%` finds only renames whose blob is unchanged, by id alone. An edited rename reads both blobs, which a
+ * partial clone may not store, so the scan reads the lineage this way when the full read fails there.
+ */
+const exact = (on: boolean) => (on ? ['-M100%'] : []);
 
 /** Runs a `log --name-status -z --format=%x00%H%x00%ct` and parses it as lineageLog describes. */
 async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
@@ -109,8 +115,8 @@ function commitMs(t: string): number {
  * (`children`), from the same read. Excluded paths touch nothing, as in the lineage. A git failure
  * fails the scan rather than quietly falling back to the merge.
  */
-export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Lineage, excluded: (path: string) => boolean):
-  Promise<{ tops: MergeSides; children: MergeSides }> {
+export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Lineage, excluded: (path: string) => boolean,
+  exactRenames = false): Promise<{ tops: MergeSides; children: MergeSides }> {
   const tops: MergeSides = new Map();
   const children: MergeSides = new Map();
   const seqs = [...new Set([...lineage.topBirths, ...lineage.rootBirths].map((b) => b.seq))].filter((s) => s > 0);
@@ -121,7 +127,7 @@ export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Li
   for (let i = 0; i < merges.length; i += BRANCH_READS) {
     const batch = merges.slice(i, i + BRANCH_READS);
     const logs = await Promise.all(batch.map((m) => logChanges(git,
-      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, '--name-status', '-z', '--format=%x00%H%x00%ct', `${m}^1..${m}`])));
+      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, ...exact(exactRenames), '--name-status', '-z', '--format=%x00%H%x00%ct', `${m}^1..${m}`])));
     batch.forEach((m, j) => {
       const seq = seqOf.get(m)!;
       const topsAt = lineage.topsAt.get(seq);
