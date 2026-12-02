@@ -2,7 +2,7 @@
 // errors for each failure, and live updates that are never dropped silently (Rule 1).
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API, TOKEN_HEADER } from '../../src/core/contract/api.js';
-import { ViewError, serverClient } from '../../web/src/data/client.js';
+import { TOUR_TIMEOUT_MS, ViewError, serverClient } from '../../web/src/data/client.js';
 import { miniLayout } from '../fixtures/contract/mini.js';
 
 const TOKEN = 'aB3-_cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ5a';
@@ -57,5 +57,40 @@ describe('serverClient', () => {
     expect(calls[0]!.url).toBe(API.events);
     expect(calls[0]!.init.headers).toEqual({ [TOKEN_HEADER]: TOKEN });
     stop();
+  });
+});
+
+describe('serverClient: the first-run tour\'s flag (onboarding O5)', () => {
+  it('reads every answer\'s body, a 501 too, so no request is left open (visual-proof waits for network quiet: PR #280 render)', async () => {
+    const answers: Response[] = [];
+    fakeFetch(() => { const r = new Response(JSON.stringify({ error: 'tour state not available' }), { status: 501 }); answers.push(r); return r; });
+    const c = serverClient(TOKEN);
+    expect(await c.tour!()).toBeNull();
+    expect(await c.tourSeen!()).toBeNull();
+    expect(answers.map((r) => r.bodyUsed)).toEqual([true, true]);
+  });
+
+  it('answers null, not forever, when the server says nothing: the request is aborted after TOUR_TIMEOUT_MS', async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      signals.push(init.signal!);
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    }));
+    const c = serverClient(TOKEN);
+    const read = c.tour!();
+    const write = c.tourSeen!();
+    await vi.advanceTimersByTimeAsync(TOUR_TIMEOUT_MS);
+    expect(await read).toBeNull();
+    expect(await write).toBeNull();
+    expect(signals.map((s) => s.aborted)).toEqual([true, true]);
+  });
+
+  it('still reads a real answer, and says a failure', async () => {
+    fakeFetch((url) => (url === API.tour ? new Response(JSON.stringify({ schemaVersion: 'tour.1', seen: false }), { status: 200 })
+      : new Response(JSON.stringify({ error: 'state error: .git/commet/tour.json is unreadable (not JSON)' }), { status: 500 })));
+    const c = serverClient(TOKEN);
+    expect(await c.tour!()).toEqual({ schemaVersion: 'tour.1', seen: false });
+    await expect(c.tourSeen!()).rejects.toMatchObject({ detail: ['state error: .git/commet/tour.json is unreadable (not JSON)'] });
   });
 });

@@ -121,6 +121,8 @@ export const parseTour = (text: string, source: string): TourView => parseChecke
 const ANSWERS = [200, 400, 404, 409];
 
 const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000];
+/** How long a tour request (O5) may take before it's given up as no answer. */
+export const TOUR_TIMEOUT_MS = 5000;
 
 export function serverClient(token: string): DataClient {
   // Every request: the token header, no caching, same origin only, no redirects.
@@ -150,6 +152,24 @@ export function serverClient(token: string): DataClient {
     }
     return parseChecked(await res.text(), what, label, check);
   };
+  /**
+   * O5: one tour request, time-boxed: its status and its whole body, read whatever the status (an unread body
+   * keeps the request open, and visual-proof waits for network quiet), or null when nothing came back within
+   * TOUR_TIMEOUT_MS (the request is aborted). The tour is optional: no answer means no tour.
+   */
+  const tourRequest = async (path: string, extra: RequestInit = {}): Promise<{ status: number; text: string } | null> => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), TOUR_TIMEOUT_MS);
+    try {
+      const res = await send(path, path, { ...extra, signal: abort.signal });
+      return { status: res.status, text: await res.text() };
+    } catch (e) {
+      if (abort.signal.aborted) return null;
+      throw e;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   return {
     layout: async () => parseLayout(await get(API.layout), API.layout),
     fog: async () => parseFog(await get(API.fog), API.fog),
@@ -169,18 +189,16 @@ export function serverClient(token: string): DataClient {
     files: async () => parseTreeSource(await get(API.snapshot), API.snapshot),
     // O5: a server without the flag (501, as the render tests' and visual proofs' own) has nothing to say: null
     tour: async () => {
-      const res = await send(API.tour, API.tour);
-      if (res.status === 501) return null;
-      const text = await res.text().catch(() => '');
-      if (!res.ok) throw httpError(API.tour, res.status, text);
-      return parseTour(text, API.tour);
+      const got = await tourRequest(API.tour);
+      if (!got || got.status === 501) return null;
+      if (got.status !== 200) throw httpError(API.tour, got.status, got.text);
+      return parseTour(got.text, API.tour);
     },
     tourSeen: async () => {
-      const res = await send(API.tourSeen, API.tourSeen, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ seen: true }) });
-      if (res.status === 501) return null;
-      const text = await res.text().catch(() => '');
-      if (res.status !== 200 && res.status !== 400) throw httpError(API.tourSeen, res.status, text);
-      const r = parseChecked(text, 'tour answer', API.tourSeen, checkTourResult);
+      const got = await tourRequest(API.tourSeen, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ seen: true }) });
+      if (!got || got.status === 501) return null;
+      if (got.status !== 200 && got.status !== 400) throw httpError(API.tourSeen, got.status, got.text);
+      const r = parseChecked(got.text, 'tour answer', API.tourSeen, checkTourResult);
       if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
       return r.tour;
     },
