@@ -45,7 +45,7 @@ test.describe('#203 the demo\'s recorded missions', () => {
     const fog = baked<FogView>('/api/fog');
     // The planet whose mission lands on a recorded file: its foggiest drawn file, as the panel picks it.
     const recs = quizzes.map((r) => baked<DemoQuiz>(r));
-    const rec = recs.find((q) => q.path === 'src/sync/offline.ts') ?? recs[0]!;
+    const rec = recs.find((q) => q.path === 'src/sync/queue.ts') ?? recs[0]!; // src/sync's start-here top (#210)
     const index = layout.planets.findIndex((p) => rec.path.startsWith(`${p.path}/`));
     expect(index).toBeGreaterThanOrEqual(0);
     const planet = layout.planets[index]!;

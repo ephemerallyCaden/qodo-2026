@@ -15,8 +15,8 @@ import { stateDir } from '../../../src/state/io.js';
 import { realTempDir, removeTempDirs } from '../tmp.js';
 import { buildShowcase } from './build.js';
 
-/** The files a planet's "start mission" picks in the showcase today (its foggiest drawn file), one planet each. */
-export const RECORDED = ['src/sync/offline.ts', 'src/billing/invoice.ts', 'src/api/routes/orders.ts'] as const;
+/** The files a planet's "start mission" picks in the showcase today (its start-here top, #210), one planet each. */
+export const RECORDED = ['src/sync/queue.ts', 'src/billing/invoice.ts', 'src/api/routes/users.ts'] as const;
 export const QUIZ_DIR = join(import.meta.dirname, 'quiz');
 
 const paths = process.argv.slice(2).length > 0 ? process.argv.slice(2) : [...RECORDED];

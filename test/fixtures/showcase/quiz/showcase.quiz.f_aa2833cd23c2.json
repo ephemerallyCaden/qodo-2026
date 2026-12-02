@@ -2,8 +2,10 @@
   "schemaVersion": "demo-quiz.1",
   "fileId": "f_aa2833cd23c2",
   "path": "src/billing/invoice.ts",
-  "blobSha": "894f358d987ef9b90aee9cd39d999f1ee2fc2f91",
+  "blobSha": "a8545071552ac7e101897d63140775b122d941fd",
   "lines": [
+    "import { loadTaxRateDraft } from './tax.js';",
+    "import { loadSettingDraft } from '../core/config.js';",
     "export interface InvoiceDraft { id: string; label: string }",
     "const invoiceDraftStore = new Map<string, InvoiceDraft>();",
     "export function loadInvoiceDraft(id: string): InvoiceDraft | undefined { return invoiceDraftStore.get(id); }",
@@ -105,132 +107,114 @@
     {
       "kind": "choice",
       "difficulty": 1,
-      "prompt": "What is the main purpose of this file?",
+      "prompt": "What does saveInvoiceDraft do when called with an item whose id is already stored?",
       "choices": [
-        "An in-memory store per invoice status, with load and save functions keyed by id",
-        "A database layer that persists invoices to disk",
-        "A calculator that totals invoice line items",
-        "A client that syncs invoices with a remote billing API"
+        "It replaces the existing entry for that id in invoiceDraftStore with the new item.",
+        "It appends the item as a second entry, so both versions remain retrievable.",
+        "It throws, because the id is already present in the Map.",
+        "It rejects the save once the count reaches invoiceDraftLimit."
       ],
       "answer": 0,
       "cite": {
         "path": "src/billing/invoice.ts",
-        "startLine": 1,
-        "endLine": 4
+        "startLine": 6,
+        "endLine": 6
       },
-      "explanation": "Each invoice type gets its own module-level Map, and the load and save functions simply get and set entries in that Map. Nothing is written to disk or sent over the network."
+      "explanation": "Map.set with an existing key overwrites the value. The function has no duplicate check and no limit check."
     },
     {
       "kind": "choice",
-      "difficulty": 2,
-      "prompt": "After saveInvoiceDraft({ id: 'A', label: 'x' }) runs, what does loadInvoicePending('A') return?",
+      "difficulty": 1,
+      "prompt": "What role does the exported constant invoiceDraftLimit play in this file?",
       "choices": [
-        "undefined",
-        "The same draft object",
-        "The draft converted into an InvoicePending",
-        "An error, because the id 'A' is already in use"
+        "loadInvoiceDraft refuses to return records once the Map holds more than 10 entries.",
+        "saveInvoiceDraft evicts the oldest entry when the Map exceeds 10 entries.",
+        "It is declared but nothing in this file reads it, so enforcement must live in importing code.",
+        "It sets the expiry time for draft records held in the Map."
       ],
-      "answer": 0,
-      "cite": {
-        "path": "src/billing/invoice.ts",
-        "startLine": 2,
-        "endLine": 8
-      },
-      "explanation": "Each type has its own separate Map, so a save under one type is invisible to the others. Looking up the same id in the pending store finds nothing and returns undefined."
-    },
-    {
-      "kind": "choice",
-      "difficulty": 3,
-      "prompt": "A developer lowers invoiceDraftLimit from 10 to 2, expecting the third saveInvoiceDraft call to be rejected. What actually happens?",
-      "choices": [
-        "Saves are still accepted without limit, because nothing in this file reads invoiceDraftLimit",
-        "The third save throws a RangeError",
-        "The oldest draft is evicted from the Map",
-        "The limit only takes effect after the process restarts"
-      ],
-      "answer": 0,
+      "answer": 2,
       "cite": {
         "path": "src/billing/invoice.ts",
         "startLine": 4,
-        "endLine": 5
+        "endLine": 7
       },
-      "explanation": "The limit constants are exported but no function in this file checks them. Changing one has no effect here, so any enforcement must live in a caller or another module."
+      "explanation": "The limit is just an exported number. The save and load functions never compare against it, so enforcement must live in callers."
     },
     {
-      "kind": "choice",
-      "difficulty": 3,
-      "prompt": "saveInvoiceActive is called twice with the same id and different labels. What does loadInvoiceActive return afterward?",
-      "choices": [
-        "The second object only, because Map.set replaces the earlier entry without merging",
-        "The first object, because a second save with an existing id is ignored",
-        "An object that merges both labels together",
-        "An array holding both saved objects"
-      ],
-      "answer": 0,
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that creates the in-memory store used only for InvoiceCached records.",
       "cite": {
         "path": "src/billing/invoice.ts",
-        "startLine": 12,
-        "endLine": 14
+        "startLine": 29,
+        "endLine": 29
       },
-      "explanation": "Map.set overwrites the value stored under an existing key with the new object as a whole. There is no merge and no duplicate check, so the most recent save wins."
+      "explanation": "Each invoice type gets its own module-level Map. The cached store is the one declared on line 29, separate from the draft and pending stores."
     },
     {
       "kind": "choice",
-      "difficulty": 3,
-      "prompt": "InvoiceDraft and InvoicePending have identical shapes. If a value typed as InvoiceDraft is passed to saveInvoicePending, what happens?",
+      "difficulty": 2,
+      "prompt": "What is the effect of the two imports on lines 1 and 2 on this file's behavior?",
       "choices": [
-        "It compiles, and the object is stored in the pending Map",
-        "It fails to compile because the interface names differ",
-        "It compiles, but the object is copied into the draft Map",
-        "It fails to compile only if the label field is missing"
+        "They register the tax and settings loaders so invoices are validated against them on save.",
+        "They are unused in this file, so they have no effect on invoice storage or lookup.",
+        "They make invoice records load tax rates and settings automatically when fetched by id.",
+        "They cause a circular dependency that prevents the module from loading."
       ],
-      "answer": 0,
+      "answer": 1,
       "cite": {
         "path": "src/billing/invoice.ts",
         "startLine": 1,
-        "endLine": 9
+        "endLine": 2
       },
-      "explanation": "TypeScript uses structural typing, so identical shapes are interchangeable. The separation between types is enforced only by which save and load functions a caller chooses, not by the type system."
+      "explanation": "loadTaxRateDraft and loadSettingDraft are imported but never referenced in the file. The file does no tax or settings work."
     },
     {
       "kind": "choice",
-      "difficulty": 2,
-      "prompt": "What happens to saved invoices when the process restarts?",
+      "difficulty": 3,
+      "prompt": "InvoiceDraft and InvoicePending have identical shapes. If code passes a value typed as InvoiceDraft into saveInvoicePending, what happens?",
       "choices": [
-        "They are lost, because every store is an in-memory Map",
-        "They reload automatically from a file on disk",
-        "They persist in a shared store that other processes can read",
-        "They are kept until invoiceDraftLimit is reached"
+        "TypeScript rejects it, because the two named interfaces are distinct types.",
+        "It compiles and is stored in invoicePendingStore, so loadInvoiceDraft will not find it.",
+        "It compiles and is stored in both maps, so either loader finds it.",
+        "It throws at runtime because the object's type tag does not match InvoicePending."
       ],
-      "answer": 0,
+      "answer": 1,
       "cite": {
         "path": "src/billing/invoice.ts",
-        "startLine": 2,
-        "endLine": 2
+        "startLine": 3,
+        "endLine": 11
       },
-      "explanation": "Each store is a plain module-level Map with no serialization or persistence. Its contents exist only for the lifetime of the running process."
+      "explanation": "TypeScript uses structural typing, so the two interfaces are interchangeable at compile time. Storage is still per-map, so the record lands only in the pending store."
     },
     {
-      "kind": "point",
-      "difficulty": 1,
-      "prompt": "Click the line that writes an InvoiceActive into its store.",
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If saveInvoiceActive is called 61 times with 61 distinct ids, what happens in this file?",
+      "choices": [
+        "The 61st call throws because it exceeds invoiceActiveLimit of 60.",
+        "The oldest entry is evicted so the Map never holds more than 60 items.",
+        "All 61 entries are stored, since nothing in this file checks invoiceActiveLimit.",
+        "The 61 calls are silently dropped after the 60th succeeds."
+      ],
+      "answer": 2,
       "cite": {
         "path": "src/billing/invoice.ts",
         "startLine": 14,
-        "endLine": 14
+        "endLine": 17
       },
-      "explanation": "The save function for the Active type is the only place that calls set on invoiceActiveStore, so that line is the write."
+      "explanation": "The limit is exported but never enforced here. saveInvoiceActive unconditionally calls Map.set, so every call succeeds."
     },
     {
       "kind": "point",
-      "difficulty": 2,
-      "prompt": "Click the line that reads an InvoiceShared from its store by id.",
+      "difficulty": 3,
+      "prompt": "Click the line where saving an item whose id already exists silently replaces the previously stored record for InvoiceShared.",
       "cite": {
         "path": "src/billing/invoice.ts",
-        "startLine": 23,
-        "endLine": 23
+        "startLine": 26,
+        "endLine": 26
       },
-      "explanation": "The load function for the Shared type calls get on invoiceSharedStore with the given id and returns the result, which is undefined when nothing is stored under that id."
+      "explanation": "The write on line 26 uses Map.set with the item's id as the key, so an existing entry for that id is overwritten with no error or warning."
     }
   ]
 }

@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "demo-quiz.1",
+  "fileId": "f_593d80a0699a",
+  "path": "src/api/routes/users.ts",
+  "blobSha": "4706f0ba395d7f951bb88b24cdda43009cbc5b4a",
+  "lines": [
+    "import { loadUserShapeDraft } from '../schema/users.js';",
+    "import { loadEventDraft } from '../../core/events.js';",
+    "export interface UserRouteDraft { id: string; label: string }",
+    "const userRouteDraftStore = new Map<string, UserRouteDraft>();",
+    "export function loadUserRouteDraft(id: string): UserRouteDraft | undefined { return userRouteDraftStore.get(id); }",
+    "export function saveUserRouteDraft(item: UserRouteDraft): void { userRouteDraftStore.set(item.id, item); }",
+    "export const userRouteDraftLimit = 25;",
+    "export interface UserRoutePending { id: string; label: string }",
+    "const userRoutePendingStore = new Map<string, UserRoutePending>();",
+    "export function loadUserRoutePending(id: string): UserRoutePending | undefined { return userRoutePendingStore.get(id); }",
+    "export function saveUserRoutePending(item: UserRoutePending): void { userRoutePendingStore.set(item.id, item); }",
+    "export const userRoutePendingLimit = 17;",
+    "export interface UserRouteActive { id: string; label: string }",
+    "const userRouteActiveStore = new Map<string, UserRouteActive>();",
+    "export function loadUserRouteActive(id: string): UserRouteActive | undefined { return userRouteActiveStore.get(id); }",
+    "export function saveUserRouteActive(item: UserRouteActive): void { userRouteActiveStore.set(item.id, item); }",
+    "export const userRouteActiveLimit = 40;",
+    "export interface UserRouteArchived { id: string; label: string }",
+    "const userRouteArchivedStore = new Map<string, UserRouteArchived>();",
+    "export function loadUserRouteArchived(id: string): UserRouteArchived | undefined { return userRouteArchivedStore.get(id); }",
+    "export function saveUserRouteArchived(item: UserRouteArchived): void { userRouteArchivedStore.set(item.id, item); }",
+    "export const userRouteArchivedLimit = 31;",
+    "export interface UserRouteShared { id: string; label: string }",
+    "const userRouteSharedStore = new Map<string, UserRouteShared>();",
+    "export function loadUserRouteShared(id: string): UserRouteShared | undefined { return userRouteSharedStore.get(id); }",
+    "export function saveUserRouteShared(item: UserRouteShared): void { userRouteSharedStore.set(item.id, item); }",
+    "export const userRouteSharedLimit = 38;",
+    "export interface UserRouteCached { id: string; label: string }",
+    "const userRouteCachedStore = new Map<string, UserRouteCached>();",
+    "export function loadUserRouteCached(id: string): UserRouteCached | undefined { return userRouteCachedStore.get(id); }",
+    "export function saveUserRouteCached(item: UserRouteCached): void { userRouteCachedStore.set(item.id, item); }",
+    "export const userRouteCachedLimit = 45;",
+    "export interface UserRouteBatch { id: string; label: string }",
+    "const userRouteBatchStore = new Map<string, UserRouteBatch>();",
+    "export function loadUserRouteBatch(id: string): UserRouteBatch | undefined { return userRouteBatchStore.get(id); }",
+    "export function saveUserRouteBatch(item: UserRouteBatch): void { userRouteBatchStore.set(item.id, item); }",
+    "export const userRouteBatchLimit = 52;",
+    "export interface UserRouteRemote { id: string; label: string }",
+    "const userRouteRemoteStore = new Map<string, UserRouteRemote>();",
+    "export function loadUserRouteRemote(id: string): UserRouteRemote | undefined { return userRouteRemoteStore.get(id); }",
+    "export function saveUserRouteRemote(item: UserRouteRemote): void { userRouteRemoteStore.set(item.id, item); }",
+    "export const userRouteRemoteLimit = 59;"
+  ],
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveUserRouteDraft do when called with an item?",
+      "choices": [
+        "Appends the item to a list and throws if the list already holds 25 entries",
+        "Writes the item to a file on disk keyed by its id",
+        "Stores the item in a Map keyed by item.id, replacing any existing entry with the same id",
+        "Validates the item against UserRouteDraftLimit and returns a boolean"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 6,
+        "endLine": 6
+      },
+      "explanation": "The save function is a one-line Map.set on a module-level Map keyed by id. Nothing is appended, written to disk, or validated here."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "How do the Draft store and the Pending store relate to each other?",
+      "choices": [
+        "They are two separate module-level Maps, so an item saved to one is never visible through the other",
+        "Pending is a view over Draft that filters by status",
+        "Saving to Pending also copies the item into Draft",
+        "Both share one Map, and the limit constants decide which store an item lands in"
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 4,
+        "endLine": 9
+      },
+      "explanation": "Each route type declares its own const Map, so their keys and values are independent. Saving an id to Pending does not affect a Draft lookup for the same id."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that declares the in-memory Map backing the Pending store.",
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 9,
+        "endLine": 9
+      },
+      "explanation": "Line 9 creates the Map that all Pending load and save functions read and write. The other lines only read from or write to it."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line whose function returns a stored Remote item by id without copying it.",
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 40,
+        "endLine": 40
+      },
+      "explanation": "loadUserRouteRemote returns the object reference straight from Map.get. Callers that mutate it change the stored object."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "Where is userRouteDraftLimit (25) enforced in this file?",
+      "choices": [
+        "In saveUserRouteDraft, which rejects a save once the Map reaches 25 entries",
+        "In loadUserRouteDraft, which returns undefined past the limit",
+        "Nowhere: the constant is exported but never read by any code in this file",
+        "In the Map constructor, which caps its size at the limit"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 6,
+        "endLine": 7
+      },
+      "explanation": "The save function calls Map.set without any size check, and no code in this file reads the limit. Any enforcement must live in a caller or another module."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "A caller saves a UserRouteActive with id \"x\", then saves a UserRouteArchived with id \"x\". What does loadUserRouteActive(\"x\") return afterward?",
+      "choices": [
+        "undefined, because the archived save replaced the active entry",
+        "The archived item, because the most recent save for an id wins across stores",
+        "The active item, unchanged, because the two stores are separate Maps",
+        "A thrown error, because the id is already in use in another store"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 14,
+        "endLine": 21
+      },
+      "explanation": "Each store has its own Map, so the archived save only writes to the archived Map. The active lookup still finds the original active entry."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If userRouteRemoteLimit is changed from 59 to 5, what changes in the running behavior of this file?",
+      "choices": [
+        "Saving more than 5 Remote items throws an error",
+        "Only the first 5 Remote items are returned by loadUserRouteRemote",
+        "Remote items beyond 5 are evicted from the Map on the next save",
+        "Nothing changes, because no code in this file reads the constant"
+      ],
+      "answer": 3,
+      "cite": {
+        "path": "src/api/routes/users.ts",
+        "startLine": 39,
+        "endLine": 42
+      },
+      "explanation": "The limit is only exported as a number. Behavior would only change if another module reads it and acts on it, and this file's save and load functions ignore it."
+    }
+  ]
+}
