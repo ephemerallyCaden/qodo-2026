@@ -130,7 +130,7 @@ const nameOf = (p: Piece) => [...UNMERGED, ...MERGED].find((b) => debrisId(`refs
  * name): one on screen, in front of its planet, and clear of every other piece, so the click can only pick it.
  */
 function clickable(s: SceneContext, path: string, index: number, prefer: readonly string[]): { piece: Piece; x: number; y: number } {
-  const pose = bracketPose(s.model, index, 0), planet = s.model.planets[index]!;
+  const pose = bracketPose(s.model, index, 0, s.served), planet = s.model.planets[index]!;
   const c = planetCentre(planet, 0), body = onScreen(pose, c, s.width, s.height)!;
   const pieces = piecesOn(s, path);
   const at = pieces.map((p) => {

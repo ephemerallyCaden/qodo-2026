@@ -40,7 +40,7 @@ async function select(s: SceneContext, seed: number): Promise<void> {
   const at = await s.locateDrone();
   if (!at.centre) s.fail(`seed ${seed}'s drone isn't visible at frame ${s.frame}, so it can't be clicked`);
   const model = systemModel(s.layout);
-  const want = droneAt(model, homePose(model), homeOf({ layout: s.layout, files: s.files }), seed, s.frame, s.width, s.height);
+  const want = droneAt(model, homePose(model, s.served), homeOf({ layout: s.layout, files: s.files }), seed, s.frame, s.width, s.height);
   s.note(`seed ${seed}, frame ${s.frame}: ${at.visible} drone px visible, clicked at their centre ${at.centre.x},${at.centre.y}` +
     `${want ? ` (this checkout's drone code puts it at ${Math.round(want.click.x)},${Math.round(want.click.y)})` : ''}`);
   await s.click(at.centre.x, at.centre.y);

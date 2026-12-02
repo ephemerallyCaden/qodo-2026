@@ -17,7 +17,7 @@ import { systemModel } from '../../../../web/src/model/system.js';
 import { Stop } from './rules.js';
 import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
-import { DRONE_MARK, FOG_ON, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type TakeLog } from './scene.js';
+import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
 
 /** dt is clamped like this in web/src/loop.ts (MAX_TICK_MS). */
 const MAX_TICK_MS = 100;
@@ -145,6 +145,8 @@ export interface TakeDeps {
   /** The k of this part's first frame (frames run on across a scene's parts), and the part. */
   firstK?: number;
   part?: { index: number; name: string };
+  /** The crew and debris the server serves (default: none), for the scene's view of Home. */
+  served?: Served;
 }
 
 /** Runs `part` of `scene` in `page` (already instrumented with `instrumentPage`) at `url`; writes raw/<k>.png and returns the log. */
@@ -219,7 +221,7 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   const model = systemModel(layout);
   let recorded = 0;
   const ctx: SceneContext = {
-    page, layout, files: deps.files, model, width: vp.width, height: vp.height, reducedMotion: reduced,
+    page, layout, files: deps.files, model, served: deps.served ?? NOTHING_SERVED, width: vp.width, height: vp.height, reducedMotion: reduced,
     get frame() { return Math.floor((clockMs * FPS) / 1000); },
     get recorded() { return recorded; },
     async record(n) {
@@ -440,9 +442,14 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
     const parts = partsOf(scene);
     for (const [index, part] of parts.entries()) {
       if (index > 0) restore(); // every part starts from the scene's start state
+      // what the server below serves that moves Home, read as it reads it: the scene places its drones and clicks from there
+      const served: Served = {
+        crew: crew ? await crew.readCrew(repo).catch(() => null) : null,
+        debris: debris ? await debris.readDebrisView(repo).catch(() => null) : null,
+      };
       let scripted: ReturnType<NonNullable<Scene['drones']>> | undefined;
       try {
-        scripted = (part.drones ?? scene.drones)?.({ layout, files });
+        scripted = (part.drones ?? scene.drones)?.({ layout, files, served });
       } catch (e) {
         throw new Stop('scene-unreachable', `scene ${scene.name}${part.name ? ` ${part.name}` : ''} drones: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -468,7 +475,7 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
       try {
         const page = await context.newPage();
         await instrumentPage(page);
-        const got = await runTake(page, server.url, { scene, run: part, layout, files, out: cfg.out, cli, serverErrors, firstK: log?.frames.length ?? 0, part: { index, name: part.name } });
+        const got = await runTake(page, server.url, { scene, run: part, layout, files, out: cfg.out, cli, serverErrors, firstK: log?.frames.length ?? 0, part: { index, name: part.name }, served });
         log = log ? merge(log, got) : got;
       } finally {
         await context.close();

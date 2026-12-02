@@ -8,12 +8,18 @@ import type { DirId } from '../../../../src/core/snapshot/types.js';
 import { fileIdOf } from '../../../../src/core/fog/index.js';
 import { droneView, session } from '../../../../test/fixtures/drones.js';
 import { focusPose, project, startPose, type OrbitPose } from '../../../../web/src/camera/pose.js';
+import { shipCorners } from '../../../../web/src/crew/place.js';
+import { seatCrew } from '../../../../web/src/crew/select.js';
+import { planDebris, shellPoints, withDebrisHomes } from '../../../../web/src/debris/place.js';
+import { drawables } from '../../../../web/src/debris/select.js';
 import { DRONE_PICK_RADIUS, placeDrone } from '../../../../web/src/drones/place.js';
 import { fontScale } from '../../../../web/src/labels/overlay.js';
 import { placeLabels } from '../../../../web/src/labels/place.js';
 import { PIXEL_HEIGHT } from '../../../../web/src/model/pixels.js';
 import { planetCentre, type SystemModel } from '../../../../web/src/model/system.js';
 import type { Vec3 } from '../../../../web/src/model/vec.js';
+import { buildShip } from '../../../../web/src/render/ship-spec.js';
+import { NOTHING_SERVED, type Served } from '../scripts/scene.js';
 
 export interface Point { x: number; y: number }
 
@@ -26,16 +32,25 @@ export function onScreen(pose: OrbitPose, at: Vec3, width: number, height: numbe
 /** The label font's pixel size at this viewport (the view's whole-number upscale of the default 180 px target). */
 export const labelPx = (height: number): number => fontScale(Math.max(1, Math.floor(height / PIXEL_HEIGHT.default)));
 
-/** The view's start pose: free flight's camera until the user moves it. */
-export const homePose = (model: SystemModel): OrbitPose => startPose(model);
+/**
+ * The view's start pose at frame 0, Home: free flight's camera until the user moves it. Like View.homePose it
+ * frames the crew's ship and every debris shell `served` draws (SystemScene.startExtras), round the model with
+ * those shells (the ship clears them), as test/render/demo.spec.ts works it out (#260). Nothing served: the
+ * layout's own start pose.
+ */
+export function homePose(model: SystemModel, served: Served = NOTHING_SERVED): OrbitPose {
+  const m = served.debris ? withDebrisHomes(model, planDebris(model, drawables(served.debris)).pieces.map((p) => p.home)) : model;
+  const seats = served.crew ? seatCrew(served.crew).seats.length : 0;
+  return startPose(m, [...shipCorners(m, seats > 0 ? buildShip(seats) : null), ...shellPoints(m)]);
+}
 
 /**
- * The camera after `]` is pressed `index + 1` times from the start pose under reduced motion, which
- * focuses planets 0..index in model order (live.ts `cycle`), each a cut to rig.ts's focusPose from the
- * pose before; at `frame`, where reduced motion holds the clock (0).
+ * The camera after `]` is pressed `index + 1` times from Home (homePose, over what is `served`) under reduced
+ * motion, which focuses planets 0..index in model order (live.ts `cycle`), each a cut to rig.ts's focusPose
+ * from the pose before; at `frame`, where reduced motion holds the clock (0).
  */
-export function bracketPose(model: SystemModel, index: number, frame = 0): OrbitPose {
-  let pose = startPose(model);
+export function bracketPose(model: SystemModel, index: number, frame = 0, served: Served = NOTHING_SERVED): OrbitPose {
+  let pose = homePose(model, served);
   for (let j = 0; j <= index; j++) {
     const p = model.planets[j];
     if (!p) throw new Error(`no planet ${j} (the model has ${model.planets.length})`);
