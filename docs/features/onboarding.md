@@ -8,9 +8,9 @@ The human, 2026-12-02: "I want the app to be fully feature complete by the end o
 
 ## Requirements
 Activation (CLI)
-- [ ] O1. **One command.** In any git clone, `commet` with no subcommand (and so `npx commet` once published) runs a guided start: check the repo, scan (with a progress line), confirm the content root (#71's guess and confirm), offer the agent hooks (#77's consent), offer the AI opt-in (U11, default no), then open the view on the hardened server (R14) and print its URL.
-- [ ] O2. **Answer once.** Every question is saved in `.git/commet/config.json`, so a second run goes straight to scanning and opening. `--yes` accepts every default. Without a TTY nothing is asked: the defaults apply and the output says which, plus how to change them.
-- [ ] O3. **Errors say what to do next.** Not a repo, no commits, a shallow clone (exit 3: suggest `git fetch --unshallow`), no browser to open (print the URL), a port in use. Exit codes stay as documented in CLAUDE.md.
+- [x] O1. **One command.** In any git clone, `commet` with no subcommand (and so `npx commet` once published) runs a guided start: check the repo, scan (with a progress line), confirm the content root (#71's guess and confirm), offer the agent hooks (#77's consent), offer the AI opt-in (U11, default no), then open the view on the hardened server (R14) and print its URL.
+- [x] O2. **Answer once.** Every question is saved in `.git/commet/config.json`, so a second run goes straight to scanning and opening. `--yes` accepts every default. Without a TTY nothing is asked: the defaults apply and the output says which, plus how to change them.
+- [x] O3. **Errors say what to do next.** Not a repo, no commits, a shallow clone (exit 3: suggest `git fetch --unshallow`), no browser to open (print the URL), a port in use. Exit codes stay as documented in CLAUDE.md.
 
 Understanding (view)
 - [ ] O4. **First-run tour.** The first time the view opens for a repo, a short, skippable tour walks through what's on screen, using the real scene: the camera moves to each thing and its panel opens. The steps cover:
@@ -28,8 +28,8 @@ Understanding (view)
 
 ## Assumptions
 - [x] The content-root confirm (#71), hook consent (#77) and `commet open` (R14) already exist; O1 orchestrates them rather than re-implementing them. (Verified in CLAUDE.md, Build & Test.)
-- [ ] The AI opt-in step needs the consent store from #202 (agent bridge). Until #202 lands, O1 says "AI features: off; turn them on in the view" and calls a single function #202 provides.
-- [ ] `npx commet` needs an npm publish, which needs the human. O1 is verified with `node dist/cli.js` / `npm link`.
+- [x] The AI opt-in step needs the consent store from #202 (agent bridge). Until #202 lands, O1 says "AI features: off; turn them on in the view" and calls a single function #202 provides. **Mapped:** that function is `offerAi({ dir, ask, say })` in `src/cli/start-ai.ts`. It prints "AI features (quizzes, summaries): off for now; turn them on later in the view." until feat-bridge wires it to `agentStatus(dir)` and `setAgentConsent(dir, …)` (docs/contracts/agent-bridge.md §4).
+- [x] `npx commet` needs an npm publish, which needs the human. O1 is verified with `node dist/cli.js` / `npm link`. **Superseded** by the install decision below: `npx github:ephemerallyCaden/qodo-2026` builds through `prepare`. It was verified with `npm pack` + `npx --package=<tgz>` and a `git+file://` install of the branch.
 
 ## Tasks
 - O1–O3: onboard-cli (feature agent)
@@ -39,3 +39,7 @@ Understanding (view)
 - Install: `npx github:ephemerallyCaden/qodo-2026`, which needs a `prepare` build step. No npm publish.
 - Tone: plain for explanations, in-world for mission starts and wins.
 - Code freeze: 05:00 UTC, Dec 3.
+
+## Completion
+- O1–O3: `feature/onboard-cli` (`src/cli/start.ts`, `src/cli/start-ai.ts`, `src/state/start.ts`, `test/start.test.ts`).
+- O2 storage: the roots stay in `config.json` (`{ roots }`, unchanged). The hooks answer goes in its own `.git/commet/start.json` (`{ start: 1, hooks }`), so no version of commet reads config.json as damaged.
