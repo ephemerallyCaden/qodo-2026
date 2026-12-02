@@ -74,6 +74,19 @@ describe('the showcase\'s recorded quizzes', () => {
     expect((await demoClient(source()).fog()).files.find((f) => f.fileId === rec.fileId)?.state).not.toBe('clear');
   });
 
+  it('takes "this question is wrong" after the answer showed, as the server does (Qodo 25f52851)', async () => {
+    const client = demoClient(source());
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[quizRoutes[0]!]!)) as DemoQuiz;
+    const fog = await client.fog();
+    const s = await client.quiz!.start({ mode: 'file', at: fog.head, fileId: rec.fileId });
+    if (!s.ok) throw new Error('no quiz');
+    const p = rec.questions.find((x) => x.prompt === s.question.prompt)!;
+    const a = await client.quiz!.answer({ quizId: s.quizId, questionId: s.question.questionId, ...(p.kind === 'choice' ? { choice: (p.answer! + 1) % 4 } : { line: p.cite.endLine + 1 }) });
+    if (!a.ok || !a.next) throw new Error('no next');
+    const f = await client.quiz!.flag({ quizId: s.quizId, questionId: s.question.questionId });
+    expect(f).toEqual({ ok: true, next: { ...a.next, index: 1 } });
+  });
+
   it('says which files have recordings, and refuses another head', async () => {
     const client = demoClient(source());
     const fog = await client.fog();

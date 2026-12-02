@@ -2,7 +2,7 @@
 // bridge wrote for a few showcase files (DemoQuiz), served by the same engine the server runs
 // (src/core/quiz.ts) and labelled "recorded". Nothing is sent anywhere; a pass clears the file for this
 // visit only (the demo client's fog), as every demo write does.
-import { answer, askedPrompts, current, flag, questionView, startQuiz, type QuizState } from '../../../src/core/quiz.js';
+import { answer, askedPrompts, current, flag, flagAnswered, questionView, startQuiz, type QuizState } from '../../../src/core/quiz.js';
 import type { DemoQuiz, QuizAnswerResult, QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { FileId, Sha } from '../../../src/core/snapshot/types.js';
 import type { QuizClient } from '../data/client.js';
@@ -61,7 +61,16 @@ export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>,
     async flag(body) {
       const r = quizzes.get(body.quizId);
       const c = r && current(r.state);
-      if (!r || !c || String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
+      if (!r || !c) return { ok: false, error: 'not-found' };
+      // The question just answered, flagged once its explanation showed: un-counted, as the server does (Qodo 25f52851).
+      if (String(c.questionId - 1) === body.questionId) {
+        const back = flagAnswered(r.state, c.questionId - 1);
+        if (!back) return { ok: false, error: 'not-found' };
+        r.state = back.state;
+        flagged.set(r.rec.fileId, new Set([...(flagged.get(r.rec.fileId) ?? []), back.question.prompt]));
+        return { ok: true, next: view(r) };
+      }
+      if (String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
       const f = flag(r.state)!;
       r.state = f.state;
       flagged.set(r.rec.fileId, new Set([...(flagged.get(r.rec.fileId) ?? []), f.question.prompt]));
