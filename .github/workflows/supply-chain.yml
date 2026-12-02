@@ -1,0 +1,72 @@
+name: Supply chain
+
+# Checks a PR's dependency changes (human, 2026-12-02): models make up package names, and a new or newly
+# taken-over package is a common way in. The lockfile must fetch only from registry.npmjs.org, over https,
+# with a sha512 integrity for every package; every package version the PR adds or moves to must be at least
+# 7 days old (scripts/new-deps-age.mjs); and everything npm ci installs must carry valid registry signatures.
+# The lockfile and age checks run before anything is downloaded, and npm ci runs no install scripts.
+on:
+  pull_request:
+    # Only PRs that change the dependencies or npm's config, or this check's own files (so a PR changing
+    # them runs it).
+    paths:
+      - 'package.json'
+      - 'package-lock.json'
+      - '.npmrc'
+      - '.github/workflows/supply-chain.yml'
+      - 'scripts/new-deps-age.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: No repo .npmrc
+        id: npmrc
+        run: |
+          # A project .npmrc can send npm ci and npm audit signatures to another registry, whose own keys would
+          # then vouch for its packages. One that is needed changes this check on purpose.
+          if [ -n "$(git ls-files -- .npmrc)" ]; then
+            echo "::error file=.npmrc::a repo .npmrc can point npm at another registry; this check refuses one"
+            exit 1
+          fi
+
+      - name: Lockfile sources (https, registry.npmjs.org only, a sha512 integrity on every package)
+        id: lockfile
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          # From an empty dir: lockfile-lint takes options from a config in its working directory (package.json
+          # included), which a PR could use to loosen them.
+          cd "$(mktemp -d)"
+          npx --yes --ignore-scripts lockfile-lint@5.1.1 --path "$GITHUB_WORKSPACE/package-lock.json" --type npm \
+            --allowed-hosts registry.npmjs.org --empty-hostname false --validate-https \
+            --validate-integrity-strict --validate-package-names
+
+      - name: New package versions are at least 7 days old
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          node scripts/new-deps-age.mjs --base "$BASE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Downloads only once npm's config and the lockfile's hosts have passed.
+      - name: Install without scripts
+        id: install
+        if: ${{ !cancelled() && steps.npmrc.outcome == 'success' && steps.lockfile.outcome == 'success' }}
+        run: npm ci --ignore-scripts
+      - name: Registry signatures
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: npm audit signatures
