@@ -42,9 +42,11 @@ describe('connectionsOf', () => {
     const md = connectionsOf({ fileId: README.fileId, path: README.path, home: 'star' }, IMPORTS, COCHANGE, homeName);
     expect(md.outUnknown).toBe('language');
     expect(paths(md.in.rows)).toEqual([FOG.path]);
-    const unread = connectionsOf({ fileId: FOG.fileId, path: FOG.path, home: null }, { ...IMPORTS, unread: [FOG.fileId] }, null, homeName);
-    expect(unread.outUnknown).toBe('unread');
-    expect(columnLabels(unread, { in: 8, out: 8, together: 8 }).out).toMatch(/weren't read/);
+    const unread = connectionsOf({ fileId: FOG.fileId, path: FOG.path, home: null }, { ...IMPORTS, unread: [{ fileId: FOG.fileId, why: 'size' }] }, null, homeName);
+    expect(unread.outUnknown).toBe('size');
+    expect(columnLabels(unread, { in: 8, out: 8, together: 8 }).out).toBe('its imports weren\'t read: over the size limit');
+    // no co-change view: what changes with it is unknown, never "no other file"
+    expect(columnLabels(unread, { in: 8, out: 8, together: 8 }).together).toBe('what changes with it is unknown');
   });
 
   it('shows no rows from a view that is missing, never invented ones', () => {

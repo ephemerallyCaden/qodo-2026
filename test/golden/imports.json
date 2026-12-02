@@ -77,9 +77,12 @@
   "settings": {
     "maxFileBytes": 1048576,
     "maxReadBytes": 67108864,
-    "version": 1
+    "version": 2
   },
   "unread": [
-    "f_07ef35c32e44"
+    {
+      "fileId": "f_07ef35c32e44",
+      "why": "size"
+    }
   ]
 }

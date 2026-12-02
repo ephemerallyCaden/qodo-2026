@@ -4,7 +4,7 @@
 // one, else counted as external, never guessed (Rule 1). The server gives importView() the stored record
 // and the fog's base. Pure: integers only (canonicalJson), no clock, codepoint order (Rule 3).
 import { byCodepoint } from '../canonical-json.js';
-import { IMPORTS, importLanguage, type ImportView } from '../contract/imports.js';
+import { IMPORTS, importLanguage, type ImportView, type UnreadWhy } from '../contract/imports.js';
 import type { FogBase } from '../fog/index.js';
 import type { FileId, Imports } from '../snapshot/types.js';
 import { goModule, statementsOf, type Statement } from './patterns.js';
@@ -187,14 +187,18 @@ function rsDeepest(base: string, segs: readonly string[], rootFile: string | nul
 
 function resolveRust(from: string, st: Extract<Statement, { lang: 'rust' }>, ix: FileIndex): Resolved {
   if (st.kind === 'extern') return { external: `extern crate ${st.name}` };
+  if (st.kind === 'unreadable') return { external: `use tree at line ${st.line}` };
   const ctx = rsContext(from, ix);
   if (st.kind === 'mod') {
-    const hit = ctx === null ? null : rsModuleAt(ctx.children, [st.name], ix);
+    // inside an inline `mod x { … }` a file module lives under x's folder: conservative, external (Qodo 96c4793c)
+    const hit = ctx === null || st.inline ? null : rsModuleAt(ctx.children, [st.name], ix);
     return hit === null || hit === 'ambiguous' ? { external: `mod ${st.name}` } : { to: [hit] };
   }
   const key = (st.absolute ? '::' : '') + st.path.join('::');
   if (ctx === null || st.absolute || st.path.length === 0) return { external: key };
   const [first, ...rest] = st.path as [string, ...string[]];
+  // inside an inline mod, self::, super:: and a child module name that module's items: only crate:: is the file's own path
+  if (st.inline && first !== 'crate') return { external: key };
   const src = join(ctx.crate, 'src');
   const crateRoot = ix.has(join(src, 'lib.rs')) ? join(src, 'lib.rs') : ix.has(join(src, 'main.rs')) ? join(src, 'main.rs') : null;
   let hit: string | null = null;
@@ -223,11 +227,17 @@ function resolveRust(from: string, st: Extract<Statement, { lang: 'rust' }>, ix:
 
 // ---- Java ----
 
+/** A Java name drops at most this many trailing segments (a static member, then nested classes) looking for its class's file. */
+const JAVA_DROPS = 4;
+/** A Java name longer than this is no class anyone wrote: external, never tried (Qodo 99fbd6dd). */
+const JAVA_SEGMENTS = 256;
+
 function resolveJava(st: Extract<Statement, { lang: 'java' }>, ix: FileIndex): Resolved {
   const key = `${st.isStatic ? 'static ' : ''}${st.name.join('.')}${st.wildcard ? '.*' : ''}`;
   // `import a.b.*;` names a package, not a file; `import static a.b.C.*;` names class C.
-  if (st.wildcard && !st.isStatic) return { external: key };
-  for (let n = st.name.length; n >= 2; n--) {
+  if ((st.wildcard && !st.isStatic) || st.name.length > JAVA_SEGMENTS) return { external: key };
+  // At most JAVA_DROPS + 1 tries, each one suffix: linear in the name's length.
+  for (let n = st.name.length; n >= Math.max(2, st.name.length - JAVA_DROPS); n--) {
     const suffix = `${st.name.slice(0, n).join('/')}.java`;
     const hits = (ix.byBase.get(`${st.name[n - 1]}.java`) ?? []).filter((p) => p === suffix || p.endsWith(`/${suffix}`));
     if (hits.length === 1) return { to: hits };
@@ -252,8 +262,26 @@ export interface ImportInput {
   files: readonly { id: FileId; path: string }[];
   /** A file's text when it was read (a source file of a listed language, or a go.mod). */
   text(path: string): string | undefined;
-  /** Source files of a listed language that weren't read (over a limit, or the read failed). */
-  unread: ReadonlySet<string>;
+  /** Source files of a listed language that weren't read, and why. */
+  unread: ReadonlyMap<string, UnreadWhy>;
+}
+
+/** One file's edges (statements per target, never itself) and its distinct external specifiers. */
+function fileEdges(path: string, lang: NonNullable<ReturnType<typeof importLanguage>>, text: string, ix: FileIndex, idOf: ReadonlyMap<string, FileId>):
+  { mine: { to: FileId; n: number }[]; ext: Set<string> } {
+  const count = new Map<FileId, number>();
+  const ext = new Set<string>();
+  for (const st of statementsOf(lang, text)) {
+    for (const r of resolveStatement(path, st, ix)) {
+      if ('external' in r) { ext.add(r.external); continue; }
+      for (const to of new Set(r.to)) {
+        if (to === path) continue;
+        const id = idOf.get(to)!;
+        count.set(id, (count.get(id) ?? 0) + 1);
+      }
+    }
+  }
+  return { mine: [...count].map(([to, n]) => ({ to, n })), ext };
 }
 
 /**
@@ -267,34 +295,37 @@ export function importsOf(input: ImportInput): Imports {
   const ix = fileIndex(paths, (p) => input.text(p));
   const edges = new Map<string, { from: FileId; to: FileId; statements: number }>();
   const external: { fileId: FileId; count: number }[] = [];
-  const unread: FileId[] = [];
+  const unread: { fileId: FileId; why: UnreadWhy }[] = [];
   let read = 0;
   for (const f of input.files) {
     const lang = importLanguage(f.path);
     if (lang === null) continue;
-    const text = input.unread.has(f.path) ? undefined : input.text(f.path);
-    if (text === undefined) { unread.push(f.id); continue; }
+    const why = input.unread.get(f.path);
+    if (why !== undefined) { unread.push({ fileId: f.id, why }); continue; }
+    // One file at a time: a file that fails is unread on its own, and every other keeps its edges (Qodo fc2b0f1b).
+    let mine: { to: FileId; n: number }[];
+    let ext: Set<string>;
+    try {
+      const text = input.text(f.path);
+      if (text === undefined) { unread.push({ fileId: f.id, why: 'failed' }); continue; }
+      ({ mine, ext } = fileEdges(f.path, lang, text, ix, idOf));
+    } catch {
+      unread.push({ fileId: f.id, why: 'failed' });
+      continue;
+    }
     read++;
-    const ext = new Set<string>();
-    for (const st of statementsOf(lang, text)) {
-      for (const r of resolveStatement(f.path, st, ix)) {
-        if ('external' in r) { ext.add(r.external); continue; }
-        for (const to of new Set(r.to)) {
-          if (to === f.path) continue;
-          const toId = idOf.get(to)!;
-          const k = `${f.id}\0${toId}`;
-          const e = edges.get(k);
-          if (e) e.statements++;
-          else edges.set(k, { from: f.id, to: toId, statements: 1 });
-        }
-      }
+    for (const { to, n } of mine) {
+      const k = `${f.id}\0${to}`;
+      const e = edges.get(k);
+      if (e) e.statements += n;
+      else edges.set(k, { from: f.id, to, statements: n });
     }
     if (ext.size > 0) external.push({ fileId: f.id, count: ext.size });
   }
   return {
     settings: { ...IMPORTS },
     read,
-    unread: unread.sort(byCodepoint),
+    unread: unread.sort((a, b) => byCodepoint(a.fileId, b.fileId)),
     edges: [...edges.values()].sort((a, b) => byCodepoint(a.from, b.from) || byCodepoint(a.to, b.to)),
     external: external.sort((a, b) => byCodepoint(a.fileId, b.fileId)),
   };
@@ -325,13 +356,21 @@ export function importsProblem(rec: unknown, base: FogBase): string | null {
     const prev = r.external[k - 1];
     if (prev && byCodepoint(prev.fileId, x.fileId) >= 0) return 'external import counts are not sorted and unique';
   }
-  for (const [k, id] of r.unread.entries()) {
-    if (typeof id !== 'string' || !ids.has(id)) return 'unread import file is damaged';
+  for (const [k, u] of r.unread.entries()) {
+    if (typeof u !== 'object' || u === null || !ids.has(u.fileId) || !WHYS.has(u.why)) return 'unread import file is damaged';
     const prev = r.unread[k - 1];
-    if (prev !== undefined && byCodepoint(prev, id) >= 0) return 'unread import files are not sorted and unique';
+    if (prev !== undefined && byCodepoint(prev.fileId, u.fileId) >= 0) return 'unread import files are not sorted and unique';
   }
+  // every snapshot file of a listed language is read or unread (Qodo 8fb6ce25)
+  const sources = base.files.filter((f) => importLanguage(f.path) !== null).length;
+  if (r.read + r.unread.length !== sources) return 'imports record does not cover the source files';
   return null;
 }
+
+const WHYS = new Set<unknown>(['size', 'budget', 'failed'] satisfies UnreadWhy[]);
+
+/** A record of another pattern version or other limits than this commet's (Qodo 045f6c50): needs a rescan, never served as current. */
+const current = (rec: Imports) => SETTINGS.every((k) => rec.settings[k] === IMPORTS[k]);
 
 /**
  * GET /api/imports: the snapshot's edges, external counts and unread files, with the path and home of every
@@ -341,10 +380,10 @@ export function importsProblem(rec: unknown, base: FogBase): string | null {
 export function importView(base: FogBase): ImportView {
   const s = base.snapshot;
   const rec = s.imports;
-  if (!rec) return { schemaVersion: 'imports.1', head: s.repo.head, needsRescan: true, links: [], external: [], read: 0, unread: [], files: [] };
+  if (!rec || !current(rec)) return { schemaVersion: 'imports.1', head: s.repo.head, needsRescan: true, links: [], external: [], read: 0, unread: [], files: [] };
   const links = rec.edges.map((e) => ({ from: e.from, to: e.to, statements: e.statements }));
   const external = rec.external.map((x) => ({ fileId: x.fileId, count: x.count }));
-  const named = new Set<string>([...links.flatMap((l) => [l.from, l.to]), ...external.map((x) => x.fileId), ...rec.unread]);
+  const named = new Set<string>([...links.flatMap((l) => [l.from, l.to]), ...external.map((x) => x.fileId), ...rec.unread.map((u) => u.fileId)]);
   const files = base.files.filter((f) => named.has(f.id)).map((f) => ({ fileId: f.id, path: f.path, home: base.home.get(f.id) ?? ('star' as const) }));
-  return { schemaVersion: 'imports.1', head: s.repo.head, needsRescan: false, links, external, read: rec.read, unread: [...rec.unread], files };
+  return { schemaVersion: 'imports.1', head: s.repo.head, needsRescan: false, links, external, read: rec.read, unread: rec.unread.map((u) => ({ fileId: u.fileId, why: u.why })), files };
 }

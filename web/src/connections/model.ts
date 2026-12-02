@@ -5,7 +5,7 @@
 // strength (0 when the two never change together), so coupling both ways ranks first. Pure: no DOM, no
 // clock, codepoint order (Rule 3).
 import { strengthStep, type CoChangeView } from '../../../src/core/contract/cochange.js';
-import { importLanguage, type ImportView } from '../../../src/core/contract/imports.js';
+import { importLanguage, type ImportView, type UnreadWhy } from '../../../src/core/contract/imports.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { Place } from '../tree/model.js';
@@ -41,10 +41,12 @@ export interface Connections {
   out: Column;
   /** Its unresolved imports (packages, the standard library, anything ambiguous): one collapsed row. */
   external: number;
-  /** Why its own imports are unknown, or null: its language has no pattern set, or it wasn't read (over a limit). */
-  outUnknown: 'language' | 'unread' | null;
+  /** Why its own imports are unknown, or null: its language has no pattern set, or why the scan didn't read it. */
+  outUnknown: 'language' | UnreadWhy | null;
   /** Its co-change partners that are neither imported nor importing (dashed). */
   together: Column;
+  /** Whether each view is there to read (loaded, of this scan, not needing a rescan): one that isn't is unknown, never "none" (Rule 1). */
+  known: { imports: boolean; cochange: boolean };
 }
 
 const byCodepoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
@@ -95,13 +97,14 @@ export function connectionsOf(file: ConnFile, imports: ImportView | null, cochan
     const r = row(other, 0, true);
     if (r) together.push(r);
   }
-  const known = imports !== null && !imports.needsRescan;
-  const outUnknown = importLanguage(file.path) === null ? 'language' : known && imports.unread.includes(file.fileId) ? 'unread' : null;
+  const known = { imports: imports !== null && !imports.needsRescan, cochange: cochange !== null && !cochange.needsRescan };
+  const outUnknown = importLanguage(file.path) === null ? 'language' : known.imports ? imports!.unread.find((u) => u.fileId === file.fileId)?.why ?? null : null;
   return {
     file: { ...file, home: file.home ?? files.get(file.fileId)?.home ?? null },
     in: ordered(ins, homeName), out: ordered(outs, homeName), together: ordered(together, homeName),
     external: imports?.external.find((x) => x.fileId === file.fileId)?.count ?? 0,
     outUnknown,
+    known,
   };
 }
 
@@ -123,15 +126,21 @@ const names = (rows: readonly ConnRow[], shown: number) => {
 };
 
 /** The screen-reader label of each column, e.g. "imported by 3 files: a.ts, b.ts, c.ts". */
+/** Why the scan didn't read a file's own imports, in words. */
+export const UNREAD_TEXT: Readonly<Record<UnreadWhy, string>> = { size: 'over the size limit', budget: 'past the scan\'s read budget', failed: 'the read failed' };
+
 export function columnLabels(c: Connections, shown: { in: number; out: number; together: number }): { in: string; out: string; together: string } {
-  const inText = c.in.rows.length === 0 ? 'imported by no file here' : `imported by ${files(c.in.rows.length)}: ${names(c.in.rows, shown.in)}`;
+  const inText = !c.known.imports ? 'what imports it is unknown'
+    : c.in.rows.length === 0 ? 'imported by no file here' : `imported by ${files(c.in.rows.length)}: ${names(c.in.rows, shown.in)}`;
   const ext = c.external > 0 ? `${c.external} external ${c.external === 1 ? 'import' : 'imports'}` : '';
   const outText = c.outUnknown === 'language' ? 'its imports aren\'t read: no pattern set for its language'
-    : c.outUnknown === 'unread' ? 'its imports weren\'t read: it is over the read limit'
-      : c.out.rows.length === 0 ? `imports no file here${ext ? `; ${ext}` : ''}`
-        : `imports ${files(c.out.rows.length)}: ${names(c.out.rows, shown.out)}${ext ? `; and ${ext}` : ''}`;
-  const togetherText = c.together.rows.length === 0 ? 'changes together with no other file'
-    : `changes together with ${files(c.together.rows.length)} it has no import with: ${names(c.together.rows, shown.together)}`;
+    : c.outUnknown !== null ? `its imports weren't read: ${UNREAD_TEXT[c.outUnknown]}`
+      : !c.known.imports ? 'what it imports is unknown'
+        : c.out.rows.length === 0 ? `imports no file here${ext ? `; ${ext}` : ''}`
+          : `imports ${files(c.out.rows.length)}: ${names(c.out.rows, shown.out)}${ext ? `; and ${ext}` : ''}`;
+  const togetherText = !c.known.cochange ? 'what changes with it is unknown'
+    : c.together.rows.length === 0 ? 'changes together with no other file'
+      : `changes together with ${files(c.together.rows.length)} it has no import with: ${names(c.together.rows, shown.together)}`;
   return { in: inText, out: outText, together: togetherText };
 }
 

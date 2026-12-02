@@ -205,14 +205,15 @@ export interface ImportEdge { from: FileId; to: FileId; statements: number }
 /**
  * #212 (U14): the import, require and use lines of HEAD's source files (text patterns per language, no
  * parser), resolved to files at HEAD by file id (docs/contracts/phase2.md "Imports"). `settings` are the
- * contract's `IMPORTS`. `read` files of a listed language were read; `unread` (sorted ids) weren't, so
- * their own imports are unknown (Rule 1). `edges` are sorted by `from`, then `to`; `external` counts, per
+ * contract's `IMPORTS`. `read` files of a listed language were read; `unread` weren't, each with why, so
+ * their own imports are unknown (Rule 1); together they are every snapshot file of a listed language. `edges` are sorted by `from`, then `to`; `external` counts, per
  * file (sorted), the distinct specifiers that resolve to no single file at HEAD, never naming them.
  */
 export interface Imports {
   settings: { version: number; maxFileBytes: number; maxReadBytes: number };
   read: number;
-  unread: FileId[];
+  /** Sorted by `fileId`; `why` is the contract's `UnreadWhy` ('size' | 'budget' | 'failed'). */
+  unread: { fileId: FileId; why: 'size' | 'budget' | 'failed' }[];
   edges: ImportEdge[];
   external: { fileId: FileId; count: number }[];
 }

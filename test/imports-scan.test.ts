@@ -10,7 +10,7 @@ import { fileId } from '../src/core/hash.js';
 import { scan } from '../src/scan/index.js';
 import { gitRunner, type Git } from '../src/scan/git.js';
 import { parseBatch, parseLsTreeLong, readImports } from '../src/scan/imports.js';
-import { buildImportsRepo, type ImportsRepo } from './fixtures/build/imports.js';
+import { buildImportsRepo, IMPORT_FILES, type ImportsRepo } from './fixtures/build/imports.js';
 
 const GOLDEN = join(import.meta.dirname, 'golden/imports.json');
 const ODD = 'web/src/odd\u0001\n\tname.ts';
@@ -46,7 +46,7 @@ describe('the import scan', () => {
     expect(rec.edges.find((e) => pathOf.get(e.from) === 'py/app/views.py')?.statements).toBe(2);
     const external = Object.fromEntries(rec.external.map((x) => [pathOf.get(x.fileId), x.count]));
     expect(external).toEqual({ 'cmd/shop/main.go': 1, 'java/com/shop/App.java': 1, 'py/app/models.py': 1, 'src/lib.rs': 1, 'web/src/main.ts': 1 });
-    expect(rec.unread).toEqual([fileId('web/src/big.ts')]);
+    expect(rec.unread).toEqual([{ fileId: fileId('web/src/big.ts'), why: 'size' }]);
     // every source file of a listed language at HEAD is read or unread; the excluded node_modules is neither
     expect(rec.read).toBe(snapshot.files.filter((f) => /\.(ts|tsx|py|go|rs|java)$/.test(f.path)).length - 1);
     expect(snapshot.files.some((f) => f.path.includes('node_modules'))).toBe(false);
@@ -58,16 +58,39 @@ describe('the import scan', () => {
     expect((await run()).json).toBe((await run()).json);
   });
 
-  it('leaves every source unread, never importing nothing, when the blobs can\'t be read', async () => {
+  it('leaves every source unread as a failed read, never importing nothing and never blamed on a limit, when the blobs can\'t be read (Qodo 9980b3da)', async () => {
     const real = gitRunner(repo.dir);
     const paths = ['web/src/main.ts', 'web/src/view.ts', 'README.md'];
+    const failed = [fileId('web/src/main.ts'), fileId('web/src/view.ts')].sort(byCodepoint).map((id) => ({ fileId: id, why: 'failed' }));
     const broken: Git = Object.assign((args: string[]) => real(args), { bytes: () => Promise.reject(new Error('cat-file failed')) });
-    const rec = await readImports(broken, repo.head, paths);
-    expect(rec).toMatchObject({ read: 0, edges: [], external: [], unread: [fileId('web/src/main.ts'), fileId('web/src/view.ts')].sort(byCodepoint) });
+    expect(await readImports(broken, repo.head, paths)).toMatchObject({ read: 0, edges: [], external: [], unread: failed });
     const noBytes: Git = (args: string[]) => real(args);
-    expect((await readImports(noBytes, repo.head, paths)).unread).toHaveLength(2);
-    const noTree: Git = Object.assign(() => Promise.reject(new Error('ls-tree failed')), { bytes: real.bytes! });
-    expect((await readImports(noTree, repo.head, paths)).read).toBe(0);
+    expect((await readImports(noBytes, repo.head, paths)).unread).toEqual(failed);
+    const noTree: Git = Object.assign((args: string[]) => real(args), {
+      bytes: (args: string[], input: string, max: number) => (args[0] === 'ls-tree' ? Promise.reject(new Error('ls-tree failed')) : real.bytes!(args, input, max)) });
+    expect((await readImports(noTree, repo.head, paths)).unread).toEqual(failed);
+  });
+
+  it('charges the read budget in path order, go.mod files where they fall (Qodo d71a8c34)', async () => {
+    const real = gitRunner(repo.dir);
+    const main = Buffer.byteLength(IMPORT_FILES['cmd/shop/main.go']!);
+    // cmd/shop/main.go sorts before go.mod: with room for it alone, it is read and go.mod waits, never the other way round
+    const rec = await readImports(real, repo.head, ['cmd/shop/main.go', 'go.mod'], undefined, { maxFileBytes: 1 << 20, maxReadBytes: main });
+    expect(rec).toMatchObject({ read: 1, unread: [] });
+    const tight = await readImports(real, repo.head, ['cmd/shop/main.go', 'go.mod'], undefined, { maxFileBytes: 1 << 20, maxReadBytes: main - 1 });
+    expect(tight.unread).toEqual([{ fileId: fileId('cmd/shop/main.go'), why: 'budget' }]);
+  });
+
+  it('hands the scan\'s abort signal to its git reads, and an aborted read leaves the sources unread (Qodo 1e510816)', async () => {
+    const real = gitRunner(repo.dir);
+    const seen: (AbortSignal | undefined)[] = [];
+    const watched: Git = Object.assign((args: string[]) => real(args), {
+      bytes: (args: string[], input: string, max: number, signal?: AbortSignal) => { seen.push(signal); return real.bytes!(args, input, max, signal); } });
+    const stop = new AbortController();
+    stop.abort();
+    const rec = await readImports(watched, repo.head, ['web/src/main.ts'], stop.signal);
+    expect(seen).toEqual([stop.signal]);
+    expect(rec.unread).toEqual([{ fileId: fileId('web/src/main.ts'), why: 'failed' }]);
   });
 });
 

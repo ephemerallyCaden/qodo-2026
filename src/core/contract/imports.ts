@@ -11,7 +11,17 @@ import type { DirId, FileId, Sha } from '../snapshot/types.js';
  * `unread`, never shown as importing nothing. `version` names the pattern set and resolution rules
  * (docs/contracts/phase2.md "Imports"); it changes whenever they do.
  */
-export const IMPORTS = { version: 1, maxFileBytes: 1_048_576, maxReadBytes: 67_108_864 } as const;
+export const IMPORTS = { version: 2, maxFileBytes: 1_048_576, maxReadBytes: 67_108_864 } as const;
+
+/**
+ * Why a file's own imports are unknown: over `maxFileBytes` (`size`), past `maxReadBytes` read before it in
+ * path order (`budget`), or its read or reading failed (`failed`: git, a missing blob, a statement the
+ * patterns couldn't finish). Its importers still link to it.
+ */
+export type UnreadWhy = 'size' | 'budget' | 'failed';
+
+/** A file of a listed language whose own imports weren't read, and why. */
+export interface ImportUnread { fileId: FileId; why: UnreadWhy }
 
 /** The languages with a pattern set. */
 export type ImportLanguage = 'ts' | 'python' | 'go' | 'rust' | 'java';
@@ -43,7 +53,7 @@ export interface ImportView {
   schemaVersion: 'imports.1';
   /** HEAD of the snapshot the view was built from: shown only over that scan's layout (#64). */
   head: Sha;
-  /** The snapshot predates #212 (it has no imports record): nothing to show, rescan. */
+  /** The snapshot predates #212, or its record is of another pattern version or other limits than `IMPORTS`: nothing to show, rescan. */
   needsRescan: boolean;
   /** Every edge, sorted by `from`, then `to`. */
   links: ImportLink[];
@@ -51,8 +61,8 @@ export interface ImportView {
   external: ImportExternal[];
   /** Files of a listed language that were read. */
   read: number;
-  /** Files of a listed language that weren't (over a limit, or the read failed), sorted: their own imports are unknown, never none (Rule 1). */
-  unread: FileId[];
+  /** Files of a listed language that weren't, sorted by `fileId`, each with why: their own imports are unknown, never none (Rule 1). */
+  unread: ImportUnread[];
   /** Every file a link, external count or `unread` names, sorted by `fileId`. */
   files: ImportFile[];
 }

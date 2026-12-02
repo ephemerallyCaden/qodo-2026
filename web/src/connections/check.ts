@@ -55,7 +55,12 @@ export function checkImports(v: unknown): Checked<ImportView> {
     named(x['fileId'], `${at}.fileId`);
     if (!isCount(x['count'], 1)) bad(`${at}.count must be a whole number of at least 1`);
   });
-  list('unread').forEach((id, i) => named(id, `unread[${i}]`));
+  list('unread').forEach((u, i) => {
+    const at = `unread[${i}]`;
+    if (!isObj(u)) { bad(`${at} must be an object`); return; }
+    named(u['fileId'], `${at}.fileId`);
+    if (u['why'] !== 'size' && u['why'] !== 'budget' && u['why'] !== 'failed') bad(`${at}.why must be "size", "budget" or "failed"`);
+  });
   if (errors.length === 0) return { ok: true, value: v as unknown as ImportView };
   if (errors.length > MAX_ERRORS) errors.splice(MAX_ERRORS, Infinity, '…and more');
   return { ok: false, errors };

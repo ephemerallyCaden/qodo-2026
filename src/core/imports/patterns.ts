@@ -11,9 +11,12 @@ export type Statement =
   | { lang: 'python'; dots: number; module: string; names: string[] | null }
   | { lang: 'go'; path: string }
   /** `use` (one path per leaf of its tree; `absolute` for a leading `::`), `mod name;` or `extern crate`. */
-  | { lang: 'rust'; kind: 'use'; path: string[]; absolute: boolean }
-  | { lang: 'rust'; kind: 'mod'; name: string }
+  /** `inline`: inside an inline `mod x { … }`, where `self::`, `super::` and child modules mean that module (resolved as external). */
+  | { lang: 'rust'; kind: 'use'; path: string[]; absolute: boolean; inline?: true }
+  | { lang: 'rust'; kind: 'mod'; name: string; inline?: true }
   | { lang: 'rust'; kind: 'extern'; name: string }
+  /** A use tree that doesn't read (malformed, or nested past USE_TREE_DEPTH): one external import of its file, keyed by its line. */
+  | { lang: 'rust'; kind: 'unreadable'; line: number }
   | { lang: 'java'; name: string[]; wildcard: boolean; isStatic: boolean };
 
 /** A multi-line statement is joined over at most this many lines, then given up (contract: 200). */
@@ -26,7 +29,7 @@ const splitLines = (text: string): string[] => text.split('\n').map((l) => (l.en
  * `nested`, as Rust's are). A quote in `quotes` opens a string that ends at its match or the end of the
  * line (a string spanning lines is read as code: the known limit), and comment marks inside it are text.
  */
-export function cLikeLines(text: string, quotes: string, nested = false): string[] {
+export function cLikeLines(text: string, quotes: string, nested = false, regex = false): string[] {
   let depth = 0;
   return splitLines(text).map((line) => {
     let out = '';
@@ -44,6 +47,8 @@ export function cLikeLines(text: string, quotes: string, nested = false): string
       }
       if (c === '/' && d === '/') break;
       if (c === '/' && d === '*') { depth = 1; i++; continue; }
+      const end = regex && c === '/' ? regexEnd(line, i, out) : -1;
+      if (end > 0) { out += line.slice(i, end + 1); i = end; continue; } // a regex literal is text: its quotes and slashes open nothing
       if (quotes.includes(c)) quote = c;
       out += c;
     }
@@ -51,17 +56,71 @@ export function cLikeLines(text: string, quotes: string, nested = false): string
   });
 }
 
-/** Per character of a code line, whether it is inside a string opened by one of `quotes` (escapes followed; a string ends at the line's end). */
-export function stringMask(line: string, quotes: string): boolean[] {
+/** Before a `/`, what makes it a regex literal rather than a division: nothing, an operator or opening punctuation, or a keyword. */
+const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|new|throw|instanceof))\s*$/;
+
+/**
+ * The index of the `/` closing a JS regex literal opened at `at` (escapes and `[…]` classes followed), or -1:
+ * the `/` is a division (by what precedes it, `before`: the code so far on the line) or the literal isn't
+ * closed on its line.
+ */
+function regexEnd(line: string, at: number, before: string): number {
+  const next = line[at + 1];
+  if (next === '/' || next === '*' || next === undefined || !REGEX_AFTER.test(before)) return -1;
+  let inClass = false;
+  for (let j = at + 1; j < line.length; j++) {
+    const ch = line[j];
+    if (ch === '\\') j++;
+    else if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) return j;
+  }
+  return -1;
+}
+
+/**
+ * Per character of a code line (comments already blanked), whether it is inside a string opened by one of
+ * `quotes` or (with `regex`) a JS regex literal: a keyword matched there is text, never a statement. A string
+ * ends at its match or the end of the line.
+ */
+export function codeMask(line: string, quotes: string, regex = false): boolean[] {
   const mask = new Array<boolean>(line.length).fill(false);
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
-    if (quote === null) { if (quotes.includes(c)) quote = c; continue; }
+    if (quote === null) {
+      const end = regex && c === '/' ? regexEnd(line, i, line.slice(0, i)) : -1;
+      if (end > 0) { mask.fill(true, i, end + 1); i = end; continue; }
+      if (quotes.includes(c)) { quote = c; mask[i] = true; }
+      continue;
+    }
     mask[i] = true;
-    if (c === '\\') { if (i + 1 < line.length) mask[++i] = true; } else if (c === quote) { mask[i] = false; quote = null; }
+    if (c === '\\') { if (i + 1 < line.length) mask[++i] = true; } else if (c === quote) quote = null;
   }
   return mask;
+}
+
+/** `line` split at each `sep` outside the strings of `quotes`. */
+function splitOutside(line: string, sep: string, quotes: string): string[] {
+  const mask = codeMask(line, quotes);
+  const out: string[] = [];
+  let from = 0;
+  for (let i = 0; i < line.length; i++) if (line[i] === sep && !mask[i]) { out.push(line.slice(from, i)); from = i + 1; }
+  out.push(line.slice(from));
+  return out;
+}
+
+/** How many of `open` minus `close` brackets a line has outside its strings. */
+function bracketDepth(line: string, quotes: string): number {
+  const mask = codeMask(line, quotes);
+  let d = 0;
+  for (let i = 0; i < line.length; i++) {
+    if (mask[i]) continue;
+    const c = line[i];
+    if (c === '(' || c === '[' || c === '{') d++;
+    else if (c === ')' || c === ']' || c === '}') d--;
+  }
+  return d;
 }
 
 /** Python source, comments and triple-quoted strings blanked: `#` to the end of the line, and `"""` / `'''` strings across lines. */
@@ -106,15 +165,17 @@ const TS_OPEN = /^\s*(?:import|export)(?:\s+type)?\s+(?:[\w$]+\s*,\s*)?\{[^}]*$/
 function tsStatements(text: string): Statement[] {
   const out: Statement[] = [];
   const add = (spec: string) => out.push({ lang: 'ts', spec });
-  const lines = cLikeLines(text, '\'"`');
+  const lines = cLikeLines(text, '\'"`', false, true);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const inString = stringMask(line, '\'"`');
-    for (const m of line.matchAll(TS_DYNAMIC)) if (!inString[m.index]) add(m[2] ?? m[3]!);
+    // keywords inside a string or a regex literal are text (Qodo 9a8d4c22, befd7748)
+    const text = codeMask(line, '\'"`', true);
+    const code = (at: number) => !text[at];
+    for (const m of line.matchAll(TS_DYNAMIC)) if (code(m.index)) add(m[2] ?? m[3]!);
     if (!TS_START.test(line)) continue;
     let found = false;
-    for (const m of line.matchAll(TS_SIDE)) { add(m[2]!); found = true; }
-    for (const m of line.matchAll(TS_FROM)) { add(m[2]!); found = true; }
+    for (const m of line.matchAll(TS_SIDE)) if (code(m.index + m[0].indexOf('import'))) { add(m[2]!); found = true; }
+    for (const m of line.matchAll(TS_FROM)) if (code(m.index)) { add(m[2]!); found = true; }
     if (found || !TS_OPEN.test(line)) continue;
     // A `{` list over several lines: its specifier is on the line that closes it (`} from './x'`), if any.
     for (let j = i + 1; j < lines.length && j <= i + MAX_JOIN; j++) {
@@ -140,18 +201,22 @@ const PY_NAME = new RegExp(String.raw`^(${PY_ID}|\*)(?:\s+as\s+${PY_ID})?$`, 'u'
 
 function pythonStatements(text: string): Statement[] {
   const out: Statement[] = [];
+  const quotes = '\'"';
   const lines = pythonLines(text);
   for (let i = 0; i < lines.length; i++) {
+    // A logical line: continued by a trailing `\`, or by brackets left open outside its strings, up to MAX_JOIN lines.
     let logical = lines[i]!;
-    if (!/^\s*(?:import|from)\s/.test(logical)) continue;
-    // Continued by a trailing `\`, or a `(` the line doesn't close: joined up to MAX_JOIN lines.
+    let depth = bracketDepth(logical, quotes);
     for (let j = 0; j < MAX_JOIN && i + 1 < lines.length; j++) {
-      const open = (logical.match(/\(/g)?.length ?? 0) > (logical.match(/\)/g)?.length ?? 0);
-      if (logical.trimEnd().endsWith('\\')) logical = `${logical.trimEnd().slice(0, -1)} ${lines[++i]!}`;
-      else if (open) logical = `${logical} ${lines[++i]!}`;
-      else break;
+      if (logical.trimEnd().endsWith('\\')) logical = `${logical.trimEnd().slice(0, -1)} `;
+      else if (depth <= 0) break;
+      const next = lines[++i]!;
+      depth += bracketDepth(next, quotes);
+      logical += ` ${next}`;
     }
-    for (const part of logical.split(';')) {
+    if (!/\b(?:import|from)\b/.test(logical)) continue;
+    // Its statements, split at `;` outside strings: an import may follow another statement (Qodo c34ed903, cb14c81d).
+    for (const part of splitOutside(logical, ';', quotes)) {
       const s = part.trim();
       const imp = PY_IMPORT.exec(s);
       if (imp) {
@@ -208,7 +273,10 @@ const RS_MOD = new RegExp(`${RS_PREFIX}mod\\s+(${RS_ID})\\s*;`, 'u');
 const RS_EXTERN = new RegExp(`${RS_PREFIX}extern\\s+crate\\s+(${RS_ID})`, 'u');
 const RS_TOKEN = new RegExp(`\\s*(::|\\{|\\}|,|\\*|${RS_ID})`, 'uy');
 
-/** The leaves of a use tree (`a::{b, c::{d, e}}`), each a path; `self` in a group is its prefix, `*` the prefix module, `as x` dropped. Null when it doesn't read. */
+/** How deep a use tree's groups may nest; past it the tree doesn't read (a stack is never at risk: Qodo fc2b0f1b). */
+export const USE_TREE_DEPTH = 32;
+
+/** The leaves of a use tree (`a::{b, c::{d, e}}`), each a path; `self` in a group is its prefix, `*` the prefix module, `as x` dropped. Null when it doesn't read, or nests past USE_TREE_DEPTH. */
 export function useTree(tree: string): { path: string[]; absolute: boolean }[] | null {
   const tokens: string[] = [];
   for (let at = 0; at < tree.length;) {
@@ -225,7 +293,8 @@ export function useTree(tree: string): { path: string[]; absolute: boolean }[] |
     const absolute = tokens[0] === '::';
     if (absolute) k++;
     const leaves: { path: string[]; absolute: boolean }[] = [];
-    const node = (prefix: string[]): boolean => {
+    const node = (prefix: string[], depth: number): boolean => {
+      if (depth > USE_TREE_DEPTH) return false;
       const path = [...prefix];
       for (;;) {
         const t = tokens[k];
@@ -233,7 +302,7 @@ export function useTree(tree: string): { path: string[]; absolute: boolean }[] |
           k++;
           for (;;) {
             if (tokens[k] === '}') { k++; return true; }
-            if (!node(path)) return false;
+            if (!node(path, depth + 1)) return false;
             if (tokens[k] === ',') k++;
             else if (tokens[k] === '}') { k++; return true; } else return false;
           }
@@ -248,28 +317,61 @@ export function useTree(tree: string): { path: string[]; absolute: boolean }[] |
         return true;
       }
     };
-    if (!node([]) || k !== tokens.length) return null;
+    if (!node([], 0) || k !== tokens.length) return null;
     return leaves;
   }
+}
+
+const RS_INLINE_MOD = new RegExp(`\\bmod\\s+${RS_ID}\\s*\\{`, 'gu');
+
+/**
+ * Per line, whether it starts inside an inline `mod x { … }` (Qodo 96c4793c): braces counted outside strings
+ * and char literals (`'{'`, `'\\''`), each inline mod's from its `{` to the `}` that closes it.
+ */
+function inlineModLines(lines: readonly string[]): boolean[] {
+  let depth = 0;
+  const opened: number[] = [];
+  return lines.map((line) => {
+    const inside = opened.length > 0;
+    const openers = new Set([...line.matchAll(RS_INLINE_MOD)].map((m) => m.index + m[0].length - 1));
+    let quote = false;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]!;
+      if (quote) { if (c === '\\') i++; else if (c === '"') quote = false; continue; }
+      if (c === '"') { quote = true; continue; }
+      if (c === "'") {
+        if (line[i + 2] === "'") { i += 2; continue; } // 'x'
+        if (line[i + 1] === '\\') { const close = line.indexOf("'", i + 3); if (close > 0 && close - i <= 12) { i = close; continue; } } // '\n', '\u{7d}'
+        continue; // a lifetime
+      }
+      if (c === '{') { depth++; if (openers.has(i)) opened.push(depth); } else if (c === '}') { if (opened[opened.length - 1] === depth) opened.pop(); depth--; }
+    }
+    return inside;
+  });
 }
 
 function rustStatements(text: string): Statement[] {
   const out: Statement[] = [];
   const lines = cLikeLines(text, '"', true);
+  const inline = inlineModLines(lines);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
+    const at = inline[i] ? { inline: true as const } : {};
     const mod = RS_MOD.exec(line);
-    if (mod) { out.push({ lang: 'rust', kind: 'mod', name: mod[1]!.replace(/^r#/, '') }); continue; }
+    if (mod) { out.push({ lang: 'rust', kind: 'mod', name: mod[1]!.replace(/^r#/, ''), ...at }); continue; }
     const ext = RS_EXTERN.exec(line);
     if (ext) { out.push({ lang: 'rust', kind: 'extern', name: ext[1]!.replace(/^r#/, '') }); continue; }
     const use = RS_USE.exec(line);
     if (!use) continue;
     // Up to its `;`, over several lines when the tree spans them.
+    const first = i;
     let body = use[1]!;
     for (let j = 0; !body.includes(';') && j < MAX_JOIN && i + 1 < lines.length; j++) body += ` ${lines[++i]!}`;
     const semi = body.indexOf(';');
     if (semi < 0) continue;
-    for (const leaf of useTree(body.slice(0, semi)) ?? []) out.push({ lang: 'rust', kind: 'use', ...leaf });
+    const leaves = useTree(body.slice(0, semi));
+    if (leaves === null) { out.push({ lang: 'rust', kind: 'unreadable', line: first + 1 }); continue; }
+    for (const leaf of leaves) out.push({ lang: 'rust', kind: 'use', ...leaf, ...at });
   }
   return out;
 }

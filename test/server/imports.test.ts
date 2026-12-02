@@ -47,7 +47,7 @@ describe('the imports route on a scanned repo', () => {
   it('answers the edges, external counts and unread files, naming each file by its repo-relative path and home', async () => {
     const v = await get();
     expect(checkImports(v).ok).toBe(true); // what the view accepts
-    expect(v).toMatchObject({ schemaVersion: 'imports.1', head: repo.head, needsRescan: false, unread: [fileId('web/src/big.ts')] });
+    expect(v).toMatchObject({ schemaVersion: 'imports.1', head: repo.head, needsRescan: false, unread: [{ fileId: fileId('web/src/big.ts'), why: 'size' }] });
     expect(v.links).toContainEqual({ from: fileId('web/src/main.ts'), to: fileId('web/src/view.ts'), statements: 1 });
     expect(v.external).toContainEqual({ fileId: fileId('web/src/main.ts'), count: 1 });
     expect(v.files.find((f) => f.fileId === fileId('web/src/view.ts'))).toMatchObject({ path: 'web/src/view.ts', home: expect.stringMatching(/^d_/) });

@@ -4,16 +4,17 @@
 // (docs/contracts/phase2.md "Imports"). Pure: no git, no disk.
 import { describe, expect, it } from 'vitest';
 import { byCodepoint, canonicalJson } from '../src/core/canonical-json.js';
-import { IMPORTS, importLanguage } from '../src/core/contract/imports.js';
+import { IMPORTS, importLanguage, type UnreadWhy } from '../src/core/contract/imports.js';
 import type { FogBase } from '../src/core/fog/index.js';
 import { fileId } from '../src/core/hash.js';
 import { cLikeLines, importsOf, importsProblem, importView, normalise, pythonLines, statementsOf, useTree } from '../src/core/imports/index.js';
 import type { Imports, SnapshotV02 } from '../src/core/snapshot/types.js';
 
 /** importsOf over a repo of `files` (path → text), with lookups by path. */
-function repo(files: Record<string, string>, unread: string[] = []) {
+function repo(files: Record<string, string>, unread: string[] | Record<string, UnreadWhy> = []) {
   const paths = Object.keys(files).sort(byCodepoint);
-  const rec = importsOf({ files: paths.map((p) => ({ id: fileId(p), path: p })), text: (p) => files[p], unread: new Set(unread) });
+  const why = new Map<string, UnreadWhy>(Array.isArray(unread) ? unread.map((p) => [p, 'size']) : Object.entries(unread));
+  const rec = importsOf({ files: paths.map((p) => ({ id: fileId(p), path: p })), text: (p) => files[p], unread: why });
   const pathOf = new Map(paths.map((p) => [fileId(p), p]));
   return {
     rec,
@@ -329,7 +330,7 @@ describe('importsOf', () => {
     const files = { 'b.ts': "import './a';", 'a.ts': "import './b';", 'big.ts': "import './a';", 'doc.md': "import './a';" };
     const r = repo(files, ['big.ts']);
     expect(r.rec.read).toBe(2);
-    expect(r.rec.unread).toEqual([fileId('big.ts')]);
+    expect(r.rec.unread).toEqual([{ fileId: fileId('big.ts'), why: 'size' }]);
     expect(r.rec.edges.map((e) => [e.from, e.to])).toEqual([[fileId('a.ts'), fileId('b.ts')], [fileId('b.ts'), fileId('a.ts')]].sort((x, y) => byCodepoint(x[0]!, y[0]!)));
     expect(r.rec.settings).toEqual({ ...IMPORTS });
     expect(canonicalJson(repo(files, ['big.ts']).rec)).toBe(canonicalJson(r.rec));
@@ -349,7 +350,7 @@ describe('importsProblem and importView', () => {
     snapshot: { repo: { head: 'a'.repeat(40) }, imports } as unknown as SnapshotV02,
     files, home: new Map([[ids[0]!, 'd_000000000001'], [ids[1]!, 'd_000000000001'], [ids[2]!, null]]),
   }) as unknown as FogBase;
-  const good = importsOf({ files: paths.map((p) => ({ id: fileId(p), path: p })), unread: new Set(['web/c.ts']),
+  const good = importsOf({ files: paths.map((p) => ({ id: fileId(p), path: p })), unread: new Map([['web/c.ts', 'budget' as const]]),
     text: (p) => ({ 'src/a.ts': "import './b'; import 'react';", 'src/b.ts': '' } as Record<string, string>)[p] });
 
   it('accepts what importsOf records, and refuses damaged records without quoting them', () => {
@@ -363,20 +364,105 @@ describe('importsProblem and importView', () => {
       ['edge', { ...good, edges: [{ from: ids[0], to: ids[1], statements: 0 }] }],
       ['sorted', { ...good, edges: [good.edges[0], good.edges[0]] }],
       ['external', { ...good, external: [{ fileId: ids[0], count: 0 }] }],
-      ['unread', { ...good, unread: ['f_ffffffffffff'] }],
-      ['sorted', { ...good, unread: [ids[2], ids[2]] }],
+      ['unread', { ...good, unread: [{ fileId: 'f_ffffffffffff', why: 'size' }] }],
+      ['unread', { ...good, unread: [{ fileId: ids[2], why: 'lost' }] }],
+      ['unread', { ...good, unread: [ids[2]] }],
+      ['sorted', { ...good, unread: [good.unread[0], good.unread[0]] }],
+      ['cover', { ...good, read: 1 }],
     ];
-    for (const [why, rec] of bad) expect(importsProblem(rec, base(good)), why).toMatch(/imports? .*(damaged|shape|object|sorted)/);
+    for (const [why, rec] of bad) expect(importsProblem(rec, base(good)), why).toMatch(/imports? .*(damaged|shape|object|sorted|cover)/);
   });
 
   it('serves links, external counts and unread files with the path and home of each file they name', () => {
     const v = importView(base(good));
-    expect(v).toMatchObject({ schemaVersion: 'imports.1', head: 'a'.repeat(40), needsRescan: false, read: 2, unread: [fileId('web/c.ts')],
+    expect(v).toMatchObject({ schemaVersion: 'imports.1', head: 'a'.repeat(40), needsRescan: false, read: 2, unread: [{ fileId: fileId('web/c.ts'), why: 'budget' }],
       links: [{ from: fileId('src/a.ts'), to: fileId('src/b.ts'), statements: 1 }], external: [{ fileId: fileId('src/a.ts'), count: 1 }] });
     expect(v.files).toEqual(files.map((f) => ({ fileId: f.id, path: f.path, home: f.path.startsWith('src') ? 'd_000000000001' : 'star' })));
   });
 
   it('says rescan for a snapshot from before #212', () => {
     expect(importView(base(undefined))).toMatchObject({ needsRescan: true, links: [], external: [], unread: [], files: [] });
+  });
+
+  it('needs a rescan for a record of another pattern version or other limits, never serving it as current (Qodo 045f6c50)', () => {
+    for (const settings of [{ ...good.settings, version: IMPORTS.version + 1 }, { ...good.settings, maxFileBytes: 1 }, { ...good.settings, maxReadBytes: 1 }]) {
+      const old = { ...good, settings };
+      expect(importsProblem(old, base(old))).toBeNull(); // not damage: another commet's scan
+      expect(importView(base(old))).toMatchObject({ needsRescan: true, links: [], external: [], unread: [], files: [] });
+    }
+  });
+});
+
+describe('PR #281 round 1', () => {
+  it('resolves a Java import of thousands of segments in linear time, as external (Qodo 99fbd6dd)', () => {
+    const name = Array.from({ length: 20_000 }, () => 'a').join('.');
+    const t0 = performance.now();
+    const r = repo({ 'a.java': '', 'b/a.java': '', 'B.java': `import ${name};` });
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(r.ext('B.java')).toBe(1);
+    expect(r.out('B.java')).toEqual([]);
+  });
+
+  it('a Rust use tree nested past the depth limit is one external import of its file; the other files keep theirs (Qodo fc2b0f1b)', () => {
+    const deep = `use crate::${'a::{'.repeat(50_000)}b${'}'.repeat(50_000)};`;
+    const r = repo({ 'Cargo.toml': '', 'src/lib.rs': `mod x;\n${deep}\nuse crate::x::Y;`, 'src/x.rs': '', 'web/a.ts': "import './b';", 'web/b.ts': '' });
+    expect(r.out('src/lib.rs')).toEqual(['src/x.rs']);
+    expect(r.statements('src/lib.rs', 'src/x.rs')).toBe(2);
+    expect(r.ext('src/lib.rs')).toBe(1);
+    expect(r.out('web/a.ts')).toEqual(['web/b.ts']);
+    expect(useTree(`${'a::{'.repeat(40)}b${'}'.repeat(40)}`)).toBeNull();
+    expect(useTree(`${'a::{'.repeat(20)}b${'}'.repeat(20)}`)).toHaveLength(1);
+  });
+
+  it('a file that fails is unread ("failed") on its own; every other file keeps its edges (Qodo fc2b0f1b)', () => {
+    const files: Record<string, string> = { 'a.ts': "import './b';", 'b.ts': '', 'bad.ts': "import './a';" };
+    const rec = importsOf({ files: ['a.ts', 'b.ts', 'bad.ts'].map((p) => ({ id: fileId(p), path: p })), unread: new Map(),
+      text: (p) => { if (p === 'bad.ts') throw new RangeError('Maximum call stack size exceeded'); return files[p]; } });
+    expect(rec.unread).toEqual([{ fileId: fileId('bad.ts'), why: 'failed' }]);
+    expect(rec.read).toBe(2);
+    expect(rec.edges).toEqual([{ from: fileId('a.ts'), to: fileId('b.ts'), statements: 1 }]);
+  });
+
+  it('never takes a from, require() or import() inside a string or a regex literal; a division is no regex (Qodo 9a8d4c22, befd7748)', () => {
+    const r = repo({ 'src/a.ts': '', 'src/b.ts': '', 'src/c.ts': '', 'src/main.ts': [
+      'export const msg = "from \'./b\'";',
+      "export const re = /require('.\\/b')/;",
+      "export const re2 = /import('.\\/b')/g, quote = /'/;",
+      "import { x } from './c'; const t = \"from './b'\";",
+      "const half = total / 2; const m = await import('./a'); const d = n / 4;",
+    ].join('\n') });
+    expect(r.out('src/main.ts')).toEqual(['src/a.ts', 'src/c.ts']);
+    expect(r.ext('src/main.ts')).toBe(0);
+  });
+
+  it('reads a Python import after a `;`, and never splits on a `;` inside a string (Qodo c34ed903, cb14c81d)', () => {
+    const r = repo({ 'app/__init__.py': '', 'app/models.py': '', 'app/views.py': '', 'app/main.py': [
+      'x = 1; import app.models',
+      'import os; s = "x; import app.views; y"',
+      "y = 2; from app import (",
+      '    views,',
+      ')',
+    ].join('\n') });
+    expect(r.out('app/main.py')).toEqual(['app/models.py', 'app/views.py']);
+    expect(r.statements('app/main.py', 'app/views.py')).toBe(1); // the from-import, never the string
+    expect(r.ext('app/main.py')).toBe(1); // os
+  });
+
+  it('counts self::, super:: and child-module paths inside an inline mod as external, and still resolves crate:: there (Qodo 96c4793c)', () => {
+    const r = repo({ 'Cargo.toml': '', 'src/lib.rs': 'mod a;\npub mod b;', 'src/b/mod.rs': '', 'src/a/c.rs': '', 'src/a.rs': [
+      'mod c;',
+      '#[cfg(test)]',
+      'mod tests {',
+      '    use super::c::Thing;',
+      "    const BRACE: char = '}';",
+      '    use self::helpers::H;',
+      '    use crate::b::Item;',
+      '    mod deep;',
+      '}',
+      'use c::Other;',
+    ].join('\n') });
+    expect(r.out('src/a.rs')).toEqual(['src/a/c.rs', 'src/b/mod.rs']);
+    expect(r.statements('src/a.rs', 'src/a/c.rs')).toBe(2); // mod c; and the use after the inline mod
+    expect(r.ext('src/a.rs')).toBe(3); // super::c::Thing, self::helpers::H and mod deep; inside it
   });
 });

@@ -3,7 +3,7 @@
 // `cat-file --batch` on the ids: never a path on stdin, never the work tree), within the contract's
 // limits, and their text goes to importsOf() (src/core/imports). A file that isn't read is listed as
 // unread (Rule 1), never as importing nothing. Never rejects: a failed read leaves every file unread.
-import { IMPORTS, importLanguage } from '../core/contract/imports.js';
+import { IMPORTS, importLanguage, type UnreadWhy } from '../core/contract/imports.js';
 import { fileId } from '../core/hash.js';
 import { importsOf } from '../core/imports/index.js';
 import type { Imports } from '../core/snapshot/types.js';
@@ -52,37 +52,46 @@ export function parseBatch(buf: Buffer): Map<string, Buffer> | null {
   return out;
 }
 
-/** The snapshot's `imports` for the files at HEAD (`paths`, the snapshot's own, sorted by codepoint). */
-export async function readImports(git: Git, head: string, paths: readonly string[]): Promise<Imports> {
+/**
+ * The snapshot's `imports` for the files at HEAD (`paths`, the snapshot's own, sorted by codepoint). The read
+ * budget is charged in path order, go.mod files included where they fall (Qodo d71a8c34). `signal` is the
+ * scan's: aborting it stops the git reads (Qodo 1e510816). `limits` are the contract's; tests pass smaller ones.
+ */
+export async function readImports(git: Git, head: string, paths: readonly string[], signal?: AbortSignal,
+  limits: { maxFileBytes: number; maxReadBytes: number } = IMPORTS): Promise<Imports> {
   const files = paths.map((path) => ({ id: fileId(path), path }));
   const sources = paths.filter((p) => importLanguage(p) !== null);
-  const all = (texts: ReadonlyMap<string, string>, unread: ReadonlySet<string>) => importsOf({ files, text: (p) => texts.get(p), unread });
-  const none = () => all(new Map(), new Set(sources));
+  const all = (texts: ReadonlyMap<string, string>, unread: ReadonlyMap<string, UnreadWhy>) => importsOf({ files, text: (p) => texts.get(p), unread });
+  /** The blobs couldn't be read at all: every source unread, and said so as a failure, never as a limit (Qodo 9980b3da). */
+  const failed = () => all(new Map(), new Map(sources.map((p) => [p, 'failed' as const])));
+  if (!git.bytes) return failed();
   try {
-    const tree = parseLsTreeLong(await git(['ls-tree', '-r', '-z', '--long', '--full-tree', head]));
-    if (tree === null || !git.bytes) return none();
-    // go.mod files first (they decide how Go imports resolve), then the sources in path order, within the limits.
-    const unread = new Set<string>();
+    const tree = parseLsTreeLong((await git.bytes(['ls-tree', '-r', '-z', '--long', '--full-tree', head], '', 1 << 30, signal)).toString('utf8'));
+    if (tree === null) return failed();
+    const unread = new Map<string, UnreadWhy>();
     const want = new Map<string, string>(); // path → oid
     let total = 0;
-    for (const p of [...paths.filter((x) => x === 'go.mod' || x.endsWith('/go.mod')), ...sources]) {
+    for (const p of paths) {
+      const goMod = p === 'go.mod' || p.endsWith('/go.mod');
+      if (!goMod && importLanguage(p) === null) continue;
       const row = tree.get(p);
-      if (row === undefined || row.size > IMPORTS.maxFileBytes || total + row.size > IMPORTS.maxReadBytes) { unread.add(p); continue; }
-      total += row.size;
-      want.set(p, row.oid);
+      const why: UnreadWhy | null = row === undefined ? 'failed' : row.size > limits.maxFileBytes ? 'size' : total + row.size > limits.maxReadBytes ? 'budget' : null;
+      if (why !== null) { if (!goMod) unread.set(p, why); continue; }
+      total += row!.size;
+      want.set(p, row!.oid);
     }
     const oids = [...new Set(want.values())];
     const blobs = oids.length === 0 ? new Map<string, Buffer>()
-      : parseBatch(await git.bytes(['cat-file', '--batch'], `${oids.join('\n')}\n`, total + oids.length * 160 + 1024));
-    if (blobs === null) return none();
+      : parseBatch(await git.bytes(['cat-file', '--batch'], `${oids.join('\n')}\n`, total + oids.length * 160 + 1024, signal));
+    if (blobs === null) return failed();
     const texts = new Map<string, string>();
     for (const [p, oid] of want) {
       const blob = blobs.get(oid);
-      if (blob === undefined) unread.add(p);
-      else texts.set(p, blob.toString('utf8'));
+      if (blob !== undefined) texts.set(p, blob.toString('utf8'));
+      else if (importLanguage(p) !== null) unread.set(p, 'failed');
     }
     return all(texts, unread);
   } catch {
-    return none();
+    return failed();
   }
 }

@@ -173,7 +173,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   kept.sort((a, b) => byCodepoint(a[0], b[0]));
   const headPaths = kept.map(([p]) => p);
   // #212: HEAD's import edges, read from its blobs while the rest of the scan runs; never rejects.
-  const importsP = readImports(git, repo.head, headPaths);
+  const importsP = readImports(git, repo.head, headPaths, signal);
   // Binary-ness isn't in the name-status log: a binary at HEAD is excluded all along, under its
   // earlier names too, so it neither blocks nor dilutes its folder's move (Qodo local r1 #1, r4 #1).
   const binary = binaryNames(history, [...head].filter(([, row]) => row.binary).map(([p]) => p));

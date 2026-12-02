@@ -25,9 +25,9 @@ export type Git = ((args: string[]) => Promise<string>) & {
   stream?: (args: string[], onData: (chunk: string) => void, signal?: AbortSignal) => Promise<void>;
   /**
    * #212: runs git with `input` on stdin and resolves with stdout as raw bytes (`cat-file --batch`, whose
-   * sizes count bytes, not UTF-16 units). More than `maxBytes` of output stops git and rejects.
+   * sizes count bytes, not UTF-16 units). More than `maxBytes` of output, or aborting `signal`, stops git and rejects.
    */
-  bytes?: (args: string[], input: string, maxBytes: number) => Promise<Buffer>;
+  bytes?: (args: string[], input: string, maxBytes: number, signal?: AbortSignal) => Promise<Buffer>;
 };
 
 /** Async runner so independent git queries can run in parallel. */
@@ -60,8 +60,8 @@ export function gitRunner(cwd: string): Git {
       else reject(Object.assign(new Error(`git ${args[0] ?? ''} exited with ${code}`), { code }));
     });
   });
-  const bytes = (args: string[], input: string, maxBytes: number) => new Promise<Buffer>((resolve, reject) => {
-    const child = execFile('git', [...CONFIG, ...args], { cwd, env, encoding: 'buffer', maxBuffer: maxBytes },
+  const bytes = (args: string[], input: string, maxBytes: number, signal?: AbortSignal) => new Promise<Buffer>((resolve, reject) => {
+    const child = execFile('git', [...CONFIG, ...args], { cwd, env, encoding: 'buffer', maxBuffer: maxBytes, ...(signal ? { signal } : {}) },
       (err, stdout) => (err ? reject(Object.assign(new Error(`git ${args[0] ?? ''} failed`), { code: (err as { code?: unknown }).code })) : resolve(stdout)));
     child.stdin?.on('error', () => undefined); // git exiting early (a bad object) closes stdin: the callback reports it
     child.stdin?.end(input);
