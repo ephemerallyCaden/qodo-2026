@@ -32,7 +32,7 @@ export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fi
   let n = 0;
   const bugged = (r: DemoDrill) => [...r.lines.slice(0, r.drill.patch.startLine - 1), ...r.drill.patch.lines, ...r.lines.slice(r.drill.patch.endLine)];
   const done = (r: Running, found: boolean): DrillDone => ({
-    found, fileId: r.rec.fileId, path: r.rec.path, bug: { ...r.rec.drill.bug }, explanation: r.rec.drill.explanation, cleared: found ? [r.rec.fileId] : [],
+    found, fileId: r.rec.fileId, path: r.rec.path, lines: [...r.rec.lines], bug: { ...r.rec.drill.bug }, explanation: r.rec.drill.explanation, cleared: found ? [r.rec.fileId] : [],
     change: { startLine: r.rec.drill.patch.startLine, before: r.rec.lines.slice(r.rec.drill.patch.startLine - 1, r.rec.drill.patch.endLine), after: [...r.rec.drill.patch.lines] },
   });
   return {

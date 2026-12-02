@@ -53,11 +53,16 @@ export function checkDrillAnswer(v: unknown): Checked<DrillAnswerResult> {
   if (d !== undefined) {
     const c = isObj(d) ? d['change'] : null;
     const b = isObj(d) ? d['bug'] : null;
+    const real = isObj(d) ? d['lines'] : null;
     const ok = isObj(d) && typeof d['found'] === 'boolean' && typeof d['fileId'] === 'string' && FILE_ID.test(d['fileId']) && str(d['path'], 4096) && str(d['explanation'], 400)
+      && lines(real, 1500) && (real as unknown[]).length > 0
       && isObj(c) && int(c['startLine'], 1, 1500) && lines(c['before'], 8) && lines(c['after'], 8) && (c['after'] as unknown[]).length > 0
+      // The change is a real range of the real file, and its `before` is what the file holds there.
+      && (c['startLine'] as number) - 1 + (c['before'] as unknown[]).length <= (real as unknown[]).length
+      && (c['before'] as string[]).every((l, i) => l === (real as string[])[(c['startLine'] as number) - 1 + i])
       && isObj(b) && int(b['startLine'], 1, 1500) && int(b['endLine'], b['startLine'] as number, 1500)
       && Array.isArray(d['cleared']) && d['cleared'].every((x) => typeof x === 'string' && FILE_ID.test(x)) && (d['found'] || d['cleared'].length === 0);
-    if (!ok) e.push('the end of a drill is the file, the change, the bug, why, and what it cleared');
+    if (!ok) e.push('the end of a drill is the real file, the change in it, the bug, why, and what it cleared');
   }
   return done(e, v);
 }

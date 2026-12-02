@@ -37,6 +37,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
 const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went wrong');
 const STEP_TEXT: Record<DrillStep, string> = { planet: 'the planet', file: 'the file', line: 'the line' };
 const PAGE = 20;
+/** A line as shown: shortened on screen only, as the line step's copy is. */
+const shown = (l: string) => (l.length > SHOWN_LINE ? `${l.slice(0, SHOWN_LINE)}…` : l);
 
 export class DrillPanel {
   private readonly root: HTMLElement;
@@ -253,7 +255,7 @@ export class DrillPanel {
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(i + 1 === this.active));
       if (i + 1 === this.active) row.classList.add('active');
-      row.append(el('span', String(i + 1).padStart(width), 'no'), el('span', text === '' ? ' ' : text.length > SHOWN_LINE ? `${text.slice(0, SHOWN_LINE)}…` : text, 'text'));
+      row.append(el('span', String(i + 1).padStart(width), 'no'), el('span', text === '' ? ' ' : shown(text), 'text'));
       row.addEventListener('click', () => void this.send({ drillId: v.drillId, step: 'line', line: i + 1 }));
       return row;
     });
@@ -281,15 +283,28 @@ export class DrillPanel {
     return box;
   }
 
+  /**
+   * After the drill (#206 AC3, Qodo d35deaa8): the real file, read-only, with the planted change shown in place
+   * as a diff: its lines as they are, the lines the drill replaced (-) and what it planted (+, numbered as in
+   * the bugged copy). The bug's first line is scrolled into view.
+   */
   private doneNodes(d: DrillDone): HTMLElement[] {
     const out: HTMLElement[] = [d.found ? el('p', `Bug found in ${d.path}. Fog cleared over it.`, 'win') : el('p', `The bug was in ${d.path}, lines ${d.bug.startLine}–${d.bug.endLine}.`, 'note')];
-    out.push(el('p', d.explanation, 'note'), el('p', 'The planted change, against your real file (nothing was ever written to it):', 'note dim'));
+    out.push(el('p', d.explanation, 'note'), el('p', 'Your real file, read-only, with the planted change as a diff (nothing was ever written to it):', 'note dim'));
     const pre = el('pre', undefined, 'lines diff');
     pre.tabIndex = 0;
-    pre.setAttribute('aria-label', `the planted change in ${d.path}`);
-    const width = String(d.change.startLine + Math.max(d.change.before.length, d.change.after.length)).length;
-    d.change.before.forEach((l, i) => pre.append(el('span', `${String(d.change.startLine + i).padStart(width)} - ${l}\n`, 'del')));
-    d.change.after.forEach((l, i) => pre.append(el('span', `${String(d.change.startLine + i).padStart(width)} + ${l}\n`, 'add')));
+    pre.setAttribute('aria-label', `${d.path}, read-only, with the planted change`);
+    const { startLine: s, before, after } = d.change;
+    const width = String(Math.max(d.lines.length, s - 1 + after.length)).length;
+    const row = (no: number, mark: ' ' | '-' | '+', text: string, className: string) => el('span', `${String(no).padStart(width)} ${mark} ${shown(text)}\n`, className);
+    d.lines.slice(0, s - 1).forEach((l, i) => pre.append(row(i + 1, ' ', l, 'ctx')));
+    before.forEach((l, i) => pre.append(row(s + i, '-', l, 'del')));
+    after.forEach((l, i) => {
+      const r = row(s + i, '+', l, 'add');
+      if (s + i === d.bug.startLine) r.dataset['key'] = 'bug';
+      pre.append(r);
+    });
+    d.lines.slice(s - 1 + before.length).forEach((l, i) => pre.append(row(s + before.length + i, ' ', l, 'ctx')));
     out.push(pre);
     const actions = el('div', undefined, 'actions');
     actions.append(this.button('again', 'another drill', () => void this.start()), this.button('done', 'close', () => this.close()));
@@ -326,5 +341,6 @@ export class DrillPanel {
     this.root.replaceChildren(...parts);
     const key = takeFocus ? focus : had;
     if (key) this.root.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+    if (s.kind === 'done') this.root.querySelector<HTMLElement>('[data-key="bug"]')?.scrollIntoView?.({ block: 'center' });
   }
 }

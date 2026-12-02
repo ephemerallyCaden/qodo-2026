@@ -161,7 +161,7 @@ describe('#206 incident drills', () => {
     expect(passes).not.toHaveBeenCalled();
     const done = await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'line', line: plan.bug.startLine });
     expect(done.body).toEqual({ ok: true, correct: true, step: 'line', done: {
-      found: true, fileId: target.fileId, path: target.path, bug: plan.bug, explanation: plan.explanation, cleared: [target.fileId],
+      found: true, fileId: target.fileId, path: target.path, lines: target.lines, bug: plan.bug, explanation: plan.explanation, cleared: [target.fileId],
       change: { startLine: plan.patch.startLine, before: target.lines.slice(plan.patch.startLine - 1, plan.patch.endLine), after: plan.patch.lines },
     } });
     expect(passes).toHaveBeenCalledTimes(1);

@@ -46,11 +46,13 @@ export type DrillAnswerBody =
   | { drillId: string; step: 'line'; line: number }
   | { drillId: string; step: 'reveal' };
 
-/** After the drill: the real file's lines around the planted change, as a diff, and what it did. */
+/** After the drill: the real file, the planted change against it as a diff, and what it did. */
 export interface DrillDone {
   found: boolean;
   fileId: FileId;
   path: string;
+  /** The real file at the drill's head, as it was read (never the bugged copy): shown read-only with the change (#206 AC3). */
+  lines: string[];
   /** The planted change: HEAD's lines `startLine..` (`before`) that the drill replaced with `after`. */
   change: { startLine: number; before: string[]; after: string[] };
   /** The lines that were the bug, in the bugged copy. */

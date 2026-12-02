@@ -37,7 +37,8 @@ class FakeEl {
   fire(type: string, key = '') { for (const fn of this.on.get(type) ?? []) fn({ key, preventDefault() {} }); }
   contains(x: unknown): boolean { return x === this || this.children.some((c) => c.contains(x)); }
   focus() { this.focused++; doc.activeElement = this; }
-  scrollIntoView() {}
+  scrolled = 0;
+  scrollIntoView() { this.scrolled++; }
   all(): FakeEl[] { return this.children.flatMap((c) => [c, ...c.all()]); }
   querySelector(sel: string): FakeEl | null {
     const m = /^\[data-key="(.+)"\]$/.exec(sel);
@@ -61,7 +62,9 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const FILE = 'f_00000000000a' as FileId;
 const HOME = 'd_00000000000b' as DirId;
 const LINES = ['export function sum(xs) {', '  return xs.reduce((a, b) => a + b, 1);', '}'];
-const DONE: DrillDone = { found: true, fileId: FILE, path: 'aa/sum.ts', bug: { startLine: 2, endLine: 2 }, explanation: 'It starts at 1.', cleared: [FILE],
+/** The real file: the bugged copy's line 2 as it really is. */
+const REAL = [LINES[0]!, '  return xs.reduce((a, b) => a + b, 0);', LINES[2]!];
+const DONE: DrillDone = { found: true, fileId: FILE, path: 'aa/sum.ts', lines: REAL, bug: { startLine: 2, endLine: 2 }, explanation: 'It starts at 1.', cleared: [FILE],
   change: { startLine: 2, before: ['  return xs.reduce((a, b) => a + b, 0);'], after: [LINES[1]!] } };
 /** The server's file step: the files on the right planet in the scan the drill started from. */
 const CHOICES = [{ fileId: 'f_00000000000c' as FileId, path: 'aa/other.ts' }, { fileId: FILE, path: 'aa/sum.ts' }];
@@ -130,8 +133,13 @@ describe('the incident drill panel (#206)', () => {
     await flush();
     expect(sent.at(-1)).toEqual({ drillId: 'd1', step: 'line', line: 2 });
     expect(root.byClass('win')[0]!.textContent).toBe('Bug found in aa/sum.ts. Fog cleared over it.');
-    expect(root.byClass('del')[0]!.textContent).toContain('a + b, 0);');
-    expect(root.byClass('add')[0]!.textContent).toContain('a + b, 1);');
+    // The real file, read-only, with the planted change in place as a diff, the bug's line scrolled into view (Qodo d35deaa8).
+    const diff = root.byClass('diff')[0]!;
+    expect(diff.children.map((r) => `${r.className}:${r.textContent}`)).toEqual([
+      `ctx:1   ${REAL[0]}\n`, `del:2 - ${REAL[1]}\n`, `add:2 + ${LINES[1]}\n`, `ctx:3   ${REAL[2]}\n`]);
+    expect(diff.getAttribute('aria-label')).toBe('aa/sum.ts, read-only, with the planted change');
+    expect(button('bug')).toBe(diff.children[2]);
+    expect(button('bug')!.scrolled).toBe(1);
     expect(host.refreshed).toBe(1);
     expect(root.text()).not.toMatch(/score|seconds|time/i);
   });
@@ -207,5 +215,14 @@ describe('the drill answers the view takes (#206)', () => {
     expect(checkDrillAnswer({ ok: true, correct: true, step: 'line', files: CHOICES }).ok).toBe(false);
     expect(checkDrillAnswer({ ok: true, correct: true, step: 'file', files: [{ fileId: '../x', path: 'a' }] }).ok).toBe(false);
     expect(checkDrillAnswer({ ok: true, correct: true, step: 'file', files: [{ ...CHOICES[0], extra: 1 }] }).ok).toBe(false);
+  });
+
+  it('takes the end of a drill with the real file, its change a real range of it (Qodo d35deaa8)', () => {
+    const end = (done: unknown) => checkDrillAnswer({ ok: true, correct: true, step: 'line', done }).ok;
+    expect(end(DONE)).toBe(true);
+    expect(end({ ...DONE, lines: undefined })).toBe(false);
+    expect(end({ ...DONE, lines: [] })).toBe(false);
+    expect(end({ ...DONE, lines: LINES })).toBe(false); // its "before" isn't what the file holds there
+    expect(end({ ...DONE, lines: REAL.slice(0, 1) })).toBe(false); // the change runs past the file's end
   });
 });

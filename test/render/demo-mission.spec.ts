@@ -124,6 +124,7 @@ test.describe('#206 the demo\'s recorded incident drill', () => {
     await page.click(`#drill .line[data-line="${rec.drill.bug.startLine}"]`);
     await expect(page.locator('#drill .win')).toHaveText(`Bug found in ${rec.path}. Fog cleared over it.`);
     await expect(page.locator('#drill .diff .add')).toContainText(rec.drill.patch.lines[0]!.trim());
+    await expect(page.locator('#drill .diff .ctx')).toHaveCount(rec.lines.length - (rec.drill.patch.endLine - rec.drill.patch.startLine + 1)); // the real file around it
     expect(v.posts).toEqual([]);
     expect(v.offsite).toEqual([]);
     expect(v.errors).toEqual([]);

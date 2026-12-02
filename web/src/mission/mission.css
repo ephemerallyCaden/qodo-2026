@@ -40,7 +40,8 @@
 #daily button { background: var(--space); color: var(--ink); border: 1px solid var(--accent); padding: 2px 6px; cursor: pointer; font: inherit; text-align: left; overflow-wrap: anywhere; }
 #daily button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #daily .done { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
-/* The incident drill (#206): the mission panel's look; its error message in monospace, its diff in the review panel's colours. */
+/* The incident drill (#206): the mission panel's look; its error message in monospace; afterwards the real file, scrolling, with the planted change in the review panel's colours. */
 #drill .error { margin: 0; padding: 4px; border: 1px dashed var(--rule); white-space: pre-wrap; overflow-wrap: anywhere; }
+#drill .diff { margin: 0; padding: 2px 4px; overflow: auto; min-height: 6em; max-height: 46vh; flex-shrink: 1; border-top: 1px solid var(--rule); white-space: pre; tab-size: 4; }
 #drill .diff .add { color: var(--added); }
 #drill .diff .del { color: var(--removed); }

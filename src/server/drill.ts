@@ -68,7 +68,7 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
   const newId = deps.newId ?? (() => randomBytes(16).toString('base64url'));
 
   const done = (d: Drill, found: boolean, cleared: FileId[]): DrillDone => ({
-    found, fileId: d.fileId, path: d.path, bug: { ...d.plan.bug }, explanation: d.plan.explanation, cleared,
+    found, fileId: d.fileId, path: d.path, lines: [...d.lines], bug: { ...d.plan.bug }, explanation: d.plan.explanation, cleared,
     change: { startLine: d.plan.patch.startLine, before: d.lines.slice(d.plan.patch.startLine - 1, d.plan.patch.endLine), after: [...d.plan.patch.lines] },
   });
 

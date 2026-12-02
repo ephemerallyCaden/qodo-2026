@@ -1,7 +1,8 @@
 // #206: a whole incident drill in the built view (dist/web) at 1280×720, against a real `startServer` on a
 // temp repo, the drill routes over a fake bridge that plants a checked bug: start it from the review
 // panel, miss the planet, take a hint, fly to the right planet, pick the file, point at the line in the
-// read-only bugged copy by keyboard, and see the diff and the file cleared, the repo never touched.
+// read-only bugged copy by keyboard, and see the real file with the planted change as a diff and the file
+// cleared, the repo never touched.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -113,6 +114,12 @@ test.describe('#206 incident drills', () => {
     await expect(page.locator('#drill .win')).toHaveText(`Bug found in ${target.path}. Fog cleared over it.`);
     await expect(page.locator('#drill .diff .del')).toContainText(target.lines[n - 1]!);
     await expect(page.locator('#drill .diff .add')).toContainText(MARK);
+    // AC3: afterwards the real file, read-only, every other line as it is, with the bug's line scrolled into view.
+    await expect(page.locator('#drill .diff .ctx')).toHaveCount(target.lines.length - 1);
+    expect(await page.$eval('#drill .diff', (pre) => {
+      const b = pre.querySelector('[data-key="bug"]')!.getBoundingClientRect(), p = pre.getBoundingClientRect();
+      return b.height > 0 && b.top >= p.top && b.bottom <= p.bottom;
+    })).toBe(true);
     await expect.poll(async () => (await readFog(f.dir)).files.find((x) => x.fileId === target.fileId)?.state).toBe('clear');
     expect(status(f.dir)).toEqual(before);
     expect(readFileSync(join(f.dir, target.path), 'utf8')).not.toContain(MARK);
