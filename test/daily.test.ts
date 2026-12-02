@@ -143,3 +143,52 @@ describe('readDaily: "most recently changed" from the scan (Qodo adf90fc9)', () 
     for (const p of changed) expect(p.mission!.path).toBe('aa/x.ts');
   });
 });
+
+describe('readDaily: a done mission and a newer pick stand (Qodo d3f136c7, 6e38be61)', () => {
+  const setup = async () => {
+    const dir = realTempDir('commet-daily-keep-');
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']]) git('config', k!, v!);
+    let t = 9;
+    const commit = (files: Record<string, string>) => {
+      for (const [p, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), text); }
+      git('add', '-A');
+      const at = `2026-10-10T${String(t++).padStart(2, '0')}:00:00Z`;
+      execFileSync('git', ['commit', '-q', '-m', 'c'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at } });
+      return git('rev-parse', 'HEAD');
+    };
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude-205c') };
+    const rescan = async () => expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+    return { dir, git, commit, rescan, state: join(dir, '.git', 'commet') };
+  };
+
+  it('stays done for the day after its file mists again (Qodo d3f136c7)', async () => {
+    const r = await setup();
+    r.commit({ 'aa/one.ts': 'one\n', 'bb/two.ts': 'two\n' });
+    await r.rescan();
+    const a = await readDaily(r.dir, '2026-12-02');
+    const fog = await readFog(r.dir);
+    expect((await writeQuizPass(await openFogSource(r.dir), { fileId: a.mission!.fileId, at: fog.head })).ok).toBe(true);
+    expect((await readDaily(r.dir, '2026-12-02')).done).toBe(true);
+    // A later change mists it again the same day.
+    r.commit({ [a.mission!.path]: 'changed\n' });
+    await r.rescan();
+    const later = await readDaily(r.dir, '2026-12-02');
+    expect(later).toMatchObject({ mission: a.mission, done: true });
+  });
+
+  it('a server still on an older head never overwrites the pick made at a newer one (Qodo 6e38be61)', async () => {
+    const r = await setup();
+    const older = r.commit({ 'aa/one.ts': 'one\n', 'bb/two.ts': 'two\n' });
+    r.commit({ 'aa/three.ts': 'three\n' });
+    await r.rescan();
+    await readDaily(r.dir, '2026-12-02');
+    const stored = readFileSync(join(r.state, DAILY_FILE), 'utf8');
+    // The same repo as a server that hasn't caught up sees it: its snapshot is of the older commit.
+    r.git('checkout', '-q', older);
+    await r.rescan();
+    await readDaily(r.dir, '2026-12-02');
+    expect(readFileSync(join(r.state, DAILY_FILE), 'utf8')).toBe(stored);
+  });
+});

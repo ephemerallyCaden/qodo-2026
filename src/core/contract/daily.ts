@@ -24,5 +24,8 @@ export interface DailyView {
   done: boolean;
 }
 
-/** `daily.json`: the day's pick, and the head it was picked at. */
-export interface DailyState { schemaVersion: 'daily-state.1'; day: string; head: Sha; mission: DailyPick }
+/**
+ * `daily.json`: the day's pick, and the head it was picked at. `done` once its quiz was seen passed: it stays
+ * done for that day even when a later change mists the file again (Qodo d3f136c7).
+ */
+export interface DailyState { schemaVersion: 'daily-state.1'; day: string; head: Sha; mission: DailyPick; done?: true }
