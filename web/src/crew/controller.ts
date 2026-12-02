@@ -161,6 +161,23 @@ export class Crew {
     return true;
   }
 
+  /** Whether anyone is aboard the ship drawn (the first-run tour skips its crew card without). */
+  get aboard(): boolean { return this.seating?.seats.some((m) => m !== null) ?? false; }
+
+  /**
+   * The first-run tour (onboarding O4): selects the captain, or the first seat taken, and opens their panel,
+   * leaving the keyboard where it is (on the tour's card). False when nobody is aboard.
+   */
+  selectFirst(): boolean {
+    const seats = this.seating?.seats ?? [];
+    const m = seats.find((x) => x?.captain) ?? seats.find((x) => x !== null);
+    if (!m) return false;
+    this.host.view.selectedPerson = m.person;
+    this.showPanel(m, false, false);
+    this.host.redraw();
+    return true;
+  }
+
   /** Docks the open panel clear of the selected member's porthole (drones/dock.ts). Call it with every drawn frame, before the labels. */
   dock(frame: number, pose: OrbitPose, focus: number | null): void {
     if (!this.panel.open) return;

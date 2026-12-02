@@ -2,6 +2,7 @@
 // parse-and-check path and error messages as the real server, so the view can be developed before
 // #32 lands. main.ts imports this behind `import.meta.env.DEV`, so it and the fixtures never reach dist/web.
 import { API } from '../../../src/core/contract/api.js';
+import { TOUR_SCHEMA } from '../../../src/core/contract/tour.js';
 import { httpError, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, ViewError, type DataClient } from './client.js';
 
 const RAW = import.meta.glob<string>('../../../test/fixtures/contract/*.json', { query: '?raw', import: 'default' });
@@ -54,5 +55,8 @@ export function fixtureClient(name: string): DataClient {
     imports: () => Promise.reject(new ViewError('The connections panel needs `commet open`: the dev fixtures have no paths.')),
     // The directory view needs a scanned repository: the fixtures have no paths (#209).
     files: () => Promise.reject(new ViewError('The directory view needs `commet open`: the dev fixtures have no paths.')),
+    // The first-run tour (O5): not seen on every page load, as the fixtures keep no state.
+    tour: async () => ({ schemaVersion: TOUR_SCHEMA, seen: false }),
+    tourSeen: async () => ({ schemaVersion: TOUR_SCHEMA, seen: true }),
   };
 }

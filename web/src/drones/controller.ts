@@ -177,6 +177,22 @@ export class Drones {
     return true;
   }
 
+  /** How many drones are drawn (the first-run tour skips its drone card without any). */
+  get drawn(): number { return this.shown.length; }
+
+  /**
+   * The first-run tour (onboarding O4): selects the first drone drawn round a planet (else round the star) and
+   * opens its panel, leaving the keyboard where it is (on the tour's card). Its home, or null when none is drawn.
+   */
+  selectFirst(): string | null {
+    const s = this.shown.find((d) => d.home !== null && d.home !== 'star') ?? this.shown.find((d) => d.home !== null);
+    if (!s) return null;
+    this.host.view.selectedDrone = s.key;
+    this.showPanel(s, false, false);
+    this.host.redraw();
+    return s.home;
+  }
+
   /**
    * Docks the open panel in the corner of the window that keeps its drone in view over the drone's turn
    * (#189; dock.ts), staying put while that corner still does. Call it with every drawn frame, before the

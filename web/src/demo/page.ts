@@ -5,7 +5,7 @@
 import { textCanvas } from '../labels/overlay.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
-import { FOG_ICONS, HEALTH_ICONS, iconCanvas, THING_ICONS, type PixelIcon } from './icons.js';
+import { FOG_ICONS, HEALTH_ICONS, iconCanvas, THING_ICONS, type PixelIcon } from '../ui/icons.js';
 
 const dprNow = () => devicePixelRatio || 1;
 

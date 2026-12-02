@@ -9,6 +9,7 @@ import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew
 import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
+import type { TourView } from '../../../src/core/contract/tour.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
@@ -17,6 +18,7 @@ import { checkDebris, checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail, checkDrones } from '../drones/check.js';
 import { checkBeaconResult, checkBeacons } from '../model/beacons.js';
 import { checkChartResult, checkDiff, checkFog, checkLayout, checkTreeSource, checkUnseen, type Checked } from '../model/validate.js';
+import { checkTour, checkTourResult } from '../tour/check.js';
 import type { TreeSource } from '../tree/model.js';
 import { EventStreamParser } from './sse.js';
 
@@ -64,6 +66,13 @@ export interface DataClient {
    * snapshot route; nothing else of the snapshot is kept). A failure is said in the tree, not fatal.
    */
   files(): Promise<TreeSource>;
+  /**
+   * Onboarding O5: whether this repo's first-run tour was seen; null from a server that keeps no such flag
+   * (501). Without it, or on null, the tour is never started on its own.
+   */
+  tour?(): Promise<TourView | null>;
+  /** Onboarding O5: records that the tour was seen (it ended, finished or skipped); null as for `tour`, a refusal thrown. */
+  tourSeen?(): Promise<TourView | null>;
 }
 
 const HINTS: Record<number, string> = {
@@ -106,6 +115,7 @@ export const parseDebris = (text: string, source: string): DebrisView => parseCh
 export const parseCoChange = (text: string, source: string): CoChangeView => parseChecked(text, 'co-change view', source, checkCoChange);
 export const parseImports = (text: string, source: string): ImportView => parseChecked(text, 'import view', source, checkImports);
 export const parseTreeSource = (text: string, source: string): TreeSource => parseChecked(text, 'file list', source, checkTreeSource);
+export const parseTour = (text: string, source: string): TourView => parseChecked(text, 'tour state', source, checkTour);
 
 /** Statuses whose JSON body is an answer the view acts on (a refusal it can explain), not an error. */
 const ANSWERS = [200, 400, 404, 409];
@@ -157,6 +167,23 @@ export function serverClient(token: string): DataClient {
     cochange: async () => parseCoChange(await get(API.cochange), API.cochange),
     imports: async () => parseImports(await get(API.imports), API.imports),
     files: async () => parseTreeSource(await get(API.snapshot), API.snapshot),
+    // O5: a server without the flag (501, as the render tests' and visual proofs' own) has nothing to say: null
+    tour: async () => {
+      const res = await send(API.tour, API.tour);
+      if (res.status === 501) return null;
+      const text = await res.text().catch(() => '');
+      if (!res.ok) throw httpError(API.tour, res.status, text);
+      return parseTour(text, API.tour);
+    },
+    tourSeen: async () => {
+      const res = await send(API.tourSeen, API.tourSeen, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ seen: true }) });
+      if (res.status === 501) return null;
+      const text = await res.text().catch(() => '');
+      if (res.status !== 200 && res.status !== 400) throw httpError(API.tourSeen, res.status, text);
+      const r = parseChecked(text, 'tour answer', API.tourSeen, checkTourResult);
+      if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
+      return r.tour;
+    },
     follow(onEvent, onStatus) {
       const abort = new AbortController();
       let attempt = 0;

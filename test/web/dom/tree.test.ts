@@ -33,6 +33,9 @@ vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host
 // The debris panel (R13) needs a DOM: a no-op here.
 vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} } }));
+// The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
+vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { release = () => {}; replay = null; scale() {} rescale() {} } }));
 
 interface FakeEvent { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; defaultPrevented: boolean; stopped: boolean; preventDefault(): void; stopPropagation(): void }
 const event = (props: Partial<FakeEvent> = {}): FakeEvent => ({ key: '', altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, stopped: false,

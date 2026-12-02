@@ -170,3 +170,46 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #debris-panel .command code { overflow-wrap: anywhere; white-space: pre-wrap; border: 1px solid var(--rule); padding: 2px 4px; user-select: all; }
 #debris-panel .warning { margin: 6px 0 0; overflow-wrap: anywhere; }
 #debris-panel .note { margin: 4px 0 0; color: var(--dim); overflow-wrap: anywhere; }
+
+/* Onboarding (O4–O7): the help control's legend and the first-run tour's card. Crisp DOM outside the pixel
+   pass in the palette's UI roles only (Rule 5): space for every backing, the rule colour for frames, the
+   [OIII] teal for keyboard focus and what a card points at. No translucency, shadow or transition, so reduced
+   motion has nothing to stop here. */
+#help-toggle { background: var(--space); border: 1px solid var(--rule); padding: 2px 4px; cursor: pointer; line-height: 0; }
+#help-toggle[aria-expanded=true] { border-color: var(--accent); }
+#help-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.legend { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); box-sizing: border-box; width: min(118ch, calc(100vw - 16px));
+  max-height: min(62vh, calc(100vh - 96px)); overflow: auto; padding: 10px 12px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); z-index: 1; }
+.legend[hidden] { display: none; }
+.legend:focus-visible { outline: 2px solid var(--accent); }
+.legend canvas.bitmap { display: block; image-rendering: pixelated; }
+.legend .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.legend .top .actions { display: flex; gap: 6px; }
+.legend h2 { margin: 0; }
+.legend .top button { background: var(--space); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; line-height: 0; }
+.legend .top button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.legend dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(34ch, 100%), 1fr)); gap: 10px 18px; margin: 0; }
+.legend .entry { display: flex; flex-direction: column; gap: 4px; }
+.legend dt { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 4px 10px; }
+.legend dd, .legend .how, .legend .cap { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.legend dd { margin: 0; color: var(--ink); }
+.legend .pics { display: flex; flex-wrap: wrap; gap: 6px; align-items: flex-end; }
+.legend .pic { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.legend canvas.icon { display: block; image-rendering: pixelated; }
+.legend .cap { color: var(--dim); font-size: 10px; line-height: 1; }
+.legend .how { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--rule); color: var(--dim); }
+@media (max-width: 720px) { .legend { max-height: 50vh; } }
+/* The tour's card: tour/tour.ts places it (left/top) where it covers no control and no open panel. */
+#tour { position: fixed; left: 8px; top: 8px; box-sizing: border-box; width: min(48ch, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--space); border: 1px solid var(--accent); color: var(--ink); z-index: 3; }
+#tour[hidden] { display: none; }
+#tour canvas.bitmap { display: block; image-rendering: pixelated; }
+#tour h2, #tour p { margin: 0; }
+#tour .top, #tour .actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#tour .count { color: var(--dim); }
+#tour #tour-text { display: flex; flex-direction: column; gap: 6px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#tour button { background: var(--space); border: 1px solid var(--rule); padding: 3px 6px; cursor: pointer; line-height: 0; }
+#tour button[data-key=next] { border-color: var(--accent); }
+#tour button:disabled { visibility: hidden; } /* Back on the first card: no step before it */
+#tour button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.tour-target { outline: 2px solid var(--accent); outline-offset: 2px; }

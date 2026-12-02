@@ -1,4 +1,4 @@
-// The legend's little pictures (live-demo L3): hand-drawn pixel icons in the palette's own colours,
+// The legend's little pictures (live-demo L3; the product's help panel too, onboarding O6): hand-drawn pixel icons in the palette's own colours,
 // drawn on small canvases at whole-pixel scale outside the pixel pass, like the labels (art-direction §3).
 // Each is a mask of letters, one colour per letter, or a lit disc from a planet ramp. No randomness: the
 // same icon is the same pixels every time.

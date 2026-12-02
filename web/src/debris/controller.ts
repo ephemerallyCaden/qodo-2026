@@ -143,6 +143,25 @@ export class Debris {
     return true;
   }
 
+  /** How many pieces are drawn at rest (the first-run tour skips its debris card without any). */
+  get drawn(): number { return this.host.view.debris.plan?.pieces.filter((p) => this.host.view.debrisPiece(p.id)).length ?? 0; }
+
+  /**
+   * The first-run tour (onboarding O4): selects the first piece drawn at rest and opens its panel, leaving the
+   * keyboard where it is (on the tour's card). Its home, or null when none is drawn.
+   */
+  selectFirst(): string | null {
+    const piece = this.host.view.debris.plan?.pieces.map((p) => this.host.view.debrisPiece(p.id)).find((p) => p !== null) ?? null;
+    if (!piece) return null;
+    const state = this.host.view.debris;
+    state.selected = piece.id;
+    state.selectedName = '';
+    this.panel.show(piece.cls, false);
+    this.showDetail(piece.id, false);
+    this.host.redraw();
+    return piece.home;
+  }
+
   /** Docks the open panel clear of the selected piece's orbit (drones/dock.ts). Call it with every drawn frame, before the labels. */
   dock(frame: number, pose: OrbitPose, focus: number | null): void {
     if (!this.panel.open) return;

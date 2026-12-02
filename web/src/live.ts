@@ -18,11 +18,14 @@ import { planetLines, summaryText } from './model/describe.js';
 import { FPS } from './model/motion.js';
 import { PIXEL_HEIGHT } from './model/pixels.js';
 import { surfaceDirection } from './model/system.js';
+import { liveTourHost } from './tour/host.js';
+import { Tour } from './tour/tour.js';
 import { startPlace, startText, type Place } from './tree/model.js';
 import { TreePanel } from './tree/panel.js';
 import { byId } from './ui/dom.js';
 import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
+import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
 import type { View } from './view.js';
 import type { DirId } from '../../src/core/snapshot/types.js';
@@ -54,7 +57,10 @@ function pairFog(head: string, got: Fetched, had: FogView | null, held: boolean)
   return { fog: had?.head === head ? had : null, notice, held: true };
 }
 
-export async function runLive(view: View, hud: Hud, client: DataClient): Promise<void> {
+/** `help`: the legend behind the help control (onboarding O6), when the page builds its own (the demo's, opened from its badge too). */
+export interface LiveOptions { help?: Legend }
+
+export async function runLive(view: View, hud: Hud, client: DataClient, opts: LiveOptions = {}): Promise<void> {
   const media = matchMedia(REDUCE);
   let reduced = media.matches;
   let userSetMotion = false;
@@ -134,6 +140,9 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
     hud.scale(view.labels.px, dpr);
     panel.scale(view.labels.px, dpr);
     tree.scale(view.labels.px, dpr);
+    help.scale(view.labels.px, dpr); // onboarding O6, O7
+    help.rescale();
+    tour.scale(view.labels.px, dpr);
     redraw();
   };
 
@@ -202,6 +211,16 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
   // the bodies drawing debris changed (a first piece came, a last one was swept): a camera still at Home follows
   view.onHomeMoved = () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } };
   const deselect = () => { drones.deselect(); crew.deselect(); debris.deselect(); };
+  // Onboarding O4–O6: the first-run tour, after the first map's drones, crew and debris are in (`extras`), and
+  // the help control's legend, which replays it.
+  let extras: Promise<unknown> = Promise.resolve();
+  const release = () => view.pass.canvas.focus({ preventScroll: true });
+  const tour = new Tour(liveTourHost({ view, client, announce: (t) => hud.announce(t), release, redraw: () => redraw(), drones, crew, debris,
+    home: () => { goHome(); setFocus(null); }, focus: (i) => setFocus(i), deselect, ready: () => extras,
+    still: () => atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving() }));
+  const help = opts.help ?? new Legend(helpParts());
+  help.release = release;
+  help.replay = () => tour.start();
 
   const fetchFog = (): Promise<Fetched> => client.fog().then((fog) => ({ fog }), (error: unknown) => ({ error }));
   const loadOnce = async () => {
@@ -237,9 +256,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
       if (fogChanged) hud.announce(fogChanged); // what the reload's fog changed (a rescan's refogs), not overwritten by say()
       if (paired.notice) hud.announce(paired.notice); // after say(), so the status line keeps it
       if (rescanFailed) hud.announce(rescanFailed); // still true after a reload (#95): the drawn scan is the last good one
-      void drones.refresh(drawnHead);
-      void crew.refresh(drawnHead);
-      void debris.refresh(drawnHead);
+      extras = Promise.allSettled([drones.refresh(drawnHead), crew.refresh(drawnHead), debris.refresh(drawnHead)]);
       void beacons.refresh(drawnHead);
       void cochange.refresh(drawnHead);
       redraw();
@@ -335,6 +352,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
     drones.dock(now, rig.pose(), focus); // #189: before the labels, which move out from under the panel where it docks (#169)
     crew.dock(now, rig.pose(), focus); // #207: the crew panel docks the same way
     debris.dock(now, rig.pose(), focus); // R13: and the debris panel
+    tour.relayout(); // O7: the tour's card moves off a panel that docked over it
     view.draw(now, rig.pose(), focus);
     lastFrame = now;
     dirty = false;
@@ -356,7 +374,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
   // #169: the review and drone panels are DOM laid over the label canvas, so the note and drone labels
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,
   // which reduced motion's still frame would otherwise not.
-  const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections')];
+  const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections'), byId('tour'), byId('help-panel')];
   view.covered = () => coveredBy(view.labels.canvas, panels);
   const watch = new ResizeObserver(redraw);
   for (const p of panels) watch.observe(p);
@@ -390,4 +408,5 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
     hud.announce(status);
   });
   view.pass.canvas.focus({ preventScroll: true });
+  void tour.autoStart(); // O4, O5: the first time this repo's view opens
 }
