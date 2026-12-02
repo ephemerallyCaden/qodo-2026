@@ -219,8 +219,9 @@ export class World {
   remoteHead: string | null = null;
   pushTimes = new Map<string, number>();
   checkFailures: Record<string, number> = {};
-  /** Checks (`npm ci`, `npm rebuild`, `npm test`…) that run until their timer kills them. */
+  /** Checks (`npm ci`, `npm rebuild`, `npm test`…) that run until their timer kills them, always or the next n times. */
   hangs = new Set<string>();
+  hangsLeft: Record<string, number> = {};
   /** Runs inside each of the runner's checks, as repo code would (e.g. a test script that commits). */
   onCheck: ((name: string, w: World) => void) | null = null;
   claude: Claude[] = [];
@@ -386,6 +387,8 @@ export class World {
       case 'sandbox-exec': {
         const [, , inner, ...rest] = args;
         if (inner === 'npm') return this.npm(rest);
+        // `lockf -k <lock> npm …`: the timed-out test's retry under the machine's full-suite lock.
+        if (inner === '/usr/bin/lockf' && rest[2] === 'npm') return this.npm(rest.slice(3));
         if (inner === 'git') return this.git(rest, opts);
         if (inner === '/bin/sh' && rest[0] === PROBE) return this.probe(opts.cwd!, this.seatbelt);
         throw new Error(`unexpected sandbox-exec ${inner}`);
@@ -695,7 +698,7 @@ export class World {
     if (this.hangs.has(`npm ${args[0]}`)) return { code: null, stdout: '', stderr: '', timedOut: true };
     if (args[0] === 'ci' || args[0] === 'rebuild' || args[0] === '--version') return ok('10.9.0\n');
     const name = args[0] === 'test' ? 'npm test' : `npm run ${args[1]}`;
-    if (this.hangs.has(name)) return { code: null, stdout: '', stderr: '', timedOut: true };
+    if (this.hangs.has(name) || (this.hangsLeft[name] ?? 0) > 0 && this.hangsLeft[name]!--) return { code: null, stdout: '', stderr: '', timedOut: true };
     this.onCheck?.(name, this);
     if ((this.checkFailures[name] ?? 0) > 0) {
       this.checkFailures[name]!--;

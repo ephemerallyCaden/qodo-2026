@@ -45,13 +45,13 @@ describe('hard timers on the runner\'s own checks (#201)', () => {
   it('a check that runs out of time stops the run with "check timed out: <name>", with no fix round and nothing pushed', async () => {
     const w = world();
     w.addIssue(24);
-    w.hangs.add('npm test');
+    w.hangs.add('npm run typecheck');
     w.claude.push(implementDone());
-    expect(await w.tick()).toEqual({ state: 'needs-help', issue: 24, reason: 'check timed out: npm test' });
+    expect(await w.tick()).toEqual({ state: 'needs-help', issue: 24, reason: 'check timed out: npm run typecheck' });
     expect(labels(w, 24)).toEqual([LABELS.help]);
     expect(w.agentCalls()).toHaveLength(1);
     expect(w.gitCalls('push')).toHaveLength(0);
-    expect(w.issues.get(24)!.comments.at(-1)).toContain('check timed out: npm test');
+    expect(w.issues.get(24)!.comments.at(-1)).toContain('check timed out: npm run typecheck');
   });
 
   it('npm ci running out of time stops the run before any agent', async () => {
@@ -865,5 +865,67 @@ describe('PR #395 review round 1', () => {
     expect(comment).toContain('ask @⁠alice');
     expect(comment).toContain('cc @⁠bob-x');
     expect(comment).not.toMatch(/@[A-Za-z0-9]/);
+  });
+});
+
+describe('a timed-out npm test is retried once under the full-suite lock (#261)', () => {
+  const locked = (w: World) => w.callsTo('sandbox-exec').filter((c) => c.args[2] === '/usr/bin/lockf');
+
+  it('a timeout then a pass: the retry waits on the machine\'s lock with twice the time, and the run goes on with no fix round', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.hangsLeft['npm test'] = 1;
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const [retry] = locked(w);
+    expect(retry!.args.slice(2)).toEqual(['/usr/bin/lockf', '-k', '/tmp/commet-fullsuite.lock', 'npm', 'test']);
+    expect(retry!.timeoutMs).toBe(40 * MIN);
+    expect(retry!.cwd).toBe(join(w.repoDir, '.sandboxes/agent-24'));
+    // The same profile as the first run: the lock file is in /private/tmp, which it may write.
+    expect(retry!.args[1]).toBe(w.npmCalls().find((c) => c.args[0] === 'test')!.profile);
+    expect(retry!.args[1]).toContain('(subpath "/private/tmp")');
+    expect(w.agentCalls()).toHaveLength(1);
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.find((e) => e['event'] === 'check-retry')).toMatchObject({ check: 'npm test', lock: '/tmp/commet-fullsuite.lock', timeoutMs: 40 * MIN });
+    expect(w.prs[0]!.body).toContain('| `npm test` | pass |');
+  });
+
+  it('two timeouts: agent-needs-help "check timed out (load): test", no fix round, nothing pushed', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.hangsLeft['npm test'] = 2;
+    w.claude.push(implementDone());
+    expect(await w.tick()).toEqual({ state: 'needs-help', issue: 24, reason: 'check timed out (load): test' });
+    expect(locked(w)).toHaveLength(1);
+    expect(w.agentCalls()).toHaveLength(1);
+    expect(w.gitCalls('push')).toHaveLength(0);
+  });
+
+  it('once a run: a later test timeout stops at once', async () => {
+    const w = world();
+    w.findings = firstHeadOnly([finding('f1')], []);
+    w.addIssue(24);
+    w.claude.push(implementDone(), fixDone());
+    // The first verify's test times out and its retry passes; the fix round's verify times out again.
+    // (A hung test never reaches onCheck, so its first call here is the retry that passed.)
+    let armed = false;
+    w.onCheck = (name) => {
+      if (name !== 'npm test' || armed) return;
+      armed = true;
+      w.hangsLeft['npm test'] = 1;
+    };
+    w.hangsLeft['npm test'] = 1;
+    expect(await w.tick()).toEqual({ state: 'needs-help', issue: 24, reason: 'check timed out (load): test' });
+    expect(locked(w)).toHaveLength(1);
+    expect(w.gitCalls('push')).toHaveLength(1);
+  });
+
+  it('only npm test is retried: another check that times out stops at once', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.hangsLeft['npm run lint'] = 1;
+    w.claude.push(implementDone());
+    expect(await w.tick()).toEqual({ state: 'needs-help', issue: 24, reason: 'check timed out: npm run lint' });
+    expect(locked(w)).toHaveLength(0);
   });
 });

@@ -37,11 +37,13 @@ const LOCK_BUSY = 75;
 const LOCKED_ENV = 'COMMET_FACTORY_LOCKED';
 /**
  * Outer cap on a whole locked run, above the sum of the inner timers (the 6 min sandbox self-test,
- * npm ci and npm rebuild 10 min each, the agent 90 min, three verifies of up to 60 min, two 30 min
- * fix rounds, three 30 min waits, then the findings sweep's 20 min and one 5 min call: about
- * 7.9 h; a test pins it). A run killed here is swept to agent-needs-help by the next tick.
+ * the Codebase Wisdom check's 15 min, npm ci and npm rebuild 10 min each, the agent 90 min, three
+ * verifies of up to 50 min and one 40 min retry of a timed-out npm test, two 30 min fix rounds,
+ * three 30 min waits, the review notes' 6 min and the disputes' 11 min, then the findings sweep's
+ * 20 min and one 5 min call: about 8.6 h; a test pins it). A run killed here is swept to
+ * agent-needs-help by the next tick.
  */
-export const RUN_CAP_MS = 8 * 60 * 60_000;
+export const RUN_CAP_MS = 9 * 60 * 60_000;
 
 export interface CliDeps {
   exec: Exec;

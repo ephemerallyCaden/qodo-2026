@@ -61,6 +61,9 @@ const CHECKS: [string, string[], keyof CheckTimeouts][] = [
   ['npm run lint', ['run', 'lint'], 'lint'], ['npm test', ['test'], 'test'],
 ];
 const PROTECTED = [/^\.github\//, /^\.claude\//, /^CONSTITUTION\.md$/];
+/** The machine's full-suite lock (AGENTS.md Testing), which a timed-out `npm test` waits for on its one retry. */
+export const FULLSUITE_LOCK = '/tmp/commet-fullsuite.lock';
+const LOCKF = '/usr/bin/lockf';
 const QODO_BOT = 'qodo-code-review[bot]';
 
 const tail = (s: string, lines = 120) => s.split('\n').slice(-lines).join('\n').trim();
@@ -158,6 +161,8 @@ class Tick {
   private disputes: Dispute[] = [];
   /** Qodo's Merge Risk tier on the last completed review (null: not shown), with that review's head. */
   private risk: { head: string; tier: string | null } | null = null;
+  /** Whether `npm test`'s one retry under the full-suite lock was used. */
+  private testRetried = false;
   /** Stops the heartbeat's timer; set while a claimed run is live. */
   private stopBeat: (() => void) | null = null;
 
@@ -613,7 +618,8 @@ class Tick {
     const sha = await this.revHead();
     this.checks = [];
     for (const [name, args, key] of CHECKS) {
-      const res = await this.npm(args, cfg.checkTimeouts[key]);
+      let res = await this.npm(args, cfg.checkTimeouts[key]);
+      if (res.timedOut && key === 'test') res = await this.testUnderLoad(args, cfg.checkTimeouts.test);
       this.checks.push({ check: name, ok: res.code === 0 });
       // A hung check is the machine's or the sandbox's problem more often than the code's (#201): no fix round buys it back.
       if (res.timedOut) throw new Stop(`check timed out: ${name}`);
@@ -624,6 +630,21 @@ class Tick {
     if (after !== sha) throw new Stop(`HEAD moved while the runner's checks ran (${shortSha(sha)} → ${shortSha(after)}), so nothing is pushed`);
     this.log.event('verified', { head: sha, commits: ahead, checks: this.checks });
     return sha;
+  }
+
+  /**
+   * `npm test` ran out of time, as it did under load on #261 (900 s, then a fix round with nothing
+   * to fix). Once a run it goes again, queued behind any other full suite on the machine (lockf on
+   * `FULLSUITE_LOCK`, which the checks' profile may write) with twice the time; a second timeout
+   * stops the run. A timeout is never a fix round.
+   */
+  private async testUnderLoad(args: string[], timeoutMs: number): Promise<ExecResult> {
+    if (this.testRetried) throw new Stop('check timed out (load): test');
+    this.testRetried = true;
+    this.log.event('check-retry', { check: 'npm test', why: 'timed out', lock: FULLSUITE_LOCK, timeoutMs: 2 * timeoutMs });
+    const res = await this.npm(args, 2 * timeoutMs, 'check', true);
+    if (res.timedOut) throw new Stop('check timed out (load): test');
+    return res;
   }
 
   /** One fix round (R7: at most `maxFixRounds`; a would-be extra round stops the run). */
@@ -1035,9 +1056,10 @@ class Tick {
   }
 
   /** npm in the worktree runs agent-written code, so it gets the agent's environment and limits (S5). */
-  private npm(args: string[], timeoutMs: number, mode: 'install' | 'check' = 'check'): Promise<ExecResult> {
+  private npm(args: string[], timeoutMs: number, mode: 'install' | 'check' = 'check', fullSuiteLock = false): Promise<ExecResult> {
     const profile = seatbeltProfile(this.sandbox, { worktree: this.worktree, mode, gitDir: this.gitDir, branch: this.branch });
-    return this.sh(SANDBOX_EXEC, seatbelt(profile, 'npm', args), { cwd: this.worktree, timeoutMs, env: this.agentEnv });
+    const [cmd, rest] = fullSuiteLock ? [LOCKF, ['-k', FULLSUITE_LOCK, 'npm', ...args]] : ['npm', args];
+    return this.sh(SANDBOX_EXEC, seatbelt(profile, cmd, rest), { cwd: this.worktree, timeoutMs, env: this.agentEnv });
   }
 
   /**

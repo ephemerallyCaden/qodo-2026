@@ -399,14 +399,16 @@ describe('timers (R13)', () => {
     // a 4-check verify per agent call, every fix round and a review wait per push. The outer cap must sit above it.
     const verifies = 1 + c.maxFixRounds;
     const t = c.checkTimeouts;
+    // A verify's checks, and once a run a timed-out npm test again under the full-suite lock for twice as long.
     const verify = t.build + t.typecheck + t.lint + t.test;
+    const testRetry = 2 * t.test;
     // The Codebase Wisdom check: its read budget, one qodo read started just before it ran out, then its judge call.
     const wisdom = c.wisdom.budgetMs + c.timeouts.qodo + c.timeouts.judge;
     // The review notes: resolve, save and bind.
     const notes = 3 * c.timeouts.qodo;
     // The wait for Qodo's answers to disputes, then the last read of the threads.
     const disputes = c.disputeWaitMs + c.timeouts.gh;
-    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + wisdom + notes + disputes + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
+    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + wisdom + notes + disputes + 2 * t.npmCi + c.timeouts.agent + verifies * verify + testRetry + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
     // Then the findings sweep: its budget, plus one judge call or qodo read started just before it ran out.
     const sweep = c.sweepBudgetMs + Math.max(c.timeouts.judge, c.timeouts.qodo, c.timeouts.gh);
     expect(worst + sweep).toBeLessThan(RUN_CAP_MS);
