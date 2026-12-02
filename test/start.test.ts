@@ -1,0 +1,238 @@
+// Onboarding O1–O3: `commet` with no command, the guided start. It checks the repo, scans, asks for
+// the content roots and the agent hooks once (saving both), says where AI stands, and opens the map;
+// --yes takes every default, no terminal asks nothing, and each failure says what to do next.
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { Ask } from '../src/cli/roots.js';
+import { runStart } from '../src/cli/start.js';
+import { EXIT } from '../src/core/errors.js';
+import { HOOK_MARK } from '../src/hooks/git-hooks.js';
+import { cli, scripted } from './fixtures/cli.js';
+import { fakeCli, git, tree } from './fixtures/hooks.js';
+import { waitFor } from './fixtures/http.js';
+import { miniRepo, type MiniCommit } from './fixtures/mini.js';
+import { realTempDir } from './fixtures/tmp.js';
+
+const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude') };
+const URL_LINE = /^Commet is open at http:\/\/127\.0\.0\.1:(\d+)\/#t=([A-Za-z0-9_-]{43})$/m;
+const SETTINGS = '.claude/settings.local.json';
+const PATHS = fakeCli();
+const WEB = realTempDir('commet-start-web-');
+writeFileSync(join(WEB, 'index.html'), '<!doctype html><title>commet view</title>');
+
+const at = (day: number) => `2026-10-${String(day).padStart(2, '0')}T09:00:00Z`;
+const file = (id: string, day: number, path: string): MiniCommit => ({ id, at: at(day), path, lines: ['export const a = 1;', 'export const b = 2;'] });
+/** src holds most of the code in two subfolders, so the start suggests it as the root (#71 C1). */
+const appRepo = () => miniRepo([file('c1', 1, 'src/core/a.ts'), file('c2', 2, 'src/ui/b.ts'), file('c3', 3, 'web/c.ts')]);
+const state = (dir: string, name: string) => join(dir, '.git', 'commet', name);
+const read = (dir: string, name: string) => readFileSync(state(dir, name), 'utf8');
+
+/**
+ * Runs the guided start in-process with `--no-open` (no browser in tests), its hooks pointing at a
+ * stand-in CLI and its server stopped as soon as the URL is out. Resolves once it has exited.
+ */
+async function start(dir: string, args: string[], ask?: Ask, runEnv: NodeJS.ProcessEnv = env) {
+  let out = '';
+  let err = '';
+  const ac = new AbortController();
+  const done = runStart(['--no-open', ...args], { stdout: (t) => (out += t), stderr: (t) => (err += t), cwd: dir, env: runEnv, ask },
+    { open: { signal: ac.signal, webRoot: WEB, rescan: null, pollMs: 100 }, hookPaths: PATHS });
+  let exited = false;
+  void done.then(() => (exited = true));
+  await waitFor(() => URL_LINE.test(out) || exited, 30_000, 'the URL or an exit');
+  ac.abort();
+  const code = await done;
+  return { code, out, err, opened: URL_LINE.test(out) };
+}
+
+/** No absolute path in anything printed (Rule 2): not the repo's, the CLI's or the home dir. */
+function expectNoPaths(dir: string, ...texts: string[]) {
+  for (const text of texts) for (const leak of [dir, PATHS.cli, tmpdir(), homedir()]) expect(text.includes(leak), leak).toBe(false);
+}
+
+// Most cases run the start two or three times, each one a scan and a server.
+describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
+  it('asks for the root and the hooks once at a terminal and saves both; the next run asks nothing and opens', async () => {
+    const { dir } = appRepo();
+    const first = scripted(['', 'n']);
+    const r = await start(dir, [], first);
+    expect(r.code).toBe(0);
+    expect(r.err).toBe('');
+    expect(first.asked).toEqual(['Use src as the system root? [Y/n/other] ', 'Install the agent hooks? [y/N/show] ']);
+    // One plain line a step, in order, ending on the map's URL.
+    const lines = r.out.split('\n');
+    const order = ['Commet maps this repo', 'Scanning main at ', 'roots: src (saved;', 'Scanned 3 files and 3 commits: 3 planets, 0 agent sessions',
+      'hooks: not installed; add them with `commet hook install` any time', 'AI features (quizzes, summaries): off for now',
+      'Your repo is a star system now: opening the map…', 'Commet is open at '];
+    const found = order.map((start) => lines.findIndex((l) => l.startsWith(start)));
+    expect(found.every((i) => i >= 0), JSON.stringify(found)).toBe(true);
+    expect([...found].sort((a, b) => a - b)).toEqual(found);
+    expect(r.opened).toBe(true);
+    // The token appears once, in the URL; the hooks' plan named files with placeholders.
+    expect(r.out.split(URL_LINE.exec(r.out)![2]!).length - 1).toBe(1);
+    expect(r.out).toContain('<git-common-dir>/hooks/post-commit: new hook');
+    expectNoPaths(dir, r.out, r.err);
+    expect(JSON.parse(read(dir, 'config.json'))).toEqual({ roots: ['src'] });
+    expect(JSON.parse(read(dir, 'start.json'))).toEqual({ hooks: 'no', start: 1 });
+    expect(existsSync(join(dir, '.git/hooks/post-commit')) || existsSync(join(dir, SETTINGS))).toBe(false);
+
+    const again = scripted([]);
+    const r2 = await start(dir, [], again);
+    expect([r2.code, again.asked]).toEqual([0, []]);
+    expect(r2.out).toContain('roots: src (saved;');
+    expect(r2.out).toContain('hooks: not installed (you said no); add them with `commet hook install`\n');
+    expect(r2.opened).toBe(true);
+  });
+
+  it('--yes takes every default as Enter would, showing each: the guessed root (saved) and no hooks (saved)', async () => {
+    const { dir } = appRepo();
+    const hooksBefore = tree(join(dir, '.git', 'hooks'));
+    for (const ask of [undefined, scripted([])]) {
+      const r = await start(dir, ['--yes'], ask);
+      expect(r.code).toBe(0);
+      expect(ask?.asked ?? []).toEqual([]);
+      if (ask) continue; // the second run has both answers saved
+      expect(r.out).toContain('Use src as the system root? [Y/n/other] (--yes: the default)\n');
+      expect(r.out).toContain('Install the agent hooks? [y/N/show] (--yes: the default)\n');
+      expect(r.out).not.toContain('No terminal');
+    }
+    expect(JSON.parse(read(dir, 'config.json'))).toEqual({ roots: ['src'] });
+    expect(JSON.parse(read(dir, 'start.json'))).toEqual({ hooks: 'no', start: 1 });
+    expect(tree(join(dir, '.git', 'hooks'))).toEqual(hooksBefore);
+    expect(existsSync(join(dir, SETTINGS))).toBe(false);
+  });
+
+  it('without a terminal asks and saves nothing, and each line says what applied and how to change it', async () => {
+    const { dir } = appRepo();
+    const r = await start(dir, []);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('No terminal, so nothing is asked: the defaults apply, and each line says how to change them.\n');
+    expect(r.out).toContain('roots: src (guessed: src holds');
+    expect(r.out).toContain('confirm with `commet scan --ask` in a terminal');
+    expect(r.out).toContain('hooks: not installed (no terminal to ask); add them with `commet hook install`\n');
+    expect(r.opened).toBe(true);
+    expect(existsSync(state(dir, 'config.json'))).toBe(false);
+    expect(existsSync(state(dir, 'start.json'))).toBe(false);
+    expectNoPaths(dir, r.out, r.err);
+  });
+
+  it('yes to the hooks installs them after "show" printed their exact text; the next run says they are installed', async () => {
+    const { dir } = appRepo();
+    const r = await start(dir, [], scripted(['', 'show', 'y']));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`  | ${HOOK_MARK}`);
+    expect(r.out).toContain('hooks: installed; undo with `commet hook remove`\n');
+    expect(readFileSync(join(dir, '.git/hooks/post-commit'), 'utf8')).toContain(PATHS.cli);
+    expect(readFileSync(join(dir, SETTINGS), 'utf8')).toContain(PATHS.cli);
+    expect(JSON.parse(read(dir, 'start.json'))).toEqual({ hooks: 'yes', start: 1 });
+    expectNoPaths(dir, r.out, r.err);
+
+    const again = scripted([]);
+    const r2 = await start(dir, [], again);
+    expect(again.asked).toEqual([]);
+    expect(r2.out).toContain('hooks: installed; undo with `commet hook remove`\n');
+    // Removed since: said, never asked again or put back without asking.
+    expect((await cli(['hook', 'remove'], dir, env)).code).toBe(0);
+    const r3 = await start(dir, [], again);
+    expect(again.asked).toEqual([]);
+    expect(r3.out).toContain('hooks: not installed (changed or removed since you said yes); add them with `commet hook install`\n');
+    expect(existsSync(join(dir, '.git/hooks/post-commit'))).toBe(false);
+  });
+
+  it('a part that can\'t be installed here is said, and the other part is still offered', async () => {
+    const { dir } = appRepo();
+    git(dir, ['config', 'core.hooksPath', 'hooks']); // in the work tree: refused (#77)
+    const r = await start(dir, [], scripted(['', 'y']));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('not here: git hooks: ');
+    expect(r.out).not.toContain('post-commit: new hook');
+    expect(r.out).toMatch(/hooks: installed; undo with `commet hook remove`\n/);
+    expect(readFileSync(join(dir, SETTINGS), 'utf8')).toContain(PATHS.cli);
+    expect(existsSync(join(dir, 'hooks'))).toBe(false);
+  });
+
+  it('a damaged answers file stops the start before anything is asked (exit 5) and is left as it is', async () => {
+    const { dir } = appRepo();
+    await start(dir, ['--yes']);
+    for (const bad of ['{', '{"start":2}', '{"hooks":"maybe","start":1}', '{"hooks":"no","start":1,"ai":true}']) {
+      writeFileSync(state(dir, 'start.json'), bad);
+      const ask = scripted(['', 'y']);
+      const r = await start(dir, ['--ask'], ask);
+      expect(r.code, bad).toBe(EXIT.state);
+      expect(r.err).toContain('state error: .git/commet/start.json is unreadable');
+      expect(r.err).toContain('fix or delete it');
+      expect([ask.asked, r.opened, read(dir, 'start.json')]).toEqual([[], false, bad]);
+    }
+  });
+});
+
+describe('O3: every failure says what to do next', () => {
+  it('outside a repository: exit 4, run it inside a clone; nothing written', async () => {
+    const dir = realTempDir('commet-start-norepo-');
+    const r = await start(dir, [], undefined, { ...env, GIT_CEILING_DIRECTORIES: tmpdir() });
+    expect(r.code).toBe(EXIT.noRepo);
+    expect(r.err).toBe('commet: not inside a git repository.\n  Run `commet` inside a git clone: cd into one (or `git clone` one), then run it again.\n');
+    expect(tree(dir)).toEqual({});
+  });
+
+  it('no commits yet: exit 4, commit first; no state created', async () => {
+    const { dir } = miniRepo([]);
+    const r = await start(dir, []);
+    expect(r.code).toBe(EXIT.noRepo);
+    expect(r.err).toContain('no commits yet');
+    expect(r.err).toContain('Commit something first');
+    expect(existsSync(join(dir, '.git', 'commet'))).toBe(false);
+  });
+
+  it('a shallow clone: exit 3, `git fetch --unshallow`; no state created', async () => {
+    const { dir } = appRepo();
+    const shallow = join(realTempDir('commet-start-shallow-'), 'clone');
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${dir}`, shallow]);
+    const r = await start(shallow, []);
+    expect(r.code).toBe(EXIT.shallow);
+    expect(r.err).toContain('Run `git fetch --unshallow`, then run `commet` again.');
+    expect(existsSync(join(shallow, '.git', 'commet'))).toBe(false);
+  });
+
+  it('a port in use: exit 6, pick another --port', async () => {
+    const { dir } = appRepo();
+    const busy = createServer();
+    await new Promise<void>((resolve) => busy.listen(0, '127.0.0.1', resolve));
+    try {
+      const r = await start(dir, ['--yes', '--port', String((busy.address() as AddressInfo).port)]);
+      expect(r.code).toBe(EXIT.bind);
+      expect(r.err).toContain('is already in use: pick another --port');
+    } finally {
+      busy.close();
+    }
+  });
+
+  it('bad options: exit 2 with the usage, before anything is scanned', async () => {
+    const { dir } = appRepo();
+    for (const args of [['--out', 'x.json'], ['--port'], ['--port', '0'], ['--window', '0'], ['--root'], ['--bogus']]) {
+      const r = await start(dir, args);
+      expect(r.code, args.join(' ')).toBe(EXIT.usage);
+      expect(r.err).toContain('usage: commet [--yes]');
+    }
+    expect(existsSync(join(dir, '.git', 'commet'))).toBe(false);
+    // A root that isn't a folder is found once HEAD is read: said, exit 2, the map not opened.
+    const r = await start(dir, ['--root', 'nope']);
+    expect([r.code, r.err, r.opened]).toEqual([EXIT.usage, 'commet: --root: no folder "nope" at HEAD\n', false]);
+  });
+
+  it('is what `commet` with no command, or only options, runs', async () => {
+    const dir = realTempDir('commet-start-cli-');
+    const noRepo = { ...env, GIT_CEILING_DIRECTORIES: tmpdir() };
+    for (const args of [[], ['--yes']]) {
+      const r = await cli(args, dir, noRepo);
+      expect(r.code, args.join(' ')).toBe(EXIT.noRepo);
+      expect(r.err).toContain('Run `commet` inside a git clone');
+    }
+    expect((await cli(['--bogus'], dir, noRepo)).err).toContain('usage: commet [--yes]');
+    expect((await cli(['--help'], dir, noRepo)).out).toMatch(/^usage: commet \[--yes\] .*\n {7}commet scan /);
+  });
+});

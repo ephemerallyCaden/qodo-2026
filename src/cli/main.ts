@@ -5,7 +5,7 @@ import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
 import { formatLayout } from '../core/layout/index.js';
 import { formatSummary } from '../core/summary.js';
-import { scan } from '../scan/index.js';
+import { scan, type ScanResult } from '../scan/index.js';
 import { QODO_CACHE_FILE } from '../scan/qodo.js';
 import { BEACON_USAGE, beaconCommand } from './beacon.js';
 import { CHART_USAGE, chartCommand } from './chart.js';
@@ -15,6 +15,7 @@ import { withLock } from '../state/lock.js';
 import { HOOK_USAGE, hookCommand } from './hook.js';
 import { runOpen } from './open.js';
 import { chooseRoots, type Ask, type RootFlags } from './roots.js';
+import { runStart } from './start.js';
 
 export interface Io {
   stdout: (text: string) => void;
@@ -27,7 +28,11 @@ export interface Io {
   stdin?: NodeJS.ReadableStream | undefined;
 }
 
-const USAGE = 'usage: commet scan [--window <months>] [--no-ingest] [--with-qodo] [--out <file>] [--root <dir>]... [--no-root] [--ask]\n'
+/** `commet` with no command: the guided start (onboarding O1), which also takes the scan's options. */
+export const START_USAGE = 'usage: commet [--yes] [--port <n>] [--no-open] [scan options]   check, scan, ask once, open the map\n';
+
+const USAGE = START_USAGE
+  + '       commet scan [--window <months>] [--no-ingest] [--with-qodo] [--out <file>] [--root <dir>]... [--no-root] [--ask]\n'
   + '       commet open [--port <n>] [--no-open (keeps the token out of process lists)]\n'
   + CHART_USAGE
   + BEACON_USAGE
@@ -36,9 +41,9 @@ const USAGE = 'usage: commet scan [--window <months>] [--no-ingest] [--with-qodo
   + '  --root <dir> a main folder whose subfolders become planets (repeatable; saved), --no-root: none (saved),\n'
   + '               --ask: ask again (at a terminal; the first scan there asks too); with --out, no roots are saved\n';
 
-interface ScanArgs { window: number; ingest: boolean; withQodo: boolean; out?: string; roots: RootFlags }
+export interface ScanArgs { window: number; ingest: boolean; withQodo: boolean; out?: string; roots: RootFlags }
 
-function parseScanArgs(args: string[]): ScanArgs | string {
+export function parseScanArgs(args: string[]): ScanArgs | string {
   const o: ScanArgs = { window: 24, ingest: true, withQodo: false, roots: { kind: 'default' } };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -65,7 +70,7 @@ function parseScanArgs(args: string[]): ScanArgs | string {
 }
 
 /** Saves the counts-only Qodo cache; a failure is reported, not fatal: the snapshot already has the counts. */
-function saveQodoCache(commonDir: string, text: string): boolean {
+export function saveQodoCache(commonDir: string, text: string): boolean {
   try {
     writeAtomic(join(stateDir(commonDir), QODO_CACHE_FILE), text);
     return true;
@@ -124,15 +129,57 @@ export async function main(argv: string[], io: Io): Promise<number> {
     io.stdout(USAGE);
     return 0;
   }
+  // No command, or only options: the guided start (onboarding O1).
+  if (cmd === undefined || cmd.startsWith('-')) return runStart(argv, io);
   if (cmd === 'open') return runOpen(rest, io);
   if (cmd === 'chart') return chartCommand(rest, io);
   if (cmd === 'beacon') return beaconCommand(rest, io);
   if (cmd === 'hook') return hookCommand(rest, io, (quiet) => runScan([], quiet));
   if (cmd !== 'scan') {
-    io.stderr(`commet: ${cmd ? `unknown command ${JSON.stringify(cmd)}` : 'missing command'}\n${USAGE}`);
+    io.stderr(`commet: unknown command ${JSON.stringify(cmd)}\n${USAGE}`);
     return EXIT.usage;
   }
   return runScan(rest, io);
+}
+
+/** A published scan: what it found, and where its snapshot and layout went (null: the state dir). */
+export interface Published extends ScanResult { out: string | null; layoutOut: string | null }
+
+/**
+ * Scans the repo at `io.cwd` and publishes its snapshot and layout as a pair, choosing the content
+ * roots on the way (the one thing it prints, through `io.stdout`; `io.ask` answers the question).
+ * Failures throw: a CommetError for the user, anything else is internal.
+ */
+export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
+  const claudeDir = io.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude');
+  const result = await scan({
+    repoDir: io.cwd, windowMonths: args.window, ingest: args.ingest,
+    claudeProjectsDir: join(claudeDir, 'projects'), keyFor: (dir) => loadOrCreateKey(stateDir(dir)),
+    qodo: { fetch: args.withQodo, stateDir },
+    // A --out scan is an experiment: its roots are for that run only, never saved to config.json (#115).
+    roots: (head) => chooseRoots(args.roots, head, io.stdout, io.ask, { save: !args.out }),
+  });
+  const { json, layoutJson, commonDir } = result;
+  const out = args.out ? resolve(io.cwd, args.out) : null;
+  // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
+  const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
+  // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
+  // another worktree), so the pair on disk always comes from a single scan.
+  const published = await withLock(join(stateDir(commonDir), 'publish.lock'), () =>
+    writePair([[layoutOut || join(stateDir(commonDir), 'layout.json'), layoutJson], [out || join(stateDir(commonDir), 'snapshot.json'), json]]));
+  if (!published) throw new CommetError('state error: another scan has been writing its results for 5 s; nothing was written, scan again', EXIT.state);
+  return { ...result, out, layoutOut };
+}
+
+/** A CLI failure on stderr: a CommetError's own message, anything else only with COMMET_DEBUG. Returns its exit code. */
+export function failure(e: unknown, io: Io): number {
+  if (e instanceof CommetError) {
+    io.stderr(`commet: ${e.message}\n`);
+    return e.exitCode;
+  }
+  // Error text can carry absolute paths (git stderr, fs errors), so it's shown only on request.
+  io.stderr(`commet: internal error${io.env['COMMET_DEBUG'] ? `\n${(e as Error).stack}` : ' (set COMMET_DEBUG=1 for details)'}\n`);
+  return EXIT.internal;
 }
 
 /** `commet scan` (also what `commet hook refresh` runs, quietly). */
@@ -143,22 +190,7 @@ async function runScan(rest: string[], io: Io): Promise<number> {
     return EXIT.usage;
   }
   try {
-    const claudeDir = io.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude');
-    const { snapshot, json, layout, layoutJson, layoutNotes, commonDir, logs, qodoCache } = await scan({
-      repoDir: io.cwd, windowMonths: args.window, ingest: args.ingest,
-      claudeProjectsDir: join(claudeDir, 'projects'), keyFor: (dir) => loadOrCreateKey(stateDir(dir)),
-      qodo: { fetch: args.withQodo, stateDir },
-      // A --out scan is an experiment: its roots are for that run only, never saved to config.json (#115).
-      roots: (head) => chooseRoots(args.roots, head, io.stdout, io.ask, { save: !args.out }),
-    });
-    const out = args.out && resolve(io.cwd, args.out);
-    // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
-    const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
-    // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
-    // another worktree), so the pair on disk always comes from a single scan.
-    const published = await withLock(join(stateDir(commonDir), 'publish.lock'), () =>
-      writePair([[layoutOut || join(stateDir(commonDir), 'layout.json'), layoutJson], [out || join(stateDir(commonDir), 'snapshot.json'), json]]));
-    if (!published) throw new CommetError('state error: another scan has been writing its results for 5 s; nothing was written, scan again', EXIT.state);
+    const { snapshot, json, layout, layoutJson, layoutNotes, commonDir, logs, qodoCache, out, layoutOut } = await publishScan(args, io);
     io.stdout(formatSummary(snapshot, logs, !args.withQodo) + formatLayout(layout, layoutNotes));
     if (qodoCache !== null && !saveQodoCache(commonDir, qodoCache)) {
       io.stdout('qodo findings cache could not be written; a scan without --with-qodo will not see these counts\n');
@@ -169,12 +201,6 @@ async function runScan(rest: string[], io: Io): Promise<number> {
     written('layout', layoutOut ? `${basename(layoutOut)} beside it` : '<git-common-dir>/commet/layout.json', layoutJson);
     return 0;
   } catch (e) {
-    if (e instanceof CommetError) {
-      io.stderr(`commet: ${e.message}\n`);
-      return e.exitCode;
-    }
-    // Error text can carry absolute paths (git stderr, fs errors), so it's shown only on request.
-    io.stderr(`commet: internal error${io.env['COMMET_DEBUG'] ? `\n${(e as Error).stack}` : ' (set COMMET_DEBUG=1 for details)'}\n`);
-    return EXIT.internal;
+    return failure(e, io);
   }
 }

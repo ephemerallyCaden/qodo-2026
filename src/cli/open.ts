@@ -22,7 +22,7 @@ import { startRescans, type RescanCommand, type RescanResult } from './rescan.js
 
 export const OPEN_USAGE = 'usage: commet open [--port <n>] [--no-open (keeps the token out of process lists)]\n';
 
-interface OpenArgs { port: number; open: boolean }
+export interface OpenArgs { port: number; open: boolean }
 
 /** Test seams. Without them, `open` runs until SIGINT/SIGTERM, serves the package's own bundle and rescans with its own CLI. */
 export interface OpenControl {
@@ -39,7 +39,7 @@ export interface OpenControl {
 const RESCAN_SETTLE_MS = 500;
 const RESCAN_MAX_WAIT_MS = 5000;
 
-function parseOpenArgs(args: string[]): OpenArgs | string {
+export function parseOpenArgs(args: string[]): OpenArgs | string {
   const o: OpenArgs = { port: 0, open: true };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
