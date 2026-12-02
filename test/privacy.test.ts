@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -7,6 +8,8 @@ import { beforeAll, expect, it } from 'vitest';
 import { DENIED_PATH, discoverClaude, metaToken, parseClaude, redactPaths } from '../src/attrib/parsers/claude.js';
 import { main } from '../src/cli/main.js';
 import { DETAIL_BUCKETS } from '../src/core/contract/drones.js';
+import { lineHasher } from '../src/core/hash.js';
+import { normaliseLine } from '../src/core/lines.js';
 import type { SnapshotV02 } from '../src/core/snapshot/types.js';
 import { readDroneDetail } from '../src/state/chart.js';
 import { formatSummary } from '../src/core/summary.js';
@@ -192,14 +195,27 @@ it('named-user home paths (~alice/…) are redacted in subjects and names (Qodo 
   for (const keep of ['about ~5% faster', 'a~b/c']) expect(redactPaths(keep), keep).toBe(keep);
 });
 
-it('a hook event keeps no prompt, code, command, cwd or absolute path: only hashes and allowlisted tokens reach events.jsonl (#77)', async () => {
+// The hook payload's raw agent id. Its letters aren't hex, so no line hash or other hex id in events.jsonl
+// can hold it by chance (#195: the old 4-hex 'a1b2' sat inside a random-key line hash in 0.075% of runs).
+const AGENT_CANARY = 'agent-CANARY-zq';
+
+/**
+ * Records an Edit and a Write through `commet hook event`, both payloads full of canaries, and returns
+ * events.jsonl, the output and what must never appear in them. `key` stands in for the random line-hash
+ * key the first event makes.
+ */
+async function hookEvents(key?: Uint8Array) {
   const repo = miniRepo([{ id: 'root', at: '2026-10-10T08:00:00Z', path: 'src/hooked.ts', lines: ['export const hookedValue = 1;'] }]);
+  if (key) {
+    mkdirSync(join(repo.dir, '.git/commet'), { mode: 0o700 });
+    writeFileSync(join(repo.dir, '.git/commet/key'), key, { mode: 0o600 });
+  }
   const sid = '5a5a5a5a-5a5a-45a5-85a5-5a5a5a5a5a5a';
   const file = join(repo.dir, 'src/hooked.ts');
   const payload = {
     session_id: sid, transcript_path: `${CANARIES.home}/.claude/projects/-slug/${sid}.jsonl`, cwd: repo.dir, permission_mode: 'default',
     hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_use_id: 'toolu_01Canary', prompt: CANARIES.prompt, last_prompt: CANARIES.lastPrompt,
-    agent_id: 'a1b2', agent_type: `${CANARIES.home}/${CANARIES.metaAgentType}`,
+    agent_id: AGENT_CANARY, agent_type: `${CANARIES.home}/${CANARIES.metaAgentType}`,
     tool_input: { file_path: file, old_string: CANARIES.originalFile, new_string: CANARIES.code, command: CANARIES.command, description: CANARIES.description },
     tool_response: { filePath: file, oldString: CANARIES.originalFile, newString: CANARIES.code, originalFile: `${CANARIES.originalFile}\n${CANARIES.code}`,
       userModified: false, replaceAll: false, attachment: CANARIES.attachment,
@@ -220,6 +236,16 @@ it('a hook event keeps no prompt, code, command, cwd or absolute path: only hash
     expect(code).toBe(0);
   }
   const events = readFileSync(join(repo.dir, '.git/commet/events.jsonl'), 'utf8');
+  const forbidden = [...Object.values(CANARIES), repo.dir, homedir(), homedir().slice(1), tmpdir(), sid, 'toolu_01Canary', 'toolu_02Canary',
+    'hookedValue', AGENT_CANARY];
+  /** Each forbidden string found in a text, as `<text> contains <string>`. */
+  const leaks = (texts: Record<string, string>) =>
+    Object.entries(texts).flatMap(([name, text]) => forbidden.filter((f) => text.includes(f)).map((f) => `${name} contains ${f}`));
+  return { events, out, err, leaks };
+}
+
+it('a hook event keeps no prompt, code, command, cwd or absolute path: only hashes and allowlisted tokens reach events.jsonl (#77)', async () => {
+  const { events, out, err, leaks } = await hookEvents();
   // Not vacuous: both edits were recorded, their added and removed lines as hashes, and no branch.
   const [event, write] = events.trim().split('\n')
     .map((l) => JSON.parse(l) as { path: string; branch?: string; hunks: { addedHashes: string[]; removedHashes: string[] }[] });
@@ -229,12 +255,23 @@ it('a hook event keeps no prompt, code, command, cwd or absolute path: only hash
   expect(write!.path).toBe('src/created.ts');
   expect(write!.hunks[0]!.addedHashes).toHaveLength(2);
   expect([event!.branch, write!.branch]).toEqual([undefined, undefined]);
-  const forbidden = [...Object.values(CANARIES), repo.dir, homedir(), homedir().slice(1), tmpdir(), sid, 'toolu_01Canary', 'toolu_02Canary',
-    'hookedValue', 'a1b2'];
-  for (const [name, text] of Object.entries({ events, out, err })) {
-    for (const f of forbidden) expect(text.includes(f), `${name} contains ${f}`).toBe(false);
-  }
+  expect(leaks({ events, out, err })).toEqual([]);
+  // The check still catches the raw agent id once it is written to events.jsonl (#195).
+  const injected = events.replace('{', `{"agentId":${JSON.stringify(AGENT_CANARY)},`);
+  expect(leaks({ events: injected })).toEqual([`events contains ${AGENT_CANARY}`]);
   const strings: string[] = [];
   for (const line of events.trim().split('\n')) JSON.parse(line, (_k, v: unknown) => (typeof v === 'string' && strings.push(v), v));
   expect(strings.filter((s) => /^([A-Za-z]:\\|\/|~)/.test(s))).toEqual([]);
+});
+
+it('a line hash that holds a short hex string is no false alarm: the canary agent id is never hex (#195)', async () => {
+  // The first fixed key under which the code line's hash holds the old canary 'a1b2', as CI's random key did
+  // once: the substring check then failed with no leak. Any 4 hex characters are in some key's hashes.
+  const OLD_CANARY = 'a1b2';
+  const keyAt = (i: number) => createHash('sha256').update(`privacy-195:${i}`).digest();
+  let i = 0;
+  while (!lineHasher(keyAt(i))(normaliseLine(CANARIES.code)!).includes(OLD_CANARY)) i++;
+  const { events, out, err, leaks } = await hookEvents(keyAt(i));
+  expect(events.includes(OLD_CANARY), 'the chosen key put the old canary in a hash').toBe(true);
+  expect(leaks({ events, out, err })).toEqual([]);
 });
