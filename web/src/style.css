@@ -8,6 +8,10 @@ body { display: grid; place-items: center; }
 #labels { position: absolute; left: 0; top: 0; pointer-events: none; image-rendering: pixelated; }
 #hud { position: fixed; right: 8px; top: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
 #hud label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+/* The accessibility settings' gear shares the pixels row, at its right (and after it by Tab), rather than a row of its
+   own: the HUD stays about as tall as it was with the reduce-motion row it replaced, so the review panel under it and
+   the corner the drone panel docks in stay where they were (PR #305, review.spec #189 at 1280x720). */
+#hud .hud-row { display: flex; align-items: center; gap: 6px; }
 #hud input { accent-color: var(--accent); margin: 0; }
 #hud input[type=range] { width: 120px; }
 canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }

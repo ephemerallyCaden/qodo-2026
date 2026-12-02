@@ -21,8 +21,10 @@
     <canvas id="labels" aria-hidden="true"></canvas>
   </main>
   <div id="hud" hidden>
-    <label id="pixel-control"><span class="sr">internal resolution height</span><input id="pixel" type="range" min="120" max="480" step="1" value="180"></label>
-    <button id="settings-open" type="button"><span class="sr">Accessibility settings</span></button>
+    <div class="hud-row">
+      <label id="pixel-control"><span class="sr">internal resolution height</span><input id="pixel" type="range" min="120" max="480" step="1" value="180"></label>
+      <button id="settings-open" type="button"><span class="sr">Accessibility settings</span></button>
+    </div>
     <button id="tree-toggle" type="button" aria-controls="tree" aria-expanded="false"><span class="sr">directory view</span></button>
     <button id="help-toggle" type="button" class="bitmap-host" data-text="help" data-px="2" aria-controls="help-panel" aria-expanded="false">Help: the legend and the first-run tour</button>
     <div id="counts"><p id="drones-hud"></p><p id="crew-hud"></p><p id="debris-hud"></p></div>
