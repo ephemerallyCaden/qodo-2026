@@ -100,6 +100,23 @@ describe('the prefs record (readable-fonts R5)', () => {
     expect(startPrefs('?test=0').font).toBe('dyslexic'); // only the test hook's own value
   });
 
+  it('writes nothing in test mode: a change there applies to the page only, and the saved record stays as it was (Qodo 4e22d2b4)', () => {
+    const saved = record({ v: 1, font: 'dyslexic', textSize: '150' });
+    const s = store({ [PREFS_KEY]: saved });
+    const set = vi.spyOn(s, 'setItem');
+    const root = page(s);
+    startPrefs('?test=1');
+    expect(setPref('font', 'plain'), 'not kept').toBe(false);
+    expect(root.dataset['font'], 'the change still applies to this page').toBe('plain');
+    expect(set).not.toHaveBeenCalled();
+    expect(s.m.get(PREFS_KEY), 'the reader\'s record, untouched').toBe(saved);
+    // a later visit without the test hook reads it and saves again
+    startPrefs('');
+    expect([getPref('font'), getPref('textSize')]).toEqual(['dyslexic', '150']);
+    expect(setPref('textSize', '200')).toBe(true);
+    expect(JSON.parse(s.m.get(PREFS_KEY)!)).toEqual({ v: 1, ...DEFAULT_PREFS, font: 'dyslexic', textSize: '200' });
+  });
+
   it('sets one key: applied at once, saved, subscribers told; a value the key does not allow changes nothing', () => {
     const s = store();
     const root = page(s);

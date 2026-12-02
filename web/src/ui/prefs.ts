@@ -120,6 +120,8 @@ export function writePrefs(store: Pick<Storage, 'setItem'> | null, prefs: Prefs)
 }
 
 let current: Prefs = { ...DEFAULT_PREFS };
+/** False in test mode (`?test=1`): the page's choices last the page only, and the reader's saved record is never touched. */
+let saving = true;
 const listeners = new Set<(key: PrefKey, prefs: Readonly<Prefs>) => void>();
 
 /** A preference's value now. */
@@ -136,7 +138,7 @@ export function setPref<K extends PrefKey>(key: K, value: Prefs[K]): boolean {
   if (!spec.valid(value)) return false;
   current = { ...current, [key]: value };
   spec.apply(value);
-  const kept = writePrefs(storage(), current);
+  const kept = saving && writePrefs(storage(), current);
   for (const l of listeners) l(key, current);
   return kept;
 }
@@ -149,10 +151,13 @@ export function subscribe(changed: (key: PrefKey, prefs: Readonly<Prefs>) => voi
 
 /**
  * Reads the record and applies every key, before anything is drawn (main.ts, demo/main.ts call it first). Test mode
- * (`?test=1`) reads nothing: the render tests always see the defaults.
+ * (`?test=1`) reads nothing and writes nothing: the render tests always see the defaults, and a change made there
+ * (the demo's dialog is there in test mode too) never replaces the reader's saved record (Qodo 4e22d2b4).
  */
 export function startPrefs(search: string): Readonly<Prefs> {
-  current = new URLSearchParams(search).get(TEST_MODE_PARAM) === '1' ? { ...DEFAULT_PREFS } : readPrefs(storage());
+  const test = new URLSearchParams(search).get(TEST_MODE_PARAM) === '1';
+  saving = !test;
+  current = test ? { ...DEFAULT_PREFS } : readPrefs(storage());
   for (const k of KEYS) (SPECS[k] as Spec<Prefs[typeof k]>).apply(current[k]);
   return current;
 }
