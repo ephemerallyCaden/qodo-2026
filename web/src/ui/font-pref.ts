@@ -6,7 +6,8 @@
 // canvas stay bitmap in every font. Text only ever goes in through textContent.
 import { FONT_HEIGHT } from '../labels/font.js';
 import { textCanvas } from '../labels/overlay.js';
-import { getPref, subscribe, type UiFont } from './prefs.js';
+import { contrastColour } from '../settings/a11y.js';
+import { getPref, subscribe, type PrefKey, type UiFont } from './prefs.js';
 
 export { FONTS, type UiFont } from './prefs.js';
 
@@ -19,9 +20,12 @@ export const uiFont = (): UiFont => getPref('font');
 /** True when UI text is real text in a reading font, not the bitmap font. */
 export const readingFont = (): boolean => uiFont() !== 'pixel';
 
-/** Calls `redraw` after every change of font, for the hosts of bitmap-drawn text. */
+/** The keys that change how UI text is drawn: its font, and the accessibility settings' text size and contrast. */
+const UI_TEXT_KEYS: readonly PrefKey[] = ['font', 'textSize', 'contrast'];
+
+/** Calls `redraw` after every change of font (or text size or contrast), for the hosts of bitmap-drawn text. */
 export function onFontChange(redraw: (font: UiFont) => void): void {
-  subscribe((key, prefs) => { if (key === 'font') redraw(prefs.font); });
+  subscribe((key, prefs) => { if (UI_TEXT_KEYS.includes(key)) redraw(prefs.font); });
 }
 
 /**
@@ -34,7 +38,7 @@ export function uiText(text: string, px: number, dpr: number, colour: string, sp
   const s = document.createElement('span');
   s.className = 'ui-text';
   s.textContent = text;
-  s.style.color = colour;
+  s.style.color = contrastColour(colour); // textCanvas does the same for the bitmap
   s.style.fontSize = `${(FONT_HEIGHT * px) / dpr}px`;
   s.style.padding = `${px / dpr}px`;
   if (!spoken) s.setAttribute('aria-hidden', 'true');

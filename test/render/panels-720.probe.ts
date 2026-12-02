@@ -73,7 +73,7 @@ async function openAt(page: Page, url: string, W: number, H: number): Promise<vo
 
 /** Every fixed box worth knowing and what covers what (the later one in the DOM paints on top: no z-index is set). */
 const matrix = (page: Page) => page.evaluate(() => {
-  const ids = ['hud', 'pixel-control', 'motion-control', 'tree-toggle', 'counts', 'drones-hud', 'crew-hud', 'debris-hud', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree'];
+  const ids = ['hud', 'pixel-control', 'settings-open', 'tree-toggle', 'counts', 'drones-hud', 'crew-hud', 'debris-hud', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree'];
   const box = (id: string) => {
     const e = document.getElementById(id);
     if (!e || e.closest('[hidden]')) return null;
@@ -89,7 +89,7 @@ const matrix = (page: Page) => page.evaluate(() => {
     const nested = document.getElementById(a)!.contains(document.getElementById(b)) || document.getElementById(b)!.contains(document.getElementById(a));
     if (w > 0 && h > 0 && !nested) overlaps.push(`${a} x ${b}: ${w}x${h} px`);
   }
-  const hits = Object.fromEntries(['pixel-control', 'motion-control', 'tree-toggle'].map((id) => {
+  const hits = Object.fromEntries(['pixel-control', 'settings-open', 'tree-toggle'].map((id) => {
     const e = document.getElementById(id)!, r = e.getBoundingClientRect();
     const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return [id, h && e.contains(h) ? 'itself' : `${h?.tagName}${h?.id ? '#' + h.id : ''} in #${h?.closest('[id]')?.id}`];

@@ -149,11 +149,11 @@ test.describe('#250 #222 the review panel and the HUD controls', () => {
       await open(page, server.url, W, H, async () => {});
       const measured = {
         hud: await boxOf(page, '#hud'), panel: await boxOf(page, '#panel'),
-        pixel: await boxOf(page, '#pixel-control'), motion: await boxOf(page, '#motion-control'), files: await boxOf(page, '#tree-toggle'),
+        pixel: await boxOf(page, '#pixel-control'), settings: await boxOf(page, '#settings-open'), files: await boxOf(page, '#tree-toggle'),
       };
       console.log(`[#250 ${W}x${H}] ${JSON.stringify(measured)}`);
       expect(measured.panel, 'the review panel is open (the default)').not.toBeNull();
-      const hits = { pixel: await hitAtCentre(page, '#pixel-control'), motion: await hitAtCentre(page, '#motion-control'), files: await hitAtCentre(page, '#tree-toggle') };
+      const hits = { pixel: await hitAtCentre(page, '#pixel-control'), settings: await hitAtCentre(page, '#settings-open'), files: await hitAtCentre(page, '#tree-toggle') };
       console.log(`[#250 ${W}x${H}] hits ${JSON.stringify(hits)}`);
       for (const [name, h] of Object.entries(hits)) expect.soft(h, `a pointer at the ${name} control's centre lands on it, not on ${h.hit}`).toMatchObject({ ok: true });
       // the user's click, where the button is drawn

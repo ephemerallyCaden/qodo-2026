@@ -5,6 +5,7 @@ import './style.css';
 import './agent/consent.css';
 import './mission/mission.css';
 import './chain/chain.css';
+import './settings/settings.css';
 import { TEST_MODE_PARAM, type RenderHook } from '../../src/core/contract/api.js';
 import { agentClient } from './agent/client.js';
 import { setAgentClient } from './agent/consent.js';
@@ -13,6 +14,7 @@ import { tokenFromHash } from './data/token.js';
 import { brokenHook, renderHook } from './hook.js';
 import { runLive } from './live.js';
 import { paintAll } from './ui/bitmap.js';
+import { SettingsDialog } from './settings/dialog.js';
 import { byId } from './ui/dom.js';
 import { onFontChange } from './ui/font-pref.js';
 import { startPrefs } from './ui/prefs.js';
@@ -58,6 +60,7 @@ async function main(): Promise<void> {
     return;
   }
   const hud = new Hud();
+  new SettingsDialog(); // the accessibility settings: the HUD's gear and the O key on the map open it
   if (typeof view === 'string') { hud.error('The view could not start.', [view]); return; }
   hud.show();
   const client = await chooseClient(params);

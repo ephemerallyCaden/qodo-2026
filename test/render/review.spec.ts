@@ -500,7 +500,7 @@ test.describe('#79 captain\'s log', () => {
     await page.goto(f.server.url);
     await page.waitForSelector('#panel:not([hidden]) li button');
     await page.click('#panel button[data-key="dismiss"]');
-    await page.check('#motion'); // reduced motion holds the frame, so the label canvas changes only with the note
+    await page.emulateMedia({ reducedMotion: 'reduce' }); // reduced motion (the system's, while no choice was made) holds the frame, so the label canvas changes only with the note
     await page.waitForTimeout(500);
     // The region just above the star's corona on the label canvas (device px; 1280x720 at x4, dpr 1).
     const model = systemModel(JSON.parse(readFileSync(join(f.dir, '.git', 'commet', 'layout.json'), 'utf8')) as LayoutV1);

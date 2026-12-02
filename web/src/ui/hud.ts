@@ -3,6 +3,7 @@
 // names are plain DOM text. Messages are set with textContent only, never parsed as HTML.
 import { textCanvas } from '../labels/overlay.js';
 import { PIXEL_HEIGHT } from '../model/pixels.js';
+import { paintGear } from '../settings/gear.js';
 import { UI_COLOURS } from './colours.js';
 import { byId as $ } from './dom.js';
 import { onFontChange, readingFont, uiText } from './font-pref.js';
@@ -26,9 +27,9 @@ export class Hud {
   private readonly hud = $<HTMLDivElement>('hud');
   private readonly counts = $<HTMLDivElement>('counts');
   private readonly pixel = $<HTMLInputElement>('pixel');
-  private readonly motion = $<HTMLInputElement>('motion');
   private readonly pixelLabel = $<HTMLLabelElement>('pixel-control');
-  private readonly motionLabel = $<HTMLLabelElement>('motion-control');
+  /** The accessibility settings' gear (S2); the dialog opens itself from it (settings/dialog.ts). */
+  private readonly gear = $<HTMLButtonElement>('settings-open');
   private readonly status = $<HTMLParagraphElement>('status');
   private readonly summaryBox = $<HTMLParagraphElement>('summary');
   private readonly errorBox = $<HTMLDivElement>('error');
@@ -40,15 +41,12 @@ export class Hud {
   private watch: ResizeObserver | null = null;
   /** The internal-resolution slider moved (120..480). */
   onPixelHeight: (h: number) => void = () => {};
-  /** The in-app reduced-motion toggle changed. */
-  onReducedMotion: (on: boolean) => void = () => {};
 
   constructor() {
     this.pixel.min = String(PIXEL_HEIGHT.min);
     this.pixel.max = String(PIXEL_HEIGHT.max);
     this.pixel.value = String(PIXEL_HEIGHT.default);
     this.pixel.addEventListener('input', () => { this.onPixelHeight(Number(this.pixel.value)); this.paint(); });
-    this.motion.addEventListener('change', () => this.onReducedMotion(this.motion.checked));
     onFontChange(() => {
       this.paint();
       if (this.shownError) this.error(this.shownError.title, this.shownError.detail);
@@ -76,8 +74,6 @@ export class Hud {
     return Math.max(0, ...[this.hud, this.counts].map((e) => { const r = e.getBoundingClientRect(); return r.height > 0 ? r.bottom : 0; }));
   }
 
-  setReducedMotion(on: boolean): void { this.motion.checked = on; }
-
   /** Redraws the bitmap text at the label scale (device px per font px). */
   scale(px: number, dpr: number): void {
     this.px = px;
@@ -87,7 +83,7 @@ export class Hud {
 
   private paint(): void {
     setBitmap(this.pixelLabel, `pixels ${this.pixel.value}`, this.px, this.dpr);
-    setBitmap(this.motionLabel, 'reduce motion', this.px, this.dpr);
+    paintGear(this.gear, this.px, this.dpr);
   }
 
   /** The canvas's text equivalent (its aria-describedby): what the labels and info panel show. */

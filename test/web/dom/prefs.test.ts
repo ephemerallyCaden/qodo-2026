@@ -49,7 +49,7 @@ describe('the prefs record (readable-fonts R5)', () => {
   it('is every default when there is none, it is not this version\'s object, its JSON is bad, or the read is refused', () => {
     expect(readPrefs(store())).toEqual(DEFAULT_PREFS);
     expect(readPrefs(null)).toEqual(DEFAULT_PREFS);
-    expect(DEFAULT_PREFS).toEqual({ font: 'pixel' });
+    expect(DEFAULT_PREFS.font).toBe('pixel'); // the accessibility settings' keys: a11y-prefs.test.ts
     for (const raw of ['', '{', 'null', '"dyslexic"', '[1]', record({ font: 'plain' }), record({ v: 2, font: 'plain' }), record({ v: '1', font: 'plain' })]) {
       expect(readPrefs(store({ [PREFS_KEY]: raw })), raw).toEqual(DEFAULT_PREFS);
     }
@@ -61,22 +61,22 @@ describe('the prefs record (readable-fonts R5)', () => {
     for (const bad of ['', 'comic-sans', 'PIXEL', 'dyslexic ', 1, null, ['plain']]) {
       expect(readPrefs(store({ [PREFS_KEY]: record({ v: 1, font: bad }) })).font, JSON.stringify(bad)).toBe('pixel');
     }
-    expect(readPrefs(store({ [PREFS_KEY]: record({ v: 1, font: 'plain', future: 'x' }) }))).toEqual({ font: 'plain' });
+    expect(readPrefs(store({ [PREFS_KEY]: record({ v: 1, font: 'plain', future: 'x' }) }))).toEqual({ ...DEFAULT_PREFS, font: 'plain' });
   });
 
   it('is one namespaced record, written whole, and a refused write says so without throwing', () => {
     expect(PREFS_KEY).toMatch(/^commet\./);
     const s = store();
-    expect(writePrefs(s, { font: 'dyslexic' })).toBe(true);
-    expect(JSON.parse(s.m.get(PREFS_KEY)!)).toEqual({ v: PREFS_VERSION, font: 'dyslexic' });
+    expect(writePrefs(s, { ...DEFAULT_PREFS, font: 'dyslexic' })).toBe(true);
+    expect(JSON.parse(s.m.get(PREFS_KEY)!)).toEqual({ v: PREFS_VERSION, ...DEFAULT_PREFS, font: 'dyslexic' });
     expect([...s.m.keys()]).toEqual([PREFS_KEY]);
-    expect(writePrefs(store({}, { set: true }), { font: 'plain' }), 'a full storage').toBe(false);
-    expect(writePrefs(null, { font: 'plain' }), 'no storage').toBe(false);
+    expect(writePrefs(store({}, { set: true }), { ...DEFAULT_PREFS, font: 'plain' }), 'a full storage').toBe(false);
+    expect(writePrefs(null, { ...DEFAULT_PREFS, font: 'plain' }), 'no storage').toBe(false);
   });
 
   it('is applied at start as html[data-font], and a page whose storage throws on access starts with the defaults', () => {
     const root = page(store({ [PREFS_KEY]: record({ v: 1, font: 'plain' }) }));
-    expect(startPrefs('')).toEqual({ font: 'plain' });
+    expect(startPrefs('')).toEqual({ ...DEFAULT_PREFS, font: 'plain' });
     expect([root.dataset['font'], getPref('font'), readingFont()]).toEqual(['plain', 'plain', true]);
     vi.unstubAllGlobals();
     const blocked = page(undefined);
@@ -108,7 +108,7 @@ describe('the prefs record (readable-fonts R5)', () => {
     const stop = subscribe((key, prefs) => told.push(`${key}=${prefs.font}`));
     onFontChange((f) => fonts.push(f));
     expect(setPref('font', 'dyslexic')).toBe(true);
-    expect([root.dataset['font'], JSON.parse(s.m.get(PREFS_KEY)!)]).toEqual(['dyslexic', { v: 1, font: 'dyslexic' }]);
+    expect([root.dataset['font'], JSON.parse(s.m.get(PREFS_KEY)!)]).toEqual(['dyslexic', { v: 1, ...DEFAULT_PREFS, font: 'dyslexic' }]);
     expect(setPref('font', 'comic-sans' as 'plain')).toBe(false);
     expect(getPref('font')).toBe('dyslexic');
     expect(setPref('font', 'pixel')).toBe(true);

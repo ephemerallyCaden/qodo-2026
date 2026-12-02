@@ -3,6 +3,7 @@
 // Below them, the session's own files with their edit counts and its edit timeline (#148): AGENTS.md
 // Rule 6's session-detail exception, one session only, never ranked or compared.
 import type { DroneSession } from '../../../src/core/contract/drones.js';
+import { textPx, textSize } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
 import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
@@ -33,7 +34,8 @@ function timeline(buckets: readonly number[], text: string): HTMLCanvasElement {
   canvas.width = buckets.length * (cell + gap) - gap;
   canvas.height = rows + 1;
   const dpr = globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
-  const k = Math.max(1, Math.round(TIMELINE.upscale * dpr)); // device px per internal px: a whole number
+  // device px per internal px: a whole number, grown with the reader's text size (S5) so its axis's ends still fit under it
+  const k = textPx(Math.max(1, Math.round(TIMELINE.upscale * dpr)));
   canvas.style.width = `${(canvas.width * k) / dpr}px`;
   canvas.style.height = `${(canvas.height * k) / dpr}px`;
   canvas.setAttribute('role', 'img');
@@ -93,8 +95,11 @@ export class DronePanel {
   private at: { corner: Dock; top: number } | null = null;
   /** Told when the user closes the panel (its button, or Escape inside it). */
   onClose: () => void = () => {};
+  /** The detail shown, drawn again at a new text size (its timeline grows with it). */
+  private shown: DetailState | null = null;
 
   constructor() {
+    textSize.subscribe(() => { if (this.shown && !this.root.hidden) this.showDetail(this.shown); });
     this.root.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
@@ -122,6 +127,7 @@ export class DronePanel {
 
   /** The session's files and timeline, or why there are none (#148). Text only ever goes in through textContent. */
   showDetail(state: DetailState): void {
+    this.shown = state;
     this.section?.replaceChildren(...detailNodes(state));
   }
 

@@ -25,8 +25,30 @@ const rootData = <T extends string>(name: string, initial: T) => (v: T): void =>
 
 const font: Spec<UiFont> = { initial: 'pixel', valid: oneOf(FONTS), apply: rootData('font', 'pixel') };
 
+// The accessibility settings' keys (docs/features/accessibility-settings.md S5–S8; web/src/settings/a11y.ts uses them).
+/** UI text size, in percent of the default. */
+export const TEXT_SIZES = ['100', '150', '200'] as const;
+export type TextSize = (typeof TEXT_SIZES)[number];
+/** Letter, word and line spacing of the UI's prose text. */
+export const SPACINGS = ['normal', 'wide'] as const;
+export type Spacing = (typeof SPACINGS)[number];
+/** The UI's own contrast; the map keeps its colours. */
+export const CONTRASTS = ['normal', 'high'] as const;
+export type Contrast = (typeof CONTRASTS)[number];
+const isBool = (v: unknown): v is boolean => typeof v === 'boolean';
+/** Nothing on the page: live mode reads the key (live.ts). */
+const none = (): void => {};
+
+const textSize: Spec<TextSize> = { initial: '100', valid: oneOf(TEXT_SIZES), apply: rootData('textSize', '100') };
+const spacing: Spec<Spacing> = { initial: 'normal', valid: oneOf(SPACINGS), apply: rootData('spacing', 'normal') };
+const contrast: Spec<Contrast> = { initial: 'normal', valid: oneOf(CONTRASTS), apply: rootData('contrast', 'normal') };
+/** Reduce motion: null follows the system's prefers-reduced-motion, true or false is the reader's choice, which wins over it. */
+const reduceMotion: Spec<boolean | null> = { initial: null, valid: (v): v is boolean | null => v === null || isBool(v), apply: none };
+const pauseAnimation: Spec<boolean> = { initial: false, valid: isBool, apply: none };
+const noFlashes: Spec<boolean> = { initial: false, valid: isBool, apply: none };
+
 /** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
-const SPECS = { font };
+const SPECS = { font, textSize, spacing, contrast, reduceMotion, pauseAnimation, noFlashes };
 
 export type Prefs = { [K in keyof typeof SPECS]: (typeof SPECS)[K] extends Spec<infer T> ? T : never };
 export type PrefKey = keyof Prefs;
@@ -59,8 +81,9 @@ export function readPrefs(store: Pick<Storage, 'getItem'> | null): Prefs {
   }
   if (rec === null || typeof rec !== 'object' || Array.isArray(rec) || (rec as Record<string, unknown>)['v'] !== PREFS_VERSION) return { ...DEFAULT_PREFS };
   const o = rec as Record<string, unknown>;
-  const out = { ...DEFAULT_PREFS };
-  for (const k of KEYS) if (SPECS[k].valid(o[k])) out[k] = o[k];
+  const out: Prefs = { ...DEFAULT_PREFS };
+  const take = <K extends PrefKey>(k: K): void => { const v = o[k]; if ((SPECS[k] as Spec<Prefs[K]>).valid(v)) out[k] = v; };
+  for (const k of KEYS) take(k);
   return out;
 }
 

@@ -10,6 +10,7 @@ import { focusPose, project, startPose, startPoseAt, type OrbitPose } from '../.
 import { GLIDE_MS } from '../../../web/src/camera/rig.js';
 import { runLive } from '../../../web/src/live.js';
 import { LOOP_FRAMES } from '../../../web/src/model/motion.js';
+import { reduceMotion } from '../../../web/src/settings/a11y.js';
 import { planetCentre, systemModel, type SystemModel } from '../../../web/src/model/system.js';
 import type { Hud } from '../../../web/src/ui/hud.js';
 import type { View } from '../../../web/src/view.js';
@@ -53,7 +54,7 @@ function stubPage(reduced: boolean): void {
 }
 
 beforeEach(() => { queued = []; now = 0; });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { reduceMotion.set(null); vi.unstubAllGlobals(); }); // the choice resets while the loop it wakes still has its stubs
 
 interface Drawn { frame: number; pose: OrbitPose; focus: number | null }
 
@@ -113,8 +114,7 @@ async function live(reduced = false) {
     files: async () => ({ head: miniLayout.source.head, dirs: [], files: [] }),
     imports: async () => ({ schemaVersion: 'imports.1', head: miniLayout.source.head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
   };
-  // runLive sets onReducedMotion: what the HUD's reduce-motion checkbox calls
-  const hud = { announce: () => {}, summary: () => {}, scale: () => {}, clearError: () => {}, error: () => {}, setReducedMotion: () => {}, onReducedMotion: (() => {}) as (on: boolean) => void };
+  const hud = { announce: () => {}, summary: () => {}, scale: () => {}, clearError: () => {}, error: () => {} };
   await runLive(view as unknown as View, hud as unknown as Hud, client);
   const key = (k: string) => canvas.dispatchEvent(Object.assign(new Event('keydown'), { key: k, code: k, altKey: false, ctrlKey: false, metaKey: false, preventDefault: () => {} }));
   const click = (planet: number) => {
@@ -132,7 +132,7 @@ async function live(reduced = false) {
       now += ms;
     }
   };
-  return { model: () => model!, drawn, key, click, tick, last: () => drawn.at(-1)!, reduceMotion: (on: boolean) => hud.onReducedMotion(on) };
+  return { model: () => model!, drawn, key, click, tick, last: () => drawn.at(-1)!, reduceMotion: (on: boolean) => { reduceMotion.set(on); } }; // the accessibility settings' reduce-motion choice
 }
 
 const close = (a: readonly number[], b: readonly number[], digits = 9) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, digits));

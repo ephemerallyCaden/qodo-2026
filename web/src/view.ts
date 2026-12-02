@@ -69,6 +69,8 @@ export class View {
   private readonly fogs = new FogLedger();
   private lastFrame = 0;
   private reduced = false;
+  /** "No flashes" (noFlashes). */
+  private calm = false;
   /**
    * R13: the bodies drawing debris changed (a body's first piece came, or its last one was swept), so the start pose
    * that frames their shells moved: a camera still at Home should go there again.
@@ -156,6 +158,23 @@ export class View {
    */
   set reducedMotion(on: boolean) {
     this.reduced = on;
+    this.settleOneShots(on);
+  }
+
+  /**
+   * "No flashes" (accessibility settings S8): fog changes and debris snap to their end, with no fronts, no
+   * planet-clear pulse and no sweep, as under reduced motion, while every looped layer keeps moving.
+   */
+  set noFlashes(on: boolean) {
+    this.calm = on;
+    this.settleOneShots(on);
+  }
+
+  /** Whether a change may play as a one-shot event (a fog front and its pulse, a debris sweep). */
+  private get oneShots(): boolean { return !this.reduced && !this.calm; }
+
+  /** Turning reduced motion or no flashes on ends any front or sweep in progress. */
+  private settleOneShots(on: boolean): void {
     if (on && this.fogs.settle()) this.pushFog();
     if (on) this.debris.settle(this.system, this.layoutHead); // a sweep cuts to its end
   }
@@ -174,7 +193,7 @@ export class View {
    */
   applyFog(fog: FogView | null, ticket: number): boolean {
     if (this.fogs.hold(fog, ticket)) return false;
-    return this.applyWith(fog, ticket, !this.reduced);
+    return this.applyWith(fog, ticket, this.oneShots);
   }
 
   private applyWith(fog: FogView | null, ticket: number, animate: boolean): boolean {
@@ -196,7 +215,7 @@ export class View {
    */
   async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean } = {}): Promise<void> {
     const ticket = opts.ticket ?? this.fogTicket();
-    const animate = opts.animate !== false && !this.reduced;
+    const animate = opts.animate !== false && this.oneShots;
     const head = layout.source.head;
     const next = new SystemScene(systemModel(layout));
     let takeDebris: () => void;
@@ -326,7 +345,7 @@ export class View {
    */
   setDebris(items: readonly Drawable[], head: string, opts: { animate?: boolean } = {}): boolean {
     const before = this.system?.model;
-    const ok = this.debris.set(this.system, this.layoutHead, items, head, this.lastFrame, opts.animate !== false && !this.reduced);
+    const ok = this.debris.set(this.system, this.layoutHead, items, head, this.lastFrame, opts.animate !== false && this.oneShots);
     if (ok && this.system && this.system.model !== before) this.onHomeMoved?.();
     return ok;
   }

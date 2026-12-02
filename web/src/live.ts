@@ -19,6 +19,7 @@ import { planetLines, summaryText } from './model/describe.js';
 import { FPS } from './model/motion.js';
 import { PIXEL_HEIGHT } from './model/pixels.js';
 import { surfaceDirection } from './model/system.js';
+import { noFlashes, pauseAnimation, reduceMotion, textPx, textSize } from './settings/a11y.js';
 import { liveTourHost } from './tour/host.js';
 import { Tour } from './tour/tour.js';
 import { startPlace, startText, type Place } from './tree/model.js';
@@ -68,8 +69,12 @@ export interface LiveOptions { help?: Legend }
 
 export async function runLive(view: View, hud: Hud, client: DataClient, opts: LiveOptions = {}): Promise<void> {
   const media = matchMedia(REDUCE);
-  let reduced = media.matches;
-  let userSetMotion = false;
+  // S8 (accessibility settings): a reduce-motion choice wins over the system's setting; none follows it.
+  let reduced = reduceMotion.get() ?? media.matches;
+  /** S8: "pause all animation" holds every layer still, as reduced motion does, but the camera still glides. */
+  let still = pauseAnimation.get();
+  /** The loop's clock holds still: reduced motion or pause. */
+  const frozen = () => reduced || still;
   let pixelHeight: number = PIXEL_HEIGHT.default;
   let focus: number | null = null;
   /** The focused planet's dirId: what survives a reload, whenever the user changed focus. */
@@ -183,12 +188,13 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const fit = () => {
     const dpr = devicePixelRatio || 1;
     view.resize(pixelHeight, innerWidth, innerHeight, dpr);
-    hud.scale(view.labels.px, dpr);
-    panel.scale(view.labels.px, dpr);
-    tree.scale(view.labels.px, dpr);
-    help.scale(view.labels.px, dpr); // onboarding O6, O7
+    const ui = textPx(view.labels.px); // S5: the UI's bitmap text at the reader's text size, in whole device px
+    hud.scale(ui, dpr);
+    panel.scale(ui, dpr);
+    tree.scale(ui, dpr);
+    help.scale(ui, dpr); // onboarding O6, O7
     help.rescale();
-    tour.scale(view.labels.px, dpr);
+    tour.scale(ui, dpr);
     redraw();
   };
 
@@ -213,7 +219,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     view.focusSince = shown(); // #211: the constellation draws in from here
     focusId = i === null ? null : view.model?.planets[i]?.dirId ?? null;
     const p = i === null ? undefined : view.model?.planets[i];
-    const facing = p && cell !== null ? surfaceDirection(p, cell, shown() + (reduced ? 0 : GLIDE_FRAMES)) : undefined;
+    const facing = p && cell !== null ? surfaceDirection(p, cell, shown() + (frozen() ? 0 : GLIDE_FRAMES)) : undefined;
     rig.focus(i === null ? null : view.focusTarget(i, shown()), reduced, facing);
     panel.select(focusId as DirId | null, i === null ? null : view.model?.planets[i]?.path ?? null);
     say();
@@ -410,20 +416,23 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     view.draw(now, rig.pose(), focus);
     lastFrame = now;
     dirty = false;
-  }, () => !reduced || input.busy() || rig.moving() || dirty, () => !reduced);
+  }, () => !frozen() || input.busy() || rig.moving() || dirty, () => !frozen());
 
   const setReduced = (on: boolean) => {
     reduced = on;
-    view.reducedMotion = on; // fog changes snap; a front in progress ends
+    view.reducedMotion = frozen(); // fog changes snap; a front in progress ends
     if (on) rig.settle(); // a glide already running cuts to its end
-    hud.setReducedMotion(on);
     redraw();
   };
   hud.onPixelHeight = (h) => { pixelHeight = h; fit(); }; // the pixel pass clamps it
-  hud.onReducedMotion = (on) => { userSetMotion = true; setReduced(on); };
-  hud.setReducedMotion(reduced);
-  view.reducedMotion = reduced;
-  media.addEventListener('change', () => { if (!userSetMotion) setReduced(media.matches); });
+  view.reducedMotion = frozen();
+  view.noFlashes = noFlashes.get();
+  // S8: the accessibility settings' motion controls apply at once.
+  reduceMotion.subscribe((on) => setReduced(on ?? media.matches));
+  pauseAnimation.subscribe((on) => { still = on; setReduced(reduced); });
+  noFlashes.subscribe((on) => { view.noFlashes = on; redraw(); });
+  media.addEventListener('change', () => { if (reduceMotion.get() === null) setReduced(media.matches); });
+  textSize.subscribe(fit); // S5: the HUD's and panels' bitmap text at the new size
   addEventListener('resize', fit);
   // #169: the review and drone panels are DOM laid over the label canvas, so the note and drone labels
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,

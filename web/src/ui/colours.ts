@@ -17,4 +17,6 @@ export const UI_COLOURS = {
   removed: palette.world.glow[1],
   /** Review panel: its frame and rules, the dim star. */
   rule: palette.world.stars[0],
+  /** High-contrast UI (accessibility settings S7): secondary text in the cloud's cream, 14:1 on space where `dim` is 6.9:1. */
+  dimHigh: palette.world.cloud[1],
 } as const;

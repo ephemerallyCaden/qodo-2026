@@ -30,7 +30,7 @@ import { DRONE_PICK_RADIUS, placeDrone } from '../../web/src/drones/place.js';
 import { planetCentre, systemModel } from '../../web/src/model/system.js';
 import { buildShip } from '../../web/src/render/ship-spec.js';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
-import { PREFS_KEY } from '../../web/src/ui/prefs.js';
+import { PREFS_KEY, TEXT_SIZES, type TextSize } from '../../web/src/ui/prefs.js';
 import { SHOWCASE_DATA_DIR, SHOWCASE_MANIFEST, type ShowcaseManifest } from '../fixtures/showcase/manifest.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
 
@@ -38,6 +38,16 @@ const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const DATA = join(import.meta.dirname, '../fixtures/showcase', SHOWCASE_DATA_DIR);
 const SIZES: readonly (readonly [number, number])[] = [[1280, 720], [1024, 768]];
 const READING = [{ font: 'dyslexic', family: /^"?OpenDyslexic"?,/ }, { font: 'plain', family: /^system-ui,/ }] as const;
+/**
+ * The accessibility settings' text sizes (accessibility-settings.md S5, S12): each reading font is measured at each,
+ * and the pixel font at the larger ones (at 100% it's the default view every other spec measures). A page is loaded
+ * once per font and window, and the size chosen in the settings dialog between the measures, as a reader would:
+ * a load per size would cost a shader compile each.
+ */
+const CASES: readonly { font: string; family: RegExp | null; sizes: readonly TextSize[] }[] = [
+  ...READING.map((r) => ({ ...r, sizes: TEXT_SIZES })),
+  { font: 'pixel', family: null, sizes: TEXT_SIZES.filter((size) => size !== '100') },
+];
 
 const servers: CommetServer[] = [];
 test.afterEach(async () => { for (const s of servers.splice(0)) await s.close(); });
@@ -163,28 +173,52 @@ const clipped = (page: Page, root: string) => page.evaluate((sel) => {
 /** The font families of the reading text in `root`: every `.ui-text` and the DOM text elements given. */
 const families = (page: Page, sels: readonly string[]) => page.evaluate((ss) => Object.fromEntries(ss.map((s) => [s, [...document.querySelectorAll(s)].map((e) => getComputedStyle(e).fontFamily)])), sels);
 
-const HUD = ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle'] as const;
+/** In a reading font: the page says so, no bitmap UI text came first (R5), and every bitmap host and DOM text is real text in it (R2, R3). */
+async function readingText(page: Page, font: string, family: RegExp): Promise<void> {
+  expect(await page.evaluate(() => document.documentElement.dataset['font'])).toBe(font);
+  expect(await page.evaluate(() => (window as unknown as { __pixelText: string[] }).__pixelText), 'bitmap UI text drawn before or in a reading font (R5)').toEqual([]);
+  // R3: every bitmap host is real text now, in the font; R2: the panel's notes too; the diff and command never
+  const got = await families(page, ['#hud .ui-text', '#panel .ui-text', '#panel .note', '#counts p']);
+  for (const [sel, fs] of Object.entries(got)) {
+    if (sel !== '#counts p') expect(fs.length, `${sel} present`).toBeGreaterThan(0);
+    for (const f of fs) expect(f, sel).toMatch(family);
+  }
+  expect(await page.locator('#hud canvas.bitmap, #panel canvas').count(), 'no bitmap text left').toBe(0);
+  if (font === 'dyslexic') expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic')), 'the self-hosted font loaded').toBe(true);
+}
+
+const HUD = ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle'] as const; // reduce motion is in the accessibility settings now
+
+/**
+ * Chooses a text size in the accessibility settings (S5), opened from the HUD's gear, and checks the dialog there (S1):
+ * in the window, under the HUD, its text in the font and nothing in it clipped. Then shuts it with Escape.
+ */
+async function textSize(page: Page, size: TextSize, family: RegExp | null): Promise<void> {
+  await page.getByRole('button', { name: 'Accessibility settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Accessibility settings' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('radio', { name: `${size}%`, exact: true }).check();
+  await settle(page);
+  expect(await page.evaluate(() => document.documentElement.dataset['textSize'] ?? '100')).toBe(size);
+  if (family) for (const f of await page.$$eval('#settings :is(.hint, legend)', (es) => es.map((e) => getComputedStyle(e).fontFamily))) expect(f).toMatch(family);
+  await expect.poll(async () => overlap((await boxOf(page, '#hud'))!, (await boxOf(page, '#settings'))!), { message: `${size}%: the settings open under the HUD` }).toBe(0);
+  expect(await clipped(page, '#settings'), `${size}%: the accessibility settings`).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await settle(page);
+}
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y));
 
-for (const { font, family } of READING) {
-  test.describe(`reading font: ${font}`, () => {
+for (const { font, family, sizes } of CASES) {
+  test.describe(family ? `reading font: ${font}` : 'pixel font', () => {
     for (const [W, H] of SIZES) {
-      test(`the HUD, the review panel (list and diff) and the directory view show all their text in it, nothing clipped, at ${W}x${H} (R2 R3 R4 R9)`, async ({ page }) => {
+      test(`the HUD, the review panel (list and diff), the directory view and the settings show all their text in it, nothing clipped, at ${W}x${H}, text ${sizes.join(', ')}% (R2 R3 R4 R9, S5 S12)`, async ({ page }) => {
         const server = await showcase(['drones', 'debris', 'crew']);
         const errors = await open(page, server.url, W, H, font);
-        expect(await page.evaluate(() => document.documentElement.dataset['font'])).toBe(font);
-        expect(await page.evaluate(() => (window as unknown as { __pixelText: string[] }).__pixelText), 'bitmap UI text drawn before or in a reading font (R5)').toEqual([]);
-        // R3: every bitmap host is real text now, in the font; R2: the panel's notes too; the diff and command never
-        const got = await families(page, ['#hud .ui-text', '#panel .ui-text', '#panel .note', '#counts p']);
-        for (const [sel, fs] of Object.entries(got)) {
-          if (sel !== '#counts p') expect(fs.length, `${sel} present`).toBeGreaterThan(0);
-          for (const f of fs) expect(f, sel).toMatch(family);
-        }
-        expect(await page.locator('#hud canvas.bitmap, #panel canvas').count(), 'no bitmap text left').toBe(0);
-        if (font === 'dyslexic') expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic')), 'the self-hosted font loaded').toBe(true);
+        if (family) await readingText(page, font, family);
         // names: unchanged, and a heading names itself once (no second copy)
         await expect(page.getByRole('slider', { name: 'internal resolution height', exact: true })).toHaveCount(1);
-        await expect(page.getByRole('checkbox', { name: 'reduce motion', exact: true })).toHaveCount(1);
+        await expect(page.getByRole('button', { name: 'Accessibility settings', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Close the review panel', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'directory view', exact: true })).toHaveCount(1);
         // the help control is a bitmap host: its short word shown, its full name kept (ui/bitmap.ts)
@@ -193,30 +227,39 @@ for (const { font, family } of READING) {
         const h2 = page.locator('#panel h2');
         await expect(h2).toHaveText('the star: root files and unmatched tests');
         await expect(page.getByRole('heading', { name: 'the star: root files and unmatched tests', exact: true })).toHaveCount(1);
-        // R9: the HUD's controls apart, each where a pointer lands
-        const boxes = await Promise.all(HUD.map((s) => boxOf(page, s)));
-        console.log(`[fonts ${font} ${W}x${H}] hud ${JSON.stringify(Object.fromEntries(HUD.map((s, i) => [s, boxes[i] && [boxes[i].x, boxes[i].y, boxes[i].w, boxes[i].h].map(Math.round)])))}`);
-        for (let i = 0; i < HUD.length; i++) for (let j = i + 1; j < HUD.length; j++) expect(overlap(boxes[i]!, boxes[j]!), `${HUD[i]} overlaps ${HUD[j]}`).toBe(0);
-        for (const s of HUD) {
-          const hit = await page.evaluate((sel) => { const e = document.querySelector(sel)!, r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return h !== null && (h === e || e.contains(h)); }, s);
-          expect(hit, `a pointer at ${s}'s centre lands on it`).toBe(true);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          // R9: the HUD's controls apart, each where a pointer lands
+          const boxes = await Promise.all(HUD.map((s) => boxOf(page, s)));
+          console.log(`[fonts ${font} ${size}% ${W}x${H}] hud ${JSON.stringify(Object.fromEntries(HUD.map((s, i) => [s, boxes[i] && [boxes[i].x, boxes[i].y, boxes[i].w, boxes[i].h].map(Math.round)])))}`);
+          for (let i = 0; i < HUD.length; i++) for (let j = i + 1; j < HUD.length; j++) expect(overlap(boxes[i]!, boxes[j]!), `${size}%: ${HUD[i]} overlaps ${HUD[j]}`).toBe(0);
+          for (const s of HUD) {
+            const hit = await page.evaluate((sel) => { const e = document.querySelector(sel)!, r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return h !== null && (h === e || e.contains(h)); }, s);
+            expect(hit, `${size}%: a pointer at ${s}'s centre lands on it`).toBe(true);
+          }
+          for (const s of [...HUD, '#counts']) expect(await clipped(page, s), `${size}%: ${s}`).toEqual([]); // #counts sits apart, at the top centre
+          await expect.poll(async () => overlap((await boxOf(page, '#hud'))!, (await boxOf(page, '#panel'))!), { message: `${size}%: the review panel opens under the HUD` }).toBe(0);
+          expect(await clipped(page, '#panel'), `${size}%: the review panel's list`).toEqual([]);
         }
-        for (const s of [...HUD, '#counts']) expect(await clipped(page, s), s).toEqual([]); // #counts sits apart, at the top centre
-        expect(overlap((await boxOf(page, '#hud'))!, (await boxOf(page, '#panel'))!), 'the review panel opens under the HUD').toBe(0);
-        expect(await clipped(page, '#panel'), 'the review panel\'s list').toEqual([]);
         // a diff: its lines and the git command stay monospace
         await page.locator('#panel button[data-key^="file:"]').first().click();
         await expect(page.locator('#panel pre.diff')).toHaveCount(1, { timeout: 10_000 });
         await settle(page);
         expect(await page.$eval('#panel pre.diff', (e) => getComputedStyle(e).fontFamily)).toMatch(/^ui-monospace,/);
         if (await page.locator('#panel .cmd').count()) expect(await page.$eval('#panel .cmd', (e) => getComputedStyle(e).fontFamily)).toMatch(/^ui-monospace,/);
-        expect(await clipped(page, '#panel'), 'the review panel with a diff open').toEqual([]);
+        for (const size of [...sizes].reverse()) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#panel'), `${size}%: the review panel with a diff open`).toEqual([]);
+        }
         // the directory view
         await page.locator('#tree-toggle').click();
         await expect(page.locator('#tree [role="treeitem"]').first()).toBeVisible({ timeout: 10_000 });
         await settle(page);
-        for (const f of Object.values(await families(page, ['#tree .row .name', '#tree h2'])).flat()) expect(f).toMatch(family);
-        expect(await clipped(page, '#tree'), 'the directory view').toEqual([]);
+        if (family) for (const f of Object.values(await families(page, ['#tree .row .name', '#tree h2'])).flat()) expect(f).toMatch(family);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#tree'), `${size}%: the directory view`).toEqual([]);
+        }
         // a file's connections (#212), from the tree: C on a file row
         const fileRow = page.locator('#tree .row.file').first();
         await fileRow.click();
@@ -224,18 +267,26 @@ for (const { font, family } of READING) {
         await page.keyboard.press('c');
         await expect(page.locator('#connections')).toBeVisible({ timeout: 10_000 });
         await settle(page);
-        for (const f of Object.values(await families(page, ['#connections h2', '#connections .row .name', '#connections .path'])).flat()) expect(f).toMatch(family);
-        expect(await clipped(page, '#connections'), 'the connections panel').toEqual([]);
-        await page.keyboard.press('Escape');
+        if (family) for (const f of Object.values(await families(page, ['#connections h2', '#connections .row .name', '#connections .path'])).flat()) expect(f).toMatch(family);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#connections'), `${size}%: the connections panel`).toEqual([]);
+        }
+        await page.getByRole('button', { name: 'Close the connections panel', exact: true }).click();
         // the help panel (the legend): its bitmap title and buttons are text, its words in the font
         await page.locator('#help-toggle').click();
         await expect(page.locator('#help-panel')).toBeVisible({ timeout: 10_000 });
         await settle(page);
         await expect(page.locator('#help-panel h2')).toHaveText('How to read the map');
-        expect(await page.locator('#help-panel :is(canvas.bitmap, .sr)').count(), 'no bitmap text, no second copy').toBe(0);
-        for (const f of Object.values(await families(page, ['#help-panel h2', '#help-panel dd', '#help-panel .how', '#help-panel .name'])).flat()) expect(f).toMatch(family);
-        expect(await clipped(page, '#help-panel'), 'the help panel').toEqual([]);
-        await page.keyboard.press('Escape');
+        if (family) {
+          expect(await page.locator('#help-panel :is(canvas.bitmap, .sr)').count(), 'no bitmap text, no second copy').toBe(0);
+          for (const f of Object.values(await families(page, ['#help-panel h2', '#help-panel dd', '#help-panel .how', '#help-panel .name'])).flat()) expect(f).toMatch(family);
+        }
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#help-panel'), `${size}%: the help panel`).toEqual([]);
+        }
+        await page.locator('#help-panel [data-key="close"]').click();
         // R4: the label canvas is still bitmap text only: no colour but the UI palette's (font text would add anti-aliased ones)
         const palette = new Set(Object.values(UI_COLOURS).map((h) => h.toLowerCase()));
         const odd = await page.$eval('#labels', (c, pal) => {
@@ -256,7 +307,7 @@ for (const { font, family } of READING) {
         expect(errors).toEqual([]);
       });
 
-      test(`the drone, crew and debris panels show all their text in it, nothing clipped, at ${W}x${H} (R2 R9)`, async ({ page }) => {
+      if (family) test(`the drone, crew and debris panels show all their text in it, nothing clipped, at ${W}x${H}, text ${sizes.join(', ')}% (R2 R9, S5 S12)`, async ({ page }) => {
         // each panel from its own start pose: only its part served, so the view frames only it (panels-720.spec.ts)
         const model = systemModel(layout());
         // a drone clear of the others and of the review panel
@@ -276,8 +327,11 @@ for (const { font, family } of READING) {
         await expect(page.locator('#drone-panel:not([hidden]) li').first()).toBeVisible({ timeout: 10_000 });
         await settle(page);
         for (const f of Object.values(await families(page, ['#drone-panel h2', '#drone-panel dd', '#drone-panel li .name', '#drone-panel .axis'])).flat()) expect(f).toMatch(family);
-        expect(await clipped(page, '#drone-panel'), 'the drone panel').toEqual([]);
-        expect(await page.$eval('#drone-panel .axis', (e) => e.getClientRects().length === 1 && e.scrollWidth <= e.clientWidth + 1), 'the timeline axis on one line, in the graph\'s width (#191)').toBe(true);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#drone-panel'), `${size}%: the drone panel`).toEqual([]);
+          expect(await page.$eval('#drone-panel .axis', (e) => e.getClientRects().length === 1 && e.scrollWidth <= e.clientWidth + 1), `${size}%: the timeline axis on one line, in the graph's width (#191)`).toBe(true);
+        }
         await server.close();
 
         // a crew member's porthole, clear of the review panel
@@ -297,7 +351,10 @@ for (const { font, family } of READING) {
         await expect(page.locator('#crew-panel:not([hidden]) li').first()).toBeVisible({ timeout: 10_000 });
         await settle(page);
         for (const f of Object.values(await families(page, ['#crew-panel h2', '#crew-panel dd', '#crew-panel li .name'])).flat()) expect(f).toMatch(family);
-        expect(await clipped(page, '#crew-panel'), 'the crew panel').toEqual([]);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#crew-panel'), `${size}%: the crew panel`).toEqual([]);
+        }
         await server.close();
 
         // a piece of debris: from Home or after `]` presses, clear of its planet, the others and the review panel
@@ -334,7 +391,10 @@ for (const { font, family } of READING) {
         await settle(page);
         for (const f of Object.values(await families(page, ['#debris-panel h2', '#debris-panel dd'])).flat()) expect(f).toMatch(family);
         expect(await page.$eval('#debris-panel .command code', (e) => getComputedStyle(e).fontFamily), 'the cleanup command stays monospace').toMatch(/monospace/);
-        expect(await clipped(page, '#debris-panel'), 'the debris panel').toEqual([]);
+        for (const size of sizes) {
+          await textSize(page, size, family);
+          expect(await clipped(page, '#debris-panel'), `${size}%: the debris panel`).toEqual([]);
+        }
       });
     }
   });

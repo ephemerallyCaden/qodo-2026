@@ -1,6 +1,7 @@
 // Labels and UI text at native resolution, outside the pixel pass (art-direction §3): the bitmap
 // font drawn as whole device-pixel blocks on a 2D canvas laid over the view. Text is only ever drawn
 // as glyph bitmaps, never parsed as HTML.
+import { contrastColour } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { FONT_HEIGHT, rasterText, textWidth } from './font.js';
 import type { Rect } from './place.js';
@@ -120,7 +121,7 @@ function bitmap(text: string, px: number, colour: string): HTMLCanvasElement {
 }
 /** A small canvas holding one line of text, for HUD controls; its accessible name lives in the DOM. */
 export function textCanvas(text: string, px: number, dpr: number, colour: string): HTMLCanvasElement {
-  const c = bitmap(text, px, colour);
+  const c = bitmap(text, px, contrastColour(colour)); // high contrast (accessibility settings S7): no dim UI text
   c.style.width = `${c.width / dpr}px`;
   c.style.height = `${c.height / dpr}px`;
   c.setAttribute('aria-hidden', 'true');

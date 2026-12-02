@@ -3,6 +3,7 @@
 // (font-pref.ts, readable-fonts R3) it is real text instead. Text only ever goes in through textContent.
 import { FONT_HEIGHT } from '../labels/font.js';
 import { textCanvas } from '../labels/overlay.js';
+import { textPx } from '../settings/a11y.js';
 import { UI_COLOURS } from './colours.js';
 import { readingFont } from './font-pref.js';
 
@@ -19,14 +20,16 @@ export function paintBitmap(el: HTMLElement, dpr = dprNow()): void {
   const text = el.dataset['text'];
   if (!text) return;
   const cssPx = Number(el.dataset['px'] ?? 2);
-  const px = Math.max(1, Math.round(cssPx * dpr));
+  const base = Math.max(1, Math.round(cssPx * dpr));
+  // the reader's text size (accessibility settings S5), in whole device px; the wordmark is a logo and keeps its size
+  const px = el.classList.contains('logo') ? base : textPx(base);
   const name = el.dataset['name'] ?? (el.dataset['name'] = el.querySelector(':scope > .sr')?.textContent ?? el.textContent ?? '');
   if (el.dataset['named'] !== undefined) { el.removeAttribute('aria-label'); delete el.dataset['named']; } // only a name this set
   if (readingFont() && !el.classList.contains('logo')) {
     const control = el instanceof HTMLButtonElement || el instanceof HTMLAnchorElement;
     el.textContent = control ? text : name;
     if (control && name !== text && !el.hasAttribute('aria-label')) { el.setAttribute('aria-label', name); el.dataset['named'] = ''; }
-    el.style.fontSize = `${FONT_HEIGHT * cssPx}px`;
+    el.style.fontSize = `${(FONT_HEIGHT * cssPx * px) / base}px`;
     return;
   }
   el.style.fontSize = '';

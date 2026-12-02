@@ -1,0 +1,89 @@
+/* The accessibility settings (docs/features/accessibility-settings.md): the HUD's gear, the dialog, the demo title
+   card's link, and the page-wide settings, which web/src/settings/a11y.ts sets as html data attributes only away
+   from their defaults, so with every setting at its default nothing here but the gear, the dialog and the link
+   applies (S10). Colours are the palette's UI roles only (virtual:commet-palette.css, AGENTS.md Rule 5). Nothing is
+   translucent, graded, shadowed or animated. */
+
+/* The gear (S2), in the HUD under the pixels slider, where reduce motion was, drawn like the directory toggle. */
+#settings-open { background: var(--space); border: 1px solid var(--rule); padding: 2px; cursor: pointer; line-height: 0; }
+#settings-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings-open canvas.icon { display: block; image-rendering: pixelated; }
+
+/* The dialog (S1): opaque, docked to the right under the HUD (--hud-bottom, ui/hud.ts; 0 before the HUD shows), so
+   the map stays in view beside it and no HUD control is covered; it scrolls inside when it's taller than the room. */
+#settings { position: fixed; inset: calc(var(--hud-bottom, 0px) + 8px) 8px auto auto; margin: 0; box-sizing: border-box;
+  width: min(54ch, 60vw); min-width: min(320px, calc(100vw - 16px)); max-width: none; max-height: calc(100vh - var(--hud-bottom, 0px) - 16px);
+  overflow: auto; padding: 8px 10px; background: var(--space); color: var(--ink); border: 1px solid var(--rule);
+  font: calc(12px * var(--ui-k, 1))/var(--settings-leading, var(--ui-leading, 1.35)) var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+#settings:not([open]) { display: none; }
+/* The map stays visible round it: the backdrop draws nothing. */
+#settings::backdrop { background: transparent; }
+#settings h2, #settings h3, #settings p { margin: 0; }
+#settings h2, #settings h3 { font-size: 1em; }
+#settings .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+#settings .note, #settings .hint, #settings th { color: var(--dim); }
+#settings button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 6px; cursor: pointer; font: inherit; }
+#settings button:focus-visible, #settings input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#settings fieldset { margin: 8px 0 0; padding: 4px 8px 6px; border: 1px solid var(--rule); min-width: 0; }
+#settings legend { padding: 0 4px; }
+#settings .choices { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+#settings label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+#settings label.check { margin-top: 4px; }
+/* S4: each font option in its own face, whatever the font now: pixel in the bitmap font (dialog.ts paintFace), the
+   reading fonts in themselves. */
+#settings .face.pixel canvas { display: block; image-rendering: pixelated; }
+#settings .face.dyslexic { font-family: 'OpenDyslexic', var(--plain-font); }
+#settings .face.plain { font-family: var(--plain-font); }
+#settings input { accent-color: var(--accent); margin: 0; width: 1em; height: 1em; flex: none; }
+#settings .hint { margin: 2px 0 0; overflow-wrap: anywhere; }
+#settings label.check + .hint { padding-left: calc(1em + 6px); }
+#settings section.keys { margin-top: 10px; }
+#settings table.keys { border-collapse: collapse; margin-top: 4px; }
+#settings table.keys th { text-align: left; font-weight: normal; }
+#settings table.keys :is(th, td) { padding: 1px 10px 1px 0; vertical-align: top; }
+#settings table.keys td:first-child { white-space: nowrap; }
+#settings kbd { font: inherit; border: 1px solid var(--rule); padding: 0 3px; }
+#settings .actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+/* The demo title card's link (S2): opens the dialog before Play, without starting the demo. */
+#demo-settings { background: var(--space); border: 0; padding: 0; color: var(--ink); font: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 2px; }
+#demo-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Text size (S5): the UI's DOM text, scaled by --ui-k; the bitmap text grows in whole device px (a11y.ts textPx).
+   The planet and scene labels on the map keep their size. The panels' widths are in ch, so they grow with it, and
+   their heights are capped, so what doesn't fit scrolls inside them. The HUD's count lines widen with their text (44ch
+   of it, still at most 40vw, clear of the controls), so they wrap less. */
+html[data-text-size="150"] { --ui-k: 1.5; }
+html[data-text-size="200"] { --ui-k: 2; }
+html[data-text-size] :is(#counts, #counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .cmd, #panel .diff, #panel .log input,
+  #demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how, .noscript) { font-size: calc(12px * var(--ui-k)); }
+html[data-text-size] :is(#drone-panel, #crew-panel, #debris-panel, #tree) :is(h2, h3, p) { font-size: inherit; }
+html[data-text-size] #demo-legend .cap { font-size: calc(10px * var(--ui-k)); }
+/* The directory view gets more of the window for its bigger text, and a row whose name and counts don't fit on one
+   line puts the counts under the name instead of past the panel's side. */
+html[data-text-size] #tree { width: min(44ch, 48vw); }
+html[data-text-size] #tree .row { flex-wrap: wrap; }
+html[data-text-size] #tree .row .tag { white-space: pre-wrap; min-width: 0; }
+/* The demo's title card widens with its text, whose bitmap lines (the pitch, the DEMO label, Play) grow too. */
+html[data-text-size] #demo-title .card { width: min(calc(52ch * var(--ui-k)), 100%); }
+
+/* Spacing (S6): wide adds letter, word and line spacing to the UI's prose text (the WCAG 1.4.12 amounts, and more
+   line height). The bitmap font keeps its own spacing, and diff, command and code text keeps its columns. */
+html[data-spacing=wide] { --wide-leading: 1.8; --settings-leading: 1.8; }
+html[data-spacing=wide][data-font=dyslexic] { --wide-leading: 2; --settings-leading: 2; }
+html[data-spacing=wide] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .log input,
+  #demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how, .ui-text, #settings) {
+  letter-spacing: 0.12em; word-spacing: 0.16em; line-height: var(--wide-leading);
+}
+html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff) { letter-spacing: normal; word-spacing: normal; }
+
+/* High contrast (S7): secondary text in the cloud's cream (--dimHigh, 14:1 on space; --dim is 6.9:1), every frame and
+   rule in the ink (19:1), solid 2 px borders and bold focus outlines, in the HUD, the panels, the dialog and the demo's
+   parts. The map draws its own colours, unchanged. */
+html[data-contrast=high] { --dim: var(--dimHigh); --rule: var(--ink); }
+html[data-contrast=high] :is(#hud button, #panel, #panel button, #panel .cmd, #panel .log input, #drone-panel, #drone-panel button, #crew-panel, #crew-panel button,
+  #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #settings, #settings button, #settings fieldset, #settings kbd,
+  #demo-title .card, #demo-label, #demo-legend, #demo-legend .top button, #demo-badge, #demo-badge button) { border-width: 2px; border-style: solid; }
+/* !important: every control's own focus rule (an id selector each) gives way to the bold outline. */
+html[data-contrast=high] :focus-visible { outline: 3px solid var(--accent) !important; outline-offset: 2px !important; }
