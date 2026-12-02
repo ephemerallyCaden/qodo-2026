@@ -104,6 +104,11 @@ export class Panel {
     if (fog !== null && this.fog !== null && key === this.fogSeen) return;
     this.fog = fog;
     this.fogSeen = key;
+    if (fog !== null && this.drafts.size > 0) {
+      // #166: a file gone at this head takes its draft with it, so it never comes back with a file of the same path.
+      const there = new Set<string>(fog.files.map((f) => f.fileId));
+      for (const id of this.drafts.keys()) if (!there.has(id)) this.drafts.delete(id);
+    }
     // No usable fog view: nothing can be listed or charted, and nothing is shown as clear (Rule 1).
     this.unavailable = fog === null;
     if (fog === null) {
@@ -124,9 +129,10 @@ export class Panel {
       if (title !== this.home.name) { this.home = { id, name: title }; this.render(); }
       return;
     }
+    // #166: drafts go with another planet only, never on a reselect of this one after a close (Qodo bd3c4661).
+    if (id !== this.home.id) this.drafts.clear();
     this.home = { id, name: title };
     this.open = null;
-    this.drafts.clear();
     // A diff still loading for the old selection must not open under the new one (Qodo local r1 #2).
     this.diffGen++;
     this.closed = false;

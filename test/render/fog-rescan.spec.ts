@@ -17,7 +17,7 @@
 //
 // Fails on session/week1 cc80abd (each test names the expectation it misses); the controls pass.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { DIFF_LIMITS, WEB_DIST, type ChartResult } from '../../src/core/contract/api.js';
@@ -312,6 +312,48 @@ test.describe('#166 a draft captain\'s log note survives a rebuild of the same f
     const kept = await note(page);
     console.log(`09654b78: after the beacon of "first" was left, the rebuilt field holds ${JSON.stringify(kept)}`);
     expect(kept).toBe('first, then more');
+  });
+
+  test('closing the panel, then a same-scan reload that reselects the same planet, keeps the draft (Qodo bd3c4661)', async ({ page }) => {
+    const f = await fixture();
+    await tooLong(f);
+    await open(page, f, 'aa');
+    await openFile(page, 'aa/one.ts');
+    await page.fill('#panel input[data-key="note"]', DRAFT);
+    await page.click('#panel button[data-key="close"]');
+    await expect.poll(() => page.$eval('#panel', (p) => (p as HTMLElement).hidden)).toBe(true);
+    touchLayout(f); // a reconnect or any reload of the same scan: the still-focused planet is selected again
+    await page.waitForSelector('#panel:not([hidden]) li button', { timeout: 10_000 });
+    await openFile(page, 'aa/one.ts');
+    const kept = await note(page);
+    console.log(`bd3c4661: after a close and a same-scan reload, the note field holds ${JSON.stringify(kept)}`);
+    expect(kept).toBe(DRAFT);
+  });
+
+  test('a rescan keeps the draft of a file still there, and drops the draft of a file it removed', async ({ page }) => {
+    const f = await fixture();
+    await tooLong(f);
+    await open(page, f, 'aa');
+    await openFile(page, 'aa/two.ts');
+    await page.fill('#panel input[data-key="note"]', 'about two');
+    await page.click('#panel button[data-key="back"]');
+    await openFile(page, 'aa/one.ts');
+    await page.fill('#panel input[data-key="note"]', DRAFT);
+    await page.click('#panel button[data-key="back"]');
+    f.commit('2026-10-10T10:00:00Z', () => rmSync(join(f.dir, 'aa/two.ts')));
+    await f.scan();
+    await expect.poll(() => summary(page), { timeout: 15_000 }).toContain('uncharted: 1 of 1 file');
+    await openFile(page, 'aa/one.ts');
+    expect(await note(page), 'a file still there keeps its draft').toBe(DRAFT);
+    await page.click('#panel button[data-key="back"]');
+    // The removed file comes back (the same path, so the same id): its old draft must not come back with it.
+    f.commit('2026-10-10T11:00:00Z', () => writeFileSync(join(f.dir, 'aa/two.ts'), 'two\n'));
+    await f.scan();
+    await expect.poll(() => summary(page), { timeout: 15_000 }).toContain('uncharted: 2 of 2 files');
+    await openFile(page, 'aa/two.ts');
+    const back = await note(page);
+    console.log(`after aa/two.ts was removed and restored, its note field holds ${JSON.stringify(back)}`);
+    expect(back).toBe('');
   });
 
   test('guard (passes today): another file\'s diff never gets the draft', async ({ page }) => {
