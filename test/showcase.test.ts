@@ -21,12 +21,13 @@ import type { DebrisDetail, DebrisView } from '../src/core/contract/debris.js';
 import type { FogView } from '../src/core/contract/fog.js';
 import type { LayoutV1 } from '../src/core/contract/layout.js';
 import type { DiffView, UnseenList } from '../src/core/contract/api.js';
-import type { DirId, FileId, PersonId, SessionKey, SnapshotV02 } from '../src/core/snapshot/types.js';
+import type { DirId, FileId, PersonId, SessionKey, Sha, SnapshotV02 } from '../src/core/snapshot/types.js';
 import { debrisDetail, debrisProblem, debrisView } from '../src/core/debris.js';
 import { homes } from '../src/core/fog/index.js';
 import { serverClient } from '../web/src/data/client.js';
 import { HEALTHY_LOOKS, lookOf, type Look } from '../web/src/model/system.js';
 import { BEACONS, buildShowcase, CHARTED, CLEARED } from './fixtures/showcase/build.js';
+import { recorderDeps } from './fixtures/showcase/debrief-deps.js';
 import { SHOWCASE_DATA_DIR, SHOWCASE_MANIFEST, type ShowcaseManifest } from './fixtures/showcase/manifest.js';
 import { BOT, CREW_NAMES, IDENTITIES, MARA, THEO, THEO_ALIAS } from './fixtures/showcase/repo.js';
 import { realTempDir } from './fixtures/tmp.js';
@@ -120,6 +121,17 @@ describe('showcase fixture build', () => {
       expect(fog.files.some((f) => f.fileId === r.fileId), 'its start is a file of the fog').toBe(true);
       expect(chainProblem(r.chain, r.files)).toBeNull();
     }
+  });
+
+  it('the debrief recorder reads a file at the commit the quiz asks for, as `commet open` does, not at HEAD (Qodo 6a0596bc, #213)', async () => {
+    // a source file changed after its first commit: its first version is not HEAD's
+    const path = git(repoDir, 'ls-tree', '-r', '--name-only', 'HEAD').find((p) => /\.ts$/.test(p) && git(repoDir, 'log', '--format=%H', '--', p).length >= 2)!;
+    const first = git(repoDir, 'log', '--format=%H', '--', path).at(-1)!;
+    const want = git(repoDir, 'rev-parse', `${first}:${path}`)[0];
+    expect(want).not.toBe(git(repoDir, 'rev-parse', `HEAD:${path}`)[0]);
+    const never = () => { throw new Error('no agent call here'); };
+    const got = await recorderDeps(repoDir, join(repoDir, '.git', 'commet'), { quizQuestions: never, debriefQuestions: never }).readFile(path, first as Sha);
+    expect(got.ok && got.blobSha).toBe(want);
   });
 
   it('makes SHA-1 commits whatever init.defaultObjectFormat says', () => {
