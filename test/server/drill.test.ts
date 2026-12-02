@@ -9,7 +9,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { HeadBlob } from '../../src/agent/send.js';
+import { headBlob, type HeadBlob } from '../../src/agent/send.js';
 import { checkDrill } from '../../src/core/agent-check.js';
 import type { AgentDrill, DrillInput } from '../../src/core/contract/agent.js';
 import { TOKEN_HEADER } from '../../src/core/contract/api.js';
@@ -174,5 +174,20 @@ describe('#206 incident drills', () => {
     expect(passes).not.toHaveBeenCalled();
     await post<DrillStartResult>(DRILL_API.start, { at: head });
     expect(asked[1]!.round).toBe(asked[0]!.round + 1);
+  });
+});
+
+describe('#206 a drill is planted in the version it was started at', () => {
+  it('reads the file at the drill\'s own head, not at a HEAD that moved before the scan caught up', async () => {
+    const r = repo();
+    expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+    const at = (await chart.readFog(r.dir)).head;
+    for (const p of ['aa/sum.ts', 'aa/two.ts', 'bb/three.ts', 'README.md']) writeFileSync(join(r.dir, p), `// moved ${p}\n`);
+    execFileSync('git', ['commit', '-qam', 'moved'], { cwd: r.dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T10:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T10:00:00Z' } });
+    const asked: DrillInput[] = [];
+    const drill = drillRoutes({ repoDir: r.dir, readFile: (path, rev) => headBlob(r.dir, path, rev), plan: async (i) => { asked.push(i); return { ok: true, drill: plant(i), cached: false, model: 'haiku' }; } });
+    expect((await drill.start({ at })).ok).toBe(true);
+    expect(asked[0]!.lines.join('\n')).not.toContain('moved');
+    expect(asked[0]!.blobSha).toBe(r.git('rev-parse', `${at}:${asked[0]!.path}`));
   });
 });

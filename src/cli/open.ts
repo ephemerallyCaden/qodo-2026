@@ -96,7 +96,7 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path, at) => headBlob(io.cwd, path, at),
         bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input) } }),
       // #206: incident drills: the planted bug lives in this server's memory only.
-      drill: drillRoutes({ repoDir: io.cwd, readFile: (path) => headBlob(io.cwd, path), plan: (input) => drillPlan({ repoDir: io.cwd, stateDir: dir }, input) }),
+      drill: drillRoutes({ repoDir: io.cwd, readFile: (path, at) => headBlob(io.cwd, path, at), plan: (input) => drillPlan({ repoDir: io.cwd, stateDir: dir }, input) }),
       // #205: today's mission, for the server's local date (the view never reads a clock).
       daily: () => readDaily(io.cwd, localDay()),
       // #208 (U9): a teammate's summary, on demand: their window diffs, rendered, through the bridge.

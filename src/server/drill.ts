@@ -19,8 +19,8 @@ export interface DrillDeps {
   repoDir: string;
   /** The bridge's drill call (§4/§5), bound to the agent context. */
   plan(input: DrillInput): Promise<DrillResult>;
-  /** A file at HEAD under §9's rules (src/agent/send.ts headBlob). */
-  readFile(path: string): Promise<HeadBlob>;
+  /** A file at commit `at` under §9's rules (src/agent/send.ts headBlob): the drill's own head, never a HEAD that moved (Qodo ab1a9bc7). */
+  readFile(path: string, at: Sha): Promise<HeadBlob>;
   /** Test seam: a new drill id. */
   newId?: () => string;
 }
@@ -77,7 +77,7 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
       let refused: Extract<HeadBlob, { error: 'not-sendable' }> | null = null;
       for (let k = 0; k < Math.min(MAX_TRIES, candidates.length); k++) {
         const f = candidates[(first + k) % candidates.length]!;
-        const sent = await deps.readFile(f.path);
+        const sent = await deps.readFile(f.path, head);
         if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent; continue; }
         const got = await deps.plan({ fileId: f.fileId, path: f.path, blobSha: sent.blobSha, lines: sent.lines, round });
         if (!got.ok) return got.reason === 'not-sendable' ? { ok: false, error: 'not-sendable', why: 'excluded' } : { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
