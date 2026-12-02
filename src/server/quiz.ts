@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
+import type { QuizPass } from '../core/contract/fog.js';
 import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody, QuizStartResult } from '../core/contract/quiz.js';
 import { changeSinceClear, fileIdOf } from '../core/fog/index.js';
 import { answer, askedPrompts, current, flag, flagAnswered, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
@@ -70,6 +71,17 @@ const WHYS: readonly string[] = ['secret', 'excluded', 'too-large', 'empty'];
 const isWhy = (v: unknown): v is NotSendableWhy => typeof v === 'string' && WHYS.includes(v);
 
 const sorted = <T>(xs: Iterable<T>, by: (x: T) => string) => [...xs].sort((a, b) => byCodepoint(by(a), by(b)));
+
+/**
+ * Records a passed quiz or a found drill (#206): each pass a file id at the head it was asked at. The one
+ * place a quiz pass is written (AGENTS.md Rule 6). All or nothing (Qodo 3f60a407): one write for every
+ * file, and when a head (or a file) left the window meanwhile, `unknown-head` with the current head, so
+ * nothing is cleared that wasn't asked about at that version.
+ */
+export async function recordPasses(repoDir: string, passes: readonly QuizPass[]): Promise<{ ok: true } | { ok: false; error: 'unknown-head'; head: Sha }> {
+  const w = await writeQuizPass(await openFogSource(repoDir), passes);
+  return w.ok ? { ok: true } : { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(repoDir)).base.snapshot.repo.head };
+}
 
 export function quizRoutes(deps: QuizDeps): QuizRoutes {
   const quizzes = new Map<string, Quiz>();
@@ -231,10 +243,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       // only once it is written (Qodo 7e53fe89): a failed write leaves the next start on the same round and pool.
       quizzes.delete(body.quizId);
       const cleared = clearedBy(quiz);
-      // All or nothing (Qodo 3f60a407): one write for every cleared file. When the quiz's head left the window,
-      // or one of its files did, while it ran, nothing is cleared that wasn't asked about at this version.
-      const w = await writeQuizPass(await openFogSource(deps.repoDir), passesOf(quiz, cleared));
-      if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
+      const w = await recordPasses(deps.repoDir, passesOf(quiz, cleared));
+      if (!w.ok) return w;
       finish(body.quizId, quiz);
       return { ...out, done: { passed: true, cleared } };
     },

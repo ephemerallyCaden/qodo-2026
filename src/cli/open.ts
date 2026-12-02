@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentStatus, debriefQuestions, localDay, quizQuestions, setAgentConsent, teammateSummary } from '../agent/bridge.js';
+import { agentStatus, debriefQuestions, drillPlan, localDay, quizQuestions, setAgentConsent, teammateSummary } from '../agent/bridge.js';
 import { headBlob } from '../agent/send.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
@@ -10,6 +10,7 @@ import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { NO_SNAPSHOT, packageWebRoot, STATE_FILES } from '../server/files.js';
 import { newToken } from '../server/guard.js';
 import { watchRefs } from '../server/refs.js';
+import { drillRoutes } from '../server/drill.js';
 import { quizRoutes } from '../server/quiz.js';
 import { startServer, type CommetServer, type ServerOptions } from '../server/server.js';
 import { applyBeacon, readBeacons } from '../state/beacons.js';
@@ -94,6 +95,8 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
       quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path, at) => headBlob(io.cwd, path, at),
         bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input) } }),
+      // #206: incident drills: the planted bug lives in this server's memory only.
+      drill: drillRoutes({ repoDir: io.cwd, readFile: (path) => headBlob(io.cwd, path), plan: (input) => drillPlan({ repoDir: io.cwd, stateDir: dir }, input) }),
       // #205: today's mission, for the server's local date (the view never reads a clock).
       daily: () => readDaily(io.cwd, localDay()),
       // #208 (U9): a teammate's summary, on demand: their window diffs, rendered, through the bridge.

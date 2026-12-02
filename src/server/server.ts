@@ -8,6 +8,7 @@ import { AGENT_API, AGENT_TIMEOUT_MS, type AgentConsent, type AgentStatus, type 
 import type { BeaconAction, BeaconResult, BeaconView } from '../core/contract/beacons.js';
 import type { CoChangeView } from '../core/contract/cochange.js';
 import { DAILY_API, type DailyView } from '../core/contract/daily.js';
+import { DRILL_API } from '../core/contract/drill.js';
 import type { CrewDetailQuery, CrewDetailResult, CrewView } from '../core/contract/crew.js';
 import type { DebrisDetailQuery, DebrisDetailResult, DebrisView } from '../core/contract/debris.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
@@ -22,8 +23,10 @@ import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
   BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery,
-  parseQuizAnswer, parseQuizFlag, parseQuizStart, parseSummaryBody, parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
+  parseDrillAnswer, parseDrillFileQuery, parseDrillHint, parseDrillStart, parseQuizAnswer, parseQuizFlag, parseQuizStart, parseSummaryBody, parseTourSeenAction, parseUnseenQuery,
+  sameOrigin, tokenMatches,
 } from './guard.js';
+import type { DrillRoutes } from './drill.js';
 import type { QuizRoutes } from './quiz.js';
 import { watchState, type StateWatcher } from './watch.js';
 
@@ -97,6 +100,8 @@ export interface ServerOptions {
    * quiz or pending question) or 400 (any other refusal).
    */
   quiz?: QuizRoutes;
+  /** #206: incident drills (src/server/drill.ts). Without it, the /api/drill/* routes answer 501; statuses as the quiz's. */
+  drill?: DrillRoutes;
   /** #205: today's mission (src/state/daily.ts). Without it, `GET /api/daily` answers 501. */
   daily?: () => Promise<DailyView>;
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
@@ -247,6 +252,10 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     [AGENT_API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
     [AGENT_API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
     [AGENT_API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
+    [DRILL_API.start, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillStart, (d, b) => d.start(b)) }],
+    [DRILL_API.answer, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillAnswer, (d, b) => d.answer(b)) }],
+    [DRILL_API.hint, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillHint, (d, b) => d.hint(b)) }],
+    [DRILL_API.file, { method: 'GET', handle: (req, res) => drillFile(req, res) }],
     [DAILY_API, {
       method: 'GET',
       handle: async (req, res) => {
@@ -361,6 +370,27 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     if (!body) return sendJson(res, 400, { ok: false, error: 'not a quiz request' });
     if (!o.quiz) return sendJson(res, 501, { ok: false, error: 'the quiz is not available' });
     const r = await run(o.quiz, body);
+    sendJson(res, quizStatus(r), r);
+  }
+
+  /** #206: one drill write. The body is checked exactly first; the answers map as the quiz's do. */
+  async function drillPost<B>(req: IncomingMessage, res: ServerResponse, parse: (v: unknown) => B | null,
+    run: (d: DrillRoutes, body: B) => Promise<{ ok: boolean; error?: string; head?: string | undefined }>): Promise<void> {
+    const parsed = await jsonBody(req, res, 'drill requests');
+    if (parsed === undefined) return;
+    const body = parse(parsed);
+    if (!body) return sendJson(res, 400, { ok: false, error: 'not a drill request' });
+    if (!o.drill) return sendJson(res, 501, { ok: false, error: 'drills are not available' });
+    const r = await run(o.drill, body);
+    sendJson(res, quizStatus(r), r);
+  }
+
+  /** #206: the bugged copy, read-only, from server memory. */
+  async function drillFile(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const id = parseDrillFileQuery(req.url ?? '');
+    if (!id) return sendJson(res, 400, { ok: false, error: 'expected exactly drillId=<drill id>' });
+    if (!o.drill) return sendJson(res, 501, { ok: false, error: 'drills are not available' });
+    const r = await o.drill.file(id);
     sendJson(res, quizStatus(r), r);
   }
 

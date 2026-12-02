@@ -1,0 +1,178 @@
+// #206: incident drills end to end on a real repo and a real 127.0.0.1 socket, with a fake bridge planting
+// a checked bug. The gates hold; nothing gives the file or line away before its step; the bugged copy is
+// served read-only from memory, and the work tree, the index and every file under the repo are
+// byte-identical after a drill (AC5); finding the line clears the file once through the quiz module's pass,
+// and giving up clears nothing.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HeadBlob } from '../../src/agent/send.js';
+import { checkDrill } from '../../src/core/agent-check.js';
+import type { AgentDrill, DrillInput } from '../../src/core/contract/agent.js';
+import { TOKEN_HEADER } from '../../src/core/contract/api.js';
+import { DRILL_API, type DrillAnswerResult, type DrillFileResult, type DrillHintResult, type DrillStartResult } from '../../src/core/contract/drill.js';
+import { drillRoutes } from '../../src/server/drill.js';
+import { newToken } from '../../src/server/guard.js';
+import { startServer, type CommetServer } from '../../src/server/server.js';
+import * as chart from '../../src/state/chart.js';
+import { cli } from '../fixtures/cli.js';
+import { req } from '../fixtures/http.js';
+import { realTempDir } from '../fixtures/tmp.js';
+
+vi.mock('../../src/state/chart.js', async (orig) => {
+  const real = await orig<typeof import('../../src/state/chart.js')>();
+  return { ...real, writeQuizPass: vi.fn(real.writeQuizPass) };
+});
+const passes = vi.mocked(chart.writeQuizPass);
+
+const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude-206') };
+const MARK = 'drill-canary-6f1e';
+
+/** A checked bug in whatever file the drill picked: its first non-blank line, changed. */
+function plant(i: DrillInput): AgentDrill {
+  const n = i.lines.findIndex((l) => l.trim() !== '') + 1;
+  const d = checkDrill({ symptom: 'Totals come out one too high.', error: `RangeError: ${MARK}`, explanation: 'The changed line adds one.',
+    hints: ['Look where the money is handled.', 'The file that adds things up.', 'A line that returns a sum.'],
+    patch: { startLine: n, endLine: n, lines: [`${i.lines[n - 1]} // ${MARK}`] }, bug: { startLine: n, endLine: n } }, { lines: i.lines });
+  if (!d) throw new Error('the planted bug must pass checkDrill');
+  return d;
+}
+
+function repo() {
+  const dir = realTempDir('commet-drill206-');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  git('init', '-q', '-b', 'main');
+  for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) git('config', k!, v!);
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  for (const [p, t] of [['aa/sum.ts', 'export function sum(xs: number[]): number {\n  return xs.reduce((a, b) => a + b, 0);\n}\n'],
+    ['aa/two.ts', 'export const two = 2;\n'], ['bb/three.ts', 'export const three = 3;\n'], ['README.md', '# r\n']]) write(p!, t!);
+  git('add', '-A');
+  execFileSync('git', ['commit', '-q', '-m', 'c'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T09:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T09:00:00Z' } });
+  const readFile = async (path: string): Promise<HeadBlob> => {
+    const lines = execFileSync('git', ['cat-file', 'blob', `HEAD:${path}`], { cwd: dir, encoding: 'utf8' }).split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    return { ok: true, blobSha: git('rev-parse', `HEAD:${path}`), lines };
+  };
+  /** Every file under the repo, .git included, by path and content hash; and git's own view of the tree and index. */
+  const fingerprint = () => {
+    const files: Record<string, string> = {};
+    const walk = (d: string) => {
+      for (const e of readdirSync(d, { withFileTypes: true })) {
+        const p = join(d, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (e.isFile()) files[p.slice(dir.length + 1)] = createHash('sha256').update(readFileSync(p)).digest('hex');
+      }
+    };
+    walk(dir);
+    return { files, status: git('status', '--porcelain=v1', '--untracked-files=all'), index: createHash('sha256').update(readFileSync(join(dir, '.git', 'index'))).digest('hex') };
+  };
+  return { dir, git, readFile, fingerprint };
+}
+
+describe('#206 incident drills', () => {
+  const r = repo();
+  let server: CommetServer;
+  let token = '';
+  let planted: AgentDrill[] = [];
+  let head = '';
+  const post = async <T>(path: string, body: unknown, headers: Record<string, string> = { [TOKEN_HEADER]: token }) => {
+    const res = await req(server.port, { method: 'POST', path, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    return { status: res.status, body: JSON.parse(res.body) as T, raw: res.body };
+  };
+  const get = async <T>(path: string) => {
+    const res = await req(server.port, { method: 'GET', path, headers: { [TOKEN_HEADER]: token } });
+    return { status: res.status, body: JSON.parse(res.body) as T };
+  };
+  let asked: DrillInput[] = [];
+
+  beforeAll(async () => {
+    expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+    head = (await chart.readFog(r.dir)).head;
+  });
+  beforeEach(async () => {
+    passes.mockClear();
+    planted = [];
+    asked = [];
+    token = newToken();
+    server = await startServer({ stateDir: join(r.dir, '.git', 'commet'), webRoot: join(r.dir, 'no-web'), port: 0, token, pollMs: 100,
+      drill: drillRoutes({ repoDir: r.dir, readFile: r.readFile, plan: async (i) => { asked.push(i); const d = plant(i); planted.push(d); return { ok: true, drill: d, cached: false, model: 'haiku' }; } }) });
+    return () => server.close();
+  });
+
+  it('keeps the gates and exact bodies', async () => {
+    expect((await post(DRILL_API.start, { at: head }, {})).status).toBe(401);
+    expect((await post(DRILL_API.start, { at: head }, { [TOKEN_HEADER]: token, origin: 'http://evil.example' })).status).toBe(403);
+    for (const bad of [{ at: 'HEAD' }, { at: head, home: 'd_000000000000' }, [head]]) expect((await post(DRILL_API.start, bad)).status, JSON.stringify(bad)).toBe(400);
+    const D = 'A'.repeat(22);
+    for (const bad of [{ drillId: D, step: 'planet' }, { drillId: D, step: 'planet', home: '../x' }, { drillId: D, step: 'line', line: 0 }, { drillId: D, step: 'file', fileId: 'f_1' },
+      { drillId: 'short', step: 'reveal' }, { drillId: D, step: 'reveal', extra: 1 }]) expect((await post(DRILL_API.answer, bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await get(`${DRILL_API.file}?drillId=${D}&x=1`)).status).toBe(400);
+    expect((await post(DRILL_API.answer, { drillId: D, step: 'reveal' })).status).toBe(404);
+    expect((await post(DRILL_API.start, { at: 'f'.repeat(40) })).body).toEqual({ ok: false, error: 'unknown-head', head });
+    expect(asked).toHaveLength(0);
+  });
+
+  it('a whole drill: planet, file, line, a hint, the read-only bugged copy, the diff after, and the file cleared once; the repo untouched', async () => {
+    const before = r.fingerprint();
+    const s = await post<DrillStartResult>(DRILL_API.start, { at: head });
+    if (!s.body.ok) throw new Error(JSON.stringify(s.body));
+    const target = asked[0]!;
+    const plan = planted[0]!;
+    // Nothing names the file or the line yet.
+    expect(s.body).toEqual({ ok: true, drillId: s.body.drillId, symptom: plan.symptom, error: plan.error, step: 'planet', hintsUsed: 0 });
+    expect(s.raw).not.toContain(target.path);
+    expect((await get(`${DRILL_API.file}?drillId=${s.body.drillId}`)).status).toBe(404);
+    const id = s.body.drillId;
+    const fog = await chart.readFog(r.dir);
+    const home = (await chart.openFogSource(r.dir)).base.home.get(target.fileId) ?? 'star';
+    const wrongHome = home === 'star' ? fog.planets[0]!.dirId : 'star';
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home: wrongHome })).body).toEqual({ ok: true, correct: false, step: 'planet' });
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'file', fileId: target.fileId })).status).toBe(404); // not this step yet
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home })).body).toEqual({ ok: true, correct: true, step: 'file' });
+    const h = await post<DrillHintResult>(DRILL_API.hint, { drillId: id });
+    expect(h.body).toEqual({ ok: true, step: 'file', hint: plan.hints[1], hintsUsed: 1 });
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'file', fileId: target.fileId })).body).toEqual({ ok: true, correct: true, step: 'line' });
+    // The bugged copy, from memory: HEAD's lines except the patched one.
+    const f = await get<DrillFileResult>(`${DRILL_API.file}?drillId=${id}`);
+    if (!f.body.ok) throw new Error('no file');
+    expect(f.body.path).toBe(target.path);
+    f.body.lines.forEach((l, i) => (i + 1 === plan.bug.startLine ? expect(l).toContain(MARK) : expect(l).toBe(target.lines[i])));
+    // Mid-drill too, nothing on disk holds the planted line.
+    expect(JSON.stringify(r.fingerprint().files)).toBe(JSON.stringify(before.files));
+    const wrong = plan.bug.startLine === 1 ? 2 : 1;
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'line', line: wrong })).body).toEqual({ ok: true, correct: false, step: 'line' });
+    expect(passes).not.toHaveBeenCalled();
+    const done = await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'line', line: plan.bug.startLine });
+    expect(done.body).toEqual({ ok: true, correct: true, step: 'line', done: {
+      found: true, fileId: target.fileId, path: target.path, bug: plan.bug, explanation: plan.explanation, cleared: [target.fileId],
+      change: { startLine: plan.patch.startLine, before: target.lines.slice(plan.patch.startLine - 1, plan.patch.endLine), after: plan.patch.lines },
+    } });
+    expect(passes).toHaveBeenCalledTimes(1);
+    expect((await chart.readFog(r.dir)).files.find((x) => x.fileId === target.fileId)?.state).toBe('clear');
+    // AC5: the work tree and the index are byte-identical; only Commet's own chart state took the pass.
+    const after = r.fingerprint();
+    expect(after.status).toBe(before.status);
+    expect(after.index).toBe(before.index);
+    const changed = Object.keys(after.files).filter((p) => after.files[p] !== before.files[p]);
+    expect(changed.every((p) => p.startsWith('.git/commet/'))).toBe(true);
+    for (const p of Object.keys(after.files)) if (statSync(join(r.dir, p)).size < 1 << 20) expect(readFileSync(join(r.dir, p), 'utf8').includes(MARK), p).toBe(false);
+    // Over: the id answers nothing more.
+    expect((await post(DRILL_API.answer, { drillId: id, step: 'reveal' })).status).toBe(404);
+  });
+
+  it('giving up shows the change and clears nothing; the next drill plants a new round', async () => {
+    const s = await post<DrillStartResult>(DRILL_API.start, { at: head });
+    if (!s.body.ok) throw new Error('no drill');
+    const g = await post<DrillAnswerResult>(DRILL_API.answer, { drillId: s.body.drillId, step: 'reveal' });
+    expect(g.body).toMatchObject({ ok: true, correct: false, done: { found: false, cleared: [] } });
+    expect(passes).not.toHaveBeenCalled();
+    await post<DrillStartResult>(DRILL_API.start, { at: head });
+    expect(asked[1]!.round).toBe(asked[0]!.round + 1);
+  });
+});
