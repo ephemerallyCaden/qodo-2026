@@ -11,7 +11,7 @@ import { checkQuizFile } from '../../../web/src/mission/check.js';
 import { MissionPanel, SHOWN_LINE, type MissionHost } from '../../../web/src/mission/panel.js';
 import { poolFor, RIGHT_CHOICE } from '../../fixtures/quiz.js';
 
-type Listener = (e: { key: string; preventDefault(): void }) => void;
+type Listener = (e: { key: string; shiftKey: boolean; preventDefault(): void }) => void;
 
 /** Just enough of an element. */
 class FakeEl {
@@ -23,6 +23,7 @@ class FakeEl {
   hidden = false;
   type = '';
   tabIndex = -1;
+  disabled = false;
   focused = 0;
   readonly dataset: Record<string, string> = {};
   readonly attrs = new Map<string, string>();
@@ -36,7 +37,12 @@ class FakeEl {
   setAttribute(k: string, v: string) { this.attrs.set(k, v); }
   getAttribute(k: string) { return this.attrs.get(k) ?? null; }
   addEventListener(type: string, fn: Listener) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
-  fire(type: string, key = '') { for (const fn of this.on.get(type) ?? []) fn({ key, preventDefault() {} }); }
+  /** Runs the listeners; true when one called preventDefault. */
+  fire(type: string, key = '', shiftKey = false): boolean {
+    let prevented = false;
+    for (const fn of this.on.get(type) ?? []) fn({ key, shiftKey, preventDefault() { prevented = true; } });
+    return prevented;
+  }
   contains(x: unknown): boolean { return x === this || this.children.some((c) => c.contains(x)); }
   focus() { this.focused++; doc.activeElement = this; }
   scrollIntoView() {}
@@ -44,6 +50,11 @@ class FakeEl {
   querySelector(sel: string): FakeEl | null {
     const m = /^\[data-key="(.+)"\]$/.exec(sel);
     return m ? this.all().find((e) => e.dataset['key'] === m[1]) ?? null : null;
+  }
+  /** Only the selector the panel's focus trap asks for: enabled buttons and tab stops, in document order. */
+  querySelectorAll(sel: string): FakeEl[] {
+    if (sel !== 'button:not(:disabled), [tabindex="0"]') throw new Error(`the fake has no selector ${sel}`);
+    return this.all().filter((e) => (e.tag === 'button' && !e.disabled) || e.tabIndex === 0);
   }
   text(): string { return [this.textContent, ...this.children.map((c) => c.text())].filter(Boolean).join(' '); }
   byClass(c: string) { return this.all().filter((e) => e.className.split(' ').includes(c)); }
@@ -306,5 +317,57 @@ describe('the mission panel, PR #288 round 1', () => {
     const text = first.children[1]!.textContent;
     expect(text.length).toBe(SHOWN_LINE + 1);
     expect(text.endsWith('…')).toBe(true);
+  });
+});
+
+describe('the mission panel, #288 follow-up', () => {
+  /** Answers the shown question (right) and leaves that answer hanging. */
+  async function hangAnswer(f: ReturnType<typeof fakeQuiz>) {
+    f.quiz.answer = () => new Promise(() => {});
+    const q = f.pool.find((x) => x.prompt === prompt())!;
+    if (q.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    else { await flush(); button('file')!.fire('keydown', 'Enter'); }
+    await flush();
+    expect(root.getAttribute('aria-busy')).toBe('true');
+  }
+
+  it('a request still out when the mission closes leaves it not busy (Qodo 23a3f731)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await hangAnswer(f);
+    p.close();
+    expect(root.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('a request still out when the mission restarts leaves the new one not busy (Qodo 23a3f731)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await hangAnswer(f);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    expect(prompt()).toBeDefined();
+    expect(root.getAttribute('aria-busy')).toBe('false');
+  });
+
+  it('is a modal dialog named by its title, and Tab and Shift+Tab stay inside it (Qodo 62c1dd80)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    expect(root.getAttribute('role')).toBe('dialog');
+    expect(root.getAttribute('aria-modal')).toBe('true');
+    const title = root.all().find((e) => e.tag === 'h2')!;
+    expect(root.getAttribute('aria-labelledby')).toBe(title.id);
+    expect(title.id).toBe('mission-title');
+    const stops = root.querySelectorAll('button:not(:disabled), [tabindex="0"]');
+    expect(stops.length).toBeGreaterThan(1);
+    const [first, last] = [stops[0]!, stops.at(-1)!];
+    last.focus();
+    expect(root.fire('keydown', 'Tab')).toBe(true);
+    expect(doc.activeElement).toBe(first); // round from the last to the first
+    expect(root.fire('keydown', 'Tab', true)).toBe(true);
+    expect(doc.activeElement).toBe(last); // and back
+    root.fire('keydown', 'Tab', true);
+    expect(doc.activeElement).toBe(stops.at(-2)); // Shift+Tab steps back through the rest
   });
 });

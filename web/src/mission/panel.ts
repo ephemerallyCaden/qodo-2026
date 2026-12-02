@@ -72,10 +72,25 @@ export class MissionPanel {
 
   constructor(private readonly host: MissionHost, root?: HTMLElement) {
     this.root = root ?? MissionPanel.element();
+    // A modal dialog while open (Qodo 62c1dd80), as the consent card and the tour card are: named by its title,
+    // Tab and Shift+Tab kept inside it, Escape ends it.
+    this.root.setAttribute('role', 'dialog');
+    this.root.setAttribute('aria-modal', 'true');
+    this.root.setAttribute('aria-labelledby', 'mission-title');
     this.root.addEventListener('keydown', (e) => {
-      if ((e as KeyboardEvent).key !== 'Escape') return;
+      const k = e as KeyboardEvent;
+      if (k.key === 'Escape') {
+        e.preventDefault();
+        this.close();
+        return;
+      }
+      if (k.key !== 'Tab') return;
+      const stops = [...this.root.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')];
+      if (stops.length === 0) return;
       e.preventDefault();
-      this.close();
+      const at = stops.indexOf(document.activeElement as HTMLElement);
+      const to = k.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at < 0 || at >= stops.length - 1 ? 0 : at + 1);
+      stops[to]!.focus({ preventScroll: true });
     });
   }
 
@@ -97,6 +112,7 @@ export class MissionPanel {
   /** Starts a mission on `target` (a retry is the same call again: the server asks fresh questions). */
   async start(target: MissionTarget): Promise<void> {
     const gen = ++this.gen;
+    this.root.setAttribute('aria-busy', 'false'); // an old mission's request out never marks the new one busy (Qodo 23a3f731)
     if (!this.open) {
       const a = document.activeElement;
       this.opener = a instanceof HTMLElement && !this.root.contains(a) ? a : null;
@@ -149,6 +165,7 @@ export class MissionPanel {
   close(): void {
     if (!this.open) return;
     this.gen++;
+    this.root.setAttribute('aria-busy', 'false'); // a request still out belongs to the closed mission (Qodo 23a3f731)
     this.root.hidden = true;
     this.root.replaceChildren();
     this.run = null;
@@ -258,6 +275,7 @@ export class MissionPanel {
     const top = el('div', undefined, 'top');
     const t = this.target!;
     const title = el('h2', missionTitle(t, this.run?.mode));
+    title.id = 'mission-title';
     top.append(title);
     if (this.run?.recorded) top.append(el('span', 'recorded', 'tag'));
     top.append(this.button('close', 'end mission', () => this.close(), 'End the mission and close it'));
