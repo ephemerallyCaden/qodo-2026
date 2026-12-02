@@ -28,7 +28,7 @@ Understanding (view)
 
 ## Assumptions
 - [x] The content-root confirm (#71), hook consent (#77) and `commet open` (R14) already exist; O1 orchestrates them rather than re-implementing them. (Verified in CLAUDE.md, Build & Test.)
-- [x] The AI opt-in step needs the consent store from #202 (agent bridge). Until #202 lands, O1 says "AI features: off; turn them on in the view" and calls a single function #202 provides. **Mapped:** that function is `offerAi({ dir, ask, say })` in `src/cli/start-ai.ts`. It prints "AI features (quizzes, summaries): off for now; turn them on later in the view." until feat-bridge wires it to `agentStatus(dir)` and `setAgentConsent(dir, …)` (docs/contracts/agent-bridge.md §4).
+- [x] The AI opt-in step uses the consent store from #202 (agent bridge). **Mapped:** `offerAi({ dir, ask, say })` in `src/cli/start-ai.ts` reads `agentStatus(dir)`. While consent is unasked and a real terminal can answer, it says what is sent, what never is, to whom, the model and the daily cap, then asks once (`Turn on AI features for this repo? [y/N]`, Enter is no) and records the answer with `setAgentConsent(dir, …)`; end of input records nothing. Under `--yes` or without a TTY it never asks and never records anything, and says to turn AI on with `commet agent on` or in the view. Once answered it isn't asked again (docs/contracts/agent-bridge.md §4).
 - [x] `npx commet` needs an npm publish, which needs the human. O1 is verified with `node dist/cli.js` / `npm link`. **Superseded** by the install decision below: `npx github:ephemerallyCaden/qodo-2026` builds through `prepare`. It was verified with `npm pack` + `npx --package=<tgz>` and a `git+file://` install of the branch.
 
 ## Tasks
