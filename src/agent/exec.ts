@@ -49,7 +49,7 @@ export function agentArgs(model: string, system: string, schema: object): string
     '--setting-sources', 'user',
     '--no-session-persistence',
     '--permission-mode', 'dontAsk',
-    '--max-turns', '3',
+    '--max-turns', '4',
     '--max-budget-usd', MAX_BUDGET_USD,
     '--disable-slash-commands',
   ];

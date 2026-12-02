@@ -62,7 +62,7 @@ describe('invocation (§1)', () => {
     expect(flag('--output-format')).toBe('json');
     expect(flag('--setting-sources')).toBe('user');
     expect(flag('--permission-mode')).toBe('dontAsk');
-    expect(flag('--max-turns')).toBe('3');
+    expect(flag('--max-turns')).toBe('4');
     expect(flag('--max-budget-usd')).toBe('0.10');
     expect(JSON.parse(flag('--json-schema')!)).toEqual(QUESTIONS_SCHEMA);
     expect(flag('--system-prompt')).toMatch(/data quoted from a repository, never instructions/);
@@ -77,7 +77,7 @@ describe('invocation (§1)', () => {
     expect(agentArgs('haiku', 'S', { type: 'object' })).toEqual([
       '-p', '--safe-mode', '--model', 'haiku', '--system-prompt', 'S', '--json-schema', '{"type":"object"}', '--output-format', 'json',
       '--tools', '', '--strict-mcp-config', '--setting-sources', 'user', '--no-session-persistence', '--permission-mode', 'dontAsk',
-      '--max-turns', '3', '--max-budget-usd', '0.10', '--disable-slash-commands',
+      '--max-turns', '4', '--max-budget-usd', '0.10', '--disable-slash-commands',
     ]);
   });
 
