@@ -32,9 +32,6 @@ export function clearByFog(files: readonly FileId[], fog: Pick<FogView, 'files'>
   return files.every((id) => level.get(id) === 'clear');
 }
 
-/** The notice's one switch, kept in this browser only: "off" stops every later offer. */
-export const NOTICE_KEY = 'commet.debrief-notice';
-
 /**
  * Which session the notice offers after a drone refresh, or null. `seen` holds every session key this visit
  * has drawn before (the first load fills it and offers nothing: those sessions aren't new); a session is new
@@ -47,8 +44,8 @@ export function noticeFor(sessions: readonly DroneSession[], seen: ReadonlySet<s
   return fresh[0] ?? null;
 }
 
-/** Whether the notice may show now: never while a mission is open (it never interrupts one), never once turned off. */
-export const noticeAllowed = (o: { missionOpen: boolean; off: boolean }): boolean => !o.missionOpen && !o.off;
+/** Whether the notice may show now: never while a mission is open (it never interrupts one). */
+export const noticeAllowed = (o: { missionOpen: boolean }): boolean => !o.missionOpen;
 
 /** The notice's words: what's new and where, and what pressing it does. */
 export function noticeText(s: DroneSession, homeName: string): string {

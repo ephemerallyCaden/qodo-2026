@@ -1,6 +1,6 @@
 // The debrief through the live drone controller over the real view (#213 AC 1–3): the panel's button starts a
 // debrief mission on its session; a session that appears after a rescan is offered once by the notice, never
-// on the first load, held while a mission is open and shown when it closes, never once turned off; a passed
+// on the first load, held while a mission is open and shown when it closes; a passed
 // debrief marks its drone's label and panel at once.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DroneSession, DroneView } from '../../../src/core/contract/drones.js';
@@ -44,7 +44,6 @@ const NEW: DroneSession = { ...miniDrones.sessions[0]!, key: 's_dddddddddddd' as
 class FakeNotice {
   shownText: string[] = [];
   open = false;
-  off = false;
   onDebrief = () => {};
   show(t: string) { this.shownText.push(t); this.open = true; }
   hide() { this.open = false; }
@@ -101,7 +100,7 @@ describe('the debrief through the drone controller', () => {
     expect(notice.shownText).toHaveLength(1);
   });
 
-  it('holds the offer while a mission is open and shows it when it closes; never once turned off (AC 2)', async () => {
+  it('holds the offer while a mission is open and shows it when it closes (AC 2)', async () => {
     await refresh(miniDrones);
     missionOpen = true;
     await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
@@ -110,10 +109,6 @@ describe('the debrief through the drone controller', () => {
     ctl.offerHeld();
     expect(notice.shownText).toHaveLength(1);
     ctl.offerHeld(); // shown once
-    expect(notice.shownText).toHaveLength(1);
-    notice.off = true;
-    const another = { ...NEW, key: 's_eeeeeeeeeeee' as DroneSession['key'] };
-    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW, another] });
     expect(notice.shownText).toHaveLength(1);
   });
 

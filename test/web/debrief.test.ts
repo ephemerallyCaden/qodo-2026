@@ -55,10 +55,9 @@ describe('the notice', () => {
     expect(noticeFor([session(6, { endedAt: '2026-12-02T15:00:00Z' }), session(5, { endedAt: '2026-12-02T15:00:00Z' })], seen)?.key).toBe(session(5).key);
   });
 
-  it('never shows while a mission is open, or once turned off', () => {
-    expect(noticeAllowed({ missionOpen: false, off: false })).toBe(true);
-    expect(noticeAllowed({ missionOpen: true, off: false })).toBe(false);
-    expect(noticeAllowed({ missionOpen: false, off: true })).toBe(false);
+  it('never shows while a mission is open', () => {
+    expect(noticeAllowed({ missionOpen: false })).toBe(true);
+    expect(noticeAllowed({ missionOpen: true })).toBe(false);
   });
 
   it('says what is new and where, in plain words', () => {

@@ -119,8 +119,7 @@ export class Drones {
   offerHeld(): void {
     const s = this.pending;
     if (!s) return;
-    if (this.notice.off) { this.pending = null; return; }
-    if (!noticeAllowed({ missionOpen: this.host.missionOpen(), off: false })) return;
+    if (!noticeAllowed({ missionOpen: this.host.missionOpen() })) return;
     this.pending = null;
     if (!this.data?.sessions.some((x) => x.key === s.key)) return; // gone with a rescan meanwhile
     const text = noticeText(s, this.homeName(s));

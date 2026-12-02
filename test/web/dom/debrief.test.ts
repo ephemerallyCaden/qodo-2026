@@ -1,11 +1,11 @@
 // The debrief in the drone panel and the notice (#213 AC 1–3), against a small fake document: the panel offers
 // "quiz me on what this session changed" only where a debrief can run, says "debriefed" once it is, and the
-// notice is dismissable, never takes the keyboard, and "don't offer again" is kept in this browser's store.
+// notice is dismissable and never takes the keyboard.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DroneSession } from '../../../src/core/contract/drones.js';
 import type { SessionKey } from '../../../src/core/snapshot/types.js';
 import { DEBRIEF_BUTTON } from '../../../web/src/drones/debrief.js';
-import { DebriefNotice, type NoticeStore } from '../../../web/src/drones/notice.js';
+import { DebriefNotice } from '../../../web/src/drones/notice.js';
 import { DronePanel } from '../../../web/src/drones/panel.js';
 
 type Listener = (e: { key: string; preventDefault(): void }) => void;
@@ -82,36 +82,27 @@ describe('the drone panel offers the debrief (#213 AC 1, 3)', () => {
 });
 
 describe('the notice (#213 AC 2)', () => {
-  const store = (v: string | null = null): NoticeStore & { v: string | null } => {
-    const s = { v, get: () => s.v, set: (x: string) => { s.v = x; } };
-    return s;
-  };
-
   it('shows the offer without taking the keyboard, and starts the debrief from "debrief it"', () => {
-    const n = new DebriefNotice(store());
+    const n = new DebriefNotice();
     let asked = 0;
     n.onDebrief = () => { asked++; };
     n.show('A new claude-code session changed files on src/core. Debrief it: a short quiz on what it changed.');
     const el = n.element as unknown as FakeEl;
     expect(el.hidden).toBe(false);
-    expect(el.all().filter((c) => c.tag === 'button').map((b) => b.textContent)).toEqual(['debrief it', 'not now', "don't offer again"]);
+    expect(el.all().filter((c) => c.tag === 'button').map((b) => b.textContent)).toEqual(['debrief it', 'not now']);
     expect(el.all().some((c) => c.focused > 0)).toBe(false);
     el.button('debrief it')!.click();
     expect(asked).toBe(1);
     expect(el.hidden).toBe(true);
   });
 
-  it('"not now" only closes it; "don\'t offer again" turns every later offer off in this browser', () => {
-    const s = store();
-    const n = new DebriefNotice(s);
+  it('"not now" only closes it, starting nothing', () => {
+    const n = new DebriefNotice();
+    let asked = 0;
+    n.onDebrief = () => { asked++; };
     n.show('x');
     (n.element as unknown as FakeEl).button('not now')!.click();
     expect(n.open).toBe(false);
-    expect(n.off).toBe(false);
-    n.show('x');
-    (n.element as unknown as FakeEl).button("don't offer again")!.click();
-    expect(n.open).toBe(false);
-    expect(s.v).toBe('off');
-    expect(new DebriefNotice(s).off).toBe(true);
+    expect(asked).toBe(0);
   });
 });
