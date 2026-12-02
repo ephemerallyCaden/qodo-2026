@@ -364,6 +364,11 @@ describe('GATE_JQ', () => {
     expect(new Set(qodoCalls)).toEqual(new Set(['read', '--version)"']));
   });
 
+  it('is self-contained on main: no repo file, script or action at run time', () => {
+    const code = readFileSync(WORKFLOW, 'utf8').split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+    expect(code).not.toMatch(/factory\/|test\/|\.github\/|\bnpm\b|GITHUB_WORKSPACE|checkout|^\s*-?\s*uses:|(?:^|\s)\.\/|^\s*(?:source|\.)\s+\S/m);
+  });
+
   it('says it runs only from the default branch (d3cceeb2)', () => {
     const header = readFileSync(WORKFLOW, 'utf8').split('\non:')[0]!;
     expect(header).toMatch(/Runs only once this file is on the default branch \(main\)/);
