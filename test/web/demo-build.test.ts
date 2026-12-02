@@ -143,13 +143,14 @@ describe('demo build', () => {
     expect(hits.every((h) => !h.excerpt.includes('someone/notes'))).toBe(true); // masked, as every hit
   });
 
-  it('reads each file with the SHA-256 of its bytes, and passes the pinned font while an unpinned binary with a path in it fails (readable-fonts R8)', () => {
+  it('reads each file as its bytes for the scan to hash, and passes the pinned font while an unpinned binary with a path in it fails (readable-fonts R8)', () => {
     const site = tempDir('commet-demo-site-');
     mkdirSync(join(site, 'assets'));
     writeFileSync(join(site, 'index.html'), '<!doctype html><title>demo</title>');
     copyFileSync(join(ROOT, 'web/src/fonts/OpenDyslexic-Regular.woff2'), join(site, 'assets', 'OpenDyslexic-Regular-lDhYFwX0.woff2'));
     const files = siteFiles(site);
-    expect(files.map((f) => [f.path, PINNED_BINARIES.has(f.sha256)])).toEqual([['assets/OpenDyslexic-Regular-lDhYFwX0.woff2', true], ['index.html', false]]);
+    expect(files.map((f) => [f.path, f.bytes instanceof Uint8Array && PINNED_BINARIES.has(createHash('sha256').update(f.bytes).digest('hex'))])).toEqual([['assets/OpenDyslexic-Regular-lDhYFwX0.woff2', true], ['index.html', false]]);
+    expect(Buffer.compare(files[0]!.bytes, readFileSync(join(ROOT, 'web/src/fonts/OpenDyslexic-Regular.woff2'))), 'the bytes as on disk').toBe(0);
     expect(siteHits(site)).toEqual([]);
     writeFileSync(join(site, 'assets', 'OpenDyslexic-Regular-Zz99.woff2'), Buffer.concat([Buffer.from([0x77, 0x4f, 0x46, 0x32, 0xff, 0]), Buffer.from(' D:\\Users\\dan\\notes '), Buffer.from([0x80, 1])]));
     expect(siteHits(site).map((h) => `${h.rule} @ ${h.where}`)).toEqual(["absolute path @ the demo build's dist/demo/assets/OpenDyslexic-Regular-Zz99.woff2"]);

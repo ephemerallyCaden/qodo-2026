@@ -104,7 +104,8 @@ describe('bundleOf', () => {
     const b = bundleOf(dest);
     expect(b.files).toEqual(['assets/a.js', 'index.html']);
     const sha = (t: string) => createHash('sha256').update(t).digest('hex');
-    expect(b.contents).toEqual([{ path: 'assets/a.js', sha256: sha('x;\n'), text: 'x;\n' }, { path: 'index.html', sha256: sha('<!doctype html>\n'), text: '<!doctype html>\n' }]);
+    const b64 = (s: string) => Buffer.from(s).toString('base64');
+    expect(b.contents).toEqual([{ path: 'assets/a.js', sha256: sha('x;\n'), base64: b64('x;\n') }, { path: 'index.html', sha256: sha('<!doctype html>\n'), base64: b64('<!doctype html>\n') }]);
   });
   it('stops on a link the build made in dist/web, which this process would read through outside the sandbox', () => {
     const secret = join(tempDir('commet-vp-prep-'), 'id');

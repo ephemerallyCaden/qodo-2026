@@ -118,8 +118,11 @@ export function buildTree(dest: string, log: string, side: string, profile: stri
   return { ms: Date.now() - t0 };
 }
 
-/** What one build wrote into dist/web: the digest and file list, and each file's sha256 and its bytes as text (for the privacy scan). */
-export interface BuiltBundle extends Bundle { contents: { path: string; sha256: string; text: string }[] }
+/**
+ * What one build wrote into dist/web: the digest and file list, and each file's sha256 (the served-bytes check) and
+ * its bytes in base64, which the privacy scan decodes and hashes itself (a pinned binary, readable-fonts R8).
+ */
+export interface BuiltBundle extends Bundle { contents: { path: string; sha256: string; base64: string }[] }
 
 /**
  * dist/web, every file's path and bytes digested in codepoint order of path, each file read once. Files
@@ -148,7 +151,7 @@ export function bundleOf(dest: string): BuiltBundle {
   const contents = files.map((path) => {
     const bytes = readFileSync(join(root, path));
     h.update(`${path}\0`).update(bytes).update('\0');
-    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), text: bytes.toString('utf8') };
+    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), base64: bytes.toString('base64') };
   });
   return { digest: h.digest('hex'), files, contents };
 }

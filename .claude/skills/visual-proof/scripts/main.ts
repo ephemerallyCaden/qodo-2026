@@ -147,7 +147,7 @@ async function run(a: RunArgs): Promise<number> {
       const { ms } = buildTree(trees[side], join(scratch, `build-${side}.log`), side, profile);
       // Read under the sandbox: a process the build left could swap a link in (Qodo af83b6b5)
       bundles[side] = sandboxedBundle(self, trees[side], side, profile);
-      refuse(bundleHits(side, bundles[side].contents, { literals: machinePaths, library }));
+      refuse(bundleHits(side, bundles[side].contents.map((f) => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') })), { literals: machinePaths, library }));
       record.step(`Build ${side} (${rev.short})`, [...block(screened([...cmds, `sandbox-exec npm run build   # in ${trees[side]}, ${secs(ms)}, output in $SCRATCH/build-${side}.log`], `the ${side} build step`)),
         `dist/web: ${bundles[side].files.join(', ')}; sha256 ${bundles[side].digest}`]);
     }
