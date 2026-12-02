@@ -328,8 +328,10 @@ test.describe('demo site', () => {
       const v = await visit(page);
       await page.waitForFunction(() => (document.getElementById('view') as HTMLCanvasElement | null)?.width === 960);
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked'); // ×3, and the stacked card fits
-      // larger text, as a text-size setting or a reading font makes it: the stacked card would scroll, so side by side
-      await page.evaluate(() => { for (const e of document.querySelectorAll<HTMLElement>('#demo-title .lede, #demo-title .fine')) e.style.fontSize = '17px'; });
+      // larger text, as the 200% text size makes it (24 px): the stacked card would scroll, so side by side. At 17 px it
+      // depended on the machine's monospace font: on CI's the card's text wrapped less and the stacked card still fit,
+      // which the rule rightly kept stacked (PR #305 CI).
+      await page.evaluate(() => { for (const e of document.querySelectorAll<HTMLElement>('#demo-title .lede, #demo-title .fine')) e.style.fontSize = '24px'; });
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'side');
       await page.evaluate(() => { for (const e of document.querySelectorAll<HTMLElement>('#demo-title .lede, #demo-title .fine')) e.style.fontSize = ''; });
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked');
