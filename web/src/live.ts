@@ -28,7 +28,7 @@ import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
 import { ensureAgentConsent } from './agent/consent.js';
-import { DailyChip } from './mission/daily.js';
+import { DailyChip, refreshOnWake } from './mission/daily.js';
 import { MissionPanel } from './mission/panel.js';
 import { missionFile } from './mission/target.js';
 import type { View } from './view.js';
@@ -149,6 +149,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     const v = await client.daily().catch(() => null); // a chip that can't be read just isn't shown
     if (gen === dailyGen) daily.set(v && v.head === drawnHead ? v : null);
   };
+  // A new day while the page sits open: asked again on waking and every few minutes (Qodo 598579be).
+  if (client.daily) refreshOnWake(() => void refreshDaily(), { doc: document, win: window, every: (fn, ms) => setInterval(fn, ms), stop: (h) => clearInterval(h as ReturnType<typeof setInterval>) });
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
   const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
     const f = file ?? missionFile(view.fog, home);

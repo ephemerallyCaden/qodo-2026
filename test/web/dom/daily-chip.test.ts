@@ -2,7 +2,7 @@
 // hidden with no mission; text only through textContent; and its checks refuse a malformed answer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DailyView } from '../../../src/core/contract/daily.js';
-import { checkDaily, DailyChip, dailyText } from '../../../web/src/mission/daily.js';
+import { checkDaily, DAILY_EVERY_MS, DailyChip, dailyText, refreshOnWake } from '../../../web/src/mission/daily.js';
 
 class FakeEl {
   children: FakeEl[] = [];
@@ -60,5 +60,30 @@ describe('the daily mission chip (#205)', () => {
     expect(checkDaily({ ...view(false), day: 'today' }).ok).toBe(false);
     expect(checkDaily({ ...view(false), mission: { ...view(false).mission, why: 'random' } }).ok).toBe(false);
     expect(checkDaily({ ...view(false), done: 'yes' }).ok).toBe(false);
+  });
+});
+
+describe('today\'s mission follows a new day while the page is open (Qodo 598579be)', () => {
+  it('asks again when the tab shows or the window gets focus, and every ten minutes; never reads a clock', () => {
+    let asked = 0;
+    const on = new Map<string, () => void>();
+    const timers: { fn: () => void; ms: number }[] = [];
+    const doc = { hidden: true, addEventListener: (t: string, fn: () => void) => { on.set(`doc:${t}`, fn); }, removeEventListener: (t: string) => { on.delete(`doc:${t}`); } };
+    const win = { addEventListener: (t: string, fn: () => void) => { on.set(`win:${t}`, fn); }, removeEventListener: (t: string) => { on.delete(`win:${t}`); } };
+    let stopped: unknown = null;
+    const stop = refreshOnWake(() => { asked++; }, { doc, win, every: (fn, ms) => { timers.push({ fn, ms }); return 7; }, stop: (h) => { stopped = h; } });
+    on.get('doc:visibilitychange')!();
+    expect(asked).toBe(0); // hidden: nothing to show it on
+    doc.hidden = false;
+    on.get('doc:visibilitychange')!();
+    on.get('win:focus')!();
+    expect(asked).toBe(2);
+    expect(timers).toEqual([{ fn: expect.any(Function), ms: DAILY_EVERY_MS }]);
+    expect(DAILY_EVERY_MS).toBe(600_000);
+    timers[0]!.fn();
+    expect(asked).toBe(3);
+    stop();
+    expect(on.size).toBe(0);
+    expect(stopped).toBe(7);
   });
 });

@@ -53,3 +53,30 @@ export class DailyChip {
     if (had) node.focus({ preventScroll: true });
   }
 }
+
+/** How often an open page asks again, so a new day's mission shows without a reload (the day is the server's). */
+export const DAILY_EVERY_MS = 10 * 60 * 1000;
+
+interface WakeEnv {
+  doc: { hidden: boolean; addEventListener(type: 'visibilitychange', fn: () => void): void; removeEventListener(type: 'visibilitychange', fn: () => void): void };
+  win: { addEventListener(type: 'focus', fn: () => void): void; removeEventListener(type: 'focus', fn: () => void): void };
+  every(fn: () => void, ms: number): unknown;
+  stop(handle: unknown): void;
+}
+
+/**
+ * Asks for today's mission again whenever the server's day may have moved on while the page sat open (Qodo
+ * 598579be): the tab shown again, the window focused, and every DAILY_EVERY_MS. No clock is read here: the
+ * day is whatever the server answers. Returns the function that stops it.
+ */
+export function refreshOnWake(refresh: () => void, env: WakeEnv): () => void {
+  const shown = () => { if (!env.doc.hidden) refresh(); };
+  env.doc.addEventListener('visibilitychange', shown);
+  env.win.addEventListener('focus', refresh);
+  const timer = env.every(refresh, DAILY_EVERY_MS);
+  return () => {
+    env.doc.removeEventListener('visibilitychange', shown);
+    env.win.removeEventListener('focus', refresh);
+    env.stop(timer);
+  };
+}
