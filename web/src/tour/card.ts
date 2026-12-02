@@ -141,8 +141,14 @@ export class TourCard implements CardLike {
     const counter = this.bitmap('p', `${index + 1} / ${count}`, `Step ${index + 1} of ${count}`);
     counter.classList.add('count');
     top.append(counter, this.button('skip', 'skip tour', 'Skip the tour', () => this.on.skip()));
-    const title = this.bitmap('h2', step.title, step.title);
+    // The welcome card's title is plain DOM text under an empty `.tour-logo` hook, which Commet's logo drops into
+    // later (that work owns it): no wordmark is drawn here. The other titles are bitmap text, as the panels' are.
+    const welcome = step.id === 'welcome';
+    const title = welcome ? document.createElement('h2') : this.bitmap('h2', step.title, step.title);
+    if (welcome) { title.className = 'plain'; title.textContent = step.title; }
     title.id = 'tour-title';
+    const logo = document.createElement('div');
+    logo.className = 'tour-logo';
     const words = document.createElement('div');
     words.id = 'tour-text';
     for (const t of step.text) {
@@ -156,7 +162,7 @@ export class TourCard implements CardLike {
     back.disabled = index === 0;
     const last = index === count - 1;
     actions.append(back, this.button('next', last ? 'finish' : 'next', last ? 'Finish the tour' : 'Next step', () => this.on.next()));
-    this.root.replaceChildren(top, title, words, actions);
+    this.root.replaceChildren(...(welcome ? [top, logo, title, words, actions] : [top, title, words, actions]));
     for (const e of this.root.querySelectorAll<HTMLElement>('.bitmap-host')) paintBitmap(e, this.dpr);
     // a rescale rebuilds the card: the keyboard stays on the same button
     if (had) this.root.querySelector<HTMLElement>(`[data-key="${had}"]`)?.focus({ preventScroll: true });

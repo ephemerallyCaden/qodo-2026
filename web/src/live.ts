@@ -217,7 +217,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const release = () => view.pass.canvas.focus({ preventScroll: true });
   const tour = new Tour(liveTourHost({ view, client, announce: (t) => hud.announce(t), release, redraw: () => redraw(), drones, crew, debris,
     home: () => { goHome(); setFocus(null); }, focus: (i) => setFocus(i), deselect, ready: () => extras,
-    still: () => atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving() }));
+    still: () => atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving(),
+    hudBottom: () => hud.bottom(), frame: () => shown(), pose: () => rig.pose(), focused: () => focus }));
   const help = opts.help ?? new Legend(helpParts());
   help.release = release;
   help.replay = () => tour.start();

@@ -28,6 +28,8 @@ export interface TourHost {
   release(): void;
   /** What the card must not cover: the HUD's controls and every open panel, window CSS px. */
   avoid(): Box[];
+  /** What it should rather not cover, when it can help it: the info lines, the planets' discs. */
+  prefer?(): Box[];
   /** The window's size, CSS px. */
   window(): { w: number; h: number };
   /** The element a card points at, outlined while it shows; null when the view has none. */
@@ -114,7 +116,7 @@ export class Tour {
     const win = this.host.window();
     const size = this.card.size();
     if (at && at.w === size.w && at.h === size.h && stillClear(at, win, this.host.avoid())) return;
-    this.card.moveTo(placeCard(size, win, this.host.avoid()));
+    this.card.moveTo(placeCard(size, win, this.host.avoid(), this.host.prefer?.() ?? []));
   }
 
   scale(px: number, dpr: number): void {
@@ -139,7 +141,7 @@ export class Tour {
     this.host.go(step.stop);
     this.point(step.point);
     this.card.show(step, this.index, this.steps.length);
-    this.card.moveTo(placeCard(this.card.size(), this.host.window(), this.host.avoid()));
+    this.card.moveTo(placeCard(this.card.size(), this.host.window(), this.host.avoid(), this.host.prefer?.() ?? []));
   }
 
   private point(p: Point | null): void {

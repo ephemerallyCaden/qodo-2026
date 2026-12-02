@@ -2,7 +2,9 @@
 // the data client, so live.ts only builds it. The things a card can point at are found in the page, so the
 // start-here list (#210) and the daily mission (#205) light up when they land: any element marked
 // `data-tour="start-here"` or `data-tour="mission"` (its `data-tour-text` saying what it suggests).
+import type { OrbitPose } from '../camera/pose.js';
 import type { DataClient } from '../data/client.js';
+import { discBoxes } from '../drones/dock.js';
 import type { View } from '../view.js';
 import type { Box } from './place.js';
 import type { Point, Stop, Suggestion } from './steps.js';
@@ -27,6 +29,11 @@ export interface LiveTourDeps {
   ready(): Promise<unknown>;
   /** The camera is still where the first map put it: not moved, not focused. */
   still(): boolean;
+  /** The HUD's bottom edge (Hud.bottom(): its controls and count lines), the frame drawn, the camera and the focused planet. */
+  hudBottom(): number;
+  frame(): number;
+  pose(): OrbitPose;
+  focused(): number | null;
 }
 
 /** The elements the card stays clear of: the HUD's controls and counts, every panel and the demo's badge. */
@@ -74,6 +81,13 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
     announce: (t) => d.announce(t),
     release: () => d.release(),
     avoid: () => AVOID.flatMap((id) => shownBox(document.getElementById(id)) ?? []),
+    // rather not over the HUD's band and the info lines under it (top left), nor a planet's disc (the panels' docks do the same, #198)
+    prefer: () => {
+      const m = d.view.model, canvas = d.view.labels.canvas, c = canvas.getBoundingClientRect();
+      if (!m || c.height === 0 || canvas.height === 0) return [];
+      const info = c.top + (d.view.infoEnd(d.focused()) * c.height) / canvas.height;
+      return [{ x: 0, y: 0, w: innerWidth, h: Math.max(d.hudBottom(), info) }, ...discBoxes(m, d.frame(), d.pose(), { x: c.left, y: c.top, w: c.width, h: c.height })];
+    },
     window: () => ({ w: innerWidth, h: innerHeight }),
     target(point: Point) {
       if (point === 'start-here' || point === 'mission') return marked(point);

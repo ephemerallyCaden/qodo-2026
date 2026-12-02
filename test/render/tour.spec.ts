@@ -74,7 +74,7 @@ async function cardProblems(page: Page): Promise<string[]> {
   }
   return out;
 }
-const title = (page: Page) => page.$eval('#tour-title .sr', (e) => e.textContent ?? '');
+const title = (page: Page) => page.$eval('#tour-title', (e) => e.textContent ?? '');
 const focusIn = (page: Page) => page.evaluate(() => {
   const a = document.activeElement as HTMLElement | null;
   return a?.closest('#tour') ? `tour:${a.dataset['key'] ?? a.tagName}` : a?.id || a?.tagName || 'none';

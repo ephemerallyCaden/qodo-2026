@@ -207,6 +207,8 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #tour h2, #tour p { margin: 0; }
 #tour .top, #tour .actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #tour .count { color: var(--dim); }
+#tour .tour-logo:empty { display: none; } /* the welcome card's hook for Commet's logo, empty until it lands */
+#tour h2.plain { font: bold 14px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
 #tour #tour-text { display: flex; flex-direction: column; gap: 6px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #tour button { background: var(--space); border: 1px solid var(--rule); padding: 3px 6px; cursor: pointer; line-height: 0; }
 #tour button[data-key=next] { border-color: var(--accent); }

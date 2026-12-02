@@ -239,6 +239,14 @@ describe('the tour\'s state machine', () => {
     expect(stillClear(c.card.at!, { w: 1280, h: 720 }, h.host.avoid())).toBe(true);
   });
 
+  it('keeps off what the host would rather it didn\'t cover (the info lines, a planet\'s disc) when a spot clear of both exists', () => {
+    const h = fakeHost();
+    h.host.prefer = () => [{ x: 600, y: 600, w: 80, h: 80 }]; // a disc under the bottom centre
+    const c = fakeCard();
+    new Tour(h.host, c.make).start();
+    expect(c.card.at).toMatchObject({ x: 8, y: 720 - 8 - 180 }); // bottom left, the next spot
+  });
+
   it('starts on its own only when the flag says not seen, after the first drones, crew and debris are in', async () => {
     for (const seen of [true, false]) {
       const h = fakeHost({ seen: async () => seen });
@@ -372,10 +380,24 @@ describe('the card\'s DOM', () => {
     const text = root.all().filter((e) => e.tag === 'p' && e.parent?.id === 'tour-text').map((e) => e.textContent);
     expect(text).toEqual(step.text);
     expect(root.all().find((e) => e.id === 'tour-title')).toBeDefined();
+    expect(root.all().some((e) => e.className === 'tour-logo')).toBe(false); // only the welcome card has the logo's hook
     expect(root.all().filter((e) => e.tag === 'button').map((b) => b.dataset['key'])).toEqual(['skip', 'back', 'next']);
     c.hide(() => { throw new Error('the map was still there'); });
     expect(root.hidden).toBe(true);
     expect(doc.activeElement).toBe(map);
+  });
+
+  it('titles the welcome card in plain DOM text under an empty logo hook: no wordmark drawn', () => {
+    const { c } = card();
+    c.show(tourSteps(facts())[0]!, 0, 7);
+    const kids = root.children;
+    const logo = kids.findIndex((e) => e.className === 'tour-logo');
+    const title = kids.findIndex((e) => e.id === 'tour-title');
+    expect([logo, title]).toEqual([1, 2]);
+    expect(kids[logo]!.children).toEqual([]);
+    expect(kids[title]!.textContent).toBe('welcome aboard, captain');
+    expect(kids[title]!.classList.contains('bitmap-host')).toBe(false);
+    expect(root.all().some((e) => /commet/i.test(e.dataset['text'] ?? ''))).toBe(false);
   });
 
   it('traps Tab in its buttons, Escape skips, arrows step, and Back is off on the first card', () => {
