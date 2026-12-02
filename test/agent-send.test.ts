@@ -185,3 +185,22 @@ describe('only src/agent/exec.ts spawns the agent (§1)', () => {
     expect(all.find((f) => f.rel === 'agent/find.ts')!.text).not.toMatch(/child_process|spawn\(/);
   });
 });
+
+describe('realAgentExec (§1): argv only, stdin in, its process group killed on timeout', () => {
+  it('pipes stdin, passes only the env given, and kills the whole group after the timeout', async () => {
+    const { realAgentExec } = await import('../src/agent/exec.js');
+    // The test's own environment is never inherited: only what the bridge passes.
+    process.env['DROP'] = 'leaked';
+    const echo = await realAgentExec('/bin/sh', ['-c', 'cat; printf "|%s|%s" "$KEEP" "$DROP"'], { timeoutMs: 10_000, input: 'hello; $(touch pwned)', env: { KEEP: 'k', PATH: '/usr/bin:/bin' } });
+    delete process.env['DROP'];
+    expect(echo).toMatchObject({ code: 0, stdout: 'hello; $(touch pwned)|k|', timedOut: false });
+    const dir = realTempDir('commet-agent-exec-');
+    const marker = join(dir, 'child-survived');
+    // A grandchild that would write the marker after 2 s: the timeout must take it down with its parent.
+    const slow = await realAgentExec('/bin/sh', ['-c', `(sleep 2; touch '${marker}') & sleep 30`], { timeoutMs: 200, env: { PATH: '/usr/bin:/bin' } });
+    expect(slow).toMatchObject({ code: null, timedOut: true });
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(() => readFileSync(marker)).toThrow();
+    expect(await realAgentExec(join(dir, 'missing'), [], { timeoutMs: 1000 })).toMatchObject({ code: null, error: 'ENOENT' });
+  });
+});
