@@ -4,7 +4,7 @@ import { isUtf8 } from 'node:buffer';
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import { API, TOKEN_HEADER, type ChartResult, type DiffQuery, type DiffResult, type LiveEvent, type ResourceEvent, type UnseenQuery, type UnseenResult } from '../core/contract/api.js';
 import { beaconTextProblem } from '../core/beacons.js';
-import { AGENT_API, type AgentConsent, type AgentStatus } from '../core/contract/agent.js';
+import { AGENT_API, type AgentConsent, type AgentStatus, type SummaryBody, type SummaryResult } from '../core/contract/agent.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../core/contract/beacons.js';
 import type { CoChangeView } from '../core/contract/cochange.js';
 import { DAILY_API, type DailyView } from '../core/contract/daily.js';
@@ -22,7 +22,7 @@ import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
   BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery,
-  parseQuizAnswer, parseQuizFlag, parseQuizStart, parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
+  parseQuizAnswer, parseQuizFlag, parseQuizStart, parseSummaryBody, parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
 } from './guard.js';
 import type { QuizRoutes } from './quiz.js';
 import { watchState, type StateWatcher } from './watch.js';
@@ -62,6 +62,12 @@ export interface ServerOptions {
   crewDetail?: (q: CrewDetailQuery) => Promise<CrewDetailResult>;
   /** #212 (U14): the import view, from the same pair as the fog. Without it, `GET /api/imports` answers 501. */
   imports?: () => Promise<ImportView>;
+  /**
+   * #208: one teammate's AI summary, written by the user's own agent (agent bridge §7). Without it,
+   * `POST /api/summary` answers 501. Its result maps to 200 (a summary, or a refusal the view explains:
+   * the agent unavailable, nothing sendable), 409 (another head) or 404 (not a teammate).
+   */
+  summary?: (body: SummaryBody) => Promise<SummaryResult>;
   /** R13: the debris, from the same pair as the fog. Without it, `GET /api/debris` answers 501. */
   debris?: () => Promise<DebrisView>;
   /** R13: one piece's panel, from the same pair. Without it, `GET /api/debris-detail` answers 501. */
@@ -117,6 +123,8 @@ const MAX_BODY = 4096;
 const MAX_STREAMS = 32;
 /** At most this many diffs run at once (#75); past it, 503. */
 const MAX_DIFFS = 4;
+/** At most this many summaries are read and written at once (#208); past it, 503. The bridge runs one agent call at a time anyway. */
+const MAX_SUMMARIES = 2;
 /** One diff gets this long before git is stopped and the answer is 503. */
 export const DIFF_TIMEOUT_MS = 10_000;
 
@@ -143,6 +151,7 @@ type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 export async function startServer(o: ServerOptions): Promise<CommetServer> {
   const streams = new Set<ServerResponse>();
   let diffs = 0;
+  let summaries = 0;
   let port = 0;
   let bundle = await loadBundle(o.webRoot);
   const webMissing = bundle === null;
@@ -198,6 +207,7 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
         : sendJson(res, 501, { error: 'crew view not available' }),
     }],
     [API.crewDetail, { method: 'GET', handle: (req, res) => crewDetail(req, res) }],
+    [AGENT_API.summary, { method: 'POST', handle: (req, res) => summary(req, res) }],
     [API.debris, {
       method: 'GET',
       handle: async (_req, res) => o.debris
@@ -257,6 +267,26 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     if (!o.crewDetail) return sendJson(res, 501, { ok: false, error: 'not available' });
     const r = await o.crewDetail(q);
     sendJson(res, readStatus(r), r);
+  }
+
+  /**
+   * #208: one teammate's summary. POST only: it costs the user's agent calls and writes the bridge's cache,
+   * so nothing generates it on a GET or a prefetch. The body is checked before anything is read.
+   */
+  async function summary(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const parsed = await jsonBody(req, res, 'summary requests');
+    if (parsed === undefined) return;
+    const body = parseSummaryBody(parsed);
+    if (!body) return sendJson(res, 400, { ok: false, error: 'expected exactly person=<person id> and at=<full commit id>' });
+    if (!o.summary) return sendJson(res, 501, { ok: false, error: 'not available' });
+    if (summaries >= MAX_SUMMARIES) return sendJson(res, 503, { ok: false, error: 'a summary is already being written; try again' });
+    summaries++;
+    try {
+      const r = await o.summary(body);
+      sendJson(res, r.ok ? 200 : r.error === 'unknown-head' ? 409 : r.error === 'not-found' ? 404 : 200, r);
+    } finally {
+      summaries--;
+    }
   }
 
   /** R13: one piece's panel. The query is checked before anything is read; refusals are fixed text. */

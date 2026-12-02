@@ -2,7 +2,7 @@
 // so each one has a direct unit test as well as the real-socket round trips in test/server.test.ts.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { STAR_HOME, type DiffQuery, type UnseenQuery } from '../core/contract/api.js';
-import type { AgentConsent } from '../core/contract/agent.js';
+import type { AgentConsent, SummaryBody } from '../core/contract/agent.js';
 import type { BeaconAction } from '../core/contract/beacons.js';
 import type { CrewDetailQuery } from '../core/contract/crew.js';
 import type { DebrisDetailQuery } from '../core/contract/debris.js';
@@ -200,4 +200,17 @@ export function parseQuizFlag(value: unknown): QuizFlagBody | null {
   const o = value as Record<string, unknown>;
   return bodyKeys(value) === 'questionId,quizId' && typeof o['quizId'] === 'string' && QUIZ_ID.test(o['quizId']) && questionId(o['questionId'])
     ? { quizId: o['quizId'], questionId: o['questionId'] } : null;
+}
+
+/**
+ * A `SummaryBody` (#208) with exactly the contract's keys, or null: a person id and the head the view
+ * shows. Anything else is refused, not coerced.
+ */
+export function parseSummaryBody(value: unknown): SummaryBody | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const o = value as Record<string, unknown>;
+  if (Object.keys(o).sort().join(',') !== 'at,person') return null;
+  const { at, person } = o;
+  return typeof at === 'string' && SHA.test(at) && typeof person === 'string' && PERSON_ID.test(person)
+    ? { person: person as PersonId, at } : null;
 }
