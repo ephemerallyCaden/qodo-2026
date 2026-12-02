@@ -72,6 +72,7 @@ describe('commet chart on a real repo', () => {
     expect(row(out, 'src')).toEqual([2, 1, 1, 0, 0]);
     expect(row(out, 'star')).toEqual([1, 0, 1, 0, 0]);
     expect(out).toContain('0 of 1 planets with nothing fogged');
+    expect(out).toContain('Mastery is understood by weight'); // #210: the percent is by weight, and it says so
   });
 
   it('charting a file records its id and commit (ids and SHAs only, 0600) and moves it to haze, never clear', async () => {

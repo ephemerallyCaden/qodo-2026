@@ -48,24 +48,28 @@ const unknownHead = (head: string) => new CommetError(`the snapshot changed whil
 /** Paths are shown as git has them; one holding control characters is quoted so it can't drive the terminal. */
 export const label = (path: string) => (/\p{Cc}/u.test(path) ? JSON.stringify(path) : path);
 
-interface Row { name: string; files: number; fogged: number; haze: number; clear: number }
-const row = (name: string): Row => ({ name, files: 0, fogged: 0, haze: 0, clear: 0 });
+/** A row's files by level, and (#210) their weight and the clear files' weight. */
+interface Row { name: string; files: number; fogged: number; haze: number; clear: number; weight: number; clearWeight: number }
+const row = (name: string): Row => ({ name, files: 0, fogged: 0, haze: 0, clear: 0, weight: 0, clearWeight: 0 });
 
-/** Per-planet, star and total counts by state, and the row each file is counted in. */
+/** Per-planet, star and total counts by state and weight, and the row each file is counted in. */
 function tally(src: FogSource, fog: FogView) {
   const names = new Map(src.base.snapshot.dirs.map((d) => [d.id, d.path]));
   const planets = new Map(fog.planets.map((p) => [p.dirId, row(label(names.get(p.dirId) ?? p.dirId))]));
   const [star, total] = [row('star'), row('total')];
   const rowOf = new Map<FileId, Row>();
-  for (const f of fog.files) {
+  fog.files.forEach((f, i) => {
     const id = src.base.home.get(f.fileId);
     const r = (id && planets.get(id)) || star;
+    const weight = fog.mastery.files[i]!.weight;
     for (const x of [r, total]) {
       x.files++;
       x[f.state]++;
+      x.weight += weight;
+      if (f.state === 'clear') x.clearWeight += weight;
     }
     rowOf.set(f.fileId, r);
-  }
+  });
   return { planets: [...planets.values()].sort((a, b) => byCodepoint(a.name, b.name)), star, total, rowOf };
 }
 
@@ -87,14 +91,16 @@ async function status(src: FogSource, io: Io): Promise<number> {
   const fog = await currentFog(src);
   const { planets, star, total } = tally(src, fog);
   const width = Math.max(6, ...[...planets, star].map((r) => r.name.length));
-  const cells = (r: Row) => [r.name, r.files, r.fogged, r.haze, r.clear, `${masteryPercent(r.clear, r.files)}%`];
+  const cells = (r: Row) => [r.name, r.files, r.fogged, r.haze, r.clear, `${masteryPercent(r.clearWeight, r.weight)}%`];
   const line = ([name, ...rest]: (string | number)[]) => `${String(name).padEnd(width)}  ${rest.map((v) => String(v).padStart(8)).join('')}\n`;
   const unfogged = planets.filter((p) => p.fogged === 0).length;
   io.stdout(`fog at ${short(fog.head)}, baseline ${fog.baseline ? short(fog.baseline) : 'none'}\n`
     + line(['planet', 'files', 'fogged', 'misted', 'clear', 'mastery'])
     + [...planets, star, total].map((r) => line(cells(r))).join('')
     + `${unfogged} of ${planets.length} planets with nothing fogged. Misted is read, clear is understood (a quiz passed); `
-    + 'the star holds root files, unmatched tests and test data\n');
+    + 'the star holds root files, unmatched tests and test data\n'
+    + 'Mastery is understood by weight: a file weighs more for its size, its changes in the window and the files that change with it; '
+    + 'config, lockfiles and generated files weigh least\n');
   return 0;
 }
 
