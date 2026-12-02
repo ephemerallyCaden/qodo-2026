@@ -388,7 +388,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const intro = i.change
         ? `Write quiz questions about what changed in the file below since an earlier version: only about its changed lines (the changed attribute). Round ${i.round}.`
         : `Write quiz questions about the file below. Round ${i.round}.`;
-      const inputKey = `${i.blobSha}|${i.change?.base ?? ''}|${i.round}`;
+      // The path too (Qodo 839869cc): one blob at two paths gets questions whose cites name each path.
+      const inputKey = `${i.path}|${i.blobSha}|${i.change?.base ?? ''}|${i.round}`;
       return questions(await run(dir, questionsJob('quiz', inputKey, files, i.change !== undefined, i.avoid, intro)));
     },
     async debriefQuestions(d, i) {

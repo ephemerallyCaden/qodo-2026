@@ -360,3 +360,27 @@ describe('state files (§3)', () => {
     expect(readdirSync(join(u.home, 'away'))).toEqual([]);
   });
 });
+
+describe('the quiz cache, per path (Qodo 839869cc)', () => {
+  it('one blob at two paths gets each its own questions, and each stays cached', async () => {
+    const { bridge, dir, fake } = await setup(['quiz-ok']);
+    const other = 'lib/zoom.ts';
+    const moved = recording('quiz-ok');
+    const asOther = JSON.parse(JSON.stringify(moved.result).replaceAll(SAMPLE_PATH, other)) as typeof moved.result;
+    fake.exec = (async (cmd, args, opts) => {
+      if (args[0] === '--help') return { code: 0, stdout: 'Usage: claude [options]\n  --safe-mode\n  --json-schema <schema>\n', stderr: '', timedOut: false };
+      fake.calls.push({ cmd, args, opts });
+      return { code: 0, stdout: JSON.stringify(String(opts.input).includes(`path="${other}"`) ? asOther : moved.result), stderr: '', timedOut: false };
+    });
+    const deps: BridgeDeps = { exec: fake.exec, env: { PATH: '/nonexistent', HOME: dir, COMMET_AGENT_CLI: join(dir, 'claude') }, home: dir, today: () => DAY };
+    const b = createBridge(deps);
+    expect((await b.quizQuestions(dir, quizInput())).ok).toBe(true);
+    expect((await b.quizQuestions(dir, quizInput({ path: other }))).ok).toBe(true);
+    expect(fake.calls).toHaveLength(2);
+    // Both are kept: the first path's questions are still a hit.
+    expect(await b.quizQuestions(dir, quizInput())).toMatchObject({ ok: true, cached: true });
+    expect(await b.quizQuestions(dir, quizInput({ path: other }))).toMatchObject({ ok: true, cached: true });
+    expect(fake.calls).toHaveLength(2);
+    void bridge;
+  });
+});
