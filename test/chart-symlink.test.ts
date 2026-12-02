@@ -3,7 +3,7 @@
 // `repoPath`), but the snapshot keys a tracked symlink by its own path, so an absolute path to a
 // tracked link charts its target, or is refused when the target is outside the repo or missing.
 // Rule 1: charting clears fog only for the file that was reviewed. Every case runs on a real repo.
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -106,5 +106,60 @@ describe('commet chart and commet beacon name a tracked symlink by its own path 
     expect([rel.code, rel.err]).toEqual([2, "commet: lib/a.ts isn't in the latest snapshot (excluded, uncommitted or newer than the scan: run `commet scan`)\n"]);
     const abs = await run('chart', join(dir, 'lib', 'a.ts'));
     expect([abs.code, charted()]).toEqual([rel.code, []]);
+  });
+});
+
+describe('an absolute path whose `..` follows a link steps out of the link\'s target, as the OS does (#96, Qodo e26caa90)', () => {
+  // Qodo's layout: <p>/repo/link -> <p>/outside, so <p>/repo/link/../src/a.ts is <p>/src/a.ts on disk,
+  // another file than the tracked <p>/repo/src/a.ts it reads as.
+  let parent: string;
+  let dir: string;
+  const chartJson = () => join(dir, '.git', 'commet', 'chart.json');
+  const beaconsJson = () => join(dir, '.git', 'commet', 'beacons.json');
+  const charted = (): string[] => existsSync(chartJson())
+    ? (JSON.parse(readFileSync(chartJson(), 'utf8')) as { charts: { fileId: string }[] }).charts.map((c) => c.fileId) : [];
+  const run = (...args: string[]) => cli(args, dir, env);
+
+  beforeAll(async () => {
+    parent = realTempDir('commet-dotdot-');
+    const repo = miniRepo([{ id: 'c1', at: '2026-10-01T09:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
+    dir = join(parent, 'repo');
+    renameSync(repo.dir, dir);
+    mkdirSync(join(parent, 'outside'));
+    mkdirSync(join(parent, 'src'));
+    writeFileSync(join(parent, 'src', 'a.ts'), 'export const notTheRepo = 1;\n');
+    symlinkSync(join(parent, 'outside'), join(dir, 'link'));
+    expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+  });
+
+  beforeEach(() => {
+    rmSync(chartJson(), { force: true });
+    rmSync(beaconsJson(), { force: true });
+  });
+
+  it('`commet chart` and `commet beacon` refuse <repo>/link/../src/a.ts, which names <p>/src/a.ts, not the tracked src/a.ts', async () => {
+    const chart = await run('chart', join(dir, 'link') + '/../src/a.ts');
+    expect([chart.code, chart.err, charted()]).toEqual([2, 'commet: that path is not a file in this repository\n', []]);
+    const beacon = await run('beacon', join(dir, 'link') + '/../src/a.ts', 'read the wrong file');
+    expect([beacon.code, beacon.err, existsSync(beaconsJson())]).toEqual([2, 'commet: that path is not a file in this repository\n', false]);
+  });
+
+  it('<repo>/link/../repo/src/a.ts, which is the tracked src/a.ts on disk, charts it', async () => {
+    const r = await run('chart', join(dir, 'link') + '/../repo/src/a.ts');
+    expect([r.code, r.err, charted()]).toEqual([0, '', [fileIdOf('src/a.ts')]]);
+    expect(r.out).toMatch(/^Charted src\/a\.ts at/);
+  });
+
+  it('a `..` that follows no link charts what its relative form charts, in the checkout and through a link to it', async () => {
+    const rel = await run('chart', 'src/../src/a.ts');
+    expect([rel.code, rel.err, charted()]).toEqual([0, '', [fileIdOf('src/a.ts')]]);
+    const alias = join(tempDir('commet-dotdot-alias-'), 'checkout');
+    symlinkSync(dir, alias);
+    for (const abs of [`${dir}/src/../src/a.ts`, `${alias}/src/../src/a.ts`, `${dir}/./src/./../src//a.ts`]) {
+      rmSync(chartJson(), { force: true });
+      const r = await run('chart', abs);
+      expect([abs, r.code, r.err, charted()]).toEqual([abs, 0, '', [fileIdOf('src/a.ts')]]);
+      expect(r.out).toMatch(/^Charted src\/a\.ts at/);
+    }
   });
 });

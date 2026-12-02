@@ -1,7 +1,7 @@
 // `commet chart` (#33, R5): fog status, the first-run baseline and charting one file. Charting a
 // file here stands in for opening its diff until the view (#30) exists.
-import { lstatSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse as parsePath, posix, relative, sep } from 'node:path';
 import { beaconTextProblem, cleanBeaconText } from '../core/beacons.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { FogView } from '../core/contract/fog.js';
@@ -130,6 +130,31 @@ function realOrMissing(p: string): string | null {
 }
 
 /**
+ * An absolute argument with each `..` taken as the OS takes it: out of where its folder really is,
+ * so a `..` after a link leaves the link's target, not the link (Qodo e26caa90). Every other part
+ * stays as written. Null when a `..` follows anything but a folder that exists.
+ */
+function stepOut(arg: string): string | null {
+  const { root } = parsePath(arg);
+  let at = root;
+  for (const part of arg.slice(root.length).split(sep === '\\' ? /[\\/]/ : '/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') {
+      at = join(at, part);
+      continue;
+    }
+    try {
+      const real = realpathSync.native(at);
+      if (!statSync(real).isDirectory()) return null;
+      at = dirname(real);
+    } catch {
+      return null;
+    }
+  }
+  return at;
+}
+
+/**
  * An absolute path as written below the checkout, or null: the path from `abs`'s outermost ancestor
  * whose real path is `root`, so the checkout may be reached through a link (macOS `/var`), but no
  * link inside it is followed.
@@ -148,15 +173,15 @@ function belowCheckout(root: string, abs: string): string | null {
  * The repo-relative path for a file argument, or null when it's outside the repository. An absolute
  * path names the same tracked path as its relative form (#96): its last part is never followed, so a
  * tracked symlink is itself, never its target, and a path through a link to a folder (a tracked one,
- * or one leading nowhere) is no tracked path, as git never tracks a path beyond a link.
+ * or one leading nowhere) is no tracked path, as git never tracks a path beyond a link. Its `..`
+ * parts are the OS's (stepOut), so it never reads as a tracked path while naming another file.
  */
 async function repoPath(cwd: string, arg: string): Promise<string | null> {
   const git = gitRunner(cwd);
   if (isAbsolute(arg)) {
     const top = await tryGit(git, ['rev-parse', '--show-toplevel']);
-    const root = top === null ? null : realOrMissing(top.replace(/\n$/, ''));
-    if (root === null) return null;
-    const abs = resolve(arg);
+    const [root, abs] = [top === null ? null : realOrMissing(top.replace(/\n$/, '')), stepOut(arg)];
+    if (root === null || abs === null) return null;
     const rel = belowCheckout(root, abs);
     // Its folder, real, must be where the written path puts it: no folder on the way is a link.
     const folder = realOrMissing(dirname(abs));
