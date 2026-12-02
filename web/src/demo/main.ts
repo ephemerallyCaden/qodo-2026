@@ -15,6 +15,8 @@ import { ViewError } from '../data/client.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
 import { byId } from '../ui/dom.js';
+import { onFontChange } from '../ui/font-pref.js';
+import { startPrefs } from '../ui/prefs.js';
 import { Hud } from '../ui/hud.js';
 import type { View } from '../view.js';
 import { demoClient, type DemoClient } from './client.js';
@@ -41,6 +43,8 @@ async function stillInput(client: DemoClient): Promise<RenderInput> {
 }
 
 async function main(): Promise<void> {
+  startPrefs(location.search); // the reader's preferences, before any text is drawn, so none shows in another font first
+  onFontChange(() => paintAll());
   paintAll();
   const played = titleScreen(); // listening from the start: a press while the still loads plays once it's in
   const hud = new Hud();

@@ -1,7 +1,8 @@
 // The review panel (#75, R5): the unseen files of the focused planet (or of the star when none is
 // focused), a file's unseen diff, and Chart, plus the first-run baseline. Crisp UI outside the pixel
-// pass: titles and buttons in the bitmap font with their names in DOM text, diff lines and notes in
-// plain monospace in palette colours (principle 4). Text only ever goes in through textContent. A
+// pass: titles and buttons in the bitmap font (or the reader's reading font, font-pref.ts) with their names
+// in DOM text, diff lines and notes in plain monospace in palette colours (principle 4); the notes follow a
+// reading font too, the diff and the command never. Text only ever goes in through textContent. A
 // diff lives in memory while it's shown, and nowhere else (Rule 2). Charting can leave a one-line
 // captain's log note (#79), which becomes a beacon on the planet. Above the list, the body's "start
 // here" order (#210, U12): its heaviest files not yet understood, each of which focuses it on the map.
@@ -11,11 +12,11 @@ import { BEACON_TEXT_MAX, type BeaconView } from '../../../src/core/contract/bea
 import type { ChartAction, FogView, StartFile } from '../../../src/core/contract/fog.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { textCanvas } from '../labels/overlay.js';
 import { startFiles } from '../model/fog.js';
 import { baselineState, diffFreshness, diffNotes, fogKey, gitDiffCommand, lineKind, sectionTitle, seenOnOpen, shortSha } from '../model/review.js';
 import { UI_COLOURS } from './colours.js';
 import { byId } from './dom.js';
+import { onFontChange, readingFont, uiText } from './font-pref.js';
 
 export interface PanelHost {
   client: Pick<DataClient, 'fog' | 'unseen' | 'diff' | 'chart' | 'beacon'>;
@@ -96,6 +97,7 @@ export class Panel {
       if (this.open) this.back();
       else this.close();
     });
+    onFontChange(() => this.render());
   }
 
   /** The bitmap text scale (device px per font px), as the HUD's. */
@@ -393,12 +395,19 @@ export class Panel {
     return input;
   }
 
-  private bitmap(text: string, colour: string = UI_COLOURS.ink): HTMLCanvasElement {
-    return textCanvas(text, this.px, this.dpr, colour);
+  private bitmap(text: string, colour: string = UI_COLOURS.ink, spoken = false): HTMLElement {
+    return uiText(text, this.px, this.dpr, colour, spoken);
   }
 
-  /** `el` with `text` drawn in the bitmap font, and `name` as its DOM text for assistive tech. */
+  /**
+   * `el` with `text` drawn in the bitmap font, and `name` as its DOM text for assistive tech. In a reading font,
+   * text that is its own name (a heading) is shown once as that name, with no second copy.
+   */
   private labelled<T extends HTMLElement>(el: T, text: string, name: string, colour: string = UI_COLOURS.ink): T {
+    if (text === name && readingFont()) {
+      el.append(this.bitmap(text, colour, true));
+      return el;
+    }
     const sr = document.createElement('span');
     sr.className = 'sr';
     sr.textContent = name;

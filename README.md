@@ -88,6 +88,7 @@ In the view: `drag: look · wasd: fly · r f: up down · [ ]: planets · esc: fr
 - Every human author in the scan window rides in the crew spaceship (up to 16, the rest shown as +N), with you as captain in the gold cap. Click a porthole to see the planets and files that person touched.
 - Lines between files show co-change constellations: files that usually change together in git history. A teal flag marks a file whose usual partner changed recently without it.
 - The `files` toggle opens a folder tree beside the map, with each file's fog level and each folder's mastery %.
+- The panels and controls can use a reading font instead of the pixel font: OpenDyslexic, or your system's plain sans-serif, which some readers find easier to read. Planet labels stay in the pixel font, and diffs and commands stay monospace. The choice is kept in this browser's localStorage. That storage is per port, and `commet open` picks a new port on each launch, so pass a fixed `--port` to keep the choice.
 - Charting a file can leave a one-line captain's log note pinned to it.
 
 <p>
@@ -192,4 +193,4 @@ The code is written by AI coding agents under the factory's gates above, with th
 
 ## License
 
-This repository has no license file, so default copyright applies: ask the author before reusing the code.
+This repository has no license file, so default copyright applies: ask the author before reusing the code. The bundled OpenDyslexic font (`web/src/fonts/`, unmodified) is under the SIL Open Font License 1.1 (`web/src/fonts/OFL.txt`).

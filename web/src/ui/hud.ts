@@ -1,15 +1,23 @@
 // HUD controls and messages. Native inputs (keyboard and screen-reader friendly) whose visible text
-// is the bitmap font at native resolution; their accessible names are plain DOM text. Messages are
-// set with textContent only, never parsed as HTML.
+// is the bitmap font at native resolution, or the reader's reading font (font-pref.ts); their accessible
+// names are plain DOM text. Messages are set with textContent only, never parsed as HTML.
 import { textCanvas } from '../labels/overlay.js';
 import { PIXEL_HEIGHT } from '../model/pixels.js';
 import { UI_COLOURS } from './colours.js';
 import { byId as $ } from './dom.js';
+import { onFontChange, readingFont, uiText } from './font-pref.js';
 
-/** Replaces an element's bitmap text (keeps any screen-reader-only children). */
+/**
+ * Replaces an element's visible text (keeps any screen-reader-only children): the bitmap font, or real text in a
+ * reading font. An `.sr` child saying the same words is hidden in a reading font, whose visible words then name
+ * the control themselves, so they are said and present once.
+ */
 function setBitmap(host: HTMLElement, text: string, px: number, dpr: number): void {
-  host.querySelector('canvas.bitmap')?.remove();
-  const c = textCanvas(text, px, dpr, UI_COLOURS.ink);
+  host.querySelector(':scope > .bitmap')?.remove();
+  const sr = host.querySelector<HTMLElement>(':scope > .sr');
+  const spoken = readingFont() && sr?.textContent === text;
+  if (sr) sr.hidden = spoken;
+  const c = uiText(text, px, dpr, UI_COLOURS.ink, spoken);
   c.classList.add('bitmap');
   host.prepend(c);
 }
@@ -24,6 +32,8 @@ export class Hud {
   private readonly status = $<HTMLParagraphElement>('status');
   private readonly summaryBox = $<HTMLParagraphElement>('summary');
   private readonly errorBox = $<HTMLDivElement>('error');
+  /** The error shown, drawn again in a new font. */
+  private shownError: { title: string; detail: readonly string[] } | null = null;
   private px = 2;
   private dpr = 1;
   /** Keeps `--hud-bottom` at the HUD's bottom edge while it's shown (show()). */
@@ -39,6 +49,10 @@ export class Hud {
     this.pixel.value = String(PIXEL_HEIGHT.default);
     this.pixel.addEventListener('input', () => { this.onPixelHeight(Number(this.pixel.value)); this.paint(); });
     this.motion.addEventListener('change', () => this.onReducedMotion(this.motion.checked));
+    onFontChange(() => {
+      this.paint();
+      if (this.shownError) this.error(this.shownError.title, this.shownError.detail);
+    });
   }
 
   /**
@@ -82,10 +96,20 @@ export class Hud {
   /** Polite screen-reader announcement (focus changes, live-update state). */
   announce(text: string): void { this.status.textContent = text; }
 
-  /** A readable error in place of the view (AC9), as bitmap text plus a DOM copy for assistive tech. */
+  /** A readable error in place of the view (AC9), as bitmap text plus a DOM copy for assistive tech, or in a reading font as its own text. */
   error(title: string, detail: readonly string[]): void {
+    this.shownError = { title, detail };
     const box = this.errorBox;
     box.replaceChildren();
+    if (readingFont()) {
+      [title, ...detail].forEach((line, i) => {
+        const t = uiText(line, this.px, this.dpr, i === 0 ? UI_COLOURS.ink : UI_COLOURS.dim, true);
+        t.classList.add('line');
+        box.append(t);
+      });
+      box.hidden = false;
+      return;
+    }
     const sr = document.createElement('p');
     sr.className = 'sr';
     sr.textContent = [title, ...detail].join(' ');
@@ -98,5 +122,5 @@ export class Hud {
     box.hidden = false;
   }
 
-  clearError(): void { this.errorBox.hidden = true; this.errorBox.replaceChildren(); }
+  clearError(): void { this.shownError = null; this.errorBox.hidden = true; this.errorBox.replaceChildren(); }
 }

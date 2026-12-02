@@ -12,7 +12,10 @@ import { serverClient, type DataClient } from './data/client.js';
 import { tokenFromHash } from './data/token.js';
 import { brokenHook, renderHook } from './hook.js';
 import { runLive } from './live.js';
+import { paintAll } from './ui/bitmap.js';
 import { byId } from './ui/dom.js';
+import { onFontChange } from './ui/font-pref.js';
+import { startPrefs } from './ui/prefs.js';
 import { Hud } from './ui/hud.js';
 import { View } from './view.js';
 
@@ -44,6 +47,8 @@ async function chooseClient(params: URLSearchParams): Promise<DataClient | null>
 }
 
 async function main(): Promise<void> {
+  startPrefs(location.search); // the reader's preferences, before any text is drawn; test mode ignores them
+  onFontChange(() => paintAll()); // the help control, the legend and the tour card redraw in a new font
   const params = new URLSearchParams(location.search);
   const view = makeView();
   if (params.get(TEST_MODE_PARAM) === '1') {

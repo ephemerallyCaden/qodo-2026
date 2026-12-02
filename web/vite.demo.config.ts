@@ -16,7 +16,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { MANIFEST_FILE } from './src/demo/source.js';
-import { paletteCss } from './vite.config.js';
+import { fontLicence, paletteCss } from './vite.config.js';
 import { dataFile, dataset, faviconSvg, placeholderProblem, ROOT, siteBase, siteHits, siteOut, type Dataset } from './demo/site.js';
 
 /** Serves (dev) and emits (build) the dataset under `<base>data/` and the site's icon, plus `.nojekyll` so Pages serves the site as built. */
@@ -116,7 +116,7 @@ export default defineConfig(({ command }) => {
     // No .env file and no environment variable reaches the page: only this unused prefix would.
     envDir: false,
     envPrefix: 'COMMET_DEMO_PAGE_',
-    plugins: [paletteCss(), demoData(data, base), pageAsIndex(), devWithoutCsp(), privacyGate(outDir)],
+    plugins: [paletteCss(), fontLicence(), demoData(data, base), pageAsIndex(), devWithoutCsp(), privacyGate(outDir)],
     build: {
       outDir,
       rollupOptions: { input: join(ROOT, 'web/demo/index.html') }, // only the demo page, never the product's web/index.html

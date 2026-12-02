@@ -251,7 +251,10 @@ export function placeholderProblem(d: Dataset, allow: string | undefined): strin
 
 /** What a built site holds at its top, and in its two folders: the only things a folder the build removes may hold. */
 const SITE_ENTRIES = new Set(['index.html', 'assets', 'data', 'favicon.svg', '.nojekyll']);
-const SITE_FOLDERS: Readonly<Record<string, RegExp>> = { assets: /^[\w.-]+\.(?:js|css)$/, data: /^[\w.-]+\.json$/ };
+// assets: the bundle, and the reading font with its licence (vite.config.ts fontLicence; docs/features/readable-fonts.md)
+const SITE_FOLDERS: Readonly<Record<string, RegExp>> = {
+  assets: /^(?:[\w.-]+\.(?:js|css)|OpenDyslexic-Regular-[\w-]+\.woff2|OpenDyslexic-OFL\.txt)$/, data: /^[\w.-]+\.json$/,
+};
 
 /**
  * The real path of `p`: its nearest existing ancestor resolved through every link (realpath), then the rest

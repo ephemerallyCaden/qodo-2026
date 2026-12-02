@@ -222,3 +222,22 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #tour button:disabled { visibility: hidden; } /* Back on the first card: no step before it */
 #tour button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .tour-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Reading fonts (docs/features/readable-fonts.md): opt-in, set by web/src/ui/font-pref.ts as html[data-font]. The
+   bitmap font stays the default; the choice is the prefs record's `font` key (web/src/ui/prefs.ts). The UI's DOM text switches to --ui-font; the bitmap-drawn UI text is drawn as
+   .ui-text spans in it instead (font-pref.ts uiText), at native resolution, outside the pixel pass. Diff and command
+   text stays monospace in every font (#panel .diff and .cmd, code). OpenDyslexic is self-hosted, the unmodified
+   upstream file with its licence beside it (web/src/fonts/SOURCE.md), fetched only from this origin. */
+@font-face { font-family: 'OpenDyslexic'; src: url('./fonts/OpenDyslexic-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+:root { --plain-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif; }
+html[data-font=dyslexic] { --ui-font: 'OpenDyslexic', var(--plain-font); --ui-leading: 1.5; }
+html[data-font=plain] { --ui-font: var(--plain-font); --ui-leading: 1.35; }
+html[data-font] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input, #tour #tour-text, .agent-consent, .ui-text) { font-family: var(--ui-font); line-height: var(--ui-leading); }
+html[data-font] :is(.legend dd, .legend .how, .legend .cap, #tour h2.plain) { font-family: var(--ui-font); } /* their own sizes and leading */
+/* A bitmap host (ui/bitmap.ts paintBitmap: the help control, the legend, the tour card, the demo's title card and badge) is
+   its own text in a reading font, the bitmap's height (set there), in ink or the accent; the .logo stays bitmap. */
+html[data-font] :is(#hud, .legend, #tour, #demo-title, #demo-badge) .bitmap-host:not(.logo) { font-family: var(--ui-font); line-height: var(--ui-leading); font-weight: normal; color: var(--ink); }
+html[data-font] :is(#hud, .legend, #tour, #demo-title, #demo-badge) .bitmap-host.accent { color: var(--accent); }
+.ui-text { display: block; background: var(--space); font-weight: normal; overflow-wrap: anywhere; }
+#hud .ui-text, #tree-toggle .ui-text { white-space: nowrap; }
+/* OpenDyslexic's glyph box is 1.82 em tall: a box that clips (a row's name, cut with an ellipsis) is as tall, so no descender is cut. */
+html[data-font=dyslexic] :is(#tree .row .name, #connections .row .name, #connections .this .name, #connections .group) { line-height: 1.85; }

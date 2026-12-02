@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <!-- A static site can't send headers (GitHub Pages), so the policy is here, before anything loads: only
-       this site's own scripts, styles, data and images; no inline script or style, no other origin. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'none'; object-src 'none'; worker-src 'none'; frame-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'">
+       this site's own scripts, styles, data, images and font; no inline script or style, no other origin. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; worker-src 'none'; frame-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Commet demo: a pixel-art star system of an invented codebase. See what AI agents wrote, and chart it by reviewing.">
@@ -44,11 +44,11 @@
   <!-- The demo's own parts (web/src/demo/page.ts draws their bitmap text). -->
   <section id="demo-title" role="dialog" aria-modal="true" aria-labelledby="demo-name" aria-describedby="demo-pitch demo-label">
     <div class="card">
-      <h1 id="demo-name" class="bitmap-host" data-text="COMMET" data-px="8">Commet</h1>
+      <h1 id="demo-name" class="bitmap-host logo" data-text="COMMET" data-px="8">Commet</h1>
       <p id="demo-pitch" class="bitmap-host" data-text="your codebase as a pocket universe" data-px="2">Your codebase as a pocket universe.</p>
       <p class="lede">A pixel-art star system of a code repository. Agent-written code starts under cloud, and you chart it by reading the change. Fly around, open the planets, read a diff, and watch the fog clear.</p>
       <p id="demo-label" class="bitmap-host accent" data-text="DEMO: invented data" data-px="4">DEMO: invented data</p>
-      <p class="fine">Every repository, person and agent session here is made up. The demo runs entirely in your browser: nothing you do is saved or sent anywhere.</p>
+      <p class="fine">Every repository, person and agent session here is made up. The demo runs entirely in your browser, and nothing you do leaves it. Only your display settings, such as the font, are remembered, in this browser.</p>
       <button id="demo-play" type="button" class="bitmap-host" data-text="&gt; play" data-px="4" autofocus>Play</button>
       <p class="fine"><a href="https://github.com/ephemerallyCaden/qodo-2026" rel="noopener noreferrer">The source, on GitHub</a>. Made for Qodo's "Build a Software Factory in 30 Days".</p>
     </div>

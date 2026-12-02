@@ -63,6 +63,7 @@ class FakeEl {
   private adopt(c: FakeEl[]) { for (const x of c) x.parent = this; return c; }
   append(...c: FakeEl[]) { this.children.push(...this.adopt(c)); }
   replaceChildren(...c: FakeEl[]) { this.children = [...this.adopt(c)]; }
+  get classList() { return { add: (c: string) => { this.className = this.className ? `${this.className} ${c}` : c; } }; }
   setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
   removeAttribute(k: string) { delete this.attrs[k]; }
   addEventListener(type: string, fn: (e: FakeEvent) => void) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }

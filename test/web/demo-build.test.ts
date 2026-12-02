@@ -1,7 +1,8 @@
 // The demo build (live-demo L2, L5): `npm run build:demo` either writes a site that passed every check,
 // or leaves no site at all. Each test runs the real Vite build into its own temp folder (DEMO_OUT) on a
 // dataset it writes (DEMO_DATA).
-import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -55,6 +56,13 @@ describe('demo build', () => {
     expect(readFileSync(join(out, 'index.html'), 'utf8')).toContain('DEMO: invented data');
     expect(existsSync(join(out, '.nojekyll'))).toBe(true);
     expect(JSON.parse(readFileSync(join(out, 'data/manifest.json'), 'utf8'))).toMatchObject({ routes: { '/api/layout': 'layout.json' } });
+    // the reading font, byte for byte the pinned upstream file, with its licence and copyright notice beside it (readable-fonts R7)
+    const assets = readdirSync(join(out, 'assets'));
+    const woff2 = assets.filter((f) => f.endsWith('.woff2'));
+    expect(woff2).toHaveLength(1);
+    expect(PINNED_BINARIES.has(createHash('sha256').update(readFileSync(join(out, 'assets', woff2[0]!))).digest('hex'))).toBe(true);
+    expect(readFileSync(join(out, 'assets/OpenDyslexic-OFL.txt'), 'utf8')).toContain('with Reserved Font Name OpenDyslexic');
+    expect(readFileSync(join(out, 'assets', assets.find((f) => f.endsWith('.css'))!), 'utf8'), 'the stylesheet names it, from this site').toMatch(/url\((?![a-z]+:|\/\/)[^)]*\/assets\/OpenDyslexic-Regular-[\w-]+\.woff2\)/);
   }, 120_000);
 
   it('refuses a dataset whose answers the view would refuse, and leaves no site (Qodo PR249 cccddd73)', async () => {
@@ -104,11 +112,20 @@ describe('demo build', () => {
     const nested = staleSite();
     mkdirSync(join(nested, 'assets', 'more'), { recursive: true });
     expect(() => siteOut(nested)).toThrow(/aren't a demo site/);
+    // only the reading font's own files: another font or text file there is someone else's
+    for (const stray of ['other-font.woff2', 'notes.txt']) {
+      const odd = staleSite();
+      mkdirSync(join(odd, 'assets'));
+      writeFileSync(join(odd, 'assets', stray), '');
+      expect(() => siteOut(odd), stray).toThrow(/aren't a demo site/);
+    }
     // an earlier build's files are fine
     const built = staleSite();
     mkdirSync(join(built, 'assets'));
     writeFileSync(join(built, 'assets', 'index-Ab12.js'), '');
     writeFileSync(join(built, 'assets', 'index-Cd34.css'), '');
+    writeFileSync(join(built, 'assets', 'OpenDyslexic-Regular-lDhYFwX0.woff2'), ''); // the reading font and its licence (readable-fonts R7)
+    writeFileSync(join(built, 'assets', 'OpenDyslexic-OFL.txt'), '');
     writeFileSync(join(built, 'data', 'manifest.json'), '{}');
     writeFileSync(join(built, '.nojekyll'), '');
     expect(siteOut(built)).toBe(built);

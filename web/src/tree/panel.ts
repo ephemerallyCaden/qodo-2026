@@ -9,10 +9,10 @@
 import type { FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { textCanvas } from '../labels/overlay.js';
 import { fogLine } from '../model/describe.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
+import { onFontChange, uiText } from '../ui/font-pref.js';
 import { buildTree, openText, parentPath, rowLabel, rowTag, treeFog, visibleRows, type Place, type Row, type TreeDir, type TreeFile, type TreeFog, type TreeMore, type TreeSource } from './model.js';
 
 export interface TreeHost {
@@ -64,6 +64,9 @@ export class TreePanel {
   private gen = 0;
   /** Opened before its rows existed: the keyboard moves into them when they arrive. */
   private enterRows = false;
+  /** The label scale the toggle was last drawn at, to draw it again in a new font. */
+  private px = 2;
+  private dpr = 1;
 
   constructor(private readonly host: TreeHost) {
     this.toggle.type = 'button';
@@ -90,6 +93,7 @@ export class TreePanel {
       this.close(true);
     });
     this.root.replaceChildren(top, this.note, this.list);
+    onFontChange(() => this.scale(this.px, this.dpr));
   }
 
   /** #212: called each time the tree opens, however it was opened (the toggle, or a panel handing back), so what shares its corner can close. */
@@ -97,10 +101,12 @@ export class TreePanel {
 
   get isOpen(): boolean { return !this.root.hidden; }
 
-  /** The toggle's bitmap text at the label scale (device px per font px), as the HUD's. */
+  /** The toggle's bitmap text (or reading font, font-pref.ts) at the label scale (device px per font px), as the HUD's. */
   scale(px: number, dpr: number): void {
-    const art = textCanvas('files', px, dpr, UI_COLOURS.ink);
-    art.className = 'bitmap';
+    this.px = px;
+    this.dpr = dpr;
+    const art = uiText('files', px, dpr, UI_COLOURS.ink);
+    art.classList.add('bitmap');
     this.toggle.replaceChildren(art, this.toggleName);
   }
 

@@ -1,0 +1,114 @@
+// The reader's view preferences (docs/features/accessibility-settings.md "Contract: the prefs record"): one versioned
+// JSON record in localStorage under PREFS_KEY, each key checked against its allowed values on its own, so one bad key
+// falls back to its default and the rest still apply. An unreadable record, one of another version, or storage that is
+// blocked or full gives the defaults, and nothing throws. Each entry calls startPrefs first, so every key is applied
+// to the page before anything is drawn; test mode (`?test=1`) reads nothing and keeps the defaults. In the product a
+// localStorage record is per origin, and `commet open` picks a port on each launch, so it lasts only with a fixed port.
+import { TEST_MODE_PARAM } from '../../../src/core/contract/api.js';
+
+export const PREFS_KEY = 'commet.prefs';
+export const PREFS_VERSION = 1;
+
+/** The UI text's font: the bitmap font, or a reading font (docs/features/readable-fonts.md). */
+export const FONTS = ['pixel', 'dyslexic', 'plain'] as const;
+export type UiFont = (typeof FONTS)[number];
+
+/** One key: its default, which values it allows, and how it shows on the page. */
+interface Spec<T> { initial: T; valid(v: unknown): v is T; apply(v: T): void }
+
+const oneOf = <T extends string>(values: readonly T[]) => (v: unknown): v is T => typeof v === 'string' && (values as readonly string[]).includes(v);
+/** Sets `html[data-<name>]`, or removes it for the default. */
+const rootData = <T extends string>(name: string, initial: T) => (v: T): void => {
+  if (v === initial) delete document.documentElement.dataset[name];
+  else document.documentElement.dataset[name] = v;
+};
+
+const font: Spec<UiFont> = { initial: 'pixel', valid: oneOf(FONTS), apply: rootData('font', 'pixel') };
+
+/** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
+const SPECS = { font };
+
+export type Prefs = { [K in keyof typeof SPECS]: (typeof SPECS)[K] extends Spec<infer T> ? T : never };
+export type PrefKey = keyof Prefs;
+const KEYS = Object.keys(SPECS) as PrefKey[];
+
+export const DEFAULT_PREFS: Readonly<Prefs> = Object.fromEntries(KEYS.map((k) => [k, SPECS[k].initial])) as Prefs;
+
+/** The page's localStorage, or null where reading it throws (blocked storage, a sandboxed frame). */
+export function storage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The stored record, key by key: a missing or invalid key is its default; no record, another version, bad JSON or a refused read is every default. */
+export function readPrefs(store: Pick<Storage, 'getItem'> | null): Prefs {
+  let raw: string | null = null;
+  try {
+    raw = store?.getItem(PREFS_KEY) ?? null;
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+  let rec: unknown;
+  try {
+    rec = raw === null ? null : JSON.parse(raw);
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+  if (rec === null || typeof rec !== 'object' || Array.isArray(rec) || (rec as Record<string, unknown>)['v'] !== PREFS_VERSION) return { ...DEFAULT_PREFS };
+  const o = rec as Record<string, unknown>;
+  const out = { ...DEFAULT_PREFS };
+  for (const k of KEYS) if (SPECS[k].valid(o[k])) out[k] = o[k];
+  return out;
+}
+
+/** Writes the whole record. False when the storage refuses (blocked, full): the prefs then last this page only. */
+export function writePrefs(store: Pick<Storage, 'setItem'> | null, prefs: Prefs): boolean {
+  if (!store) return false;
+  try {
+    store.setItem(PREFS_KEY, JSON.stringify({ v: PREFS_VERSION, ...prefs }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let current: Prefs = { ...DEFAULT_PREFS };
+const listeners = new Set<(key: PrefKey, prefs: Readonly<Prefs>) => void>();
+
+/** A preference's value now. */
+export function getPref<K extends PrefKey>(key: K): Prefs[K] {
+  return current[key];
+}
+
+/**
+ * Sets one preference: applied to the page at once, saved, and every subscriber told. A value the key doesn't allow
+ * changes nothing. Returns whether the record was saved (false: blocked or full storage; the change still applies here).
+ */
+export function setPref<K extends PrefKey>(key: K, value: Prefs[K]): boolean {
+  const spec = SPECS[key] as Spec<Prefs[K]>;
+  if (!spec.valid(value)) return false;
+  current = { ...current, [key]: value };
+  spec.apply(value);
+  const kept = writePrefs(storage(), current);
+  for (const l of listeners) l(key, current);
+  return kept;
+}
+
+/** Calls `changed` after every setPref, with the key that changed. Returns the unsubscribe. */
+export function subscribe(changed: (key: PrefKey, prefs: Readonly<Prefs>) => void): () => void {
+  listeners.add(changed);
+  return () => { listeners.delete(changed); };
+}
+
+/**
+ * Reads the record and applies every key, before anything is drawn (main.ts, demo/main.ts call it first). Test mode
+ * (`?test=1`) reads nothing: the render tests always see the defaults.
+ */
+export function startPrefs(search: string): Readonly<Prefs> {
+  current = new URLSearchParams(search).get(TEST_MODE_PARAM) === '1' ? { ...DEFAULT_PREFS } : readPrefs(storage());
+  for (const k of KEYS) (SPECS[k] as Spec<Prefs[typeof k]>).apply(current[k]);
+  return current;
+}

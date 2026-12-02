@@ -8,4 +8,4 @@ The opt-in reading font (`docs/features/readable-fonts.md` R7). Binary files can
 - **Size:** 103,336 bytes.
 - **SHA-256:** `0441bc21071e42db57c217f93fbc48d3b55a2987c02814c94dc93621c42e8695`
 - **Licence:** SIL Open Font License 1.1, in `OFL.txt` (the same commit's `OFL.txt`, SHA-256 `caafcccfb70fc72458fcbda812ec8f0a06cb300cbabb87eabbb30b946124394b`). The licence and its copyright notice ship next to the font in every build, as `assets/OpenDyslexic-OFL.txt` (OFL FAQ 1.20; `web/vite.config.ts` `fontLicence`).
-- **Check:** `shasum -a 256 web/src/fonts/OpenDyslexic-Regular.woff2`. `test/web/dom/font-pref.test.ts` and `test/visual-proof/privacy.test.ts` fail if the file and the pin differ.
+- **Check:** `shasum -a 256 web/src/fonts/OpenDyslexic-Regular.woff2`. `test/web/dom/prefs.test.ts` and `test/visual-proof/privacy.test.ts` fail if the file and the pin differ.

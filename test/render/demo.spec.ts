@@ -27,7 +27,7 @@ import { BLANK, OVERVIEW } from './thresholds.js';
 
 const ORIGIN = 'http://demo.commet.test';
 const SITE = join(ROOT, DEMO_DIST);
-const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 /** A route's baked answer, as the site serves it, or null when the dataset doesn't have it. */
 function baked<T>(route: string): T | null {
@@ -142,6 +142,9 @@ test.describe('demo site', () => {
     expect(csp, 'a CSP meta').toBeGreaterThan(0);
     expect(csp, 'the CSP comes before any script or stylesheet').toBeLessThan(head.search(/<script|<link/));
     expect(head).toMatch(/content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self';/);
+    // the whole policy: only font-src opened, to this site, for the reading font (readable-fonts R7); nothing else looser
+    expect(/http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(head)?.[1]).toBe("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; " +
+      "img-src 'self' data:; font-src 'self'; object-src 'none'; worker-src 'none'; frame-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'");
     for (const r of [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]!)) {
       expect(r).toMatch(new RegExp(`^(?:${DEFAULT_BASE}assets/[\\w.-]+\\.(?:js|css)|\\./favicon\\.svg|https://github\\.com/ephemerallyCaden/qodo-2026)$`));
     }
@@ -162,6 +165,48 @@ test.describe('demo site', () => {
     expect(same(a, b), 'the title screen holds still').toBe(true);
     await page.evaluate(() => { document.getElementById('demo-title')!.style.visibility = 'hidden'; });
     notBlank(await shot(page));
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
+  });
+
+  test('in a reading font, the page shows its own words once, the wordmark stays bitmap, and the font comes from the site (readable-fonts R3 R7 R10)', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('commet.prefs', JSON.stringify({ v: 1, font: 'dyslexic' })));
+    const v = await visit(page);
+    await expect(page.locator('#demo-title')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.dataset['font'])).toBe('dyslexic');
+    // the Checkly journey's exact checks hold in a reading font too: each host is its own text, once, with no second copy
+    await expect(page.locator('#demo-label')).toHaveText('DEMO: invented data');
+    await expect(page.locator('#demo-pitch')).toHaveText('Your codebase as a pocket universe.');
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+    expect(await page.locator('#demo-title .bitmap-host:not(.logo) :is(canvas, .sr)').count(), 'no bitmap and no screen-reader copy').toBe(0);
+    // the wordmark is a logo: bitmap in every font, named Commet
+    expect(await page.locator('#demo-name canvas.bitmap').count()).toBe(1);
+    await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
+    expect(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
+    expect(await page.$eval('#demo-title .fine', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
+    await expect(page.locator('#demo-title .fine').first()).toContainText('nothing you do leaves it'); // R10: true with the remembered font
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic'))).toBe(true);
+    await play(v);
+    await expect(page.locator('#demo-badge')).toContainText('Demo: invented data');
+    // a control shows its short words and keeps its full name; other text is its name, once
+    expect(await page.locator('#demo-badge :is(canvas, .sr)').count()).toBe(0);
+    await expect(page.locator('#demo-legend-toggle')).toHaveText('legend');
+    await expect(page.getByRole('button', { name: 'Legend', exact: true })).toHaveCount(1);
+    // the first-run tour's card and the help panel (onboarding O4-O7) follow the font too
+    await expect(page.locator('#tour-title')).toContainText('welcome aboard, captain');
+    expect(await page.$eval('#tour #tour-text', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
+    expect(await page.locator('#tour :is(canvas, .sr)').count(), 'the tour card in the font: no bitmap, no second copy').toBe(0);
+    await expect(page.getByRole('button', { name: 'Skip the tour', exact: true })).toHaveText('skip tour');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tour')).toBeHidden();
+    await page.locator('#demo-legend-toggle').click();
+    await expect(page.locator('#help-panel h2')).toHaveText('How to read the map');
+    expect(await page.$eval('#help-panel dd', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
+    expect(await page.locator('#help-panel :is(canvas.bitmap, .sr)').count()).toBe(0);
+    await expect(page.getByRole('button', { name: 'Close the legend', exact: true })).toHaveText('close');
+    // the font from the site's own assets, once; nothing off the site
+    expect(v.requests.filter((r) => r.path.endsWith('.woff2')).map((r) => r.path)).toEqual([expect.stringMatching(new RegExp(`^${DEFAULT_BASE}assets/OpenDyslexic-Regular-[\\w-]+\\.woff2$`))]);
     expect(v.offsite).toEqual([]);
     expect(v.errors).toEqual([]);
   });
