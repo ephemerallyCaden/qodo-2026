@@ -114,6 +114,20 @@ describe('the chain panel (#204)', () => {
     expect(none.p.awaiting).toBe(false);
   });
 
+  it('labels a recorded chain (the demo) "recorded", as the mission panel does; a live one has no such tag (Qodo 1ccece1b)', async () => {
+    const recordedTag = () => root.children[0]!.children.some((e) => e.className === 'tag' && e.textContent === 'recorded');
+    const live = panel([]);
+    await live.p.start({ fileId: APP.fileId, path: APP.path });
+    expect(root.text()).toContain('The flow is at handle in api/app.ts.');
+    expect(recordedTag()).toBe(false);
+    root = new FakeEl('aside');
+    const rec = panel([{ ok: true, correct: true, step: ROUTER, next: hop(2, ROUTER) }], { ok: true, chainId: 'c'.repeat(22), at: HEAD, start: APP, hop: hop(1, APP), recorded: true });
+    await rec.p.start({ fileId: APP.fileId, path: APP.path });
+    expect(recordedTag()).toBe(true);
+    await rec.p.answer({ dirId: 'd_000000000002' as never });
+    expect(recordedTag()).toBe(true); // on every screen of the chain, not just its first
+  });
+
   it('puts every agent-written string in through textContent, and Escape ends it', async () => {
     const evil = { ...ROUTER, symbol: '<img src=x onerror=alert(1)>', why: '<script>x</script>' };
     const h = panel([{ ok: true, correct: true, step: evil, next: hop(2, evil) }]);
@@ -135,6 +149,8 @@ describe('the chain answers\' checks', () => {
     expect(checkChainStart({ ...ok, start: { ...APP, cite: { startLine: 2, endLine: 3, lines: ['one'] } } }).ok).toBe(false);
     expect(checkChainStart({ ...ok, hop: { ...hop(1, APP), hops: 9 } }).ok).toBe(false);
     expect(checkChainStart({ ok: false, error: 'mystery' }).ok).toBe(false);
+    expect(checkChainStart({ ...ok, recorded: true }).ok).toBe(true);
+    expect(checkChainStart({ ...ok, recorded: false }).ok).toBe(false);
     expect(checkChainAnswer({ ok: true, correct: true, step: ROUTER, next: hop(2, ROUTER) }).ok).toBe(true);
     expect(checkChainAnswer({ ok: true, correct: true, step: ROUTER }).ok).toBe(false); // neither next nor done
     expect(checkChainAnswer({ ok: true, correct: false, done: { passed: true, cleared: [], found: 0, hops: 2 }, next: hop(2, ROUTER) }).ok).toBe(false);

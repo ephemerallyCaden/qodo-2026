@@ -44,6 +44,7 @@ export function checkChainStart(v: unknown): Checked<ChainStartResult> {
     const e = [...stepProblems(v['start']), ...hopProblems(v['hop'])];
     if (typeof v['chainId'] !== 'string' || !CHAIN_ID.test(v['chainId'])) e.push('chainId must be an id');
     if (typeof v['at'] !== 'string' || !SHA.test(v['at'])) e.push('at must be a commit SHA');
+    if (v['recorded'] !== undefined && v['recorded'] !== true) e.push('recorded is true or absent');
     return done(e, v);
   }
   const ok = unknownHead(v) || v['error'] === 'no-chain' || v['error'] === 'not-found'

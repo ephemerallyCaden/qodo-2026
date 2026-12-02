@@ -340,6 +340,7 @@ test.describe('demo site', () => {
     await panel.locator('button[data-key="chain"]').click();
     const box = page.locator('#chain');
     await expect(box).toContainText(`The flow is at ${rec.chain.start.symbol} in ${rec.path}.`, { timeout: 15_000 });
+    await expect(box.locator('.top .tag')).toHaveText('recorded'); // the public demo says it's a recorded chain (Qodo 1ccece1b)
     // the next hop's file, opened in the directory view, answers it
     const next = rec.chain.hops[0]!.path.split('/');
     await page.click('#tree-toggle');

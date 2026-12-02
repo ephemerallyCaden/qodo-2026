@@ -17,7 +17,7 @@
 #chain .step .head { display: flex; flex-wrap: wrap; gap: 1ch; align-items: baseline; }
 #chain .step .symbol { color: var(--accent); }
 #chain .step .path { color: var(--ink); white-space: pre-wrap; }
-#chain .step .tag { color: var(--dim); border: 1px dashed var(--rule); padding: 0 4px; }
+#chain .tag { color: var(--dim); border: 1px dashed var(--rule); padding: 0 4px; }
 #chain .step.revealed .symbol { color: var(--dim); }
 #chain .step .why { color: var(--dim); }
 #chain .lines { margin: 2px 0 0; padding: 2px 4px; border-left: 1px solid var(--rule); overflow-x: auto; white-space: pre; color: var(--ink); font: inherit; }

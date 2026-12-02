@@ -34,7 +34,8 @@ type Screen =
   | { kind: 'hop'; hop: HopView; hint: string | null; last: 'right' | 'revealed' | null }
   | { kind: 'done'; done: ChainDone };
 
-interface Run { chainId: string; steps: { step: ChainStep; found: boolean | null }[] }
+/** `recorded`: the demo's chain, labelled so (Qodo 1ccece1b), as the mission panel labels a recorded quiz. */
+interface Run { chainId: string; recorded: boolean; steps: { step: ChainStep; found: boolean | null }[] }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -119,7 +120,7 @@ export class ChainPanel {
         if (gen !== this.gen) return;
         return this.show({ kind: 'problem', text: startText(r), retry: r.error !== 'not-found' });
       }
-      this.run = { chainId: r.chainId, steps: [{ step: r.start, found: null }] };
+      this.run = { chainId: r.chainId, recorded: r.recorded === true, steps: [{ step: r.start, found: null }] };
       this.drawRun();
       this.host.announce(`Hop 1 of ${r.hop.hops}. ${r.hop.prompt}`);
       this.show({ kind: 'hop', hop: r.hop, hint: null, last: null });
@@ -220,7 +221,9 @@ export class ChainPanel {
   private render(): void {
     const s = this.screen;
     const top = el('div', undefined, 'top');
-    top.append(el('h2', `Trace a chain from ${this.file ? base(this.file.path) : 'a file'}`), this.button('end', 'end', () => this.close(), 'End the chain mission'));
+    top.append(el('h2', `Trace a chain from ${this.file ? base(this.file.path) : 'a file'}`));
+    if (this.run?.recorded) top.append(el('span', 'recorded', 'tag'));
+    top.append(this.button('end', 'end', () => this.close(), 'End the chain mission'));
     const parts: HTMLElement[] = [top];
     if (s.kind === 'loading') parts.push(el('p', CHAIN_LOADING, 'note'));
     else if (s.kind === 'problem') {
