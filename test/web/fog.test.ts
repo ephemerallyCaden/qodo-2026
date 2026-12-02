@@ -293,6 +293,52 @@ describe('the view\'s fog ledger (tickets, the head check, fronts)', () => {
     expect(l.events.filter((e) => e.start === 30)).toEqual([]);
   });
 
+  it('#120: holds an answer of another scan (hold), never drawing it or dropping the fog drawn, and gives it to that scan\'s layout when newer', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    l.apply(charted, l.ticket(), ids, 0, true);
+    const reload = l.ticket();
+    const next = { ...miniFog, head: NEXT };
+    expect(l.hold(next, l.ticket())).toBe(true);
+    expect([l.fog, l.mismatch]).toEqual([charted, false]);
+    expect(l.hold(charted, l.ticket()), 'a fog of the layout drawn is applied, not held').toBe(false);
+    expect(l.hold(null, l.ticket()), 'and so is no view').toBe(false);
+    l.setLayout(NEXT, true);
+    expect(l.answer({ ...next }, reload).fog, 'the held answer is newer than the reload\'s').toBe(next);
+    expect(l.answer(null, reload), 'taken once').toEqual({ fog: null, ticket: reload });
+  });
+
+  it('#120: the held answer stands in for a load\'s answer that isn\'t of its scan; one held for another scan is dropped with the next layout', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    const next = { ...miniFog, head: NEXT };
+    const ticket = l.ticket();
+    l.hold(next, ticket);
+    l.setLayout(NEXT, true);
+    const later = l.ticket();
+    expect(l.answer(null, later)).toEqual({ fog: next, ticket });
+    const FIVE = '5'.repeat(40);
+    expect(l.hold({ ...miniFog, head: FIVE }, l.ticket())).toBe(true);
+    l.setLayout('4'.repeat(40), true); // a layout of yet another scan: the answer held for FIVE is stale now
+    l.setLayout(FIVE, true);
+    expect(l.answer(null, l.ticket()).fog).toBeNull();
+  });
+
+  it('#120: a newer ticket applied over the layout replaced never bars the new layout\'s own answer', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    const reload = l.ticket();
+    l.apply(charted, l.ticket(), ids, 0, true); // an answer of the outgoing scan, landing while the reload compiles
+    l.setLayout(NEXT, true);
+    expect(l.apply({ ...miniFog, head: NEXT }, reload, ids, 0, true)).toBe(true);
+    expect(l.fog?.head).toBe(NEXT);
+    // within one scan the order still holds
+    expect(l.apply({ ...charted, head: NEXT }, reload, ids, 0, true)).toBe(false);
+  });
+
   it('#128: no usable view in between keeps the last usable fog to measure against, so the refog still rolls in', () => {
     const NEXT = '3'.repeat(40);
     const l = new FogLedger();

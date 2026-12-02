@@ -215,6 +215,8 @@ export class FogLedger {
    * rolls in after a failed or refused fetch (#128).
    */
   private prior: FogView | null = null;
+  /** The newest answer of another scan than the layout, from outside a load (hold): drawn when its own layout loads (#120). */
+  private held: { fog: FogView; ticket: number } | null = null;
   /** What the last applied fog changed for the files drawn, fronts or not. */
   change = { cleared: 0, refogged: 0 };
 
@@ -243,10 +245,13 @@ export class FogLedger {
 
   /**
    * A new layout is drawn. A fog drawn from another scan is dropped (true: the drawn fog changed to
-   * none); `animate` false drops the fronts too.
+   * none), and so is an answer held for another scan; `animate` false drops the fronts too.
    */
   setLayout(head: string, animate: boolean): boolean {
+    // Tickets order the answers of one scan: one of the layout replaced never bars this one's own (#120).
+    if (head !== this.layoutHead) this.applied = 0;
     this.layoutHead = head;
+    if (this.held?.fog.head !== head) this.held = null;
     if (!animate) this.events = [];
     if (!this.fog || this.fog.head === head) return false;
     this.prior = this.fog;
@@ -255,6 +260,27 @@ export class FogLedger {
     this.events = [];
     this.change = { cleared: 0, refogged: 0 }; // the earlier change was of the fog just dropped: never announce it again
     return true;
+  }
+
+  /**
+   * An answer from outside a load (a chart's, the review panel's refetch) of another scan than the layout:
+   * held for that scan's layout instead of applied, so it never draws over this one nor drops the fog drawn
+   * for it (#120). True when held; the newest such answer is kept.
+   */
+  hold(fog: FogView | null, ticket: number): boolean {
+    if (fog === null || fog.head === this.layoutHead) return false;
+    if (!this.held || ticket > this.held.ticket) this.held = { fog, ticket };
+    return true;
+  }
+
+  /**
+   * The answer a load of the layout just set should apply: the one held for its scan (hold) when that is
+   * newer than the load's own, or the load's isn't of this scan; else the load's. Takes the held one.
+   */
+  answer(fog: FogView | null, ticket: number): { fog: FogView | null; ticket: number } {
+    const held = this.held;
+    this.held = null;
+    return held && held.fog.head === this.layoutHead && (held.ticket > ticket || fog?.head !== this.layoutHead) ? held : { fog, ticket };
   }
 
   /** Drops the fronts over by `frame`; true when any did. */

@@ -154,13 +154,15 @@ export class View {
 
   /**
    * Applies a fog answer: the one entry point for every fog change (#74; #75's chart panel calls it
-   * with ChartResult.fog). `fog: null` means no usable fog view, drawn as all fogged (Rule 1), and so
-   * is a fog from another scan than the layout. Files whose state changed get a clear or refog front
-   * from the last drawn frame (none under reduced motion). Returns false, and changes nothing, when
-   * an answer to a later ticket was already applied, so an older answer never lands over a newer
-   * one. Calls onFog when applied; wake the loop afterwards to redraw.
+   * with ChartResult.fog). `fog: null` means no usable fog view, drawn as all fogged (Rule 1). A fog
+   * from another scan than the layout drawn (the server rescanned; the layout may be compiling) is held,
+   * never drawn over it, and drawn when its own layout loads (#120). Files whose state changed get a
+   * clear or refog front from the last drawn frame (none under reduced motion). Returns false, and
+   * changes nothing drawn, when it was held or an answer to a later ticket was already applied, so an
+   * older answer never lands over a newer one. Calls onFog when applied; wake the loop afterwards to redraw.
    */
   applyFog(fog: FogView | null, ticket: number): boolean {
+    if (this.fogs.hold(fog, ticket)) return false;
     return this.applyWith(fog, ticket, !this.reduced);
   }
 
@@ -219,10 +221,11 @@ export class View {
     this.layoutHead = head;
     this.coIndex = this.coView && this.coHead === this.layoutHead ? coChangeIndex(this.coView, next.model) : null;
     // The fog already drawn stays when it is newer than this load's, but only for the same scan;
-    // fronts in progress carry over, by file.
+    // fronts in progress carry over, by file. A newer fog of this scan given while it loaded (held by applyFog) is drawn instead (#120).
     const dropped = this.fogs.setLayout(layout.source.head, animate);
     this.pushFog();
-    if (!this.applyWith(fog, ticket, animate) && dropped) this.onFog?.(null);
+    const answer = this.fogs.answer(fog, ticket);
+    if (!this.applyWith(answer.fog, answer.ticket, animate) && dropped) this.onFog?.(null);
   }
 
   /** The drones, crew and beacons kept for a layout of the scan `head`: none of another scan. */
