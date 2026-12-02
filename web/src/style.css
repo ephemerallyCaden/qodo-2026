@@ -16,8 +16,11 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #counts { position: fixed; left: 50%; top: 8px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; width: max-content; max-width: min(44ch, 40vw); pointer-events: none; }
 #drones-hud, #crew-hud, #debris-hud { margin: 0; text-align: center; font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
 #drones-hud:empty, #crew-hud:empty, #debris-hud:empty { display: none; }
-#drone-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(40ch, 90vw); padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+/* The docked panels (drones, crew, debris) are as tall as their content up to the room dock.ts leaves them
+   (set on each as max-height; this is the fallback before the first dock); past that only the detail scrolls. */
+#drone-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(40ch, 90vw); max-height: calc(100vh - 48px); display: flex; flex-direction: column; padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #drone-panel[hidden] { display: none; }
+#drone-panel > *, #crew-panel > *, #debris-panel > * { flex-shrink: 0; }
 #drone-panel h2 { margin: 0; font-size: 12px; }
 #drone-panel .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
 #drone-panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 8px; margin: 0; }
@@ -25,8 +28,8 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #drone-panel dd { margin: 0; overflow-wrap: anywhere; }
 #drone-panel button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
 #drone-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-/* The session's files and edit timeline (#148): one session only, in folder-and-name order. */
-#drone-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; max-height: 40vh; overflow-y: auto; }
+/* The session's edit timeline, then its files (#148, #190): one session only, in folder-and-name order. */
+#drone-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; flex-shrink: 1; min-height: 0; overflow-y: auto; }
 #drone-panel h3 { margin: 4px 0 2px; font-size: 12px; font-weight: normal; color: var(--dim); }
 #drone-panel .folder { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 #drone-panel ul { list-style: none; margin: 0; padding: 0 0 0 1ch; }
@@ -35,9 +38,10 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #drone-panel li .n { color: var(--dim); white-space: nowrap; }
 #drone-panel .note { margin: 2px 0; color: var(--dim); overflow-wrap: anywhere; }
 #drone-panel canvas.timeline { display: block; margin-top: 2px; image-rendering: pixelated; }
-#drone-panel .axis { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 1ch; margin: 1px 0 0; color: var(--dim); }
+/* As wide as the graph (panel.ts sets it), its start under the left end and its end under the right, on one line (#191). */
+#drone-panel .axis { display: flex; justify-content: space-between; column-gap: 1ch; white-space: nowrap; margin: 1px 0 0; color: var(--dim); }
 /* The selected crew member's panel (#207): the drone panel's look, one person only, in folder-and-name order. */
-#crew-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(40ch, 90vw); padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#crew-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(40ch, 90vw); max-height: calc(100vh - 48px); display: flex; flex-direction: column; padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #crew-panel[hidden] { display: none; }
 #crew-panel h2 { margin: 0; font-size: 12px; }
 #crew-panel .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -46,7 +50,7 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #crew-panel dd { margin: 0; overflow-wrap: anywhere; }
 #crew-panel button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
 #crew-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#crew-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; max-height: 40vh; overflow-y: auto; }
+#crew-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; flex-shrink: 1; min-height: 0; overflow-y: auto; }
 #crew-panel h3 { margin: 4px 0 2px; font-size: 12px; font-weight: normal; color: var(--dim); }
 #crew-panel .folder { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 #crew-panel ul { list-style: none; margin: 0; padding: 0 0 0 1ch; }
@@ -116,7 +120,7 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #panel .log input::placeholder { color: var(--dim); }
 #panel .log input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The selected piece of debris's panel (R13): the crew panel's look; its commands are copied, never run. */
-#debris-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(48ch, 90vw); padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#debris-panel { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(48ch, 90vw); max-height: calc(100vh - 48px); display: flex; flex-direction: column; padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #debris-panel[hidden] { display: none; }
 #debris-panel h2 { margin: 0; font-size: 12px; }
 #debris-panel .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 4px; }
@@ -125,7 +129,7 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #debris-panel dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; } /* a branch name's spaces are part of it */
 #debris-panel button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
 #debris-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#debris-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; max-height: 50vh; overflow-y: auto; }
+#debris-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; flex-shrink: 1; min-height: 0; overflow-y: auto; }
 #debris-panel .command { display: grid; grid-template-columns: 1fr max-content; gap: 2px 6px; align-items: start; margin-top: 6px; }
 #debris-panel .command .label { grid-column: 1 / -1; color: var(--dim); }
 #debris-panel .command code { overflow-wrap: anywhere; white-space: pre-wrap; border: 1px solid var(--rule); padding: 2px 4px; user-select: all; }

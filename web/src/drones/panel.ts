@@ -5,9 +5,9 @@
 import type { DroneSession } from '../../../src/core/contract/drones.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
-import { detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
+import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
 import { DOCK_INSET, type Dock } from './dock.js';
-import { droneRows, utc } from './select.js';
+import { droneRows } from './select.js';
 
 /**
  * The timeline's internal pixels: each slice a column `cell` wide with a `gap` after it, `rows` cells tall
@@ -49,12 +49,22 @@ function timeline(buckets: readonly number[], text: string): HTMLCanvasElement {
   return canvas;
 }
 
-/** The detail section's nodes for `state`. */
+/**
+ * The detail section's nodes for `state`: the edit timeline first, its ends under the graph's ends, so it shows
+ * however long the file list is (#190, #191); then the files; then the timeline in words, which can run to many
+ * lines and which the graph's accessible name says already.
+ */
 function detailNodes(state: DetailState): HTMLElement[] {
   if (state.kind === 'loading') return [el('p', 'loading files…', 'note')];
   if (state.kind !== 'ready') return [el('p', state.text, 'note')];
   const d = state.detail;
-  const out: HTMLElement[] = [el('h3', 'files edited')];
+  const words = timelineText(d);
+  const graph = timeline(d.buckets, words);
+  const axis = el('p', undefined, 'axis');
+  axis.style.width = graph.style.width;
+  const [start, end] = axisEnds(d);
+  axis.append(el('span', start), el('span', end));
+  const out: HTMLElement[] = [el('h3', 'edits over time'), graph, axis, el('h3', 'files edited')];
   const groups = detailGroups(d.files);
   for (const g of groups) {
     out.push(el('p', g.folder, 'folder'));
@@ -69,12 +79,9 @@ function detailNodes(state: DetailState): HTMLElement[] {
   const other = otherLine(d);
   if (other !== null) out.push(el('p', other, 'note'));
   if (groups.length === 0 && other === null) out.push(el('p', 'no edits recorded', 'note'));
-  const words = timelineText(d);
-  const axis = el('p', undefined, 'axis');
-  axis.append(el('span', utc(d.startedAt)), el('span', utc(d.endedAt)));
   const caption = el('p', words, 'note');
   caption.setAttribute('aria-hidden', 'true'); // the canvas's accessible name says it already
-  out.push(el('h3', 'edits over time'), timeline(d.buckets, words), axis, caption);
+  out.push(caption);
   return out;
 }
 
@@ -127,6 +134,12 @@ export class DronePanel {
     return { w: r.width, h: r.height };
   }
 
+  /** Caps the panel's height (dock.ts dockRoom), CSS px: what it shows past that scrolls inside it (#190, #260). Touches the page only when it changes. */
+  fit(room: number): void {
+    const v = `${room}px`;
+    if (this.root.style.maxHeight !== v) this.root.style.maxHeight = v;
+  }
+
   /**
    * Docks the panel in a corner of the window (#189; dock.ts), at once: never animated, under reduced motion
    * or not. A bottom corner holds its bottom edge and a top one its top, so a list that loads grows it away
@@ -148,7 +161,7 @@ export class DronePanel {
     this.root.hidden = true;
     this.root.replaceChildren();
     this.section = null;
-    for (const k of ['left', 'right', 'top', 'bottom'] as const) this.root.style[k] = ''; // the next one opens at home again
+    for (const k of ['left', 'right', 'top', 'bottom', 'maxHeight'] as const) this.root.style[k] = ''; // the next one opens at home again
     this.at = null;
   }
 }

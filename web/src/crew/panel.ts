@@ -100,6 +100,12 @@ export class CrewPanel {
     return { w: r.width, h: r.height };
   }
 
+  /** Caps the panel's height (dock.ts dockRoom), CSS px: what it shows past that scrolls inside it (#190, #260). Touches the page only when it changes. */
+  fit(room: number): void {
+    const v = `${room}px`;
+    if (this.root.style.maxHeight !== v) this.root.style.maxHeight = v;
+  }
+
   /** Docks the panel in a corner of the window (drones/dock.ts), at once, never animated. Touches the page only when it moves. */
   dock(corner: Dock, cornerTop: number): void {
     const top = corner.startsWith('top') ? cornerTop : 0;
@@ -119,7 +125,7 @@ export class CrewPanel {
     this.section = null;
     this.rows = null;
     this.member = null;
-    for (const k of ['left', 'right', 'top', 'bottom'] as const) this.root.style[k] = '';
+    for (const k of ['left', 'right', 'top', 'bottom', 'maxHeight'] as const) this.root.style[k] = '';
     this.at = null;
   }
 }

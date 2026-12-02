@@ -68,6 +68,14 @@ export interface DockInput {
   others: readonly Rect[];
 }
 
+/**
+ * The tallest the panel may be, CSS px, at any corner: from under the taller of the two top corners' tops
+ * down to the bottom inset, so it never runs off the window or over the info lines or the HUD (#190, #260)
+ * and its size is the same at every corner. Its content scrolls inside it past that.
+ */
+export const dockRoom = (i: Pick<DockInput, 'window' | 'topLeft' | 'topRight'>): number =>
+  Math.max(0, Math.floor(i.window.h - DOCK_INSET.bottom - Math.max(i.topLeft, i.topRight)));
+
 /** The panel's box at a dock, window CSS px. */
 export function dockBox(d: Dock, i: DockInput): Rect {
   const { w, h } = i.panel;

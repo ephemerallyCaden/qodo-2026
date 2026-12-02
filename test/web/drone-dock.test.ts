@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { project, startPose } from '../../web/src/camera/pose.js';
-import { chooseDock, DOCK_INSET, DOCK_MARGIN, DOCKS, dockBox, droneTrack, HIDES, TRACK_SAMPLES, type Dock, type DockInput } from '../../web/src/drones/dock.js';
+import { chooseDock, DOCK_INSET, DOCK_MARGIN, DOCKS, dockBox, dockRoom, droneTrack, HIDES, TRACK_SAMPLES, type Dock, type DockInput } from '../../web/src/drones/dock.js';
 import { DRONE_TURNS, homeBody, placeDrone } from '../../web/src/drones/place.js';
 import type { Rect } from '../../web/src/labels/place.js';
 import { LOOP_FRAMES } from '../../web/src/model/motion.js';
@@ -119,6 +119,12 @@ describe("the selected drone's panel docks clear of it (#189)", () => {
     const got = chooseDock(input(turn, { others: [review] }), null);
     expect(got.endsWith('right')).toBe(true);
     for (const b of turn) expect(under(b, dockBox(got, input(turn)))).toBeLessThanOrEqual(HIDES);
+  });
+
+  it('gives the panel the room between the lower of the two top corners\' tops and the bottom inset, at every corner (#190, #260)', () => {
+    expect(dockRoom({ window: { w: W, h: 720 }, topLeft: 140, topRight: 101 })).toBe(720 - 40 - 140);
+    expect(dockRoom({ window: { w: W, h: 720 }, topLeft: 92, topRight: 101.5 })).toBe(Math.floor(720 - 40 - 101.5));
+    expect(dockRoom({ window: { w: W, h: 100 }, topLeft: 140, topRight: 0 }), 'never below nothing').toBe(0);
   });
 
   it('places each corner at its insets, the bottom left matching style.css (#drone-panel), the top ones under the info lines and the HUD (#250)', () => {

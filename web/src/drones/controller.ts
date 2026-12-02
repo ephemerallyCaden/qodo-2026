@@ -9,7 +9,7 @@ import type { Rect } from '../labels/place.js';
 import { byId } from '../ui/dom.js';
 import type { View } from '../view.js';
 import { detailAnnouncement, detailState, INFERRED_NOTE, LOADING, type DetailState } from './detail.js';
-import { chooseDock, DOCK_INSET, dockBox, droneTrack } from './dock.js';
+import { chooseDock, DOCK_INSET, dockBox, dockRoom, droneTrack } from './dock.js';
 import { DronePanel } from './panel.js';
 import { droneStatus, entryOf, selectDrones } from './select.js';
 
@@ -195,6 +195,7 @@ export class Drones {
       topLeft: Math.round(c.top + (view.infoEnd(focus) * c.height) / canvas.height + DOCK_INSET.side), // under the planet info lines
       topRight: Math.round(this.host.hudBottom() + DOCK_INSET.side), // under the HUD, however tall its text (#250)
     };
+    this.panel.fit(dockRoom(at)); // before it is measured, so every corner is judged at the height it will have
     const input = {
       ...at, track: droneTrack(model, s.home, s.seed, frame, pose, screen), panel: this.panel.size(),
       others: this.host.others().flatMap((e) => boxOf(e) ?? []),

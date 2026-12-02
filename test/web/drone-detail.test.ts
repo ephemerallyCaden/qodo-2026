@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { DETAIL_BUCKETS, type DroneDetail } from '../../src/core/contract/drones.js';
 import { checkDroneDetail } from '../../web/src/drones/check.js';
-import { detailAnnouncement, detailGroups, detailState, otherLine, pathLabel, timelineCells, timelineText } from '../../web/src/drones/detail.js';
+import { axisEnds, detailAnnouncement, detailGroups, detailState, otherLine, pathLabel, timelineCells, timelineText } from '../../web/src/drones/detail.js';
 import { ViewError } from '../../web/src/data/client.js';
 
 const HEAD = '1'.repeat(40);
@@ -142,6 +142,30 @@ describe('the timeline (AC 4, 6)', () => {
     const at = '2026-11-10T09:00:00Z';
     expect(timelineText(detail({ startedAt: at, endedAt: at, spanMs: 800, buckets: buckets([0, 2], [23, 1]), files: [], otherFiles: 1, otherEdits: 3 })))
       .toBe('3 edits from 2026-11-10 09:00:00 UTC to 2026-11-10 09:00:00 UTC, in 24 slices of 0:00:00.033: 2 in 0:00:00.000–0:00:00.034, 1 in 0:00:00.768–0:00:00.801 after the start');
+  });
+});
+
+describe('the timeline\'s axis (#191)', () => {
+  const span = (startedAt: string, endedAt: string) => ({ startedAt, endedAt, spanMs: Date.parse(endedAt) - Date.parse(startedAt) });
+  it('shows a session under a day as its two clock times, each short enough that both sit on one line under the graph', () => {
+    expect(axisEnds(span('2026-11-03T10:15:00Z', '2026-11-03T11:30:00Z'))).toEqual(['10:15 UTC', '11:30 UTC']);
+    expect(axisEnds(span('2026-11-03T23:50:00Z', '2026-11-04T00:20:00Z')), 'past midnight: still its clock times').toEqual(['23:50 UTC', '00:20 UTC']);
+    // 12 characters each and a 1ch gap: 25 of the 26 that fit in the 190 px graph at 12 px monospace
+    for (const [a, b] of [axisEnds(span('2026-11-03T10:15:00Z', '2026-11-03T11:30:00Z')), axisEnds(span('2026-11-03T10:15:05Z', '2026-11-03T10:15:50Z'))]) expect(a!.length + 1 + b!.length).toBeLessThanOrEqual(25);
+  });
+
+  it('adds the seconds when both ends fall in one minute, so the two ends never read the same', () => {
+    expect(axisEnds(span('2026-11-03T10:15:05Z', '2026-11-03T10:15:50Z'))).toEqual(['10:15:05 UTC', '10:15:50 UTC']);
+    expect(axisEnds({ startedAt: '2026-11-10T09:00:00.000Z', endedAt: '2026-11-10T09:00:00.800Z', spanMs: 800 })).toEqual(['09:00:00 UTC', '09:00:00 UTC']);
+  });
+
+  it('shows a session of a day or more as its two dates, the times being in the panel\'s rows', () => {
+    expect(axisEnds(span('2026-11-03T10:15:00Z', '2026-11-04T10:15:00Z'))).toEqual(['11-03 UTC', '11-04 UTC']);
+    expect(axisEnds(span('2026-12-31T08:00:00Z', '2027-01-02T09:00:00Z'))).toEqual(['12-31 UTC', '01-02 UTC']);
+  });
+
+  it('shows a time not in the scanner\'s form whole, never cut', () => {
+    expect(axisEnds({ startedAt: 'sometime', endedAt: '2026-11-03T11:30:00Z', spanMs: 0 })).toEqual(['sometime UTC', '2026-11-03 11:30:00 UTC']);
   });
 });
 

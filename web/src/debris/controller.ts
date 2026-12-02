@@ -5,7 +5,7 @@
 import type { DebrisId, DebrisView } from '../../../src/core/contract/debris.js';
 import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { chooseDock, DOCK_INSET, dockBox } from '../drones/dock.js';
+import { chooseDock, DOCK_INSET, dockBox, dockRoom } from '../drones/dock.js';
 import type { Rect } from '../labels/place.js';
 import { CLASS_LABEL } from '../render/debris-kits.js';
 import { byId } from '../ui/dom.js';
@@ -156,6 +156,7 @@ export class Debris {
       topLeft: Math.round(c.top + (view.infoEnd(focus) * c.height) / canvas.height + DOCK_INSET.side), // under the planet info lines
       topRight: Math.round(this.host.hudBottom() + DOCK_INSET.side), // under the HUD, however tall its text (#250)
     };
+    this.panel.fit(dockRoom(at)); // before it is measured, so every corner is judged at the height it will have
     const input = {
       ...at, track: pieceTrack(model, piece, frame, pose, screen), panel: this.panel.size(),
       others: this.host.others().flatMap((e) => boxOf(e) ?? []),

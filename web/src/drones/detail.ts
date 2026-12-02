@@ -109,6 +109,24 @@ export function timelineText(d: Pick<DroneDetail, 'buckets' | 'startedAt' | 'end
   return `${edits(total)} from ${start} to ${utc(d.endedAt)}, in ${n} slices of ${clock(width, ms)}: ${slices.join(', ')} after the start`;
 }
 
+const DAY_MS = 86_400_000;
+/** utc()'s form: `YYYY-MM-DD HH:MM:SS UTC`. */
+const UTC_FORM = /^(\d{4})-(\d{2}-\d{2}) ((\d{2}:\d{2}):\d{2}) UTC$/;
+
+/**
+ * The timeline axis's two ends (#191), short enough to sit on one line under the graph, start under its left
+ * end and end under its right: the session's clock times (with seconds when both fall in one minute), or its
+ * dates when it ran a day or more. The full times are the panel's started and ended rows and the graph's
+ * accessible name. A time not in utc()'s form is shown whole.
+ */
+export function axisEnds(d: Pick<DroneDetail, 'startedAt' | 'endedAt' | 'spanMs'>): [string, string] {
+  const [a, b] = [utc(d.startedAt), utc(d.endedAt)];
+  const ma = UTC_FORM.exec(a), mb = UTC_FORM.exec(b);
+  if (!ma || !mb) return [a, b];
+  const pick = d.spanMs >= DAY_MS ? 2 : ma[4] === mb[4] ? 3 : 4;
+  return [`${ma[pick]!} UTC`, `${mb[pick]!} UTC`];
+}
+
 /** What a reply (or a failed request) shows for the session `key` at `head`. A reply for anything else is a failure, never shown. */
 export function detailState(got: DroneDetailResult | Error, key: string, head: string): DetailState {
   if (got instanceof Error) return { kind: 'failed', text: got instanceof ViewError ? got.title : 'something went wrong' };

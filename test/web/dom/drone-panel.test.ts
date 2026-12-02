@@ -73,14 +73,24 @@ describe('the drone panel\'s session detail (#148)', () => {
     expect(section().text()).toBe('loading files…');
   });
 
-  it('lists the files by folder with their edit counts, then the other files, in that order and no other', () => {
+  it('shows the timeline first, then the files by folder with their edit counts and the other files, then the timeline in words, in that order and no other (#190)', () => {
     open().showDetail({ kind: 'ready', detail });
+    expect(section().children.map((c) => c.tag)).toEqual(['h3', 'canvas', 'p', 'h3', 'p', 'ul', 'p', 'ul', 'p', 'p']);
     const lines = section().children.filter((c) => c.tag !== 'canvas').map((c) => c.text());
-    expect(lines.slice(0, 6)).toEqual([
+    expect(lines).toEqual([
+      'edits over time', '09:00 UTC 11:00 UTC',
       'files edited', 'top level', 'README.md 5 edits', 'src/', 'a.ts 9 edits b.ts 2 edits',
       '2 other files not at HEAD (deleted, renamed, excluded, on another branch or in a removed worktree): 3 edits',
+      timelineText(detail),
     ]);
-    expect(lines.slice(6)).toEqual(['edits over time', '2026-11-10 09:00:00 UTC 2026-11-10 11:00:00 UTC', timelineText(detail)]);
+  });
+
+  it('puts the axis\'s two ends under the graph\'s two ends: as wide as the graph, start then end (#191)', () => {
+    open().showDetail({ kind: 'ready', detail: { ...detail, startedAt: '2026-11-03T10:15:00Z', endedAt: '2026-11-03T11:30:00Z', spanMs: 4_500_000 } });
+    const [graph, axis] = [section().children[1]!, section().children[2]!];
+    expect([graph.tag, axis.className]).toEqual(['canvas', 'axis']);
+    expect(axis.style['width']).toBe(graph.style['width']);
+    expect(axis.children.map((c) => [c.tag, c.textContent])).toEqual([['span', '10:15 UTC'], ['span', '11:30 UTC']]);
   });
 
   it('paints exactly the timeline\'s cells, nearest-neighbour, in palette colours by role (Rules 4 and 5)', () => {
