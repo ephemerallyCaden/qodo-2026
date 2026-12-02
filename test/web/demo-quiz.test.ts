@@ -151,13 +151,20 @@ describe('the showcase\'s recorded incident drill (#206)', () => {
     const planet = layout.planets.find((p) => rec.path.startsWith(`${p.path}/`));
     const home = planet ? planet.dirId : 'star';
     expect((await client.drill!.file(s.drillId)).ok).toBe(false); // not before the file step
-    expect(await client.drill!.answer({ drillId: s.drillId, step: 'planet', home })).toEqual({ ok: true, correct: true, step: 'file' });
+    // The right planet comes with its files, as the baked layout draws them, by path (Qodo 3e8785be).
+    const drawn = planet ? [...planet.surface.settlements, ...planet.moons].map((x) => x.fileId) : layout.star.moonlets.map((x) => x.fileId);
+    const right = await client.drill!.answer({ drillId: s.drillId, step: 'planet', home });
+    expect(right).toMatchObject({ ok: true, correct: true, step: 'file' });
+    const files = right.ok ? right.files ?? [] : [];
+    expect(files.map((f) => f.fileId)).toContain(rec.fileId);
+    expect(files.every((f) => drawn.includes(f.fileId))).toBe(true);
+    expect(files.map((f) => f.path)).toEqual(files.map((f) => f.path).sort());
     expect(await client.drill!.answer({ drillId: s.drillId, step: 'file', fileId: rec.fileId })).toEqual({ ok: true, correct: true, step: 'line' });
     const f = await client.drill!.file(s.drillId);
     if (!f.ok) throw new Error('no copy');
     expect(f.lines.slice(rec.drill.patch.startLine - 1, rec.drill.patch.startLine - 1 + rec.drill.patch.lines.length)).toEqual(rec.drill.patch.lines);
     const done = await client.drill!.answer({ drillId: s.drillId, step: 'line', line: rec.drill.bug.startLine });
-    expect(done).toMatchObject({ ok: true, correct: true, done: { found: true, cleared: [rec.fileId] } });
+    expect(done).toMatchObject({ ok: true, correct: true, done: { found: true, cleared: [rec.fileId], lines: rec.lines } }); // the real file after (Qodo d35deaa8)
     expect((await client.fog()).files.find((x) => x.fileId === rec.fileId)?.state).toBe('clear');
   });
 });
