@@ -3,57 +3,58 @@
   "promptVersion": "summary.1",
   "summaries": {
     "p_13896572004f": {
-      "renderedSha256": "1398ab1378ddba2d01903a0ad81b940bd770f732e2418048bf2139ba0d8bfb99",
+      "renderedSha256": "b9aad37c7ba4fb5c66a9188d140e9e253ed179556bee8cdf9748967f4e0c2fc9",
       "model": "claude-haiku-5-5",
       "bullets": [
-        "Added `src/legacy/export.ts` and `src/legacy/importer.ts`, each with load and save store functions per row type.",
-        "Added `src/legacy/xml.ts` with XmlNode load and save functions and a namespace-dropping FIXME note.",
-        "Added `ImportRowPrimary` functions and limit to `src/legacy/importer.ts`, and `ExportRowRetry` and `ExportRowExpired` to `src/legacy/export.ts`.",
-        "Changed `exportRowArchivedLimit` from 31 to 80, added `ExportRowPrimary` functions, and a skip-rows HACK note in `export.ts`."
+        "Created `src/legacy/export.ts` and `src/legacy/importer.ts` with per-type in-memory store, load, and save functions for row types.",
+        "Created `src/legacy/xml.ts` with in-memory store functions for `XmlNodeDraft` through `XmlNodeRecent`, plus a namespace FIXME comment.",
+        "Added `ImportRowPrimary` to `src/legacy/importer.ts` and `ExportRowPrimary` to `src/legacy/export.ts` with store functions and limits.",
+        "Changed `exportRowArchivedLimit` from 31 to 80 and added `ExportRowRetry` and `ExportRowExpired` in `src/legacy/export.ts`.",
+        "Added `XmlNodeSigned` store functions to `src/legacy/xml.ts`, plus two HACK comments in `src/legacy/export.ts`."
       ]
     },
     "p_22c0ac0ea593": {
-      "renderedSha256": "e7cb0eea232e1b131b234aa20b864822dabc482b28a1e2c60b6b63e7a5a25751",
+      "renderedSha256": "4c86b2131d5ef22150dcca5fc89a8c14a5310b9febae5582f2d2b58747fb864f",
       "model": "claude-haiku-5-5",
       "bullets": [
-        "Added draft, pending, active, and archived store helpers in `src/ui/components/button.ts`, `modal.ts`, and `src/ui/theme.ts`.",
-        "Added table and home-page store helpers in `src/ui/components/table.ts` and `src/ui/pages/home.ts`, including shared and cached stores.",
-        "Added `settings.ts` store helpers in `src/ui/pages/settings.ts` covering draft, pending, active, archived, and shared.",
-        "Added six tests in `src/ui/components/table.test.ts` for table draft and pending lookup, save, and limit.",
-        "Changed `buttonPendingLimit` to 32 and `homeCardDraftLimit` to 12, and added `buttonShared` and `paletteArchived` stores."
+        "Added `button.ts`, `modal.ts` and `theme.ts` under `src/ui`, each with draft, pending, active and archived in-memory stores.",
+        "Added `table.ts` in `src/ui/components` and `home.ts` in `src/ui/pages`, with shared and cached stores in each.",
+        "Added `settings.ts` in `src/ui/pages` with settings pane draft, pending, active, archived and shared stores.",
+        "Added a shared store to `button.ts`, an archived store to `theme.ts` and a cached store to `home.ts`.",
+        "Added six tests in `table.test.ts` for the table draft and pending stores."
       ]
     },
     "p_2402d3b4c57d": {
-      "renderedSha256": "1751a6c3d7b4a3496dddaf32c59d4c41960cd5389a5a0694dba6ae006007426a",
+      "renderedSha256": "95f85d1285bc8b72e42fba7d075cef3bf642597028a6a5d5b707a7300a150b02",
       "model": "claude-haiku-5-5",
       "bullets": [
-        "Added load, save and limit exports for many invoice record types in `src/billing/invoice.ts`.",
-        "Added matching store helpers and limits for refund record types in new `src/billing/refunds.ts`.",
-        "Added more tax rate store families in `src/billing/tax.ts`, including a rounding TODO comment.",
-        "Changed `invoiceActiveLimit` from 24 to 60 in `src/billing/invoice.ts`, the only edit to existing code.",
-        "Added invoice store tests in `src/billing/invoice.test.ts` and a `test/fixtures/users.json` file with two sample users."
+        "Added `src/billing/invoice.ts` and `src/billing/tax.ts` with stores and limits for draft, pending, active and archived.",
+        "Added `src/billing/refunds.ts` with stores and limits for draft, pending, active, archived, shared, cached, batch, remote and local.",
+        "Added `InvoiceDaily` and `InvoiceWeekly` stores to `src/billing/invoice.ts` with load, save and limit exports.",
+        "Added `TaxRateRetry` and `TaxRateExpired` stores to `src/billing/tax.ts`, following the same load, save and limit pattern.",
+        "Changed `invoiceActiveLimit` from 24 to 60, added `InvoiceManual` and `TaxRatePrimary` stores, and a rounding TODO."
       ]
     },
     "p_6dcd19a841dc": {
-      "renderedSha256": "fe8aac9a23b3943efdfc31238480d04648ef381459abcac1f66bf4b230b2e73c",
+      "renderedSha256": "f45ca0f5b244ef0d75158c58ae43d7045c92927f4768e2b804c38ca948630787",
       "model": "claude-haiku-5-5",
       "bullets": [
-        "Added `src/api/routes/users.ts`, `src/api/schema/users.ts`, and `src/api/server.ts` with draft, pending, active, and archived in-memory stores.",
-        "Added order route and schema modules in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, plus `test/fixtures/orders.json`.",
-        "Added `Shared`, `Cached`, `Batch`, and `Remote` store tiers to `src/api/routes/users.ts`, with limits.",
+        "Added `src/api/routes/users.ts`, `src/api/schema/users.ts` and `src/api/server.ts` with draft, pending, active and archived in-memory stores.",
+        "Added order route and schema modules in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, plus `test/fixtures/orders.json` fixture data.",
+        "Added shared and cached stores to `src/api/routes/users.ts`, `src/api/routes/orders.ts` and `src/api/server.ts`, plus batch and remote user stores.",
         "Changed `userRouteDraftLimit` from 10 to 25 and `userRouteActiveLimit` from 24 to 40 in `src/api/routes/users.ts`.",
-        "Added tests in `src/api/routes/users.test.ts` for draft, pending, and active load, save, and limit behavior."
+        "Added tests for draft, pending and active user route stores in `src/api/routes/users.test.ts`."
       ]
     },
     "p_700f3911cf39": {
-      "renderedSha256": "2188bc07596b981b7f34b47c139c1b6ca92870709d156ba077aa0883ccdb7d96",
+      "renderedSha256": "9fbf9833d44fb03c4efbdc777c68f1462333ee762904aa80373801d619135591",
       "model": "claude-haiku-5-5",
       "bullets": [
-        "Added `docs/architecture.md` and `docs/guide.md` with draft, pending, active and archived sections for modules and guides.",
-        "Added `scripts/release.ts` with in-memory load and save functions for draft, pending and active releases.",
-        "Added `scripts/seed.ts` with in-memory load and save functions for draft and pending seed items.",
-        "Added a layout note to `README.md` and shared and cached sections to `docs/architecture.md`.",
-        "Added archived releases section to `docs/changelog.md` and shared guides section to `docs/guide.md`."
+        "Added `scripts/release.ts` with in-memory draft, pending and active stores, and `scripts/seed.ts` with draft and pending stores.",
+        "Added `docs/architecture.md` and `docs/guide.md` with draft, pending, active and archived module and guide sections.",
+        "Added `docs/changelog.md` with draft, pending, active and archived release sections, each with a checklist line.",
+        "Added shared and cached module sections to `docs/architecture.md`, and a shared guide section to `docs/guide.md`.",
+        "Added an archived releases section to `docs/changelog.md` and a Layout section to `README.md`."
       ]
     }
   }

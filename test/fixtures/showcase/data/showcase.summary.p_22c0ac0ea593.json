@@ -1,15 +1,15 @@
 {
   "ok": true,
   "bullets": [
-    "Added draft, pending, active, and archived store helpers in `src/ui/components/button.ts`, `modal.ts`, and `src/ui/theme.ts`.",
-    "Added table and home-page store helpers in `src/ui/components/table.ts` and `src/ui/pages/home.ts`, including shared and cached stores.",
-    "Added `settings.ts` store helpers in `src/ui/pages/settings.ts` covering draft, pending, active, archived, and shared.",
-    "Added six tests in `src/ui/components/table.test.ts` for table draft and pending lookup, save, and limit.",
-    "Changed `buttonPendingLimit` to 32 and `homeCardDraftLimit` to 12, and added `buttonShared` and `paletteArchived` stores."
+    "Added `button.ts`, `modal.ts` and `theme.ts` under `src/ui`, each with draft, pending, active and archived in-memory stores.",
+    "Added `table.ts` in `src/ui/components` and `home.ts` in `src/ui/pages`, with shared and cached stores in each.",
+    "Added `settings.ts` in `src/ui/pages` with settings pane draft, pending, active, archived and shared stores.",
+    "Added a shared store to `button.ts`, an archived store to `theme.ts` and a cached store to `home.ts`.",
+    "Added six tests in `table.test.ts` for the table draft and pending stores."
   ],
   "range": {
-    "from": "a3375d4c50eea35ff1ca5ce2d3819c5b6b6bf611",
-    "to": "bfc296837450a831c2704205437ecc4406e1e3b3",
+    "from": "d40e694ed5465c5660e0bbc8fbabfbffa2450991",
+    "to": "bee9711060347b0b074bcdd18a47270c41e632ee",
     "commits": 5
   },
   "cached": false,

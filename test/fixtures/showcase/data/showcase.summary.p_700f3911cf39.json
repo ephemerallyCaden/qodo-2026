@@ -1,15 +1,15 @@
 {
   "ok": true,
   "bullets": [
-    "Added `docs/architecture.md` and `docs/guide.md` with draft, pending, active and archived sections for modules and guides.",
-    "Added `scripts/release.ts` with in-memory load and save functions for draft, pending and active releases.",
-    "Added `scripts/seed.ts` with in-memory load and save functions for draft and pending seed items.",
-    "Added a layout note to `README.md` and shared and cached sections to `docs/architecture.md`.",
-    "Added archived releases section to `docs/changelog.md` and shared guides section to `docs/guide.md`."
+    "Added `scripts/release.ts` with in-memory draft, pending and active stores, and `scripts/seed.ts` with draft and pending stores.",
+    "Added `docs/architecture.md` and `docs/guide.md` with draft, pending, active and archived module and guide sections.",
+    "Added `docs/changelog.md` with draft, pending, active and archived release sections, each with a checklist line.",
+    "Added shared and cached module sections to `docs/architecture.md`, and a shared guide section to `docs/guide.md`.",
+    "Added an archived releases section to `docs/changelog.md` and a Layout section to `README.md`."
   ],
   "range": {
-    "from": "706aabe45c63e1b3e85747066add3226335d0bf7",
-    "to": "f09002173034bde0e3a2408d664f70a9b389949a",
+    "from": "affcb4fded1e80d515288641d43acf47797213a0",
+    "to": "93063e24f7fcb278e2ddf907378a6edb95ebd9bb",
     "commits": 4
   },
   "cached": false,
