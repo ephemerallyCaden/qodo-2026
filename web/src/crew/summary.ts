@@ -10,7 +10,7 @@ import { ViewError } from '../data/client.js';
 export type SummaryState =
   /** The "summarise" button, before anything was asked. */
   | { kind: 'idle' }
-  /** Asked; the agent takes about 10–25 s. */
+  /** Asked; the agent takes about 30 s (agent bridge §7: a real haiku call took 33 s). */
   | { kind: 'loading' }
   | { kind: 'ready'; bullets: readonly string[]; footer: string }
   /** Why there's no summary, in plain words, and whether pressing the button again can help. */
@@ -19,7 +19,7 @@ export type SummaryState =
 export const SUMMARY_IDLE: SummaryState = { kind: 'idle' };
 export const SUMMARY_LOADING: SummaryState = { kind: 'loading' };
 export const SUMMARY_BUTTON = 'summarise their recent work';
-export const SUMMARY_WAIT = 'your agent is reading their recent commits… (about 10–25 s)';
+export const SUMMARY_WAIT = 'your agent is reading their recent commits… (about 30 s)';
 /** Said once beside the button: what pressing it does, so nothing is sent unasked. */
 export const SUMMARY_NOTE = 'sends their recent diffs to your own coding agent, never names or commit messages';
 

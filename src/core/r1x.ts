@@ -2,7 +2,8 @@
 // agent, ported from the drone-summary baseline's chosen rule (`.archive/research/drone-summary-baseline/
 // round2/FINAL-RULE.md`, `probe2.mjs` r1Render). Pure and deterministic: the same commits give the same
 // bytes. Per commit, oldest first: its file list with +/- counts, then each file's diff under one
-// fair-share cap, 18,000 chars of diff in all, cut at line boundaries with a marker. When the file lists
+// fair-share cap, cut at line boundaries with a marker, 18,000 chars in all (lists, diffs and markers; only
+// the closing lines that count what was left out come on top). When the file lists
 // alone pass 40% of the budget, the diff is shown per file instead (hunks in commit order), and only the
 // highest-churn files are kept. The caller has already left out every refused file (lockfiles,
 // test/golden/, binaries, §9's secret and unreadable files) and passes their count, which the text states.
@@ -87,8 +88,22 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const headLine = (f: Pick<R1xFile, 'path' | 'oldPath'>) => `=== ${f.path}${f.oldPath !== null ? ` (renamed from ${f.oldPath})` : ''}`;
 const fileLine = (f: R1xFile) => `- ${f.path} (${f.status}, +${f.added} -${f.removed})`;
 
+const UNREAD = "[this file's diff was not read: the commit's diff is too large]";
+/** Room for one cut marker, newline included (a 6-digit count at most: DIFF_LIMITS.lines is 20,000). */
+const CUT_MARK = "[... 999999 more lines of this file's diff cut]".length + 1;
+
+/**
+ * The second change from the baseline: the markers a listing may add (an unread line per unread diff, a cut
+ * marker per diff) come out of the budget before the cap is set, so the whole text stays within it, never
+ * the ~50% over it a few hundred cut files could take it (the bridge refuses a summary input past 24,000).
+ */
+function markerCost(bodies: readonly (readonly string[] | null)[], cut: boolean): number {
+  const unread = bodies.filter((b) => b === null).length * (UNREAD.length + 1);
+  return unread + (cut ? bodies.filter((b) => b !== null && b.length > 0).length * CUT_MARK : 0);
+}
+
 function section(f: Pick<R1xFile, 'path' | 'oldPath' | 'body'>, cap: number): string {
-  if (f.body === null) return [headLine(f), "[this file's diff was not read: the commit's diff is too large]"].join('\n');
+  if (f.body === null) return [headLine(f), UNREAD].join('\n');
   const { lines, cut } = capBody(f.body, cap);
   return [headLine(f), ...lines, ...(cut > 0 ? [`[... ${cut} more lines of this file's diff cut]`] : [])].join('\n');
 }
@@ -133,9 +148,9 @@ export function renderR1x(input: R1xInput): R1xText {
   const listCost = commits.reduce((n, c) => n + 40 + c.files.reduce((m, f) => m + fileLine(f).length + headLine(f).length + 2, 0), 0);
   if (listCost <= R1X_BUDGET * LIST_SHARE) {
     const all = commits.flatMap((c) => c.files.map((f) => f.body));
-    const room = R1X_BUDGET - listCost;
+    const room = R1X_BUDGET - listCost - markerCost(all, false);
     const truncated = all.reduce((n, b) => n + lineLen(b), 0) > room;
-    const cap = truncated ? fairCap(all, room) : Infinity;
+    const cap = truncated ? fairCap(all, R1X_BUDGET - listCost - markerCost(all, true)) : Infinity;
     const parts: string[] = [];
     commits.forEach((c, i) => {
       parts.push(`### Commit ${i + 1} of ${commits.length}${c.merge ? ' (a merge: its diff against its first parent)' : ''}`, 'Files changed:');
@@ -151,8 +166,8 @@ export function renderR1x(input: R1xInput): R1xText {
 
   let files = mergeByPath(commits);
   const mergedLine = (f: Merged) => `- ${f.path} (${f.status}, +${f.added} -${f.removed}, in ${plural(f.commits, 'commit')})`;
-  // The one change from the baseline (byte-identical otherwise): the overhead counts each list line as it is
-  // written, ", in N commits" included, so a per-file listing stays inside the budget (it ran ~20% over).
+  // The first change from the baseline: the overhead counts each list line as it is written, ", in N
+  // commits" included, so a per-file listing stays inside the budget (it ran ~20% over).
   const overhead = (fs: readonly Merged[]) => fs.reduce((m, f) => m + mergedLine(f).length + headLine(f).length + 2, 120);
   let omitted = 0;
   if (overhead(files) > R1X_BUDGET * LIST_SHARE) {
@@ -165,7 +180,8 @@ export function renderR1x(input: R1xInput): R1xText {
     omitted = files.length - keep.length;
     files = keep.sort((x, y) => byCodepoint(x.path, y.path));
   }
-  const cap = fairCap(files.map((f) => f.body), R1X_BUDGET - overhead(files));
+  const bodies = files.map((f) => f.body);
+  const cap = fairCap(bodies, R1X_BUDGET - overhead(files) - markerCost(bodies, true));
   const parts = [`### All ${commits.length} commits, shown per file (hunks in commit order)`, 'Files changed:'];
   for (const f of files) parts.push(mergedLine(f));
   if (omitted > 0) parts.push(`- [... ${plural(omitted, 'more file')} with smaller changes not shown]`);

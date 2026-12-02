@@ -78,9 +78,7 @@ describe('renderR1x', () => {
     // 240 changes over 90 paths: the lists alone are too long, so the smallest files go.
     const more = /\[\.\.\. (\d+) more files with smaller changes not shown\]/.exec(r.text);
     expect(Number(more?.[1])).toBeGreaterThan(0);
-    // The baseline's budget is for the diff and the lists: only the cut markers come on top of it.
-    const withoutMarkers = r.text.split('\n').filter((l) => !/^\[\.\.\. \d+ more lines of this file's diff cut\]$/.test(l)).join('\n');
-    expect(withoutMarkers.length).toBeLessThanOrEqual(R1X_BUDGET);
+    expect(r.text.length).toBeLessThanOrEqual(R1X_BUDGET);
   });
 
   it('is deterministic and never reads the file order of its input as importance', () => {
@@ -88,6 +86,21 @@ describe('renderR1x', () => {
     const shuffled = input(MANY.commits.map((c) => commit([...c.files].reverse())));
     // Per file, the listing is by path: the commits' own file order doesn't change it.
     expect(renderR1x(shuffled).text).toBe(renderR1x(MANY).text);
+  });
+});
+
+describe('the whole text stays within the budget', () => {
+  it('even with hundreds of cut or unread diffs, whose markers come out of the budget (the bridge refuses past 24,000)', () => {
+    const wide = input([commit(Array.from({ length: 150 }, (_, f) => (f % 9 === 0 ? { ...added(`m/f${f}.ts`, 50), body: null } : added(`m/f${f}.ts`, 50))))], 7, 9);
+    const perFile = input(Array.from({ length: 30 }, (_, c) => commit(Array.from({ length: 12 }, (_, f) => added(`pkg/${c}/module-${f}.ts`, 80)))));
+    for (const [name, i] of [['per commit', wide], ['per file', perFile], ['big', BIG], ['many', MANY]] as const) {
+      const r = renderR1x(i);
+      expect(r.truncated, name).toBe(true);
+      if (name === 'per commit') expect(r.text.startsWith('### Commit 1 of 1')).toBe(true);
+      if (name === 'per file') expect(r.text.startsWith('### All 30 commits')).toBe(true);
+      const footer = r.text.split('\n').filter((l) => /^\[\d+ (more changed files?|older commits?)/.test(l)).reduce((n, l) => n + l.length + 1, 0);
+      expect(r.text.length - footer, name).toBeLessThanOrEqual(R1X_BUDGET);
+    }
   });
 });
 
