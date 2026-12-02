@@ -143,6 +143,24 @@ describe('the tour routes', () => {
     expect((await post(SEEN, { ...auth, ...json, origin: `http://127.0.0.1:${server.port}`, 'sec-fetch-site': 'same-origin' })).status).toBe(200);
   });
 
+  it('GET /api/tour refuses a query string, as the agent routes do', async () => {
+    await markTourSeen(state);
+    for (const path of [`${API.tour}?x=1`, `${API.tour}?`, `${API.tour}?seen=false`]) {
+      const r = await req(server.port, { path, headers: auth });
+      expect(r.status, path).toBe(400);
+      expect(JSON.parse(r.body), path).toEqual({ ok: false, error: 'takes no query' });
+    }
+  });
+
+  it('POST /api/tour-seen refuses a query string, as the agent routes do, before the state is touched', async () => {
+    for (const path of [`${API.tourSeen}?x=1`, `${API.tourSeen}?`, `${API.tourSeen}?seen=true`]) {
+      const r = await req(server.port, { method: 'POST', path, headers: { ...auth, ...json }, body: SEEN });
+      expect(r.status, path).toBe(400);
+      expect(JSON.parse(r.body), path).toEqual({ ok: false, error: 'takes no query' });
+    }
+    expect(stored()).toBeNull();
+  });
+
   it('takes GET only on /api/tour and POST only on /api/tour-seen, and sends no CORS headers', async () => {
     for (const method of ['POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']) expect((await req(server.port, { method, path: API.tour, headers: auth })).status, method).toBe(405);
     for (const method of ['GET', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS']) expect((await req(server.port, { method, path: API.tourSeen, headers: auth })).status, method).toBe(405);

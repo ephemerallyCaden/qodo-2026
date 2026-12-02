@@ -209,9 +209,10 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     [AGENT_API.agentConsent, { method: 'POST', handle: (req, res) => agentConsent(req, res) }],
     [API.tour, {
       method: 'GET',
-      handle: async (_req, res) => o.tour
-        ? sendJson(res, 200, await o.tour())
-        : sendJson(res, 501, { error: 'tour state not available' }),
+      handle: async (req, res) => {
+        if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' }); // as the agent routes
+        return o.tour ? sendJson(res, 200, await o.tour()) : sendJson(res, 501, { error: 'tour state not available' });
+      },
     }],
     [API.tourSeen, { method: 'POST', handle: (req, res) => tourSeen(req, res) }],
   ]);
@@ -348,10 +349,11 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
   }
 
   /**
-   * Onboarding O5: the tour ended, so it isn't started on its own again. The body is exactly `{"seen":true}`
-   * (at most TOUR_BODY_MAX bytes), refused otherwise; nothing it sent is echoed back.
+   * Onboarding O5: the tour ended, so it isn't started on its own again. No query string, and the body is
+   * exactly `{"seen":true}` (at most TOUR_BODY_MAX bytes), refused otherwise; nothing it sent is echoed back.
    */
   async function tourSeen(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' });
     const parsed = await jsonBody(req, res, 'tour actions', TOUR_BODY_MAX);
     if (parsed === undefined) return;
     if (!parseTourSeenAction(parsed)) return sendJson(res, 400, { ok: false, error: 'not a tour action' } satisfies TourResult);
