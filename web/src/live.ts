@@ -27,8 +27,11 @@ import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
+import { ensureAgentConsent } from './agent/consent.js';
+import { MissionPanel } from './mission/panel.js';
+import { missionFile } from './mission/target.js';
 import type { View } from './view.js';
-import type { DirId } from '../../src/core/snapshot/types.js';
+import type { DirId, FileId } from '../../src/core/snapshot/types.js';
 
 const REDUCE = '(prefers-reduced-motion: reduce)';
 /** A focus glide in loop frames: a settlement is turned to where it will be when the glide ends (#209). */
@@ -99,7 +102,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     beaconTicket: () => beacons.ticket(), applyBeacons: (b, t) => beacons.apply(b, drawnHead, t), // #79: a note left with a chart
     focusFile: (id) => { reviewFile = id; fileFocus(id ?? connections.current?.fileId ?? null); }, // #211: the open diff's constellation
     openStart: (f, home) => { const place = startPlace(view.model, f.fileId, home); openPlace(place, startText(f, place, view.model)); }, // #210
-    connections: (f) => openConnections({ fileId: f.fileId, path: f.path, home: null }, false) }); // #212
+    connections: (f) => openConnections({ fileId: f.fileId, path: f.path, home: null }, false), // #212
+    startMission: (home, file) => void startMission(home, file) }); // #203: a quiz on the body's top file, or on the open diff's
   // #209: the directory view, which hands a file or folder to the map (openPlace).
   const tree = new TreePanel({ client, open: (place, said) => openPlace(place, said), announce: (t) => hud.announce(t),
     release: () => view.pass.canvas.focus({ preventScroll: true }),
@@ -130,6 +134,29 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     connections.open(f);
     fileFocus(f.fileId);
     hud.announce(`connections of ${f.path}`);
+  };
+
+  // #203: missions. A pass refetches the fog, so its front clears the file on the map.
+  const mission = new MissionPanel({ quiz: client.quiz, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
+    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }) });
+  /** File paths by id at the drawn head (the directory view's source), fetched when a mission first needs them. */
+  let pathsAt: { head: string; paths: Map<FileId, string> } | null = null;
+  const startMission = async (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
+    if (file) return mission.start({ mode: 'file', ...file });
+    const m = view.model;
+    if (!m) return;
+    if (pathsAt?.head !== drawnHead) {
+      try {
+        const t = await client.files();
+        pathsAt = { head: t.head, paths: new Map(t.files.map((f) => [f.id, f.path])) };
+      } catch (e) {
+        hud.announce(`no mission: the file list couldn't be read (${describeError(e).title})`);
+        return;
+      }
+    }
+    const f = missionFile(m, view.fog, home, pathsAt.paths);
+    if (!f) { hud.announce('no mission here: every file is clear, or the fog view isn\'t loaded'); return; }
+    return mission.start({ mode: 'file', ...f });
   };
 
   /** Something changed that needs a redraw: mark it and wake the loop. */
@@ -377,6 +404,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,
   // which reduced motion's still frame would otherwise not.
   const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections'), byId('tour'), byId('help-panel')];
+  panels.push(mission.element); // #203
   view.covered = () => coveredBy(view.labels.canvas, panels);
   const watch = new ResizeObserver(redraw);
   for (const p of panels) watch.observe(p);

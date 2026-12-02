@@ -3,6 +3,7 @@
 import 'virtual:commet-palette.css';
 import './style.css';
 import './agent/consent.css';
+import './mission/mission.css';
 import { TEST_MODE_PARAM, type RenderHook } from '../../src/core/contract/api.js';
 import { agentClient } from './agent/client.js';
 import { setAgentClient } from './agent/consent.js';

@@ -35,6 +35,8 @@ export interface PanelHost {
   openStart?(file: StartFile, home: DirId | null): void;
   /** #212: opens the connections panel on a file (what it imports, what imports it, what changes with it). */
   connections?(file: { fileId: FileId; path: string }): void;
+  /** #203: start a mission on this body's top file (`file` null), or on the file whose diff is open. */
+  startMission?(home: DirId | null, file: { fileId: FileId; path: string } | null): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -548,9 +550,18 @@ export class Panel {
       actions.append(this.button('connections', 'connections', `Connections of ${o.file.path}: what it imports, what imports it and what changes with it`,
         () => connections({ fileId: o.file.fileId, path: o.file.path })));
     }
+    if (this.host.startMission) actions.append(this.missionButton({ fileId: o.file.fileId, path: o.file.path }));
     actions.append(this.button('back', 'back', 'Back to the list of unseen files', () => this.back()));
     box.append(actions, o.pre);
     return box;
+  }
+
+  /** #203: "start mission", on the body's top file (`file` null) or on the open diff's file. */
+  private missionButton(file: { fileId: FileId; path: string } | null): HTMLButtonElement {
+    const home = this.home.id;
+    return file
+      ? this.button('mission-file', 'start mission on this file', `Start a mission: a quiz on ${file.path}`, () => this.host.startMission?.(home, file))
+      : this.button('mission', 'start mission', `Start a mission on ${this.home.name}: a quiz on its foggiest file`, () => this.host.startMission?.(home, null));
   }
 
   /**
@@ -580,7 +591,7 @@ export class Panel {
     const kept = pre?.isConnected ? { pre, top: pre.scrollTop, left: pre.scrollLeft } : null;
     const top = document.createElement('div');
     top.className = 'top';
-    top.append(this.heading(this.home.name, 'h2'), this.button('close', 'close', 'Close the review panel', () => this.close()));
+    top.append(this.heading(this.home.name, 'h2'), ...(this.host.startMission && !this.open ? [this.missionButton(null)] : []), this.button('close', 'close', 'Close the review panel', () => this.close()));
     const parts: HTMLElement[] = [top];
     const start = this.open ? null : this.startBox(fog); // #210: first under the title
     if (start) parts.push(start);
