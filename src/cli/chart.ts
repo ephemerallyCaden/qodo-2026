@@ -1,7 +1,7 @@
 // `commet chart` (#33, R5): fog status, the first-run baseline and charting one file. Charting a
 // file here stands in for opening its diff until the view (#30) exists.
 import { lstatSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { beaconTextProblem, cleanBeaconText } from '../core/beacons.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { FogView } from '../core/contract/fog.js';
@@ -129,15 +129,39 @@ function realOrMissing(p: string): string | null {
   return up === null ? null : join(up, basename(p));
 }
 
-/** The repo-relative path for a file argument, or null when it's outside the repository. */
+/**
+ * An absolute path as written below the checkout, or null: the path from `abs`'s outermost ancestor
+ * whose real path is `root`, so the checkout may be reached through a link (macOS `/var`), but no
+ * link inside it is followed.
+ */
+function belowCheckout(root: string, abs: string): string | null {
+  const ancestors: string[] = [];
+  for (let d = dirname(abs); ; d = dirname(d)) {
+    ancestors.unshift(d);
+    if (dirname(d) === d) break;
+  }
+  const top = ancestors.find((d) => realOrMissing(d) === root);
+  return top === undefined ? null : relative(top, abs);
+}
+
+/**
+ * The repo-relative path for a file argument, or null when it's outside the repository. An absolute
+ * path names the same tracked path as its relative form (#96): its last part is never followed, so a
+ * tracked symlink is itself, never its target, and a path through a link to a folder (a tracked one,
+ * or one leading nowhere) is no tracked path, as git never tracks a path beyond a link.
+ */
 async function repoPath(cwd: string, arg: string): Promise<string | null> {
   const git = gitRunner(cwd);
   if (isAbsolute(arg)) {
     const top = await tryGit(git, ['rev-parse', '--show-toplevel']);
-    const [root, file] = [top === null ? null : realOrMissing(top.replace(/\n$/, '')), realOrMissing(arg)];
-    if (root === null || file === null) return null;
-    const rel = relative(root, file);
-    return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? null : rel.split(sep).join('/');
+    const root = top === null ? null : realOrMissing(top.replace(/\n$/, ''));
+    if (root === null) return null;
+    const abs = resolve(arg);
+    const rel = belowCheckout(root, abs);
+    // Its folder, real, must be where the written path puts it: no folder on the way is a link.
+    const folder = realOrMissing(dirname(abs));
+    if (!rel || folder === null || join(folder, basename(abs)) !== join(root, rel)) return null;
+    return rel.split(sep).join('/');
   }
   const prefix = await tryGit(git, ['rev-parse', '--show-prefix']);
   return prefix === null ? null : relativeRepoPath(prefix.replace(/\n$/, ''), arg);
