@@ -180,7 +180,13 @@ test.describe('#203 missions', () => {
     const chip = await rect(page, '#daily');
     expect(chip.right).toBeLessThanOrEqual(1280);
     const apart = (a: typeof chip, b: typeof chip) => a.bottom <= b.top || a.top >= b.bottom || a.right <= b.left || a.left >= b.right;
-    for (const sel of ['#pixel-control', '#motion-control', '#tree-toggle', '#panel']) expect(apart(await rect(page, sel), chip), sel).toBe(true);
+    // Every control the HUD has (whatever its settings are), and the review panel.
+    const controls = await page.$$eval('#hud > :not(#daily):not(#counts)', (es) => es.map((e) => {
+      const r = e.getBoundingClientRect();
+      return { name: e.id || e.tagName, at: { left: r.left, top: r.top, right: r.right, bottom: r.bottom } };
+    }));
+    expect(controls.length).toBeGreaterThan(0);
+    for (const c of [...controls, { name: '#panel', at: await rect(page, '#panel') }]) expect(apart(c.at, chip), c.name).toBe(true);
     await page.click('#daily button');
     await page.waitForSelector('#mission .prompt');
     expect(await page.$eval('#mission h2', (h) => h.textContent)).toBe(`Mission: chart ${want.path}`);
