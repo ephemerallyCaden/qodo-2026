@@ -198,11 +198,10 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       finish(body.quizId, quiz);
       if (!r.state.done.passed) return { ...out, done: { passed: false, cleared: [] } };
       const cleared = clearedBy(quiz);
-      for (const fileId of cleared) {
-        const w = await writeQuizPass(await openFogSource(deps.repoDir), { fileId, at: quiz.at });
-        // The quiz's head left the window (or its file did) while it ran: nothing is cleared that wasn't asked about.
-        if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
-      }
+      // All or nothing (Qodo 3f60a407): one write for every cleared file. When the quiz's head left the window,
+      // or one of its files did, while it ran, nothing is cleared that wasn't asked about at this version.
+      const w = await writeQuizPass(await openFogSource(deps.repoDir), cleared.map((fileId) => ({ fileId, at: quiz.at })));
+      if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
       return { ...out, done: { passed: true, cleared } };
     },
 

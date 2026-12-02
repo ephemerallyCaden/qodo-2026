@@ -307,9 +307,19 @@ export const writeChart = (src: FogSource, action: ChartAction): Promise<ChartWr
 /**
  * Records a passed quiz (#201), as writeChart records a chart: under the chart lock, at the pass's
  * own `at`. No route or CLI command calls it: the quiz (#203) does, once it has checked the answers
- * (AGENTS.md Rule 6: fog clears only when a question is answered).
+ * (AGENTS.md Rule 6: fog clears only when a question is answered). Several passes (a debrief's files)
+ * are all or nothing, in one write under the one lock: when any can't be placed, none is written
+ * (Qodo 3f60a407).
  */
-export const writeQuizPass = (src: FogSource, pass: QuizPass): Promise<ChartWrite> => writeWith(src, (base, prev) => applyQuizPass(base, prev, pass));
+export const writeQuizPass = (src: FogSource, pass: QuizPass | readonly QuizPass[]): Promise<ChartWrite> => writeWith(src, (base, prev) => {
+  let chart = prev;
+  for (const p of Array.isArray(pass) ? pass : [pass as QuizPass]) {
+    const applied = applyQuizPass(base, chart, p);
+    if (!applied.ok) return applied;
+    chart = applied.chart;
+  }
+  return { ok: true, chart };
+});
 
 async function writeWith(src: FogSource, apply: (base: FogBase, prev: ChartState) => ChartApplied): Promise<ChartWrite> {
   for (let tries = 1; ; tries++) {

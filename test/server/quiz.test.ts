@@ -3,7 +3,7 @@
 // out without its answer or cite; a pass is written once per file at the quiz's own head, and never
 // otherwise; a change quiz asks only about the change; a flagged question isn't asked again.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -196,7 +196,7 @@ describe('#203 the quiz routes', () => {
     const done = await play(again.body, () => true, poolFor('src/a.ts', LINES, undefined, 'r1 '));
     expect(done).toMatchObject({ ok: true, correct: true, done: { passed: true, cleared: [A] } });
     expect(passes).toHaveBeenCalledTimes(1);
-    expect(passes.mock.calls[0]![1]).toEqual({ fileId: A, at: head });
+    expect(passes.mock.calls[0]![1]).toEqual([{ fileId: A, at: head }]);
     expect(await level(A)).toBe('clear');
   });
 
@@ -422,7 +422,8 @@ describe('#203 the debrief (U15): a quiz on what one agent session changed', () 
     expect(last).toMatchObject({ ok: true, done: { passed: true } });
     const cleared = last!.ok ? last!.done!.cleared : [];
     expect(cleared.length).toBeGreaterThan(0);
-    expect(passes).toHaveBeenCalledTimes(cleared.length);
+    expect(passes).toHaveBeenCalledTimes(1); // one all-or-nothing write for every cleared file (Qodo 3f60a407)
+    expect(passes.mock.calls[0]![1]).toEqual(cleared.map((fileId) => ({ fileId, at: head })));
     const fog = await chart.readFog(dir);
     for (const id of cleared) expect(fog.files.find((f) => f.fileId === id)?.state).toBe('clear');
     expect(await quiz.start({ mode: 'debrief', at: head, session: 's_00000000000000' })).toEqual({ ok: false, error: 'not-found' });
@@ -445,5 +446,58 @@ describe('#203 Qodo ab1a9bc7: questions and the pass describe the same version',
     expect(bridge.quiz[0]!.lines).toEqual(LINES);
     expect(bridge.quiz[0]!.blobSha).toBe(r.git('rev-parse', `${at}:src/a.ts`));
     expect(await quiz.file({ fileId: fileIdOf('src/a.ts'), at })).toEqual({ ok: true, fileId: fileIdOf('src/a.ts'), path: 'src/a.ts', lines: LINES });
+  });
+});
+
+describe('#203 Qodo 3f60a407: a debrief\'s passes are all or nothing', () => {
+  it('clears none of its files when one of them can no longer be placed', async () => {
+    const SID = '79797979-7979-4979-8979-797979797979';
+    const at = (t: string) => `2026-10-10T${t}.000Z`;
+    const L = (tag: string) => [1, 2, 3].map((i) => `export const ${tag}${i} = ${i};`);
+    const files = { 'src/a.ts': L('a'), 'src/b.ts': L('b') };
+    const repo = miniRepo(Object.entries(files).map(([path, lines], i) => ({ id: `c${i}`, at: at(`09:0${i}:00`).replace('.000Z', 'Z'), path, lines })));
+    const dir = repo.dir;
+    const s = session(SID, dir);
+    const edit = (n: number, t: string, path: keyof typeof files) => [
+      s.call(`a${n}`, at(t), 'Write', { file_path: join(dir, path) }),
+      s.result(`r${n}`, `a${n}`, at(t.replace(/:(\d\d)$/, (_, x: string) => `:${String(Number(x) + 1).padStart(2, '0')}`)), createResult(join(dir, path), files[path])),
+    ];
+    const projects = miniClaude({ [SID]: [s.user('u1', at('08:00:00')), ...edit(1, '08:10:10', 'src/a.ts'), ...edit(2, '08:20:10', 'src/b.ts'), s.user('u9', at('08:30:00'))] });
+    const claude = { ...process.env, CLAUDE_CONFIG_DIR: dirname(projects) };
+    expect((await cli(['scan'], dir, claude)).code).toBe(0);
+    const state = join(dir, '.git', 'commet');
+    const snap = JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) as SnapshotV02;
+    const head = snap.repo.head;
+    snap.sessions.find((x) => x.key === sessionKey('claude-code', SID))!.commits = snap.commits.map((c) => c.sha);
+    writeAtomic(join(state, 'snapshot.json'), JSON.stringify(snap));
+    // A pool whose easy-first order cites both files: b's point (1), a's medium (2), b's hard (3).
+    const cite = (path: string) => ({ path, startLine: 1, endLine: 1 });
+    const pool = [
+      { kind: 'point' as const, difficulty: 1 as const, prompt: 'Find b1.', cite: cite('src/b.ts'), explanation: 'Line 1.' },
+      { kind: 'choice' as const, difficulty: 2 as const, prompt: 'What is a1?', choices: ['1', '2', '3', '4'] as [string, string, string, string], answer: 0 as const, cite: cite('src/a.ts'), explanation: 'One.' },
+      { kind: 'choice' as const, difficulty: 3 as const, prompt: 'What is b1?', choices: ['1', '2', '3', '4'] as [string, string, string, string], answer: 0 as const, cite: cite('src/b.ts'), explanation: 'One.' },
+    ];
+    const lines = (path: string) => execFileSync('git', ['cat-file', 'blob', `HEAD:${path}`], { cwd: dir, encoding: 'utf8' }).replace(/\n$/, '').split('\n');
+    const quiz = quizRoutes({ repoDir: dir, stateDir: state, bridge: fakeBridge(() => ({ ok: true, cached: false, model: 'haiku', questions: pool })),
+      readFile: async (path) => ({ ok: true, blobSha: execFileSync('git', ['rev-parse', `HEAD:${path}`], { cwd: dir, encoding: 'utf8' }).trim(), lines: lines(path) }) });
+    const st = await quiz.start({ mode: 'debrief', at: head, session: sessionKey('claude-code', SID) });
+    if (!st.ok) throw new Error(JSON.stringify(st));
+    // Mid-quiz, src/b.ts is deleted and the scan catches up: the quiz's head is still in the window, b isn't at HEAD.
+    execFileSync('git', ['rm', '-q', 'src/b.ts'], { cwd: dir });
+    execFileSync('git', ['commit', '-q', '-m', 'rm b'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T10:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T10:00:00Z' } });
+    expect((await cli(['scan'], dir, claude)).code).toBe(0);
+    passes.mockClear();
+    let q: QuestionView | undefined = st.question;
+    let last: QuizAnswerResult | null = null;
+    while (q) {
+      const p = pool.find((x) => x.prompt === q!.prompt)!;
+      last = await quiz.answer({ quizId: st.quizId, questionId: q.questionId, ...(p.kind === 'choice' ? { choice: 0 } : { line: 1 }) });
+      q = last.ok ? last.next : undefined;
+    }
+    expect(last).toMatchObject({ ok: false, error: 'unknown-head' });
+    const fog = await chart.readFog(dir);
+    expect(fog.files.find((f) => f.fileId === fileIdOf('src/a.ts'))?.state).not.toBe('clear');
+    const chartFile = join(state, 'chart.json');
+    expect(existsSync(chartFile) ? (JSON.parse(readFileSync(chartFile, 'utf8')) as { clears: unknown[] }).clears : []).toEqual([]);
   });
 });
