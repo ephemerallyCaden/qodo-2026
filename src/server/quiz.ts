@@ -11,7 +11,7 @@ import { byCodepoint } from '../core/canonical-json.js';
 import type { DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
 import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody, QuizStartResult } from '../core/contract/quiz.js';
 import { changeSinceClear } from '../core/fog/index.js';
-import { answer, askedPrompts, current, flag, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
+import { answer, askedPrompts, current, flag, flagAnswered, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
 import type { FileId, SessionKey, Sha } from '../core/snapshot/types.js';
 import type { HeadBlob } from '../agent/send.js';
 import { emptyTreeFor } from '../scan/repo.js';
@@ -208,7 +208,17 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     async flag(body) {
       const quiz = quizzes.get(body.quizId);
       const c = quiz && current(quiz.state);
-      if (!quiz || !c || String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
+      if (!quiz || !c) return { ok: false, error: 'not-found' };
+      // The question just answered, flagged once its explanation showed: un-counted, the pending one stays (Qodo de48a994).
+      if (String(c.questionId - 1) === body.questionId) {
+        const back = flagAnswered(quiz.state, c.questionId - 1);
+        if (!back) return { ok: false, error: 'not-found' };
+        quiz.state = back.state;
+        const was = quiz.files.find((f) => f.path === back.question.cite.path)!;
+        await addQuizFlag(deps.stateDir, was.blobSha, questionHash(back.question));
+        return { ok: true, next: view(quiz)! };
+      }
+      if (String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
       const r = flag(quiz.state)!;
       quiz.state = r.state;
       if (r.state.done) finish(body.quizId, quiz);

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { QUIZ_MAX, QUIZ_MIN } from '../src/core/contract/quiz.js';
 import { questionProblem } from '../src/core/agent-check.js';
-import { answer, askedPrompts, current, flag, grade, newSideRanges, progress, questionView, startQuiz, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
+import { answer, askedPrompts, current, flag, flagAnswered, grade, newSideRanges, progress, questionView, startQuiz, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
 
 const usable = (q: PoolQuestion, files: { path: string; lines: string[]; ranges?: [number, number][] }[], change: boolean) => questionProblem(q, files, { change }) === null;
 import { mulberry32 } from '../web/src/model/prng.js';
@@ -139,6 +139,21 @@ describe('the quiz', () => {
     expect(progress(s).answered).toBe(0);
     expect(current(s)!.questionId).toBe(1);
     expect(askedPrompts(s)[0]).toBe(first);
+  });
+
+  it('un-counts the question just answered when it is flagged after its explanation (Qodo de48a994)', () => {
+    let s = startQuiz(pool);
+    s = step(s, false);
+    const pending = current(s)!;
+    const f = flagAnswered(s, pending.questionId - 1)!;
+    expect(f).not.toBeNull();
+    expect(progress(f.state).answered).toBe(0);
+    expect(current(f.state)).toEqual(pending); // the next question stays
+    expect(flagAnswered(s, pending.questionId)).toBeNull(); // the pending one is flagged with flag()
+    expect(flagAnswered(f.state, pending.questionId - 1)).toBeNull(); // only once
+    let done = startQuiz(pool);
+    while (!done.done) done = step(done, true);
+    expect(flagAnswered(done, done.asked.length - 1)).toBeNull(); // a verdict stands
   });
 
   it('ends when flags use up the pool', () => {

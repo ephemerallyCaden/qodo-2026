@@ -15,6 +15,7 @@ import { headBlob, type HeadBlob } from '../../src/agent/send.js';
 import { AGENT_API, QUIZ_FLAGS_FILE } from '../../src/core/contract/agent.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
+import { readQuizFlags } from '../../src/state/agent.js';
 import * as chart from '../../src/state/chart.js';
 import { sessionKey } from '../../src/core/hash.js';
 import type { SnapshotV02 } from '../../src/core/snapshot/types.js';
@@ -220,6 +221,23 @@ describe('#203 the quiz routes', () => {
     const s = await post(AGENT_API.quizStart, { mode: 'file', at: head, fileId: A });
     expect(s.status).toBe(400);
     expect(s.body).toEqual({ ok: false, error: 'unavailable', reason: 'not-logged-in', detail: 'Not logged in' });
+  });
+
+  it('takes "this question is wrong" after the answer was shown, and un-counts it (Qodo de48a994)', async () => {
+    const s = await post<QuizStartResult>(AGENT_API.quizStart, { mode: 'file', at: head, fileId: A });
+    if (!s.body.ok) throw new Error('no quiz');
+    const q = s.body.question;
+    const a = await post<QuizAnswerResult>(AGENT_API.quizAnswer, { quizId: s.body.quizId, questionId: q.questionId, ...reply(q, false) });
+    if (!a.body.ok || !a.body.next) throw new Error('no next');
+    expect(a.body.next.index).toBe(2);
+    const f = await post<QuizFlagResult>(AGENT_API.quizFlag, { quizId: s.body.quizId, questionId: q.questionId });
+    expect(f.status).toBe(200);
+    if (!f.body.ok) throw new Error('refused');
+    expect(f.body.next).toEqual({ ...a.body.next, index: 1 }); // the same next question, the flagged answer un-counted
+    const blob = r.git('rev-parse', 'HEAD:src/a.ts');
+    expect((await readQuizFlags(join(r.dir, '.git', 'commet')))[blob]).toHaveLength(1);
+    // Twice is once: the flagged one is no longer an answer.
+    expect((await post(AGENT_API.quizFlag, { quizId: s.body.quizId, questionId: q.questionId })).status).toBe(404);
   });
 
   it('drops a question whose cite doesn\'t hold, and a flagged one, and never counts a flag', async () => {

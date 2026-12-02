@@ -152,6 +152,19 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
   return { question: s.pool[c.q]!, state: advance(settle(s, 'flagged')) };
 }
 
+/**
+ * "This question is wrong" after its answer and explanation were shown (Qodo de48a994: a misleading
+ * question is often only clear then): the question just answered is un-counted, right or wrong, and the
+ * quiz goes on with the question already pending. Null unless `questionId` is the last one answered and
+ * a question is pending (once the quiz is over, its verdict stands).
+ */
+export function flagAnswered(s: QuizState, questionId: number): { question: PoolQuestion; state: QuizState } | null {
+  const c = current(s);
+  const a = s.asked[questionId];
+  if (!c || questionId !== c.questionId - 1 || !a || (a.outcome !== 'right' && a.outcome !== 'wrong')) return null;
+  return { question: s.pool[a.q]!, state: { ...s, asked: s.asked.map((x, i) => (i === questionId ? { q: x.q, outcome: 'flagged' as const } : x)) } };
+}
+
 /** The prompts this quiz asked, flagged ones too: a retry's `avoid` (§6). */
 export const askedPrompts = (s: QuizState): string[] => s.asked.map((a) => s.pool[a.q]!.prompt);
 
