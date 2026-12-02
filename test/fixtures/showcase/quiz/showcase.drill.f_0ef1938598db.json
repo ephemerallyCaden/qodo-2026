@@ -83,13 +83,13 @@
   ],
   "model": "claude-haiku-5-5",
   "drill": {
-    "symptom": "Looking up a primary tax rate by id returns a pending tax rate instead, or nothing at all, even though the primary rate exists.",
-    "error": "TaxRatePrimary lookup failed: id \"tax_primary_001\" not found in primary store (returned undefined)",
-    "explanation": "The primary loader reads from the pending store instead of the primary store, so primary rates saved with saveTaxRatePrimary are never found. Both stores share the same structural type, so TypeScript does not flag it.",
+    "symptom": "Primary tax rates that were saved are reported as missing, while pending tax rates appear in primary lookups.",
+    "error": "Error: primary tax rate not found: rate-104 (saved via saveTaxRatePrimary, loadTaxRatePrimary returned undefined)",
+    "explanation": "The primary loader reads from the pending store instead of the primary store, so records written by saveTaxRatePrimary are never found and whatever sits in the pending store is returned instead. TypeScript accepts it because the interfaces are structurally identical.",
     "hints": [
-      "Look in the billing code, under src/billing, for the tax rate stores and their accessor functions.",
-      "The file is tax.ts, the one with many parallel load/save pairs for named tax rate stores.",
-      "Look for a load function whose name and returned store reference do not match, in the block near the end of the file."
+      "Look in the billing code under src/billing, in the tax rate storage module.",
+      "The file is src/billing/tax.ts; the bug is in the group of load/save helpers for the per-status tax rate stores.",
+      "Check the one-line load function for the Primary rate type: which Map does its get call read from?"
     ],
     "patch": {
       "startLine": 73,
