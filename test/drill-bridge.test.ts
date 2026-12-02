@@ -61,6 +61,24 @@ describe('checkDrill', () => {
     expect(checkDrill({ ...ok, explanation: 'x'.repeat(401) }, file)).toBeNull();
   });
 
+  it('holds the bug to a line the patch changed, never a kept original one (Qodo a6f291b8)', () => {
+    const at = (patch: AgentDrill['patch'], bug: AgentDrill['bug']) => checkDrill({ ...ok, patch, bug }, file);
+    const kept = SAMPLE_LINES[6]!, broken = ok.patch.lines[0]!;
+    // Lines 7–8 replaced by line 7 as it was and a broken line 8: only line 8 is the bug.
+    const two = { startLine: 7, endLine: 8, lines: [kept, broken] };
+    expect(at(two, { startLine: 7, endLine: 7 })).toBeNull();
+    expect(at(two, { startLine: 8, endLine: 8 })).not.toBeNull();
+    expect(at(two, { startLine: 7, endLine: 8 })).not.toBeNull(); // a range holding the changed line
+    // A line put in after a kept one: the new line, not the kept one.
+    const added = { startLine: 8, endLine: 8, lines: [SAMPLE_LINES[7]!, '  z += 1;'] };
+    expect(at(added, { startLine: 8, endLine: 8 })).toBeNull();
+    expect(at(added, { startLine: 9, endLine: 9 })).not.toBeNull();
+    // A kept line moved by a change around it is still kept: lines 7–9 as 7, broken, 9.
+    expect(at({ startLine: 7, endLine: 9, lines: [kept, broken, SAMPLE_LINES[8]!] }, { startLine: 9, endLine: 9 })).toBeNull();
+    // Only lines taken out: nothing changed is left to point at.
+    expect(at({ startLine: 7, endLine: 8, lines: [kept] }, { startLine: 7, endLine: 7 })).toBeNull();
+  });
+
   it('sends a schema that asks for exactly these fields', () => {
     expect([...DRILL_SCHEMA.required].sort()).toEqual(['bug', 'error', 'explanation', 'hints', 'patch', 'symptom']);
     expect(DRILL_SCHEMA.properties.patch.properties.lines.maxItems).toBe(MAX_DRILL_SPAN);

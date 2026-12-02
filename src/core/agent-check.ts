@@ -93,7 +93,7 @@ export const DRILL_SCHEMA = {
       properties: { startLine: { type: 'integer', minimum: 1 }, endLine: { type: 'integer', minimum: 1 } },
       required: ['startLine', 'endLine'],
       additionalProperties: false,
-      description: 'the buggy lines in the patched file, inside what the patch put there',
+      description: 'the buggy lines in the patched file, inside what the patch put there, holding a line it changed',
     },
     explanation: { type: 'string', maxLength: MAX_EXPLANATION, description: 'why the change causes the symptom, for after the drill' },
     hints: { type: 'array', items: { type: 'string', maxLength: MAX_DRILL_HINT }, minItems: 3, maxItems: 3, description: 'one hint each for finding the planet (folder), the file, the line; never the answer itself' },
@@ -200,7 +200,8 @@ export function checkQuestions(answer: unknown, files: readonly CheckFile[], opt
  * #206: §5's re-check of a planted bug in `file` (its lines at HEAD). The patch must replace a real range of
  * the file (1 to MAX_DRILL_SPAN lines, with 1 to MAX_DRILL_SPAN lines, plain text, no secret) and change it;
  * the bugged copy then differs from HEAD only there, by construction. `bug` must lie inside what the patch put
- * there and hold a non-blank line. The texts are plain and bounded; the hints are three. Null: unusable.
+ * there, hold a non-blank line, and hold a line the patch changed (`changedLines`), not only lines it kept.
+ * The texts are plain and bounded; the hints are three. Null: unusable.
  */
 export function checkDrill(answer: unknown, file: { lines: readonly string[] }, secret: (text: string) => boolean = () => false): AgentDrill | null {
   if (!isObject(answer) || Object.keys(answer).sort().join() !== 'bug,error,explanation,hints,patch,symptom') return null;
@@ -219,8 +220,28 @@ export function checkDrill(answer: unknown, file: { lines: readonly string[] }, 
   const { startLine: bs, endLine: be } = bug;
   if (!isInt(bs) || !isInt(be) || bs < s || be < bs || be > s + lines.length - 1) return null;
   if (!(lines as string[]).slice(bs - s, be - s + 1).some((l) => l.trim() !== '')) return null;
+  // The bug holds a line the patch changed, never only lines it kept as they were (Qodo a6f291b8).
+  if (!changedLines(before, lines as string[]).slice(bs - s, be - s + 1).some(Boolean)) return null;
   return { symptom: symptom as string, error: error as string, explanation: explanation as string, hints: [...hints] as [string, string, string],
     patch: { startLine: s, endLine: e, lines: [...lines as string[]] }, bug: { startLine: bs, endLine: be } };
+}
+
+/**
+ * Per line of a patch's replacement, whether the patch changed it: true unless it is one of the lines it
+ * replaced, kept in order (a longest common subsequence of the two; both at most MAX_DRILL_SPAN lines).
+ */
+export function changedLines(before: readonly string[], after: readonly string[]): boolean[] {
+  const n = before.length, m = after.length;
+  // lcs[i][j]: the longest common subsequence of before[i..] and after[j..].
+  const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) lcs[i]![j] = before[i] === after[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  }
+  const changed = new Array<boolean>(m).fill(true);
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (before[i] === after[j]) { changed[j] = false; i++; j++; } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++; else j++;
+  }
+  return changed;
 }
 
 /** The bugged copy a drill shows: the file's HEAD lines with the patch applied. */

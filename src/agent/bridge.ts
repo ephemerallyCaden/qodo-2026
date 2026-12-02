@@ -54,7 +54,7 @@ const DEBRIEF_SYSTEM = [
 const DRILL_SYSTEM = [
   'You plant one small, realistic bug in a file of a developer\'s own repository, for a debugging drill: they will read a symptom and an error, then find the planet (folder), the file and the line.',
   `- "patch" replaces the original lines startLine..endLine (1-based, as numbered, at most ${MAX_DRILL_SPAN}) with "lines" (1 to ${MAX_DRILL_SPAN} lines): a subtle, plausible mistake (an off-by-one, a wrong operator or condition, a swapped argument, a missing case), never a syntax error or a comment.`,
-  '- "bug" is the line range of the patched file the developer must point at: inside what the patch put there.',
+  '- "bug" is the line range of the patched file the developer must point at: inside what the patch put there, and holding a line it changed (not only lines kept as they were).',
   '- "symptom": what someone using the program would notice, in one sentence, without naming the file, function or line. "error": the error message or log line it would print.',
   '- "hints": exactly 3, in order: where in the codebase to look (the area or folder), which file, then what kind of line. Never give the answer itself.',
   '- "explanation": one or two plain sentences on why the change causes the symptom.',
@@ -63,7 +63,7 @@ const DRILL_SYSTEM = [
   '- Answer only with the JSON the schema asks for.',
 ].join('\n');
 const DRILL_RETRY_NOTE = `\n\nYour previous answer could not be used: the patch must replace 1 to ${MAX_DRILL_SPAN} real lines with 1 to ${MAX_DRILL_SPAN} different lines, `
-  + 'the bug range must lie inside what it put there, and there must be exactly 3 plain hints. Follow every rule.';
+  + 'the bug range must lie inside what it put there and hold a line it changed, and there must be exactly 3 plain hints. Follow every rule.';
 
 const RETRY_NOTE = '\n\nYour previous answer could not be used: too few valid questions, none at difficulty 3, none of kind "point", '
   + 'or a cite outside the file or the change. Follow every rule.';
