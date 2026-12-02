@@ -74,6 +74,8 @@ async function cardProblems(page: Page): Promise<string[]> {
   }
   return out;
 }
+/** A step's card can take a few drawn frames to land on a loaded machine (SwiftShader draws the focused planet first). */
+const STEP = { timeout: 30_000 };
 const title = (page: Page) => page.$eval('#tour-title', (e) => e.textContent ?? '');
 const focusIn = (page: Page) => page.evaluate(() => {
   const a = document.activeElement as HTMLElement | null;
@@ -91,7 +93,7 @@ test.describe('the first-run tour', () => {
     for (;;) {
       const t = await title(page);
       seen.push(t);
-      await expect.poll(() => cardProblems(page), { message: `card "${t}"` }).toEqual([]);
+      await expect.poll(() => cardProblems(page), { message: `card "${t}"`, ...STEP }).toEqual([]);
       // the card's own panel is open for the drone, crew and debris stops
       if (t === 'drones') await expect(page.locator('#drone-panel')).toBeVisible();
       if (t === 'the crew') await expect(page.locator('#crew-panel')).toBeVisible();
@@ -111,13 +113,13 @@ test.describe('the first-run tour', () => {
       const last = (await page.$eval('#tour [data-key="next"]', (b) => (b as HTMLElement).dataset['text'])) === 'finish';
       await page.keyboard.press('Enter');
       if (last) break;
-      await expect.poll(() => title(page)).not.toBe(t);
+      await expect.poll(() => title(page), STEP).not.toBe(t);
     }
     expect(seen).toEqual(['welcome aboard, captain', 'fog of war', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
     await expect(page.locator('#tour')).toBeHidden();
     expect(await focusIn(page)).toBe('view'); // back to the map, where it was before the tour
     await expect(page.locator('#status')).toHaveText('tour finished');
-    await expect.poll(() => readTour(state)).toEqual({ schemaVersion: 'tour.1', seen: true });
+    await expect.poll(() => readTour(state), STEP).toEqual({ schemaVersion: 'tour.1', seen: true });
     // a new launch (a reload here) doesn't show it again
     await page.reload();
     await expect(page.locator('#summary')).toContainText('planets', { timeout: 60_000 });
@@ -129,13 +131,22 @@ test.describe('the first-run tour', () => {
     const { server, state } = await serve();
     await page.goto(server.url);
     await expect(page.locator('#tour')).toBeVisible({ timeout: 60_000 });
+    // a click on the map while a card is open doesn't take the keyboard out of it: the map's keys stay off (Qodo ee4e995e)
+    const view = (await page.locator('#view').boundingBox())!;
+    await page.mouse.click(view.x + view.width / 2, view.y + view.height / 3);
+    await expect.poll(() => focusIn(page), STEP).toMatch(/^tour:/);
+    await page.keyboard.press(']');
+    await expect(page.locator('#status')).not.toContainText('focused');
+    expect(await title(page)).toBe('welcome aboard, captain');
     await page.keyboard.press('Enter'); // on to the fog card
-    await expect.poll(() => title(page)).toBe('fog of war');
+    await expect.poll(() => title(page), STEP).toBe('fog of war');
     await page.keyboard.press('Escape');
     await expect(page.locator('#tour')).toBeHidden();
     expect(await focusIn(page)).toBe('view');
     await expect(page.locator('#status')).toHaveText('tour skipped: the help button replays it');
-    await expect.poll(() => readFileSync(join(state, TOUR_FILE), 'utf8')).toContain('"seen": true');
+    await page.keyboard.press(']'); // the map has its keys back
+    await expect(page.locator('#status')).toContainText('focused', STEP);
+    await expect.poll(() => readFileSync(join(state, TOUR_FILE), 'utf8'), STEP).toContain('"seen": true');
     // the help control, by keyboard: the legend, with the replay
     await page.focus('#help-toggle');
     await page.keyboard.press('Enter');
@@ -151,8 +162,8 @@ test.describe('the first-run tour', () => {
     await page.click('#help-panel [data-key="replay"]');
     await expect(help).toBeHidden();
     await expect(page.locator('#tour')).toBeVisible();
-    await expect.poll(() => title(page)).toBe('welcome aboard, captain');
-    await expect.poll(() => cardProblems(page)).toEqual([]);
+    await expect.poll(() => title(page), STEP).toBe('welcome aboard, captain');
+    await expect.poll(() => cardProblems(page), STEP).toEqual([]);
   });
 
   test('under reduced motion a card cuts to its stop: the frame is still right after the move', async ({ page }) => {
@@ -161,8 +172,8 @@ test.describe('the first-run tour', () => {
     await page.goto(server.url);
     await expect(page.locator('#tour')).toBeVisible({ timeout: 60_000 });
     await page.keyboard.press('Enter'); // the fog card focuses a planet
-    await expect.poll(() => title(page)).toBe('fog of war');
-    await expect(page.locator('#status')).toContainText('focused');
+    await expect.poll(() => title(page), STEP).toBe('fog of war');
+    await expect(page.locator('#status')).toContainText('focused', STEP);
     await page.waitForTimeout(300);
     const a = await page.locator('#view').screenshot();
     await page.waitForTimeout(400);

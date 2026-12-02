@@ -63,6 +63,14 @@ export class TourCard implements CardLike {
       if (act.do === 'focus') buttons[act.index]!.focus({ preventScroll: true });
       else this.on[act.do]();
     });
+    // A click on nothing that takes focus (the map, inert while a card is open) would leave the keyboard nowhere:
+    // it comes back to the card. A click on another control (the HUD, a panel) keeps it there (Qodo ee4e995e).
+    this.root.addEventListener('focusout', (e) => {
+      if ((e as FocusEvent).relatedTarget !== null) return;
+      queueMicrotask(() => {
+        if (this.open && !this.root.contains(document.activeElement)) this.root.querySelector<HTMLElement>('[data-key="next"]')?.focus({ preventScroll: true });
+      });
+    });
   }
 
   get open(): boolean { return !this.root.hidden; }

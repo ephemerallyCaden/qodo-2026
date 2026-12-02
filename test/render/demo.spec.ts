@@ -220,12 +220,12 @@ test.describe('demo site', () => {
     for (let i = 0; i < 10; i++) {
       const t = (await page.locator('#tour-title').textContent()) ?? '';
       titles.push(t);
-      await expect.poll(clear, { message: t }).toEqual([]);
+      await expect.poll(clear, { message: t, timeout: 30_000 }).toEqual([]);
       await expect(page.locator('#tour [data-key="next"]')).toBeFocused();
       const last = (await page.locator('#tour [data-key="next"]').getAttribute('data-text')) === 'finish';
       await page.keyboard.press('Enter');
       if (last) break;
-      await expect(page.locator('#tour-title')).not.toHaveText(t);
+      await expect(page.locator('#tour-title')).not.toHaveText(t, { timeout: 30_000 }); // a few drawn frames on a loaded machine
     }
     expect(titles).toEqual(['welcome aboard, captain', 'fog of war', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
     await expect(page.locator('#tour')).toBeHidden();

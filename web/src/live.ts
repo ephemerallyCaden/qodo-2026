@@ -258,6 +258,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       if (paired.notice) hud.announce(paired.notice); // after say(), so the status line keeps it
       if (rescanFailed) hud.announce(rescanFailed); // still true after a reload (#95): the drawn scan is the last good one
       extras = Promise.allSettled([drones.refresh(drawnHead), crew.refresh(drawnHead), debris.refresh(drawnHead)]);
+      void tour.rescan(); // a tour on show is rebuilt for the new map once its things are in (Qodo 77686829)
       void beacons.refresh(drawnHead);
       void cochange.refresh(drawnHead);
       redraw();

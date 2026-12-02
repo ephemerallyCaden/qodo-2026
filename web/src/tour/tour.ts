@@ -45,6 +45,11 @@ export interface TourHost {
   ready?(): Promise<unknown>;
   /** Whether the user hasn't started exploring yet: the camera still where the first map put it, nothing selected. */
   idle?(): boolean;
+  /**
+   * While a card is open the map takes no pointer or key (Qodo ee4e995e): the tour's own camera moves still
+   * run. Off again before the keyboard goes back to it.
+   */
+  modal?(on: boolean): void;
 }
 
 /** The class a pointed-at element wears while its card shows (style.css). */
@@ -63,6 +68,8 @@ export class Tour {
   private marked = false;
   /** Bumped by every start and end: an automatic start still waiting when one happens is dropped (Qodo c6598487). */
   private epoch = 0;
+  /** The map is held out of reach (modal), from the first card to the end. */
+  private held = false;
   private pointed: HTMLElement | null = null;
 
   constructor(private readonly host: TourHost, makeCard: (on: CardActions) => CardLike = (on) => new TourCard(on)) {
@@ -89,8 +96,54 @@ export class Tour {
       return;
     }
     if (seen !== false || epoch !== this.epoch) return;
-    // The latest map's things: a reload while they load replaces the promise, so wait until it holds (Qodo
-    // 6ea4fbb4), a bounded number of reloads.
+    await this.settled();
+    // a replay opened, or a tour ended, while this waited: that one counts, and none is opened over or after it
+    if (epoch !== this.epoch || this.running || (this.host.idle && !this.host.idle())) return;
+    this.start();
+  }
+
+  /**
+   * A rescan drew a new map while the tour runs (Qodo 77686829): once its things are in, the cards are rebuilt for
+   * it. Planets are found by dirId, and a stop whose subject went is left out. The card on show stays when the new
+   * tour still has it (only its count may change); when its subject went, the tour goes on to the next card it
+   * had that's still there. With no map left, it ends.
+   */
+  async rescan(): Promise<void> {
+    if (!this.running) return;
+    const epoch = this.epoch;
+    await this.settled();
+    if (epoch !== this.epoch || !this.running) return;
+    const facts = this.facts();
+    if (!facts) { this.end('skipped'); return; }
+    const next = tourSteps(facts);
+    const shape = (xs: readonly TourStep[]) => xs.map((x) => `${x.id} ${JSON.stringify(x.stop)}`).join('|');
+    const now = this.steps[this.index]!;
+    if (shape(next) === shape(this.steps)) { // the same stops: newer words for the cards to come, the one on show as it is
+      next[this.index] = now;
+      this.steps = next;
+      return;
+    }
+    let at = next.findIndex((x) => x.id === now.id);
+    const stays = at >= 0 && JSON.stringify(next[at]!.stop) === JSON.stringify(now.stop);
+    if (at < 0) {
+      const later = new Set(this.steps.slice(this.index + 1).map((x) => x.id));
+      at = next.findIndex((x) => later.has(x.id));
+      if (at < 0) at = next.length - 1;
+    }
+    this.steps = next;
+    this.index = at;
+    if (stays) {
+      next[at] = now; // the camera is already there
+      this.card.show(now, at, next.length);
+      this.relayout();
+    } else this.show();
+  }
+
+  /**
+   * Waits for the latest map's things: a reload while they load replaces the promise, so wait until it holds
+   * (Qodo 6ea4fbb4), through a bounded number of reloads.
+   */
+  private async settled(): Promise<void> {
     let p = this.host.ready?.();
     for (let n = 0; p !== undefined && n < READY_RELOADS; n++) {
       await p.catch(() => {});
@@ -98,9 +151,6 @@ export class Tour {
       if (now === p) break;
       p = now;
     }
-    // a replay opened, or a tour ended, while this waited: that one counts, and none is opened over or after it
-    if (epoch !== this.epoch || this.running || (this.host.idle && !this.host.idle())) return;
-    this.start();
   }
 
   /** Starts the tour from its first card (the help control's replay too). */
@@ -148,7 +198,7 @@ export class Tour {
     if (!s) return null;
     const { fog, model } = s;
     return {
-      planets: model.planets.map((p) => ({ path: p.path, fogged: fog ? planetTally(fog, p.dirId)?.fogged ?? null : null })),
+      planets: model.planets.map((p) => ({ dirId: p.dirId, path: p.path, fogged: fog ? planetTally(fog, p.dirId)?.fogged ?? null : null })),
       fog: systemTally(fog),
       ...this.host.has(),
       ...this.host.suggestions(),
@@ -167,6 +217,7 @@ export class Tour {
     }
     this.point(step.point);
     this.card.show(step, this.index, this.steps.length);
+    if (!this.held) { this.held = true; this.host.modal?.(true); } // after the card took the keyboard, so it knows where it was
     this.card.moveTo(placeCard(this.card.size(), this.host.window(), this.host.avoid(), this.host.prefer?.() ?? []));
   }
 
@@ -183,6 +234,7 @@ export class Tour {
     this.steps = [];
     this.point(null);
     this.host.clear();
+    if (this.held) { this.held = false; this.host.modal?.(false); } // before the keyboard goes back to the map
     this.card.hide(() => this.host.release());
     this.host.announce(how === 'finished' ? 'tour finished' : 'tour skipped: the help button replays it');
     void this.markSeen();

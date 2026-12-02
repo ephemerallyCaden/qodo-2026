@@ -16,7 +16,7 @@ import { TARGET_CLASS, Tour, type TourHost } from '../../../web/src/tour/tour.js
 import { miniFog, miniLayout } from '../../fixtures/contract/mini.js';
 
 const facts = (over: Partial<TourFacts> = {}): TourFacts => ({
-  planets: [{ path: 'src/a', fogged: 2 }, { path: 'src/b', fogged: 5 }, { path: 'docs', fogged: 5 }],
+  planets: [{ dirId: 'd_a', path: 'src/a', fogged: 2 }, { dirId: 'd_b', path: 'src/b', fogged: 5 }, { dirId: 'd_docs', path: 'docs', fogged: 5 }],
   fog: { fogged: 12, haze: 3, clear: 1, total: 16 }, drones: true, crew: true, debris: true, startHere: null, mission: null, ...over,
 });
 const all = (steps: ReturnType<typeof tourSteps>) => steps.map((s) => [s.title, ...s.text].join(' ')).join(' ');
@@ -25,8 +25,8 @@ describe('the tour\'s cards', () => {
   it('walks the system, fog, drones, crew, debris, clearing the fog and "start here": 7 cards, with no skip line when all are there', () => {
     const steps = tourSteps(facts());
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'fog', 'drones', 'crew', 'debris', 'clear', 'start']);
-    expect(steps.map((s) => s.stop)).toEqual([{ kind: 'home' }, { kind: 'planet', index: 1 }, { kind: 'drone' }, { kind: 'crew' }, { kind: 'debris' },
-      { kind: 'planet', index: 1 }, { kind: 'planet', index: 1 }]);
+    expect(steps.map((s) => s.stop)).toEqual([{ kind: 'home' }, { kind: 'planet', dirId: 'd_b' }, { kind: 'drone' }, { kind: 'crew' }, { kind: 'debris' },
+      { kind: 'planet', dirId: 'd_b' }, { kind: 'planet', dirId: 'd_b' }]);
     expect(steps[0]!.text.join(' ')).toMatch(/star is the repo, each top-level folder is a planet/);
     expect(steps[0]!.text.join(' ')).toMatch(/Moons are test files, and a bigger planet holds more lines of code/);
     expect(all(steps)).not.toMatch(/skips/);
@@ -47,13 +47,13 @@ describe('the tour\'s cards', () => {
   });
 
   it('never claims a clear sky it can\'t prove: unknown fog is said, and "start here" never says everything is charted (Rule 1)', () => {
-    const unknown = tourSteps(facts({ fog: null, planets: [{ path: 'src/a', fogged: null }] }));
+    const unknown = tourSteps(facts({ fog: null, planets: [{ dirId: 'd_a', path: 'src/a', fogged: null }] }));
     expect(unknown[1]!.text[1]).toBe('The fog is unknown right now, so every file is drawn under cloud.');
     expect(unknown.at(-1)!.text[0]).toBe('Start with src/a: open a file in the review panel and read it.');
     expect(all(unknown)).not.toMatch(/nothing here is under cloud|charted/i);
-    const starOnly = tourSteps(facts({ planets: [{ path: 'src/a', fogged: 0 }], fog: { fogged: 2, haze: 0, clear: 3, total: 5 } }));
+    const starOnly = tourSteps(facts({ planets: [{ dirId: 'd_a', path: 'src/a', fogged: 0 }], fog: { fogged: 2, haze: 0, clear: 3, total: 5 } }));
     expect(starOnly.at(-1)!.text[0]).toBe('Start with the star: its files are listed in the review panel.');
-    const clear = tourSteps(facts({ planets: [{ path: 'src/a', fogged: 0 }], fog: { fogged: 0, haze: 0, clear: 5, total: 5 } }));
+    const clear = tourSteps(facts({ planets: [{ dirId: 'd_a', path: 'src/a', fogged: 0 }], fog: { fogged: 0, haze: 0, clear: 5, total: 5 } }));
     expect(clear.at(-1)!.text[0]).toBe('Nothing here is under cloud: fly around and explore.');
     const empty = tourSteps(facts({ planets: [], fog: { fogged: 1, haze: 0, clear: 0, total: 1 } }));
     expect(empty[0]!.text).toContain('There are no planets yet: just the star.');
@@ -63,16 +63,16 @@ describe('the tour\'s cards', () => {
   it('ends on the start-here list (#210) or today\'s mission (#205) once the view has them, and only then mentions missions', () => {
     expect(all(tourSteps(facts()))).not.toMatch(/mission/i);
     const listed = tourSteps(facts({ startHere: { text: 'its heaviest files you haven\'t understood yet, in order' }, mission: { text: 'read the scanner' } }));
-    expect(listed.at(-1)).toMatchObject({ point: 'start-here', stop: { kind: 'planet', index: 1 } }); // the fog card's planet, whose list the panel shows
+    expect(listed.at(-1)).toMatchObject({ point: 'start-here', stop: { kind: 'planet', dirId: 'd_b' } }); // the fog card's planet, whose list the panel shows
     expect(listed.at(-1)!.text[0]).toBe('Start with src/b: the start-here list in the review panel shows its heaviest files you haven\'t understood yet, in order.');
     const mission = tourSteps(facts({ mission: { text: 'read the scanner' } }));
-    expect(mission.at(-1)).toMatchObject({ point: 'mission', stop: { kind: 'planet', index: 1 }, text: ['Today\'s mission: read the scanner.', expect.any(String)] });
+    expect(mission.at(-1)).toMatchObject({ point: 'mission', stop: { kind: 'planet', dirId: 'd_b' }, text: ['Today\'s mission: read the scanner.', expect.any(String)] });
     expect(mission.find((s) => s.id === 'clear')!.text.join(' ')).toMatch(/mission/);
   });
 
   it('shows fog on the planet with the most files under cloud, the first on a tie; the first planet when fog is unknown', () => {
-    expect(fogPlanet([{ path: 'a', fogged: 1 }, { path: 'b', fogged: 4 }, { path: 'c', fogged: 4 }])).toBe(1);
-    expect(fogPlanet([{ path: 'a', fogged: null }, { path: 'b', fogged: null }])).toBe(0);
+    expect(fogPlanet([{ dirId: 'd_1', path: 'a', fogged: 1 }, { dirId: 'd_2', path: 'b', fogged: 4 }, { dirId: 'd_3', path: 'c', fogged: 4 }])).toBe(1);
+    expect(fogPlanet([{ dirId: 'd_1', path: 'a', fogged: null }, { dirId: 'd_2', path: 'b', fogged: null }])).toBe(0);
     expect(fogPlanet([])).toBeNull();
   });
 
@@ -149,8 +149,9 @@ function fakeHost(opts: { has?: Partial<ReturnType<TourHost['has']>>; seen?: () 
   const said: string[] = [];
   const log: string[] = [];
   const target = { classList: { set: new Set<string>(), add(c: string) { this.set.add(c); }, remove(c: string) { this.set.delete(c); } } };
+  const scene = { model };
   const host: TourHost = {
-    scene: () => (opts.scene === false ? null : { model, fog: miniFog as FogView }),
+    scene: () => (opts.scene === false ? null : { model: scene.model, fog: miniFog as FogView }),
     has: () => ({ drones: true, crew: true, debris: true, ...opts.has }),
     suggestions: () => ({ startHere: null, mission: null }),
     go: (s) => { went.push(s); },
@@ -163,7 +164,7 @@ function fakeHost(opts: { has?: Partial<ReturnType<TourHost['has']>>; seen?: () 
     ...(opts.seen ? { seen: opts.seen } : {}),
     ...(opts.markSeen ? { markSeen: opts.markSeen } : {}),
   };
-  return { host, went, said, log, target, model };
+  return { host, went, said, log, target, model, scene };
 }
 
 describe('the tour\'s state machine', () => {
@@ -196,6 +197,22 @@ describe('the tour\'s state machine', () => {
     c.press().skip();
     await Promise.resolve();
     expect(marks).toEqual([1]); // recorded once a launch
+  });
+
+  it('holds the map out of reach while a card is open, and lets it go before the keyboard goes back to it (Qodo ee4e995e)', () => {
+    const h = fakeHost();
+    h.host.modal = (on) => { h.log.push(on ? 'modal on' : 'modal off'); };
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    tour.start();
+    expect(h.log).toEqual(['modal on']);
+    c.press().next();
+    c.press().next();
+    expect(h.log).toEqual(['modal on']); // once, not per card
+    c.press().skip();
+    expect(h.log).toEqual(['modal on', 'clear', 'modal off', 'release']);
+    tour.start();
+    expect(h.log.at(-1)).toBe('modal on');
   });
 
   it('skipping at any card ends it the same way, says the help button replays it, and records it as seen', async () => {
@@ -243,6 +260,38 @@ describe('the tour\'s state machine', () => {
     expect(tour.step).toMatchObject({ id: 'start', point: 'start-here' });
     expect(tour.step!.text[0]).toMatch(/^Start with .+: the start-here list in the review panel shows its heaviest files/);
     expect(pointed.at(-1)).toBe('start-here');
+  });
+
+  it('a rescan mid-tour rebuilds the cards still to come: planets by dirId, never a stale index, and a stop whose subject went is passed (Qodo 77686829)', async () => {
+    const has = { drones: true, crew: true, debris: true };
+    const h = fakeHost({ has });
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    tour.start();
+    c.press().next(); // the fog card, on the planet with the most cloud
+    const fogStop = h.went.at(-1)!;
+    expect(fogStop.kind).toBe('planet');
+    const dirId = (fogStop as { dirId: string }).dirId;
+    expect(h.model.planets.some((p) => p.dirId === dirId)).toBe(true);
+    c.press().next(); // drones
+    // a rescan: the planets come in another order and the drones are gone
+    h.scene.model = { ...h.model, planets: [...h.model.planets].reverse() };
+    has.drones = false;
+    await tour.rescan();
+    expect(tour.count).toBe(6);
+    expect(c.shown.at(-1)).toMatchObject({ id: 'crew', count: 6 }); // the drone card went: on to the next stop
+    for (let i = 0; i < 3; i++) c.press().next();
+    expect(tour.step!.id).toBe('start');
+    const last = h.went.at(-1)! as { kind: string; dirId?: string };
+    expect(last).toEqual({ kind: 'planet', dirId }); // the same planet, wherever the new layout put it
+    // a rescan that changes nothing leaves the card as it is
+    const shown = c.shown.length;
+    await tour.rescan();
+    expect(c.shown).toHaveLength(shown);
+    // and one with no map left ends the tour
+    h.host.scene = () => null;
+    await tour.rescan();
+    expect(tour.running).toBe(false);
   });
 
   it('places its card inside the window clear of what the host says to avoid, and moves it only when that changes', () => {
@@ -379,7 +428,7 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     getBoundingClientRect() { return this.hidden ? { left: 0, top: 0, width: 0, height: 0 } : { left: 8, top: 400, width: 300, height: 200 }; }
     closest() { return null; }
   }
-  const page = { 'help-panel': new Box(), tree: new Box() } as Record<string, Box>;
+  const page = { 'help-panel': new Box(), tree: new Box() } as Record<string, Box & { inert?: boolean }>;
   beforeEach(() => {
     for (const b of Object.values(page)) b.hidden = true;
     vi.stubGlobal('HTMLElement', Box);
@@ -412,6 +461,21 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     const { h, view } = host();
     view.selectedDrone = 's_0123456789abcd';
     expect(h.idle!()).toBe(false);
+  });
+
+  it('makes the map inert while a card is open, so a click or a key never reaches it, and gives back what it had (Qodo ee4e995e)', () => {
+    const stage = Object.assign(new Box(), { inert: false });
+    page['stage'] = stage;
+    const { h } = host();
+    h.modal!(true);
+    expect(stage.inert).toBe(true);
+    h.modal!(false);
+    expect(stage.inert).toBe(false);
+    stage.inert = true; // already inert (the demo's title screen): left so
+    h.modal!(true);
+    h.modal!(false);
+    expect(stage.inert).toBe(true);
+    delete page['stage'];
   });
 
   it('so an automatic start waiting on the flag doesn\'t open over the legend', async () => {
@@ -563,6 +627,21 @@ describe('the card\'s DOM', () => {
     let released = 0;
     c.hide(() => { released++; });
     expect(released).toBe(1);
+  });
+
+  it('takes the keyboard back when a click lands on nothing focusable (the inert map), not when it goes to another control', async () => {
+    const { c } = card();
+    c.show(step, 1, 7);
+    const next = keyed('next');
+    doc.activeElement = doc.body; // a click on the map: nothing there takes focus
+    root.dispatch('focusout', { relatedTarget: null });
+    await Promise.resolve();
+    expect(doc.activeElement).toBe(next);
+    const hudButton = new El('button');
+    doc.activeElement = hudButton; // a click on a HUD control: it keeps it
+    root.dispatch('focusout', { relatedTarget: hudButton });
+    await Promise.resolve();
+    expect(doc.activeElement).toBe(hudButton);
   });
 
   it('leaves the keyboard where the user put it when they clicked away before it closed', () => {

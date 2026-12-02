@@ -4,10 +4,13 @@
 // and the welcome card says so in one line. Repo totals only, no per-person numbers (Rule 6).
 import type { FogTally } from '../model/fog.js';
 
-/** Where the camera goes for a card, and which panel opens: the start pose, a planet in focus, or one of the things drawn. */
+/**
+ * Where the camera goes for a card, and which panel opens: the start pose, a planet in focus (by its dirId, so a
+ * rescan that moves the planets never points a card at another one), or one of the things drawn.
+ */
 export type Stop =
   | { kind: 'home' }
-  | { kind: 'planet'; index: number }
+  | { kind: 'planet'; dirId: string }
   | { kind: 'drone' }
   | { kind: 'crew' }
   | { kind: 'debris' };
@@ -23,8 +26,8 @@ export interface TourStep { id: StepId; title: string; text: readonly string[]; 
 export interface Suggestion { text: string }
 
 export interface TourFacts {
-  /** The drawn system's planets, by index: each one's path and fogged files (null: no usable fog view). */
-  planets: readonly { path: string; fogged: number | null }[];
+  /** The drawn system's planets, in layout order: each one's dirId, path and fogged files (null: no usable fog view). */
+  planets: readonly { dirId: string; path: string; fogged: number | null }[];
   /** The whole repo's files by level, or null when no usable fog view is drawn (every file under cloud, Rule 1). */
   fog: Pick<FogTally, 'fogged' | 'haze' | 'clear' | 'total'> | null;
   /** Whether this scan draws any drones, anyone aboard the ship, any debris. */
@@ -54,7 +57,7 @@ export function fogPlanet(planets: TourFacts['planets']): number | null {
 /** The tour's cards for these facts, in order: 4 to 7. */
 export function tourSteps(f: TourFacts): TourStep[] {
   const planet = fogPlanet(f.planets);
-  const atPlanet: Stop = planet === null ? { kind: 'home' } : { kind: 'planet', index: planet };
+  const atPlanet: Stop = planet === null ? { kind: 'home' } : { kind: 'planet', dirId: f.planets[planet]!.dirId };
   const missing = [!f.drones && 'agent sessions', !f.crew && 'teammates', !f.debris && 'stale branches'].filter((x): x is string => typeof x === 'string');
   const steps: TourStep[] = [];
 

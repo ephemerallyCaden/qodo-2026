@@ -64,6 +64,8 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
     else d.focus(i);
   };
   const client = d.client;
+  /** What the map's own inert was before the tour held it (the demo's title screen sets it too). */
+  let wasInert = false;
   return {
     scene: () => (d.view.model ? { model: d.view.model, fog: d.view.fog } : null),
     has: () => ({ drones: d.drones.drawn > 0, crew: d.crew.aboard, debris: d.debris.drawn > 0 }),
@@ -71,7 +73,7 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
     go(stop: Stop) {
       d.deselect();
       if (stop.kind === 'home') { if (!d.still()) d.home(); } // already there: nothing to move, nothing to say over the status line
-      else if (stop.kind === 'planet') d.focus(stop.index);
+      else if (stop.kind === 'planet') toHome(stop.dirId); // gone from the map drawn: Home
       else if (stop.kind === 'drone') toHome(d.drones.selectFirst());
       else if (stop.kind === 'crew') { d.home(); d.crew.selectFirst(); } // the start pose frames the ship
       else if (stop.kind === 'debris') toHome(d.debris.selectFirst());
@@ -97,6 +99,12 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
     ...(client.tour ? { seen: async () => (await client.tour!())?.seen ?? null } : {}),
     ...(client.tourSeen ? { markSeen: async () => { await client.tourSeen!(); } } : {}),
     ready: () => d.ready(),
+    // the map (#stage: the view and label canvases) takes no click or key while a card is open
+    modal(on: boolean) {
+      const stage = document.getElementById('stage');
+      if (!stage) return;
+      if (on) { wasInert = stage.inert; stage.inert = true; } else stage.inert = wasInert;
+    },
     // the user is exploring once the camera moved, something is selected, or the legend or the directory view is open
     idle: () => d.still() && d.view.selectedDrone === null && d.view.selectedPerson === null && d.view.debris.selected === null
       && !shownBox(document.getElementById('help-panel')) && !shownBox(document.getElementById('tree')),
