@@ -5,6 +5,7 @@
 // the dialog (the base) has no gear: its shots are the same view at the same frames, so before → after is the
 // default HUD's change and then each option's whole effect.
 import type { Scene, SceneContext } from '../scripts/scene.js';
+import { hudBottomSettled } from './hud-bottom.js';
 
 const FIXTURE = {
   files: {
@@ -41,10 +42,13 @@ async function shut(s: SceneContext): Promise<void> {
  */
 async function settled(s: SceneContext): Promise<void> {
   await s.page.evaluate(() => document.fonts.ready);
-  await s.waitFor('the review panel sits under the HUD as it is now', () => s.page.evaluate(() => {
-    const bottom = Math.max(0, ...['hud', 'counts'].map((id) => { const r = document.getElementById(id)!.getBoundingClientRect(); return r.height > 0 ? r.bottom : 0; }));
-    return getComputedStyle(document.documentElement).getPropertyValue('--hud-bottom').trim() === `${Math.ceil(bottom)}px`;
-  }));
+  await s.waitFor('the review panel sits under the HUD as it is now', async () => {
+    const now = await s.page.evaluate(() => ({
+      bottom: Math.max(0, ...['hud', 'counts'].map((id) => { const r = document.getElementById(id)?.getBoundingClientRect(); return r && r.height > 0 ? r.bottom : 0; })),
+      published: getComputedStyle(document.documentElement).getPropertyValue('--hud-bottom').trim(),
+    }));
+    return hudBottomSettled(now.published, now.bottom);
+  });
   await s.advance(2);
 }
 
