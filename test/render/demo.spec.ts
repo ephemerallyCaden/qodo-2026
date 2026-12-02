@@ -92,6 +92,61 @@ const notBlank = (f: Frame) => {
 };
 const same = (a: Frame, b: Frame) => a.width === b.width && a.height === b.height && Buffer.from(a.rgba).equals(Buffer.from(b.rgba));
 
+/** The colours the title's pixel layer may hold: the UI's, and the wordmark's palette colours (title-logo W1). */
+const TITLE_COLOURS = [...new Set<string>([...Object.values(UI_COLOURS), palette.world.cloud[3], palette.world.cloud[1], palette.world.cloud[0],
+  palette.world.ice[0], palette.world.ice[1], palette.world.ice[2], palette.world.ice[4], ...palette.world.stars])];
+
+/**
+ * The title's pixel layer cell by cell of the view's grid, round the wordmark's, DEMO's and Play's slots (title-logo
+ * W1 W4): per part, how many cells hold more than one colour and which inked ones are off the palette.
+ */
+function titleCells(page: Page) {
+  return page.evaluate(({ allowed }) => {
+    const view = document.getElementById('view') as HTMLCanvasElement, layer = document.getElementById('title-pixels') as HTMLCanvasElement;
+    const vr = view.getBoundingClientRect(), lr = layer.getBoundingClientRect(), k = view.width / 320;
+    const d = layer.getContext('2d')!.getImageData(0, 0, layer.width, layer.height).data;
+    const hex = (i: number) => `#${[0, 1, 2].map((c) => d[i + c]!.toString(16).padStart(2, '0')).join('')}`;
+    const parts: Record<string, { cells: number; mixed: number; ink: number; off: string[] }> = {};
+    for (const id of ['demo-name', 'demo-label', 'demo-play']) {
+      const s = document.querySelector(`#${id} .title-slot`)!.getBoundingClientRect();
+      // the slot's box and one internal pixel round it, in whole cells of the view's grid
+      const x0 = Math.max(0, (Math.floor((s.left - lr.left) / k) - 1) * k), y0 = Math.max(0, (Math.floor((s.top - lr.top) / k) - 1) * k);
+      const x1 = Math.min(layer.width, (Math.ceil((s.right - lr.left) / k) + 1) * k), y1 = Math.min(layer.height, (Math.ceil((s.bottom - lr.top) / k) + 1) * k);
+      const p = { cells: 0, mixed: 0, ink: 0, off: [] as string[] };
+      for (let cy = y0; cy + k <= y1; cy += k) {
+        for (let cx = x0; cx + k <= x1; cx += k) {
+          const i0 = (cy * layer.width + cx) * 4;
+          let same = true;
+          for (let y = cy; y < cy + k; y++) for (let x = cx; x < cx + k; x++) { const i = (y * layer.width + x) * 4; for (let c = 0; c < 4; c++) if (d[i + c] !== d[i0 + c]) same = false; }
+          p.cells++;
+          if (!same) p.mixed++;
+          if (d[i0 + 3]) { p.ink++; if (d[i0 + 3] !== 255 || !allowed.includes(hex(i0))) p.off.push(hex(i0)); }
+        }
+      }
+      parts[id] = p;
+    }
+    const card = document.querySelector('#demo-title .card') as HTMLElement;
+    return { k, aligned: lr.left === vr.left && lr.top === vr.top && layer.width === view.width && layer.height === view.height, parts, scrollTop: card.scrollTop };
+  }, { allowed: TITLE_COLOURS });
+}
+
+/**
+ * The title card's accessibility settings control is on Play's row, to its right, so it adds no line to the card, and
+ * Tab goes straight from Play to it, by its own name (title-logo W2, accessibility settings S2).
+ */
+async function settingsBesidePlay(page: Page): Promise<void> {
+  const play = page.locator('#demo-play'), settings = page.getByRole('button', { name: 'accessibility settings', exact: true });
+  const [p, s] = [(await play.boundingBox())!, (await settings.boundingBox())!];
+  expect(s.x, 'the settings control is to Play\'s right').toBeGreaterThan(p.x + p.width);
+  expect(s.y, 'on Play\'s row').toBeGreaterThanOrEqual(p.y);
+  expect(s.y + s.height, 'on Play\'s row').toBeLessThanOrEqual(p.y + p.height);
+  await play.focus();
+  await page.keyboard.press('Tab');
+  await expect(settings, 'next after Play by Tab').toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(play).toBeFocused();
+}
+
 /**
  * Presses Play and waits until the live view has drawn its system (the summary says what it shows) and the
  * first-run tour (onboarding O8) has opened over it, holding the keyboard: Escape skips it.
@@ -197,6 +252,7 @@ test.describe('demo site', () => {
     // measured once the font is in (until then the fallback font's lines are taller)
     await page.waitForFunction(() => document.fonts.check('12px OpenDyslexic'), null, { timeout: 30_000 });
     await expect.poll(() => page.$eval('#demo-title .card', (c) => c.scrollHeight - c.clientHeight), { timeout: 15_000 }).toBeLessThanOrEqual(0);
+    await settingsBesidePlay(page); // the settings control shares Play's row in the font too
     expect(await page.$eval('#demo-title .fine', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
     await expect(page.locator('#demo-title .fine').first()).toContainText('nothing you do leaves it'); // R10: true with the remembered font
     await page.evaluate(() => document.fonts.ready);
@@ -249,35 +305,7 @@ test.describe('demo site', () => {
         await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
         await expect(page.locator('#demo-label')).toHaveText('DEMO: invented data'); // the Checkly journey's check, in pixel mode
         await expect(page.getByRole('button', { name: 'Play' })).toBeFocused();
-        const allowed = [...new Set<string>([...Object.values(UI_COLOURS), palette.world.cloud[3], palette.world.cloud[1], palette.world.cloud[0],
-          palette.world.ice[0], palette.world.ice[1], palette.world.ice[2], palette.world.ice[4], ...palette.world.stars])];
-        const r = await page.evaluate(({ allowed }) => {
-          const view = document.getElementById('view') as HTMLCanvasElement, layer = document.getElementById('title-pixels') as HTMLCanvasElement;
-          const vr = view.getBoundingClientRect(), lr = layer.getBoundingClientRect(), k = view.width / 320;
-          const d = layer.getContext('2d')!.getImageData(0, 0, layer.width, layer.height).data;
-          const hex = (i: number) => `#${[0, 1, 2].map((c) => d[i + c]!.toString(16).padStart(2, '0')).join('')}`;
-          const parts: Record<string, { cells: number; mixed: number; ink: number; off: string[] }> = {};
-          for (const id of ['demo-name', 'demo-label', 'demo-play']) {
-            const s = document.querySelector(`#${id} .title-slot`)!.getBoundingClientRect();
-            // the slot's box and one internal pixel round it, in whole cells of the view's grid
-            const x0 = Math.max(0, (Math.floor((s.left - lr.left) / k) - 1) * k), y0 = Math.max(0, (Math.floor((s.top - lr.top) / k) - 1) * k);
-            const x1 = Math.min(layer.width, (Math.ceil((s.right - lr.left) / k) + 1) * k), y1 = Math.min(layer.height, (Math.ceil((s.bottom - lr.top) / k) + 1) * k);
-            const p = { cells: 0, mixed: 0, ink: 0, off: [] as string[] };
-            for (let cy = y0; cy + k <= y1; cy += k) {
-              for (let cx = x0; cx + k <= x1; cx += k) {
-                const i0 = (cy * layer.width + cx) * 4;
-                let same = true;
-                for (let y = cy; y < cy + k; y++) for (let x = cx; x < cx + k; x++) { const i = (y * layer.width + x) * 4; for (let c = 0; c < 4; c++) if (d[i + c] !== d[i0 + c]) same = false; }
-                p.cells++;
-                if (!same) p.mixed++;
-                if (d[i0 + 3]) { p.ink++; if (d[i0 + 3] !== 255 || !allowed.includes(hex(i0))) p.off.push(hex(i0)); }
-              }
-            }
-            parts[id] = p;
-          }
-          const card = document.querySelector('#demo-title .card') as HTMLElement;
-          return { k, aligned: lr.left === vr.left && lr.top === vr.top && layer.width === view.width && layer.height === view.height, parts, scrollTop: card.scrollTop };
-        }, { allowed });
+        const r = await titleCells(page);
         expect(r.k).toBe(k);
         expect(r.aligned, 'the layer is the view canvas, pixel for pixel').toBe(true);
         expect(r.scrollTop, 'the card opens at its top (W5)').toBe(0);
@@ -287,6 +315,7 @@ test.describe('demo site', () => {
         }
         expect(r.parts['demo-name']!.ink, 'the wordmark is drawn').toBeGreaterThan(200);
         expect(r.parts['demo-label']!.ink, 'DEMO is drawn').toBeGreaterThan(20);
+        await settingsBesidePlay(page);
         expect(v.offsite).toEqual([]);
         expect(v.errors).toEqual([]);
       });
@@ -309,6 +338,37 @@ test.describe('demo site', () => {
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'side');
       await page.evaluate(() => { document.getElementById('added')!.remove(); });
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked');
+      expect(v.errors).toEqual([]);
+    });
+  });
+
+  // A window tall enough for the card at 200% text with no scroll (×4, as at 1280×720), so every slot is in view.
+  test.describe('the title at 1280×1080', () => {
+    test.use({ viewport: { width: 1280, height: 1080 } });
+    test('text size grows the card\'s text, DEMO and Play by whole steps of the view\'s grid, and never the wordmark (title-logo W3 W4, accessibility settings S5)', async ({ page }) => {
+      const v = await visit(page);
+      const slots = async () => {
+        await page.waitForFunction(() => (document.getElementById('view') as HTMLCanvasElement | null)?.width === 1280);
+        return page.evaluate(() => {
+          const box = (id: string) => document.querySelector(`#${id} .title-slot`)!.getBoundingClientRect();
+          return { lockup: document.getElementById('demo-name')!.dataset['lockup'] as 'stacked' | 'side', name: box('demo-name').width, pitch: box('demo-pitch').height,
+            label: box('demo-label').height, play: box('demo-play').height };
+        });
+      };
+      const at100 = await slots();
+      await page.evaluate(() => localStorage.setItem('commet.prefs', JSON.stringify({ v: 1, textSize: '200' })));
+      await page.reload();
+      const at200 = await slots();
+      expect(await page.evaluate(() => document.documentElement.dataset['textSize'])).toBe('200');
+      for (const at of [at100, at200]) expect(at.name / WORDMARK[at.lockup].w, 'the wordmark: one mark pixel per internal pixel at any text size').toBe(4);
+      expect([at200.pitch, at200.label, at200.play], 'twice the size at 200%').toEqual([2 * at100.pitch, 2 * at100.label, 2 * at100.play]);
+      const r = await titleCells(page);
+      expect(r.scrollTop).toBe(0);
+      for (const [id, p] of Object.entries(r.parts)) {
+        expect(p.mixed, `${id}: every grid cell one colour at 200%`).toBe(0);
+        expect(p.off, `${id}: palette colours only`).toEqual([]);
+      }
+      await settingsBesidePlay(page);
       expect(v.errors).toEqual([]);
     });
   });

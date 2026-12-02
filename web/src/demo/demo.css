@@ -34,6 +34,9 @@
 #demo-play { margin: var(--title-px) 0; padding: calc(2 * var(--title-px)) 18px; background: var(--space); border: 2px solid var(--accent); cursor: pointer; line-height: 0; }
 #demo-play:hover { border-color: var(--ink); }
 #demo-play:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+/* Play's row: the accessibility settings control sits to Play's right, so it adds no line to the card (title-logo W2),
+   clear of Play's focus ring; it goes under Play only when the two don't fit the card's width side by side. */
+#demo-title .play-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: calc(2 * var(--title-px)) 16px; }
 
 /* The permanent badge, bottom centre, clear of the help line (bottom left) and the review panel (right). */
 #demo-badge { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;

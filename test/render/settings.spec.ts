@@ -112,7 +112,8 @@ test.describe('accessibility settings', () => {
     await openSettings(page);
     // before Play: the title card beside the dialog
     expect(await style(page, '#demo-title .lede', 'font-size')).toBe('12px');
-    const pitch = () => page.locator('#demo-pitch canvas.bitmap').evaluate((c) => (c as HTMLCanvasElement).height);
+    // the pitch's place on the title's pixel layer (demo/title.ts, title-logo W4), its mark's height
+    const pitch = () => page.locator('#demo-pitch .title-slot').evaluate((s) => s.getBoundingClientRect().height);
     const pitch100 = await pitch();
     await dialog(page).getByRole('radio', { name: '200%' }).check();
     expect(await style(page, '#demo-title .lede', 'font-size')).toBe('24px');

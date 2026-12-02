@@ -4,8 +4,10 @@
 // card, at the slot's place rounded to the nearest line of the view's grid. One layer, not a canvas per
 // slot: a fractional CSS offset per canvas drifted a device px at ×3 in Chromium (logo lab). The h1 keeps
 // its text, "Commet", and the layer is aria-hidden. In a reading font (font-pref.ts) the pitch, DEMO and
-// Play are their own DOM text (page.ts paintBitmap, readable-fonts R3) and only the wordmark is painted.
+// Play are their own DOM text (ui/bitmap.ts paintBitmap, readable-fonts R3) and only the wordmark is painted.
+// The reader's text size (accessibility settings S5) grows the text, never the wordmark.
 import { fontScale } from '../labels/overlay.js';
+import { contrastColour, textPx } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
 import { readingFont } from '../ui/font-pref.js';
@@ -15,6 +17,13 @@ const dprNow = () => devicePixelRatio || 1;
 
 /** The pitch's device px per font pixel (title-logo D3): the labels' scale (fontScale), but never under 2 CSS px. */
 export const pitchScale = (scale: number, dpr: number): number => Math.max(Math.round(2 * dpr), fontScale(scale));
+
+/**
+ * DEMO's and Play's device px per font pixel: the view's scale `k`, times the reader's text size in whole steps of
+ * it, rounded down, so they stay on the view's grid (S5's whole-pixel steps, title-logo W4): 200% doubles them, and
+ * 150%, which would put them between grid lines, leaves them at k.
+ */
+export const sceneTextScale = (k: number, px = textPx(k)): number => k * Math.max(1, Math.floor(px / k));
 
 /** Paints a mark at device (x, y), `px` device px per mark pixel, in runs of one colour. */
 function paintMark(ctx: CanvasRenderingContext2D, m: PixelMark, x0: number, y0: number, px: number): void {
@@ -77,8 +86,9 @@ export class TitlePixels {
     for (const host of hosts) {
       host.querySelector(':scope > .title-slot')?.remove();
       if (readingFont()) continue; // real text in the font (paintBitmap)
-      const px = host.dataset['scale'] === 'scene' ? k : pitchScale(k, dpr);
-      const mark = textMark(host.dataset['text'] ?? '', host.classList.contains('accent') ? UI_COLOURS.accent : UI_COLOURS.ink);
+      // at the reader's text size: the pitch by whole device px, as every bitmap text (textPx), DEMO and Play by whole grid steps
+      const px = host.dataset['scale'] === 'scene' ? sceneTextScale(k) : textPx(pitchScale(k, dpr));
+      const mark = textMark(host.dataset['text'] ?? '', contrastColour(host.classList.contains('accent') ? UI_COLOURS.accent : UI_COLOURS.ink));
       this.slots.push({ el: this.slot(host, mark, px, true), mark, px });
     }
     // Stacked unless it makes the card scroll, then side by side when that fits (W2).
