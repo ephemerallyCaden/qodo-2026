@@ -12,6 +12,8 @@ import type { AgentDrill, DrillInput } from '../src/core/contract/agent.js';
 import { writeAgentConfig } from '../src/state/agent.js';
 import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH } from './fixtures/agent.js';
 
+/** A key-shaped canary, built so no literal key sits in the source (as test/agent-send.test.ts does). */
+const AKIA = `AKIA${'Q'.repeat(16)}`;
 const ok = (recording('drill-ok').result as { structured_output: AgentDrill }).structured_output;
 const file = { lines: SAMPLE_LINES };
 const input = (o: Partial<DrillInput> = {}): DrillInput => ({ fileId: 'f_0123456789ab', path: SAMPLE_PATH, blobSha: 'a'.repeat(40), lines: SAMPLE_LINES, round: 0, ...o });
@@ -41,8 +43,8 @@ describe('checkDrill', () => {
     expect(p({ lines: Array.from({ length: MAX_DRILL_SPAN + 1 }, () => 'x;') }, { endLine: 8 })).toBeNull();
     expect(p({ lines: ['  return z;\u0007'] })).toBeNull(); // a control character
     expect(p({ lines: ['   '] })).toBeNull(); // the bug range holds only blank lines
-    expect(p({ lines: ['  const key = "AKIAABCDEFGHIJKLMNOP";'] }) === null).toBe(false); // the shape is fine...
-    expect(checkDrill({ ...ok, patch: { ...ok.patch, lines: ['  const key = "AKIAABCDEFGHIJKLMNOP";'] } }, file, hasSecret)).toBeNull(); // ...but no secret is planted
+    expect(p({ lines: [`  const key = "${AKIA}";`] }) === null).toBe(false); // the shape is fine...
+    expect(checkDrill({ ...ok, patch: { ...ok.patch, lines: [`  const key = "${AKIA}";`] } }, file, hasSecret)).toBeNull(); // ...but no secret is planted
     expect(checkDrill({ ...ok, hints: ['a', 'b'] }, file)).toBeNull();
     expect(checkDrill({ ...ok, symptom: 'line one\nline two' }, file)).toBeNull();
     expect(checkDrill({ ...ok, extra: 1 }, file)).toBeNull();
@@ -90,7 +92,7 @@ describe('the bridge\'s drill kind', () => {
 
   it('never sends a file that may not be sent, and refuses bad input without a call', async () => {
     const { bridge, dir, fake } = await setup(['drill-ok']);
-    expect(await bridge.drillPlan(dir, input({ lines: ['const k = "AKIAABCDEFGHIJKLMNOP";'] }))).toMatchObject({ ok: false, reason: 'not-sendable' });
+    expect(await bridge.drillPlan(dir, input({ lines: [`const k = "${AKIA}";`] }))).toMatchObject({ ok: false, reason: 'not-sendable' });
     expect(await bridge.drillPlan(dir, input({ blobSha: 'HEAD' }))).toMatchObject({ ok: false, reason: 'agent-error' });
     expect(await bridge.drillPlan(dir, input({ lines: [] }))).toMatchObject({ ok: false, reason: 'agent-error' });
     expect(fake.calls).toHaveLength(0);
