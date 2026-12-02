@@ -222,7 +222,8 @@ of the GIF. In a `run`:
 - `s.focusPlanet(path)`, `s.click(x, y)`, `s.press(key)`, `s.dismissOffer()`, `s.cli(…)` (the build's
   CLI in the clone, mid-take; then `s.waitFor` its effect), `s.waitFor(what, check)`, `s.fail(why)`.
 - Where things are on screen comes from this checkout's own camera and drone code: `scenes/helpers.ts`
-  (`homePose`, `bracketPose` for the camera after `]` presses under reduced motion, `droneAt`,
+  (`homePose`, Home framing the crew and debris the take serves (`s.served`, `data.served` in `drones`),
+  `bracketPose` for the camera after `]` presses from there under reduced motion, `droneAt`,
   `findDrone`, `scriptedDrone`, `scriptedDetail`) and `scenes/parcels.ts` (`parcelsOnScreen`: which
   file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`). Check the click landed (the panel opened), since the
   build under test may place things differently.
