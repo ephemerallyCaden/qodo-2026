@@ -94,6 +94,7 @@ export interface OwnerPr {
 export const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', timedOut: false });
 export const fail = (code = 1, stderr = 'failed'): ExecResult => ({ code, stdout: '', stderr, timedOut: false });
 const sha = (n: number) => n.toString(16).padStart(40, 'c');
+const QODO_BOT = 'qodo-code-review[bot]';
 
 /** The text of the prompt in a recorded claude call. */
 export const promptOf = (args: readonly string[]) => args[args.indexOf('-p') + 1] ?? '';
@@ -250,6 +251,13 @@ export class World {
   savedNotes: Record<string, unknown>[] = [];
   boundNotes: { id: string; pr: number }[] = [];
   notesAnswer: (call: 'resolve' | 'save' | 'bind') => ExecResult | null = () => null;
+  /** Review comments on the runner's PR: Qodo's thread per finding it reported, and every reply. */
+  reviewComments: { id: number; in_reply_to_id: number | null; user: { login: string }; body: string; visibleAt: number }[] = [];
+  /** Qodo's answer to a dispute in a finding's thread (null: it never answers), and how long it takes. */
+  qodoAnswer: (findingId: string, dispute: string) => string | null = () => null;
+  qodoAnswerDelayMs = 2 * 60_000;
+  /** Whether Qodo opens a review thread for each finding it reports. */
+  qodoThreads = true;
   /** GitHub's author search lets other people's PRs through (the runner must filter them itself). */
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
@@ -493,6 +501,8 @@ export class World {
         const h = this.remoteHead;
         return ok(h && this.reviewStarted(h) ? `<h3>Code Review by Qodo</h3>\n<!-- https://github.com/${SLUG}/commit/${h} -->\n` : '');
       }
+      const pulls = /pulls\/(\d+)\/comments(?:\/(\d+)\/replies)?/.exec(path);
+      if (pulls) return this.pullComments(args, pulls[2] ? Number(pulls[2]) : null);
       const runs = /commits\/([0-9a-f]+)\/check-runs/.exec(path);
       if (runs) {
         const all = this.checkRuns(runs[1]!);
@@ -504,6 +514,36 @@ export class World {
       }
     }
     throw new Error(`unrouted gh ${args.join(' ')}`);
+  }
+
+  /** A PR's review comments (GET, as `--paginate --slurp` pages), or a reply in a thread (POST). */
+  /** Qodo opens one review thread per finding it reports, which stays on the PR across heads. */
+  private threads(findings: Finding[]): void {
+    if (!this.qodoThreads) return;
+    for (const f of findings) {
+      const link = `https://app.qodo.ai/findings/${f.id}`;
+      if (this.reviewComments.some((c) => c.body.includes(link))) continue;
+      this.reviewComments.push({ id: 7000 + this.reviewComments.length, in_reply_to_id: null, user: { login: QODO_BOT },
+        body: `<img alt="Action required">\n\n1. ${f.title ?? ''}\n\n[Dismiss ↗](${link}?action=dismiss) | [View ↗](${link})`, visibleAt: this.now });
+    }
+  }
+
+  private pullComments(args: string[], replyTo: number | null): ExecResult {
+    if (replyTo === null) {
+      const seen = this.reviewComments.filter((c) => c.visibleAt <= this.now).map((c) => ({ id: c.id, in_reply_to_id: c.in_reply_to_id, user: c.user, body: c.body }));
+      return ok(JSON.stringify([seen]));
+    }
+    expect(args.slice(0, 3)).toEqual(['api', '--method', 'POST']);
+    const body = (JSON.parse(readFileSync(args[args.indexOf('--input') + 1]!, 'utf8')) as { body: string }).body;
+    const id = 7000 + this.reviewComments.length;
+    this.reviewComments.push({ id, in_reply_to_id: replyTo, user: { login: this.ghUser }, body, visibleAt: this.now });
+    const root = this.reviewComments.find((c) => c.id === replyTo)!;
+    const findingId = /app\.qodo\.ai\/findings\/([^?)\s]+)/.exec(root.body)?.[1] ?? '';
+    const answer = this.qodoAnswer(findingId, body);
+    if (answer !== null) {
+      this.reviewComments.push({ id: id + 1, in_reply_to_id: replyTo, user: { login: QODO_BOT }, body: answer, visibleAt: this.now + this.qodoAnswerDelayMs });
+    }
+    return ok(JSON.stringify({ id, in_reply_to_id: replyTo, body }));
   }
 
   /** True once `delay` has passed since `head` was pushed; a null delay never passes. */
@@ -566,6 +606,7 @@ export class World {
       const started = this.pushTimes.get(head)! + this.qodoDelayMs!;
       runs.push({ run_id: 1, commit_sha: head, started_at: new Date(started).toISOString(), status: 'completed', review_effort: this.effort });
       findings = this.findings(head, this);
+      this.threads(findings);
     }
     return ok(`${JSON.stringify({ pr_url: 'x', finding_count: findings.length, findings, review_runs: runs })}\ntrace 123\n`);
   }

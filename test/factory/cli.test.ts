@@ -404,7 +404,9 @@ describe('timers (R13)', () => {
     const wisdom = c.wisdom.budgetMs + c.timeouts.qodo + c.timeouts.judge;
     // The review notes: resolve, save and bind.
     const notes = 3 * c.timeouts.qodo;
-    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + wisdom + notes + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
+    // The wait for Qodo's answers to disputes, then the last read of the threads.
+    const disputes = c.disputeWaitMs + c.timeouts.gh;
+    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + wisdom + notes + disputes + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
     // Then the findings sweep: its budget, plus one judge call or qodo read started just before it ran out.
     const sweep = c.sweepBudgetMs + Math.max(c.timeouts.judge, c.timeouts.qodo, c.timeouts.gh);
     expect(worst + sweep).toBeLessThan(RUN_CAP_MS);

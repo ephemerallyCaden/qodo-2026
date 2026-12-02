@@ -10,6 +10,7 @@ import {
 } from './agent.js';
 import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
+import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf, type Dispute, type ReviewComment } from './dispute.js';
 import { guarded, GuardError } from './guard.js';
 import { judgeArgs, readJudge } from './judge.js';
 import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
@@ -142,6 +143,8 @@ class Tick {
   private wisdom: WisdomResult | null = null;
   /** The ticket's decisions as Qodo review notes, once tried. */
   private notes: NotesResult | null = null;
+  /** Findings the agent rejected, disputed with @qodo in their review threads. */
+  private disputes: Dispute[] = [];
   /** Stops the heartbeat's timer; set while a claimed run is live. */
   private stopBeat: (() => void) | null = null;
 
@@ -732,11 +735,75 @@ class Tick {
         round: this.fixRounds, maxRounds: this.cfg.maxFixRounds, before, after: this.head!,
         findings: fresh, dispositions: res.dispositions, ciFailures: r.failed, notes: res.notes,
       }));
+      await this.dispute(fresh, res.dispositions);
       if (moved) continue;
       if (r.failed.length || res.dispositions.some((d) => d.verdict !== 'rejected')) {
         throw new Stop('the fix round made no commits, but CI failures or open findings remain');
       }
       return settleRejected(blocking);
+    }
+  }
+
+  // ----- disputes through @qodo -----
+
+  private async reviewThreads(): Promise<ReviewComment[] | null> {
+    const res = await this.gh(['api', '--paginate', '--slurp', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments?per_page=100`]);
+    return res.code === 0 ? reviewComments(res.stdout) : null;
+  }
+
+  /**
+   * Each finding the agent rejected with evidence (a rejected finding is never sent back, so this
+   * runs once for it): a reply in its Qodo thread on the run's PR, addressed to @qodo. Best effort:
+   * a missing thread or a failed post is logged, and how the run ends is decided as before (a
+   * rejected High still goes to the human).
+   */
+  private async dispute(findings: Finding[], dispositions: Disposition[]): Promise<void> {
+    const todo = dispositions.filter((d) => d.verdict === 'rejected');
+    if (!todo.length) return;
+    const comments = await this.reviewThreads();
+    for (const d of todo) {
+      const f = findings.find((x) => x.id === d.id)!;
+      const thread = comments ? threadOf(comments, QODO_BOT, d.id) : null;
+      const dispute: Dispute = { finding: d.id, thread, reply: null, at: this.deps.clock.now(), answer: null };
+      this.disputes.push(dispute);
+      if (thread === null) {
+        this.log.event('dispute', { finding: d.id, sent: false, why: comments ? 'no Qodo thread links this finding' : 'review comments unreadable' });
+        continue;
+      }
+      const file = this.writeRunFile(`dispute-${d.id.slice(0, 8)}.json`, JSON.stringify({ body: disputeBody(f, d, this.fixRounds, this.runId) }));
+      const res = await this.gh(['api', '--method', 'POST', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments/${thread}/replies`, '--input', file]);
+      dispute.reply = res.code === 0 ? postedId(res.stdout) : null;
+      this.log.event('dispute', { finding: d.id, sent: dispute.reply !== null, thread, reply: dispute.reply, ...(res.code === 0 ? {} : { exit: res.code }) });
+    }
+  }
+
+  private awaitingAnswers(): Dispute[] {
+    return this.disputes.filter((d) => d.reply !== null && d.answer === null);
+  }
+
+  /** Qodo's answers so far, each logged once as it's found. */
+  private async collectAnswers(): Promise<void> {
+    const open = this.awaitingAnswers();
+    if (!open.length) return;
+    const comments = await this.reviewThreads();
+    if (!comments) return;
+    for (const d of open) {
+      d.answer = answerIn(comments, QODO_BOT, d.thread!, d.reply!);
+      if (d.answer !== null) this.log.event('dispute-reply', { finding: d.finding, answer: d.answer, afterMin: Math.round((this.deps.clock.now() - d.at) / 60_000) });
+    }
+  }
+
+  /** Before the summary: wait for answers up to `disputeWaitMs` after each dispute, then log the silent ones. */
+  private async settleDisputes(): Promise<void> {
+    const { cfg, deps } = this;
+    for (;;) {
+      await this.collectAnswers();
+      const open = this.awaitingAnswers();
+      if (!open.length || open.every((d) => deps.clock.now() >= d.at + cfg.disputeWaitMs)) break;
+      await deps.clock.sleep(Math.min(cfg.pollMs, Math.max(...open.map((d) => d.at + cfg.disputeWaitMs)) - deps.clock.now()));
+    }
+    for (const d of this.awaitingAnswers()) {
+      this.log.event('dispute-reply', { finding: d.finding, answer: null, note: `no reply in ${cfg.disputeWaitMs / 60_000} min` });
     }
   }
 
@@ -766,6 +833,7 @@ class Tick {
         this.qodo(['read', 'pr-review-session', 'findings', '--pr-url', pr.url, '--extended', '--json']),
       ]);
       this.assertSnapshot(issue);
+      await this.collectAnswers();
       prOk = view.code === 0;
       if (prOk) {
         const v = this.json<{ headRefOid: string; state: string }>(view.stdout, 'gh pr view');
@@ -833,7 +901,7 @@ class Tick {
 
   /** The runner's own gates, for the PR body and the run's summary. */
   private checkLines(): string[] {
-    return [wisdomLine(this.wisdom), notesLine(this.notes)];
+    return [wisdomLine(this.wisdom), notesLine(this.notes), disputesLine(this.disputes, this.cfg.disputeWaitMs / 60_000)];
   }
 
   private summary(state: 'done' | 'needs-help', reason: string | null): string {
@@ -854,6 +922,7 @@ class Tick {
    */
   private async finish(): Promise<Outcome> {
     await this.assertNotEdited();
+    await this.settleDisputes();
     const summary = this.summary('done', null);
     await this.post('issue', String(this.ticket!.number), summary);
     await this.prSummary(summary);
@@ -875,6 +944,11 @@ class Tick {
   /** The last resort: each step runs even if the one before failed. */
   private async needsHelp(reason: string): Promise<Outcome> {
     this.log.event('stop', { reason });
+    try {
+      await this.settleDisputes();
+    } catch (e) {
+      this.log.event('end-report-failed', { error: e instanceof Error ? e.message : String(e) });
+    }
     const summary = this.summary('needs-help', reason);
     const steps = [
       () => this.post('issue', String(this.ticket!.number), summary),

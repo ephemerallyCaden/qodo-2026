@@ -18,7 +18,7 @@ export function assertGhAllowed(args: readonly string[]): void {
   const [a = '', b = ''] = args;
   const sub = a === 'api' ? 'api' : `${a} ${b}`;
   if (!GH_ALLOWED.has(sub)) throw new GuardError(`gh ${sub} is not allowed`);
-  if (a === 'api') assertApiRead(args.slice(1));
+  if (a === 'api') (b === '--method' ? assertApiReply : assertApiRead)(args.slice(1));
   if (sub === 'issue edit') assertRelabel(args.slice(2));
   if (sub === 'issue create') assertProposalCreate(args.slice(2));
 }
@@ -53,12 +53,27 @@ function assertRelabel(rest: readonly string[]): void {
 
 // GitHub's owner and repo name characters; a repo of only dots would walk up the path.
 const SLUG = '[A-Za-z0-9-]+/(?!\\.\\.?/)[A-Za-z0-9._-]+';
-/** The only endpoints the runner reads: its login, an issue's events or comments, a commit's check runs. */
+/** The only endpoints the runner reads: its login, an issue's events or comments, a commit's check runs, a PR's review comments. */
 const GH_API_ENDPOINTS = [
   /^user$/,
   new RegExp(`^repos/${SLUG}/issues/[1-9][0-9]*/(?:events|comments)$`),
   new RegExp(`^repos/${SLUG}/commits/[0-9a-f]{40}/check-runs\\?per_page=100$`),
+  new RegExp(`^repos/${SLUG}/pulls/[1-9][0-9]*/comments\\?per_page=100$`),
 ];
+const GH_API_REPLY = new RegExp(`^repos/${SLUG}/pulls/[1-9][0-9]*/comments/[1-9][0-9]*/replies$`);
+
+/**
+ * The runner's one `gh api` write: a reply in a review thread of a PR (a dispute to @qodo on its
+ * own PR; the runner names only its own), exactly `--method POST <endpoint> --input <file.json>`.
+ * No other method, field flag or endpoint, so it can't edit, resolve or delete anything.
+ */
+function assertApiReply(rest: readonly string[]): void {
+  const [m, method, endpoint = '', input, file = ''] = rest;
+  if (rest.length !== 5 || m !== '--method' || method !== 'POST' || input !== '--input' || !/^\/\S+\.json$/.test(file)) {
+    throw new GuardError('gh api writes only as --method POST <review comment replies> --input <file.json>');
+  }
+  if (!GH_API_REPLY.test(endpoint)) throw new GuardError('gh api POST only replies to a review comment of a PR (repos/<o>/<r>/pulls/<n>/comments/<id>/replies)');
+}
 const GH_API_OPTIONS = new Set(['--paginate', '--slurp', '--jq']);
 
 /**
@@ -83,7 +98,7 @@ function assertApiRead(rest: readonly string[]): void {
   }
   if (endpoints.length !== 1) throw new GuardError(`gh api takes exactly one endpoint (got ${endpoints.length})`);
   if (!GH_API_ENDPOINTS.some((re) => re.test(endpoints[0]!))) {
-    throw new GuardError("gh api reads only user, an issue's events or comments, or a commit's check runs (?per_page=100), with no leading slash");
+    throw new GuardError("gh api reads only user, an issue's events or comments, a commit's check runs or a PR's review comments (?per_page=100), with no leading slash");
   }
 }
 

@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
 import { realExec } from '../../factory/exec.js';
-import { assertQodoAllowed, GuardError } from '../../factory/guard.js';
+import { assertGhAllowed, assertQodoAllowed, GuardError } from '../../factory/guard.js';
 import { decisionsSection } from '../../factory/ticket.js';
 import { parseWisdom, wisdomCall, wisdomReads } from '../../factory/wisdom.js';
 import { tempDir } from '../fixtures/tmp.js';
-import { assertGuardrails, fail, implementDone, judgeOut, NOTES_ID, ok, World } from './world.js';
+import { assertGuardrails, fail, finding, firstHeadOnly, fixDone, implementDone, judgeOut, NOTES_ID, ok, World } from './world.js';
 
 const worlds: World[] = [];
 const world = () => {
@@ -582,3 +582,96 @@ describe('the ticket\'s decisions as Qodo review notes', () => {
     ]) expect(() => assertQodoAllowed(bad), bad.join(' ')).toThrow(GuardError);
   });
 });
+
+describe('disputes through @qodo', () => {
+  const medium = (id: string) => finding(id, { action_level: 'remediation_recommended' });
+  const replies = (w: World) => w.reviewComments.filter((c) => c.user.login === 'owner');
+  const posts = (w: World) => w.callsTo('gh').filter((c) => c.args[0] === 'api' && c.args[1] === '--method');
+
+  it('a finding the agent rejects with evidence gets a reply in its Qodo thread on the run\'s PR, to @qodo, and Qodo\'s answer goes in the run log', async () => {
+    const w = world();
+    w.findings = () => [medium('r1')];
+    w.addIssue(24);
+    w.qodoAnswer = (id) => (id === 'r1' ? '<p>Agreed: the guard already covers it.</p>' : null);
+    w.claude.push(implementDone(), fixDone('rejected', 0, 'test "keeps rows" passes on c0ffee; the path is guarded at repo.ts:12 (cc @someone)'));
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const [post] = posts(w);
+    const thread = w.reviewComments.find((c) => c.body.includes('app.qodo.ai/findings/r1'))!;
+    expect(post!.args).toEqual(['api', '--method', 'POST', `repos/owner/repo/pulls/100/comments/${thread.id}/replies`, '--input', expect.stringMatching(/dispute-r1\.json$/)]);
+    const reply = replies(w)[0]!;
+    expect(reply.in_reply_to_id).toBe(thread.id);
+    expect(reply.body).toMatch(/^@qodo The agent runner's agent rejected this finding in fix round 1, with this evidence:\n\n> test "keeps rows" passes/);
+    expect(reply.body).toContain('(cc @⁠someone)');
+    expect(reply.body).not.toContain('still goes to the human');
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.find((e) => e['event'] === 'dispute')).toMatchObject({ finding: 'r1', sent: true, thread: thread.id });
+    expect(log.find((e) => e['event'] === 'dispute-reply')).toMatchObject({ finding: 'r1', answer: 'Agreed: the guard already covers it.' });
+    expect(w.prs[0]!.comments.at(-1)).toContain('Disputes through @qodo: `r1` answered (see the run log and the thread)');
+  });
+
+  it('no answer: the run waits its dispute window, then logs "no reply in 10 min"', async () => {
+    const w = world();
+    w.findings = () => [medium('r1')];
+    w.addIssue(24);
+    w.claude.push(implementDone(), fixDone('rejected', 0));
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    const sent = Date.parse(String(log.find((e) => e['event'] === 'dispute')!['ts']));
+    const silent = log.find((e) => e['event'] === 'dispute-reply')!;
+    expect(silent).toMatchObject({ finding: 'r1', answer: null, note: 'no reply in 10 min' });
+    expect(Date.parse(String(silent['ts'])) - sent).toBeGreaterThanOrEqual(10 * MIN);
+    expect(w.issues.get(24)!.comments.at(-1)).toContain('Disputes through @qodo: `r1` no reply in 10 min');
+  });
+
+  it('a rejected High is disputed too, and still stops for the human', async () => {
+    const w = world();
+    w.findings = () => [finding('f1')];
+    w.addIssue(24);
+    w.qodoAnswer = () => 'The finding stands.';
+    w.claude.push(implementDone(), fixDone('rejected', 0));
+    expect(await w.tick()).toMatchObject({ state: 'needs-help', reason: "1 action_required finding(s) the agent rejected need the human's decision" });
+    expect(replies(w)[0]!.body).toContain('An `action_required` finding the agent rejects still goes to the human.');
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.find((e) => e['event'] === 'dispute-reply')).toMatchObject({ finding: 'f1', answer: 'The finding stands.' });
+  });
+
+  it('confirmed findings, and rejections without a reason, are never disputed', async () => {
+    const w = world();
+    w.findings = firstHeadOnly([medium('r1')], []);
+    w.addIssue(24);
+    w.claude.push(implementDone(), fixDone('confirmed'));
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(posts(w)).toHaveLength(0);
+    expect(w.prs[0]!.comments.at(-1)).toContain('Disputes through @qodo: none');
+  });
+
+  it('a finding with no Qodo thread is logged as not sent, and the run goes on', async () => {
+    const w = world();
+    w.findings = () => [medium('r1')];
+    w.qodoThreads = false;
+    w.addIssue(24);
+    w.claude.push(implementDone(), fixDone('rejected', 0));
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(posts(w)).toHaveLength(0);
+    const log = w.readLog(join(w.runDir(), 'log.jsonl'));
+    expect(log.find((e) => e['event'] === 'dispute')).toMatchObject({ finding: 'r1', sent: false, why: 'no Qodo thread links this finding' });
+    expect(w.prs[0]!.comments.at(-1)).toContain('`r1` not sent (no Qodo thread for it)');
+  });
+
+  it('the guard allows exactly that write: a POST reply to a PR review comment, with the body from a file', () => {
+    expect(() => assertGhAllowed(['api', '--method', 'POST', 'repos/o/r/pulls/100/comments/7000/replies', '--input', '/r/.git/factory/runs/x/05-dispute-r1.json'])).not.toThrow();
+    expect(() => assertGhAllowed(['api', '--paginate', '--slurp', 'repos/o/r/pulls/100/comments?per_page=100'])).not.toThrow();
+    for (const bad of [
+      ['api', '--method', 'PATCH', 'repos/o/r/pulls/comments/7000', '--input', '/x.json'],
+      ['api', '--method', 'DELETE', 'repos/o/r/pulls/comments/7000/replies', '--input', '/x.json'],
+      ['api', '--method', 'POST', 'repos/o/r/issues/100/comments', '--input', '/x.json'],
+      ['api', '--method', 'POST', 'repos/o/r/pulls/100/reviews', '--input', '/x.json'],
+      ['api', '--method', 'POST', 'repos/o/r/pulls/100/comments/7000/replies', '-f', 'body=x'],
+      ['api', '--method', 'POST', 'repos/o/r/pulls/100/comments/7000/replies', '--input', '/x.json', '-f', 'body=x'],
+      ['api', '-XPOST', 'repos/o/r/pulls/100/comments/7000/replies', '--input', '/x.json'],
+      ['api', 'repos/o/r/pulls/100/comments/7000/replies', '--method', 'POST', '--input', '/x.json'],
+      ['api', '--method', 'POST', '/repos/o/r/pulls/100/comments/7000/replies', '--input', '/x.json'],
+    ]) expect(() => assertGhAllowed(bad), bad.join(' ')).toThrow(GuardError);
+  });
+});
+
