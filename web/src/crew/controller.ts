@@ -1,7 +1,9 @@
 // The crew in live mode (#207): fetch GET /api/crew, pair it with the drawn layout, seat it aboard the ship
 // (select.ts), say it in the HUD and open the panel of a clicked crew member, whose planets and files come
 // from GET /api/crew-detail, once per selection, for the drawn head only. A failed fetch is announced and
-// never blocks the map, as the drones' is (drones/controller.ts, the pattern this follows).
+// never blocks the map, as the drones' is (drones/controller.ts, the pattern this follows). A teammate's AI
+// summary (#208) is asked for only when the user presses its button, after the agent opt-in, and shown only
+// for the person and head it was asked for.
 import type { CrewDetailResult, CrewMember, CrewView } from '../../../src/core/contract/crew.js';
 import type { PersonId } from '../../../src/core/snapshot/types.js';
 import type { OrbitPose } from '../camera/pose.js';
@@ -14,10 +16,11 @@ import { CREW_LOADING, crewAnnouncement, crewDetailState, type CrewDetailState }
 import { CrewPanel } from './panel.js';
 import { seatTrack } from './place.js';
 import { crewName, crewStatus, riderOf, seatCrew, type Seating } from './select.js';
+import { SUMMARY_IDLE, SUMMARY_LOADING, summaryAnnouncement, summaryState, type SummaryState } from './summary.js';
 
 export interface CrewHost {
   view: View;
-  client: Pick<DataClient, 'crew' | 'crewDetail'>;
+  client: Pick<DataClient, 'crew' | 'crewDetail' | 'summary'>;
   /** Polite screen-reader and status-line announcement. */
   announce(text: string): void;
   /** Something changed that needs a redraw. */
@@ -30,6 +33,11 @@ export interface CrewHost {
   hudBottom(): number;
   /** The ship drawn changed (another crew, or none): the start pose that frames it moved. */
   reframe(): void;
+  /**
+   * #208: the one-time agent opt-in (onboarding's consent, agent bridge §4), asked before the first summary:
+   * true once AI is on. False leaves the summary off; nothing is sent.
+   */
+  ensureConsent(): Promise<boolean>;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -52,9 +60,13 @@ export class Crew {
   /** The open panel's detail: whose, of which head, what it shows, and the request (gen) behind it. */
   private detail: { person: string; head: string; state: CrewDetailState; gen: number } | null = null;
   private detailGen = 0;
+  /** #208: each teammate's summary this visit, by person: of which head, what it shows, and the request (gen) behind it. */
+  private readonly summaries = new Map<string, { head: string; state: SummaryState; gen: number }>();
+  private summaryGen = 0;
 
   constructor(private readonly host: CrewHost) {
     this.panel.onClose = () => { this.deselect(); host.release(); };
+    this.panel.onSummarise = () => { void this.summarise(); };
   }
 
   /**
@@ -65,6 +77,7 @@ export class Crew {
     if (head === null) return;
     const gen = ++this.gen;
     this.dropDetail(); // a refresh means a new scan: the open panel asks again, and an answer still out is dropped
+    this.dropSummaries(head);
     if (this.selected()) this.panel.showDetail(CREW_LOADING, this.nameOf);
     if (this.data && this.data.head !== head) { this.data = null; this.seating = null; this.deselect(); }
     let got: CrewView | Error;
@@ -113,6 +126,42 @@ export class Crew {
     this.host.view.selectedName = m.captain ? 'you' : crewName(m, 24);
     this.panel.show(m, takeFocus);
     this.showDetail(m, selected);
+    const head = this.data?.head;
+    const had = this.summaries.get(m.person);
+    if (!m.captain) this.panel.showSummary(had && had.head === head ? had.state : SUMMARY_IDLE);
+  }
+
+  /**
+   * #208: the selected teammate's summary, for the drawn head, once the user opted in. One request per press,
+   * none while one is out for them; an answer for someone else, another head or a later press is dropped.
+   */
+  private async summarise(): Promise<void> {
+    const m = this.selected();
+    const head = this.data?.head;
+    if (!m || m.captain || head === undefined) return;
+    if (this.summaries.get(m.person)?.state.kind === 'loading') return;
+    const gen = ++this.summaryGen;
+    const show = (state: SummaryState) => {
+      this.summaries.set(m.person, { head, state, gen });
+      if (this.host.view.selectedPerson === m.person) this.panel.showSummary(state);
+    };
+    show(SUMMARY_LOADING);
+    let got: Parameters<typeof summaryState>[0];
+    try {
+      got = (await this.host.ensureConsent())
+        ? await this.host.client.summary(m.person as PersonId, head)
+        : { ok: false, error: 'unavailable', reason: 'declined' };
+    } catch (e) { got = e instanceof Error ? e : new Error(String(e)); }
+    if (this.summaries.get(m.person)?.gen !== gen || this.data?.head !== head) return;
+    const state = summaryState(got);
+    show(state);
+    const line = summaryAnnouncement(state);
+    if (line !== null && this.host.view.selectedPerson === m.person) this.host.announce(line);
+  }
+
+  /** A new scan: summaries of another head go back to their button, and an answer still out for one is dropped. */
+  private dropSummaries(head: string): void {
+    for (const [person, s] of this.summaries) if (s.head !== head) this.summaries.delete(person);
   }
 
   private showDetail(m: CrewMember, selected: boolean): void {

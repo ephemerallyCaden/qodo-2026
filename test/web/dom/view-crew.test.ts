@@ -106,7 +106,7 @@ describe('Crew controller over the real view: the ship seats the crew the contro
     await view.load(miniLayout);
     const answers: ((v: CrewView) => void)[] = [];
     const client = { crew: () => new Promise<CrewView>((r) => answers.push(r)), crewDetail: () => new Promise<never>(() => {}) };
-    const ctl = new Crew({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0, reframe: () => {} });
+    const ctl = new Crew({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0, reframe: () => {}, ensureConsent: async () => true });
     const seated = () => ((ctl as unknown as { seating: { seats: ({ person: string } | null)[] } | null }).seating?.seats ?? []).flatMap((m) => (m ? [m.person] : [])).sort();
     const aboard = () => OLDER.members.map((m) => m.person).filter((p) => view.crewSeat(p) !== null).sort();
     gl.gates = [];

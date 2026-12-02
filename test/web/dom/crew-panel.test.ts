@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewDetail, CrewView } from '../../../src/core/contract/crew.js';
 import { CrewPanel } from '../../../web/src/crew/panel.js';
 import { RESCAN_NOTE, TOUCH_NOTE } from '../../../web/src/crew/detail.js';
+import { SUMMARY_BUTTON, SUMMARY_LOADING, SUMMARY_NOTE, SUMMARY_WAIT, summaryState } from '../../../web/src/crew/summary.js';
 
 const GOLDEN = JSON.parse(readFileSync(join(import.meta.dirname, '../../golden/crew.json'), 'utf8')) as { crew: CrewView; panels: CrewDetail[] };
 
@@ -27,6 +28,9 @@ class FakeEl {
   addEventListener(type: string, fn: (e: { key: string; preventDefault(): void }) => void) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
   contains() { return false; }
   focus() { this.focused++; }
+  tabIndex = 0;
+  querySelector(tag: string): FakeEl | null { return this.all().find((c) => c.tag === tag) ?? null; }
+  click() { this.on.get('click')?.forEach((f) => f({ key: '', preventDefault() {} })); }
   getBoundingClientRect() { return { width: 300, height: 200 }; }
   all(): FakeEl[] { return this.children.flatMap((c) => [c, ...c.all()]); }
   text(): string { return [this.textContent, ...this.children.map((c) => c.text())].filter(Boolean).join(' '); }
@@ -43,7 +47,9 @@ const panelOf = (name: string) => GOLDEN.panels.find((p) => p.displayName === na
 const memberOf = (d: CrewDetail) => GOLDEN.crew.members.find((m) => m.person === d.person)!;
 const names: Record<string, string> = { d_b7c04fef35e2: 'ui', d_00178f31922e: 'docs', d_69c6fa4ac535: 'engine' };
 const nameOf = (h: string) => names[h] ?? null;
-const section = () => root.children.find((c) => c.className === 'detail')!;
+const detail = () => root.children.find((c) => c.className === 'detail')!;
+/** The planets and files part of the detail (#208 put a teammate's summary above it, in the same scroller). */
+const section = () => detail().children.find((c) => c.className === 'files')!;
 const rows = () => root.children.find((c) => c.tag === 'dl')!.children.map((c) => c.textContent);
 
 describe('the crew panel (#207 C5)', () => {
@@ -111,5 +117,67 @@ describe('the crew panel (#207 C5)', () => {
     expect(root.hidden).toBe(true);
     expect(root.children).toEqual([]);
     expect(p.docked).toBeNull();
+  });
+});
+
+describe("a teammate's AI summary in the panel (#208)", () => {
+  const summaryBox = () => detail().children.find((c) => c.className === 'summary');
+  const RANGE = { from: 'a'.repeat(40), to: 'b'.repeat(40), commits: 4 };
+
+  it('offers the button above the planets and files on a teammate\'s panel, never the captain\'s', () => {
+    const p = new CrewPanel();
+    let asked = 0;
+    p.onSummarise = () => { asked++; };
+    p.show(memberOf(panelOf('Bram Tiller')));
+    expect(detail().children.map((c) => c.className)).toEqual(['summary', 'files']);
+    expect(summaryBox()!.text()).toBe(`AI summary ${SUMMARY_BUTTON} ${SUMMARY_NOTE}`);
+    summaryBox()!.querySelector('button')!.click();
+    expect(asked).toBe(1);
+    p.show(memberOf(GOLDEN.panels.find((x) => x.captain)!));
+    expect(summaryBox()).toBeUndefined();
+    p.showSummary(SUMMARY_LOADING); // nothing to show it in
+    expect(detail().children.map((c) => c.className)).toEqual(['files']);
+  });
+
+  it('waits without a button, then shows the bullets as plain text with the range footer', () => {
+    const p = new CrewPanel();
+    p.show(memberOf(panelOf('Bram Tiller')));
+    p.showSummary(SUMMARY_LOADING);
+    expect(summaryBox()!.text()).toBe(`AI summary ${SUMMARY_WAIT}`);
+    expect(summaryBox()!.querySelector('button')).toBeNull();
+    const hostile = 'Added <img src=x onerror=alert(1)> to `ui/menu.ts` for the menu.';
+    p.showSummary(summaryState({ ok: true, bullets: ['Changed the menu copy in `ui/menu.ts` to shorter words.', hostile], range: RANGE, cached: true }));
+    const items = summaryBox()!.all().filter((c) => c.tag === 'li');
+    expect(items.map((c) => c.textContent)).toEqual(['Changed the menu copy in `ui/menu.ts` to shorter words.', hostile]);
+    expect(root.all().some((c) => c.tag === 'img')).toBe(false);
+    expect(summaryBox()!.children.at(-1)!.textContent).toBe('summary by your agent · covers aaaaaaa…bbbbbbb · cached');
+    expect(summaryBox()!.text()).not.toMatch(/\b4\b|commits/); // the range, never a count of their commits (Rule 6)
+  });
+
+  it('says each failure plainly, with "try again" only where trying again can help', () => {
+    const p = new CrewPanel();
+    let asked = 0;
+    p.onSummarise = () => { asked++; };
+    p.show(memberOf(panelOf('Bram Tiller')));
+    p.showSummary(summaryState({ ok: false, error: 'unavailable', reason: 'declined' }));
+    expect(summaryBox()!.text()).toBe('AI summary AI is off: turn it on in help');
+    expect(summaryBox()!.querySelector('button')).toBeNull();
+    p.showSummary(summaryState({ ok: false, error: 'unavailable', reason: 'timeout' }));
+    expect(summaryBox()!.text()).toBe('AI summary your agent took too long; try again try again');
+    summaryBox()!.querySelector('button')!.click();
+    expect(asked).toBe(1);
+    p.showSummary(summaryState({ ok: false, error: 'not-sendable', why: 'secret' }));
+    expect(summaryBox()!.querySelector('button')).toBeNull();
+  });
+
+  it('keeps the planets and files when the summary changes, and the summary when they load', () => {
+    const d = panelOf('Esme Holt');
+    const p = new CrewPanel();
+    p.show(memberOf(d));
+    p.showDetail({ kind: 'ready', detail: d }, nameOf);
+    p.showSummary(SUMMARY_LOADING);
+    expect(section().children[0]!.text()).toBe('planets touched');
+    p.showDetail({ kind: 'loading' }, nameOf);
+    expect(summaryBox()!.text()).toBe(`AI summary ${SUMMARY_WAIT}`);
   });
 });

@@ -58,6 +58,13 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #crew-panel li .name { overflow-wrap: anywhere; white-space: pre-wrap; } /* a path's spaces are part of its name (780cbbf2) */
 #crew-panel li .n { color: var(--dim); white-space: nowrap; }
 #crew-panel .note { margin: 2px 0; color: var(--dim); overflow-wrap: anywhere; }
+/* #208: a teammate's AI summary, above their planets and files; the agent's bullets are plain text */
+#crew-panel .summary { margin-bottom: 4px; }
+#crew-panel .summary:focus { outline: none; }
+#crew-panel .summary button { margin: 2px 0; }
+#crew-panel ul.bullets { padding: 0; }
+#crew-panel ul.bullets li { display: block; padding-left: 2ch; text-indent: -2ch; overflow-wrap: anywhere; margin: 2px 0; }
+#crew-panel ul.bullets li::before { content: '- '; color: var(--dim); }
 /* Directory view (#209): its HUD toggle and the file tree, bottom left over the map. DOM text in palette
    colours; nothing transitions or scrolls smoothly, so reduced motion has nothing to stop here. */
 #tree-toggle { background: var(--space); border: 1px solid var(--rule); padding: 2px 4px; cursor: pointer; line-height: 0; }
