@@ -4,6 +4,7 @@
 // the view relies on: members by person id (never by activity, Rule 6), one captain at most, files in folder
 // order, no per-person count in the list.
 import { MAX_BULLET, MAX_BULLETS } from '../../../src/core/agent-check.js';
+import { isSha } from '../../../src/core/sha.js';
 import { AGENT_REASONS, type AgentReason, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
 import { byCodepoint } from '../../../src/core/canonical-json.js';
@@ -101,7 +102,6 @@ export function checkCrewDetail(v: unknown): Checked<CrewDetailResult> {
   return errors.length === 0 ? { ok: true, value: v as unknown as CrewDetailResult } : refused(errors);
 }
 
-const isSha = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
 const MAX_DETAIL = 200;
 // eslint-disable-next-line no-control-regex -- the point: a bullet with a control character is refused, not shown
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;

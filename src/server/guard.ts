@@ -211,6 +211,6 @@ export function parseSummaryBody(value: unknown): SummaryBody | null {
   const o = value as Record<string, unknown>;
   if (Object.keys(o).sort().join(',') !== 'at,person') return null;
   const { at, person } = o;
-  return typeof at === 'string' && SHA.test(at) && typeof person === 'string' && PERSON_ID.test(person)
+  return isSha(at) && typeof person === 'string' && PERSON_ID.test(person)
     ? { person: person as PersonId, at } : null;
 }
