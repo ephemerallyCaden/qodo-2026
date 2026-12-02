@@ -18,9 +18,9 @@ import { checkCrewDetail, checkSummaryResult } from '../src/crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource } from '../src/data/client.js';
 import { checkDebrisDetail } from '../src/debris/check.js';
 import { checkDemoDrill } from '../src/demo/drill.js';
-import { checkDemoQuiz } from '../src/demo/quiz.js';
+import { checkDemoDebrief, checkDemoQuiz } from '../src/demo/quiz.js';
 import { checkDemoChain } from '../src/demo/chain.js';
-import { checkManifest, MANIFEST_SCHEMA, RECORDING_PLACEHOLDER, routeKey, type DemoManifest } from '../src/demo/source.js';
+import { checkManifest, DEMO_DEBRIEF, MANIFEST_SCHEMA, RECORDING_PLACEHOLDER, routeKey, type DemoManifest } from '../src/demo/source.js';
 import { checkDroneDetail } from '../src/drones/check.js';
 import { checkDiff, checkUnseen } from '../src/model/validate.js';
 
@@ -45,6 +45,8 @@ const DRILL_FILE = /^showcase\.drill\.(f_[0-9a-f]{12,64})\.json$/;
 /** #204: the showcase's recorded call chains (DemoChain, `npm run demo:record-chain`), one per start file, served as its `POST /api/chain/start`. */
 export const SHOWCASE_CHAIN_DIR = 'test/fixtures/showcase/chain';
 const CHAIN_FILE = /^showcase\.chain\.(f_[0-9a-f]{12,64})\.json$/;
+/** #213: a recorded debrief (DemoDebrief, `npm run demo:record-debrief`), one per session, beside the quizzes. */
+const DEBRIEF_FILE = /^showcase\.debrief\.(s_[0-9a-f]{12,64})\.json$/;
 
 /** `d` with the recorded quizzes in `dir` (none when it doesn't exist) added to its manifest. */
 function withQuizzes(d: Dataset, dir: string, chainDir?: string): Dataset {
@@ -61,6 +63,7 @@ function withQuizzes(d: Dataset, dir: string, chainDir?: string): Dataset {
   };
   add(dir, QUIZ_FILE, AGENT_API.quizStart);
   add(dir, DRILL_FILE, DRILL_API.start); // #206
+  add(dir, DEBRIEF_FILE, DEMO_DEBRIEF); // #213
   if (chainDir) add(chainDir, CHAIN_FILE, AGENT_API.chainStart); // #204
   return { ...d, manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }), extra };
 }
@@ -217,6 +220,21 @@ export function datasetProblems(d: Dataset): string[] {
       v?.files.forEach((f) => { if (!isBlobOf(f.lines, f.blobSha) || fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`); });
       const why = v && chainProblem(v.chain, v.files);
       if (why) problems.push(`${route}: the chain doesn't hold on its recorded files (${why})`);
+    } else if (path === DEMO_DEBRIEF) {
+      // #213: a recorded debrief must be of the session its key names, a real one of the dataset (never inferred:
+      // Rule 6), each file's lines its blob, and every question hold by the server's own rule: a cite in a sent
+      // file, in bounds, and meeting one of its changed ranges (§5).
+      const v = read(route, (t) => parseChecked(t, 'recorded debrief', SOURCE, checkDemoDebrief));
+      const key = new URLSearchParams(route.split('?', 2)[1]).get('session');
+      if (v && v.session !== key) problems.push(`${route}: the recorded debrief is of ${v.session}, not this session`);
+      const drones = d.manifest.routes[API.drones] ? read(API.drones, (t) => parseDrones(t, SOURCE)) : null;
+      if (v && !drones?.sessions.some((s) => s.key === v.session && !s.inferred)) problems.push(`${route}: the dataset has no real session ${v.session}`);
+      for (const f of v?.files ?? []) {
+        if (fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path} is not file ${f.fileId}`);
+        if (blobId(f.lines) !== f.blobSha) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`);
+      }
+      v?.questions.forEach((q, i) => { if (questionProblem(q, v.files, { change: true })) problems.push(`${route}: question ${i + 1} doesn't hold on the recorded files and changes`); });
+      if (v && startQuiz(v.questions).done) problems.push(`${route}: the questions can't make a quiz that passes (a hard one and a point one, at least 3)`);
     } else if (path === API.debrisDetail) {
       const v = read(route, (t) => parseChecked(t, 'debris detail', SOURCE, checkDebrisDetail));
       success(route, 'debris detail', v);

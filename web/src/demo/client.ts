@@ -13,7 +13,7 @@ import { AGENT_API, type SummaryResult } from '../../../src/core/contract/agent.
 import type { CrewDetailResult } from '../../../src/core/contract/crew.js';
 import type { DebrisDetailResult } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult } from '../../../src/core/contract/drones.js';
-import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
+import type { DirId, FileId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { TOUR_SCHEMA } from '../../../src/core/contract/tour.js';
 import { checkCrewDetail, checkSummaryResult } from '../crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseImports, parseLayout, parseTreeSource, ViewError, type DataClient } from '../data/client.js';
@@ -21,10 +21,10 @@ import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
 import { checkDemoDrill, demoDrill } from './drill.js';
-import { checkDemoQuiz, demoQuiz } from './quiz.js';
+import { checkDemoDebrief, checkDemoQuiz, demoQuiz } from './quiz.js';
 import { DRILL_API, type DrillChoice } from '../../../src/core/contract/drill.js';
 import { checkDemoChain, demoChain } from './chain.js';
-import { routeKey, unseenKey, type DemoSource } from './source.js';
+import { DEMO_DEBRIEF, routeKey, unseenKey, type DemoSource } from './source.js';
 
 /** How the demo names its data in errors: it has no server to blame. */
 const SOURCE = 'the demo data';
@@ -260,6 +260,11 @@ export function demoClient(source: DemoSource): DemoClient {
     const route = routeKey(AGENT_API.quizStart, fileId);
     return has(route) ? baked(route, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz)) : null;
   };
+  // #213: a recorded debrief, by session
+  const debrief = async (session: SessionKey) => {
+    const route = routeKey(DEMO_DEBRIEF, session);
+    return has(route) ? baked(route, (t) => parseChecked(t, 'recorded debrief', SOURCE, checkDemoDebrief)) : null;
+  };
   const quiz = quizRoutes.length === 0 ? undefined : demoQuiz(recorded,
     async () => (await Promise.all(quizRoutes.map((r) => baked(r, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz))))).map((q) => q.path).sort(),
     headNow,
@@ -269,7 +274,7 @@ export function demoClient(source: DemoSource): DemoClient {
       cleared.set(fileId, home);
       writes++;
       raise({ type: 'fog', head: await headNow() });
-    });
+    }, debrief);
 
   // #206: the recorded incident drill, run in the page; a find clears its file as a quiz pass does.
   const drillRoutes = source.routes.filter((r) => r.startsWith(`${DRILL_API.start}?`));

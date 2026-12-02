@@ -11,7 +11,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { privacyHits, servedTexts } from '../.claude/skills/visual-proof/scripts/privacy.js';
 import type { CoChangeView } from '../src/core/contract/cochange.js';
 import type { ImportView } from '../src/core/contract/imports.js';
-import type { DemoQuiz } from '../src/core/contract/quiz.js';
+import type { DemoDebrief, DemoQuiz } from '../src/core/contract/quiz.js';
 import type { DemoChain } from '../src/core/contract/chain.js';
 import { chainProblem } from '../src/core/agent-check.js';
 import type { CrewDetail, CrewView } from '../src/core/contract/crew.js';
@@ -99,9 +99,13 @@ describe('showcase fixture build', () => {
 
   it('the demo\'s recorded quizzes are of the files at its HEAD, so a code change records them again (#203)', () => {
     const dir = join(import.meta.dirname, 'fixtures/showcase/quiz');
-    const recs = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoQuiz);
+    const recs = readdirSync(dir).filter((f) => f.startsWith('showcase.quiz.')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoQuiz);
     expect(recs.length).toBeGreaterThanOrEqual(2);
     for (const r of recs) expect(git(repoDir, 'rev-parse', `HEAD:${r.path}`), `${r.path}: run \`npm run demo:record-quiz\``).toEqual([r.blobSha]);
+    // #213: the recorded debrief's files too (`npm run demo:record-debrief`)
+    const debriefs = readdirSync(dir).filter((f) => f.startsWith('showcase.debrief.')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoDebrief);
+    expect(debriefs).toHaveLength(1);
+    for (const f of debriefs.flatMap((x) => x.files)) expect(git(repoDir, 'rev-parse', `HEAD:${f.path}`), `${f.path}: run \`npm run demo:record-debrief\``).toEqual([f.blobSha]);
   });
 
   it('the demo\'s recorded call chain is of the files at its HEAD, in their bodies, so a code change records it again (#204)', () => {

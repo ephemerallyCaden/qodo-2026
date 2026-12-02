@@ -3,8 +3,8 @@
 // its two own refusals, and the right choice once a choice question is answered. A question goes out as a
 // QuestionView, with no answer and no cite; both come back only in the answer to it. The pool, the answers
 // and the session live in the server's memory (src/server/quiz.ts), or in the demo's page, never in a file.
-import type { AgentQuestion, QuizAnswerResult as BridgeAnswer, QuizMode, QuizStartResult as BridgeStart } from './agent.js';
-import type { FileId, Sha } from '../snapshot/types.js';
+import type { AgentQuestion, LineRange, QuizAnswerResult as BridgeAnswer, QuizMode, QuizStartResult as BridgeStart } from './agent.js';
+import type { FileId, SessionKey, Sha } from '../snapshot/types.js';
 
 export type {
   NotSendableWhy, QuestionView, QuizAnswerBody, QuizDone, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody,
@@ -46,6 +46,20 @@ export interface DemoQuiz {
   blobSha: string;
   lines: string[];
   /** The model that wrote them (the bridge's modelUsage). */
+  model: string;
+  questions: AgentQuestion[];
+}
+
+/**
+ * A recorded debrief for the public demo (#213, bridge §10): one showcase agent session, the files it changed
+ * as the server sent them (at HEAD, with their new-side hunks), and the questions the real bridge wrote, as
+ * checked (`npm run demo:record-debrief`). The demo serves it as `POST /api/quiz/start {mode:'debrief'}` would.
+ */
+export interface DemoDebrief {
+  schemaVersion: 'demo-debrief.1';
+  session: SessionKey;
+  /** Each as the debrief sent it: its HEAD blob's lines (`blobSha`, as DemoQuiz's) and the changed ranges every cite meets. */
+  files: { fileId: FileId; path: string; blobSha: string; lines: string[]; ranges: LineRange[] }[];
   model: string;
   questions: AgentQuestion[];
 }

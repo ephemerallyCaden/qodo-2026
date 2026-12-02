@@ -29,6 +29,8 @@ export interface DemoSource {
 
 /** The GET routes a dataset may bake: everything but the writes (chart, beacon) and the event stream. */
 const BAKED: readonly string[] = [API.snapshot, API.layout, API.fog, API.drones, API.crew, API.beacons, API.cochange, API.debris, API.imports];
+/** #213: the dataset's key for a recorded debrief (the server answers it at `POST /api/quiz/start` with `mode: 'debrief'`). */
+export const DEMO_DEBRIEF = '/api/quiz/start/debrief';
 /** The per-item routes, by the one query parameter that names the item (`at` is checked by the client, never baked). */
 const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.diff]: 'fileId', [API.droneDetail]: 'key', [API.crewDetail]: 'person', [API.debrisDetail]: 'id',
   // #203: a recorded quiz pool per file (DemoQuiz), keyed by the route a mission starts with; #206: a recorded drill (DemoDrill)
@@ -36,7 +38,9 @@ const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.dif
   // #208: a teammate's recorded AI summary (agent bridge §10), served with `recorded: true`.
   [AGENT_API.summary]: 'person',
   // #204: a recorded call chain per start file (DemoChain)
-  [AGENT_API.chainStart]: 'fileId' };
+  [AGENT_API.chainStart]: 'fileId',
+  // #213: a recorded debrief, by session (`POST /api/quiz/start {mode:'debrief', session}`): a key of the dataset only, no route of its own
+  [DEMO_DEBRIEF]: 'session' };
 /** A data file: a plain name in the data folder, so a manifest can't point outside it. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/;
 /** An item id as the contract writes them (f_…, d_…, s_…, p_…, x_…), or the star's home. */
