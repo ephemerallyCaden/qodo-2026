@@ -110,7 +110,8 @@ interface InstallPlan {
   /** What will change, one line per file: the plan the user confirms. */
   lines: string[];
   git: { dir: string; steps: HookStep[] } | null;
-  claude: { settings: SettingsFile; text: string } | null;
+  /** `update`: the file already holds Commet's hook, with another CLI path. */
+  claude: { settings: SettingsFile; text: string; update: boolean } | null;
 }
 
 /** What install would write, read fresh from disk (nothing is touched). */
@@ -139,9 +140,12 @@ async function planInstallAll(repo: Repo, parts: Parts, paths: HookPaths): Promi
       const next = installText(settings.text, `${shellQuote(paths.node)} ${shellQuote(paths.cli)}`);
       if ('error' in next) plan.refusals.push(`Claude Code hook: ${SETTINGS} ${next.error}; Commet won't edit it`);
       else if (next.changed) {
-        plan.lines.push(`${SETTINGS} (this worktree): ${settings.text === null ? 'new file with' : 'adds'} one PostToolUse hook; every other setting stays`);
+        const ours = settings.text === null ? null : removeText(settings.text);
+        const update = ours !== null && !('error' in ours);
+        plan.lines.push(`${SETTINGS} (this worktree): ${update ? "Commet's PostToolUse hook updated (the CLI moved)"
+          : `${settings.text === null ? 'new file with' : 'adds'} one PostToolUse hook`}; every other setting stays`);
         if (!settings.ignored) plan.lines.push(`  note: ${SETTINGS} isn't gitignored; add it to .gitignore so it is never committed`);
-        plan.claude = { settings, text: next.text };
+        plan.claude = { settings, text: next.text, update };
       }
     }
   }
@@ -232,69 +236,125 @@ async function install(args: string[], io: Io, paths: HookPaths): Promise<number
 }
 
 const ADD = 'add them with `commet hook install`';
+const UNDO = 'undo with `commet hook remove`';
+
+/** One part of the hooks as the guided start sees it, planned alone. */
+interface HookPart { name: string; are: string; plan: InstallPlan; state: 'refused' | 'installed' | 'missing' | 'moved' }
+
+function hookPart(name: string, are: string, plan: InstallPlan): HookPart {
+  const steps = plan.git?.steps ?? [];
+  const state = plan.refusals.length > 0 ? 'refused' : !plan.git && !plan.claude ? 'installed'
+    // Every change is Commet's own hook getting the CLI's new path (an npx copy and a checkout differ).
+    : (plan.claude?.update ?? true) && steps.every((s) => s.action === 'rewrite') ? 'moved' : 'missing';
+  return { name, are, plan, state };
+}
+
+const names = (parts: HookPart[]) => parts.map((p) => p.name).join(' and ');
+const are = (parts: HookPart[]) => `${names(parts)} ${parts.length === 1 ? parts[0]!.are : 'are'}`;
 
 /**
- * The guided start's hook step (onboarding O1, #77's consent): one `hooks:` line saying where things
- * stand, and, only when there is something to install, the question has never been answered and
- * there is someone to ask, the plan and one question. A part refused here (a `core.hooksPath` outside
- * the repo, a committed settings file) is said and the other part is still offered. Returns the
- * answer to save; null when nothing was answered. It never fails the start: a refusal or a plan that
- * changed under the question is a line, and the map opens all the same.
+ * The guided start's hook step (onboarding O1, #77's consent): one `hooks:` line saying where each
+ * part stands, and, only when there is something to install, the question has never been answered
+ * and there is someone to ask, the plan and one question. Hooks that point at a commet that moved
+ * (an npx copy, then a checkout) are offered the update whenever there is someone to ask. A part
+ * refused here (a `core.hooksPath` outside the repo, a committed settings file) is said and the other
+ * part is still offered. Returns the answer to save; null when nothing was answered. It never fails
+ * the start: a refusal, a plan that changed under the question, or a file that can't be read or
+ * written is a line, and the map opens all the same.
  */
 export async function offerHooks(io: Io, ask: Ask | undefined, saved: HookAnswer | null, paths: HookPaths = defaultPaths()): Promise<HookAnswer | null> {
   const say = (line: string) => io.stdout(`hooks: ${line}\n`);
+  try {
+    return await hookStep(io, ask, saved, paths, say);
+  } catch (e) {
+    // A CommetError's message is written for the user; any other error's can hold absolute paths, so only its code is shown.
+    if (e instanceof CommetError) say(`not set up: ${e.message}; the map opens without them`);
+    else {
+      const code = (e as NodeJS.ErrnoException | null)?.code;
+      say(`couldn't be checked or set up (${typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? code : 'an internal error'}); `
+        + 'the map opens without them. `COMMET_DEBUG=1 commet hook install` shows why');
+      if (io.env['COMMET_DEBUG']) io.stderr(`${e instanceof Error ? e.stack ?? e.message : 'a non-Error value was thrown'}\n`);
+    }
+    return null;
+  }
+}
+
+async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, paths: HookPaths, say: (line: string) => void): Promise<HookAnswer | null> {
   const repo = await openRepo(io.cwd);
   const [git, claude] = await Promise.all([
     planInstallAll(repo, { git: true, claude: false, yes: false }, paths), planInstallAll(repo, { git: false, claude: true, yes: false }, paths)]);
-  const refused = [...git.refusals, ...claude.refusals];
-  const note = refused.length > 0 ? `; not here: ${refused.join('; ')}` : '';
+  const parts = [hookPart('the git hooks', 'are', git), hookPart('the Claude Code hook', 'is', claude)];
+  const by = (...states: HookPart['state'][]) => parts.filter((p) => states.includes(p.state));
+  const refusals = by('refused').flatMap((p) => p.plan.refusals);
+  const usable = by('installed', 'missing', 'moved');
+  const notHere = refusals.length > 0 ? `; not here: ${refusals.join('; ')}` : '';
+  if (usable.length === 0) {
+    say(`can't be installed here (${refusals.join('; ')}); the map still follows every commit while it's open`);
+    return null;
+  }
   const flags: Parts = { git: git.refusals.length === 0, claude: claude.refusals.length === 0, yes: false };
-  if (!flags.git && !flags.claude) {
-    say(`can't be installed here (${refused.join('; ')}); the map still follows every commit while it's open`);
+  const pending = by('missing', 'moved');
+  if (pending.length === 0) {
+    say(refusals.length === 0 ? `installed; ${UNDO}` : `${are(usable)} installed (${UNDO})${notHere}`);
     return null;
   }
   const shown = await planInstallAll(repo, flags, paths);
-  if (!shown.git && !shown.claude) {
-    say(`installed; undo with \`commet hook remove\`${note}`);
-    return null;
+  const plan = () => io.stdout(shown.lines.map((l) => `  ${l}\n`).join(''));
+  /** Asks until y, n (or Enter) or the end of input; "show" prints the exact hook text first. */
+  const question = async (q: string): Promise<boolean | null> => {
+    for (;;) {
+      const answer = await ask!(q);
+      if (answer === null || !/^\s*s(how)?\s*$/i.test(answer)) return answer === null ? null : confirmed(answer);
+      io.stdout(planText(shown));
+    }
+  };
+  /** Writes the plan confirmed; false when it changed under the question (said on stderr). */
+  const write = async () => (await applyConfirmed(repo, flags, paths, shown, io)) === 0;
+  const installed = by('installed');
+  const others = `${installed.length > 0 ? `; ${are(installed)} installed` : ''}${notHere}`;
+
+  // Commet's own hooks with the CLI's old path: an update, offered whenever someone can answer.
+  if (by('missing').length === 0) {
+    const moved = `${are(pending)} installed but still point${pending.length === 1 && pending[0]!.are === 'is' ? 's' : ''} at commet's old path`;
+    if (!ask) {
+      say(`${moved}; point ${pending.length === 1 && pending[0]!.are === 'is' ? 'it' : 'them'} at this one with \`commet hook install\`${others}`);
+      return null;
+    }
+    io.stdout(`${cap(moved)} (it moved since, e.g. from npx's copy to a checkout). The update would write:\n`);
+    plan();
+    const yes = await question('Point the hooks at this commet? [y/N/show] ');
+    if (yes !== true) {
+      say(`still point at commet's old path; update them with \`commet hook install\`${others}`);
+      return null;
+    }
+    if (!(await write())) return null;
+    say(`updated to this commet; ${UNDO}`);
+    return 'yes';
   }
-  if (saved === 'no') {
-    say(`not installed (you said no); ${ADD}${note}`);
-    return null;
-  }
-  if (saved === 'yes') {
-    say(`not installed (changed or removed since you said yes); ${ADD}${note}`);
-    return null;
-  }
-  if (!ask) {
-    say(`not installed (no terminal to ask); ${ADD}${note}`);
+
+  // Something to install. Asked once: a saved answer is said, never asked again.
+  const subject = pending.length === usable.length ? '' : `${are(pending)} `;
+  if (saved !== null || !ask) {
+    const why = saved === 'no' ? 'you said no' : saved === 'yes' ? 'changed or removed since you said yes' : 'no terminal to ask';
+    say(`${subject}not installed (${why}); ${ADD}${others}`);
     return null;
   }
   io.stdout('Agent hooks keep the map current after each commit and merge, and record which lines your agent\'s edits add,\n'
-    + `as hashes only. They would write:\n${shown.lines.map((l) => `  ${l}\n`).join('')}`);
-  if (refused.length > 0) io.stdout(refused.map((r) => `  not here: ${r}\n`).join(''));
-  for (;;) {
-    const answer = await ask('Install the agent hooks? [y/N/show] ');
-    if (answer !== null && /^\s*s(how)?\s*$/i.test(answer)) {
-      io.stdout(planText(shown));
-      continue;
-    }
-    if (!confirmed(answer)) {
-      say(answer === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`);
-      return answer === null ? null : 'no';
-    }
-    break;
+    + 'as hashes only. They would write:\n');
+  plan();
+  if (installed.length > 0) io.stdout(`  already installed: ${names(installed)}\n`);
+  if (refusals.length > 0) io.stdout(refusals.map((r) => `  not here: ${r}\n`).join(''));
+  const yes = await question('Install the agent hooks? [y/N/show] ');
+  if (yes !== true) {
+    say(yes === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`);
+    return yes === null ? null : 'no';
   }
-  try {
-    if ((await applyConfirmed(repo, flags, paths, shown, io)) !== 0) return null;
-  } catch (e) {
-    if (!(e instanceof CommetError)) throw e;
-    say(`not installed: ${e.message}`);
-    return null;
-  }
-  say('installed; undo with `commet hook remove`');
+  if (!(await write())) return null;
+  say(`installed; ${UNDO}`);
   return 'yes';
 }
+
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 interface RemovePlan { done: string[]; notes: string[]; apply: (() => void)[] }
 

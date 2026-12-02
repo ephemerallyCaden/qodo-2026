@@ -2,17 +2,18 @@
 // the content roots and the agent hooks once (saving both), says where AI stands, and opens the map;
 // --yes takes every default, no terminal asks nothing, and each failure says what to do next.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { HookPaths } from '../src/cli/hook.js';
 import type { Ask } from '../src/cli/roots.js';
 import { runStart } from '../src/cli/start.js';
 import { EXIT } from '../src/core/errors.js';
 import { HOOK_MARK } from '../src/hooks/git-hooks.js';
 import { cli, scripted } from './fixtures/cli.js';
-import { fakeCli, git, tree } from './fixtures/hooks.js';
+import { fakeCli, git, hook, tree } from './fixtures/hooks.js';
 import { waitFor } from './fixtures/http.js';
 import { miniRepo, type MiniCommit } from './fixtures/mini.js';
 import { realTempDir } from './fixtures/tmp.js';
@@ -35,12 +36,12 @@ const read = (dir: string, name: string) => readFileSync(state(dir, name), 'utf8
  * Runs the guided start in-process with `--no-open` (no browser in tests), its hooks pointing at a
  * stand-in CLI and its server stopped as soon as the URL is out. Resolves once it has exited.
  */
-async function start(dir: string, args: string[], ask?: Ask, runEnv: NodeJS.ProcessEnv = env) {
+async function start(dir: string, args: string[], ask?: Ask, runEnv: NodeJS.ProcessEnv = env, hookPaths: HookPaths = PATHS) {
   let out = '';
   let err = '';
   const ac = new AbortController();
   const done = runStart(['--no-open', ...args], { stdout: (t) => (out += t), stderr: (t) => (err += t), cwd: dir, env: runEnv, ask },
-    { open: { signal: ac.signal, webRoot: WEB, rescan: null, pollMs: 100 }, hookPaths: PATHS });
+    { open: { signal: ac.signal, webRoot: WEB, rescan: null, pollMs: 100 }, hookPaths });
   let exited = false;
   void done.then(() => (exited = true));
   await waitFor(() => URL_LINE.test(out) || exited, 30_000, 'the URL or an exit');
@@ -153,6 +154,52 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expect(r.out).toMatch(/hooks: installed; undo with `commet hook remove`\n/);
     expect(readFileSync(join(dir, SETTINGS), 'utf8')).toContain(PATHS.cli);
     expect(existsSync(join(dir, 'hooks'))).toBe(false);
+  });
+
+  it('the git hooks refused and the Claude Code hook already in: says which is installed and which isn\'t here, and why (Qodo a0edea35)', async () => {
+    const { dir } = appRepo();
+    git(dir, ['config', 'core.hooksPath', 'hooks']);
+    expect((await hook(['install', '--claude-only', '--yes'], dir, { paths: PATHS })).code).toBe(0);
+    const ask = scripted([]);
+    const r = await start(dir, ['--no-root'], ask);
+    expect([r.code, ask.asked, r.opened]).toEqual([0, [], true]);
+    expect(r.out).toMatch(/^hooks: the Claude Code hook is installed \(undo with `commet hook remove`\); not here: git hooks: .+$/m);
+    expect(r.out).not.toContain('hooks: installed;');
+  });
+
+  it('hooks that point at commet\'s old path (an npx copy, then a checkout) are offered the update, not called removed (Qodo c26019cf)', async () => {
+    const { dir } = appRepo();
+    expect((await start(dir, [], scripted(['', 'y']))).code).toBe(0);
+    const moved = fakeCli();
+    // Without a terminal: said, with how to update; nothing written.
+    const quiet = await start(dir, [], undefined, env, moved);
+    expect(quiet.out).toContain("hooks: the git hooks and the Claude Code hook are installed but still point at commet's old path; "
+      + 'point them at this one with `commet hook install`\n');
+    expect(quiet.out).not.toContain('changed or removed');
+    expect(readFileSync(join(dir, '.git/hooks/post-commit'), 'utf8')).toContain(PATHS.cli);
+    // At a terminal: the update's plan and one question; yes points both parts at this commet.
+    const ask = scripted(['y']);
+    const r = await start(dir, [], ask, env, moved);
+    expect(ask.asked).toEqual(['Point the hooks at this commet? [y/N/show] ']);
+    expect(r.out).toContain("<git-common-dir>/hooks/post-commit: Commet's hook updated (the CLI moved)");
+    expect(r.out).toContain(`${SETTINGS} (this worktree): Commet's PostToolUse hook updated (the CLI moved)`);
+    expect(r.out).toContain('hooks: updated to this commet; undo with `commet hook remove`\n');
+    expect(readFileSync(join(dir, '.git/hooks/post-commit'), 'utf8')).toContain(moved.cli);
+    expect(readFileSync(join(dir, SETTINGS), 'utf8')).toContain(moved.cli);
+    expectNoPaths(dir, quiet.out, r.out, r.err);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('a hooks file that can\'t be read is one line, and the map still opens (Qodo 29e7c438)', async () => {
+    const { dir } = appRepo();
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(join(dir, SETTINGS), '{}\n');
+    chmodSync(join(dir, SETTINGS), 0o000);
+    const r = await start(dir, ['--no-root'], scripted([]));
+    expect([r.code, r.err, r.opened]).toEqual([0, '', true]);
+    expect(r.out).toContain("hooks: couldn't be checked or set up (EACCES); the map opens without them. `COMMET_DEBUG=1 commet hook install` shows why\n");
+    expect(r.out).toContain('AI features (quizzes, summaries): off for now');
+    expectNoPaths(dir, r.out);
+    expect(existsSync(state(dir, 'start.json'))).toBe(false);
   });
 
   it('a damaged answers file stops the start before anything is asked (exit 5) and is left as it is', async () => {
