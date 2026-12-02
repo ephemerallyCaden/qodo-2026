@@ -1,9 +1,9 @@
 {
   "ok": true,
   "fileId": "f_593d80a0699a",
-  "at": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "since": "de838d22a969a498a707f495eb09899a392306e2",
-  "base": "34a08469fd567ddfd3b611d0c677fc98e7e69422",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "079cb2c3c23d46d2e23022fe8c3ed5919cb8195a",
+  "base": "831b990e09bbe4dc44615a7070dc944faf358076",
   "sections": [
     {
       "status": "modified",
@@ -12,7 +12,7 @@
       "binary": false,
       "hunks": [
         {
-          "header": "@@ -2,7 +2,7 @@ export interface UserRouteDraft { id: string; label: string }",
+          "header": "@@ -4,7 +4,7 @@ export interface UserRouteDraft { id: string; label: string }",
           "lines": [
             " const userRouteDraftStore = new Map<string, UserRouteDraft>();",
             " export function loadUserRouteDraft(id: string): UserRouteDraft | undefined { return userRouteDraftStore.get(id); }",
@@ -25,7 +25,7 @@
           ]
         },
         {
-          "header": "@@ -12,7 +12,7 @@ export interface UserRouteActive { id: string; label: string }",
+          "header": "@@ -14,7 +14,7 @@ export interface UserRouteActive { id: string; label: string }",
           "lines": [
             " const userRouteActiveStore = new Map<string, UserRouteActive>();",
             " export function loadUserRouteActive(id: string): UserRouteActive | undefined { return userRouteActiveStore.get(id); }",
@@ -38,7 +38,7 @@
           ]
         },
         {
-          "header": "@@ -28,3 +28,13 @@ const userRouteCachedStore = new Map<string, UserRouteCached>();",
+          "header": "@@ -30,3 +30,13 @@ const userRouteCachedStore = new Map<string, UserRouteCached>();",
           "lines": [
             " export function loadUserRouteCached(id: string): UserRouteCached | undefined { return userRouteCachedStore.get(id); }",
             " export function saveUserRouteCached(item: UserRouteCached): void { userRouteCachedStore.set(item.id, item); }",

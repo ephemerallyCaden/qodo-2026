@@ -36,13 +36,13 @@
     "commits": 39,
     "missing": [
       {
-        "at": "ed786432e87468feabf596aae4026392a3a5dacf",
+        "at": "aedc48f74a37d8551da0fea57245433cef74bb86",
         "fileId": "f_044e16a3d231",
         "strengthMilli": 750,
         "with": "f_593d80a0699a"
       },
       {
-        "at": "e16fc9ce0f7f1c012d9d1349e7a1be0cd06b24ed",
+        "at": "3762fc21e0de3e4afcb0af639a00c1b011546442",
         "fileId": "f_0ae3ab276502",
         "strengthMilli": 750,
         "with": "f_25664083d8d6"
@@ -202,7 +202,7 @@
         ],
         [
           "src/index.ts",
-          10,
+          13,
           0,
           0
         ],
@@ -214,7 +214,7 @@
         ]
       ],
       "seq": 0,
-      "sha": "4a594ca5c144d447370798a7a62f46886ff5ff51",
+      "sha": "08297a8d1f4a3ac49523030943d59a20a993af40",
       "subject": "chore: scaffold harbor"
     },
     {
@@ -232,25 +232,25 @@
       "files": [
         [
           "src/core/events.test.ts",
-          6,
+          8,
           0,
           0
         ],
         [
           "src/core/events.ts",
-          15,
+          16,
           0,
           0
         ],
         [
           "src/sync/queue.ts",
-          25,
+          27,
           0,
           0
         ]
       ],
       "seq": 1,
-      "sha": "c0ec29e5e7eb0a4ee61f0fae05f58808642a8393",
+      "sha": "5170d9ac27a0941cf871d1b01cf6e9a5f52b9a7f",
       "subject": "feat(core): event bus and the sync job queue"
     },
     {
@@ -268,7 +268,7 @@
       "files": [
         [
           "src/api/routes/users.ts",
-          20,
+          22,
           0,
           0
         ],
@@ -280,13 +280,13 @@
         ],
         [
           "src/api/server.ts",
-          20,
+          23,
           0,
           0
         ]
       ],
       "seq": 2,
-      "sha": "a6dbc4cc775f665dd0eb84c116f8ef124d79557e",
+      "sha": "e1e7edfd081971c3f16af846ce2700ead04f40d5",
       "subject": "feat(api): users route and schema"
     },
     {
@@ -304,13 +304,13 @@
       "files": [
         [
           "src/billing/invoice.test.ts",
-          9,
+          11,
           0,
           0
         ],
         [
           "src/billing/invoice.ts",
-          80,
+          82,
           0,
           0
         ],
@@ -322,7 +322,7 @@
         ]
       ],
       "seq": 3,
-      "sha": "401f78fe6450871826b359b1ce9053054a6a1bfd",
+      "sha": "ce1d2ede1e171f9fa051df484d2dc9b3f5a1c7b5",
       "subject": "feat(billing): invoices and tax rates"
     },
     {
@@ -340,19 +340,19 @@
       "files": [
         [
           "src/legacy/export.ts",
-          62,
+          63,
           0,
           0
         ],
         [
           "src/legacy/importer.ts",
-          72,
+          75,
           0,
           0
         ]
       ],
       "seq": 4,
-      "sha": "69be735a7fdd1ca97ec710f0827831ed60bfa770",
+      "sha": "3dc3a302f0cfdc9dfaa974375ef93b358fdf92ef",
       "subject": "feat(legacy): port the old importer and exporter"
     },
     {
@@ -376,7 +376,7 @@
         ],
         [
           "src/ui/components/modal.ts",
-          20,
+          22,
           0,
           0
         ],
@@ -388,7 +388,7 @@
         ]
       ],
       "seq": 5,
-      "sha": "a3375d4c50eea35ff1ca5ce2d3819c5b6b6bf611",
+      "sha": "d40e694ed5465c5660e0bbc8fbabfbffa2450991",
       "subject": "feat(ui): theme, button and modal"
     },
     {
@@ -406,25 +406,25 @@
       "files": [
         [
           "src/api/routes/login.ts",
-          15,
+          17,
           0,
           0
         ],
         [
           "src/auth/session.test.ts",
-          6,
+          8,
           0,
           0
         ],
         [
           "src/auth/session.ts",
-          20,
+          22,
           0,
           0
         ]
       ],
       "seq": 6,
-      "sha": "f30f64dae809e082dd98cca78a84a99ca83c8658",
+      "sha": "c0088b3324d3f922c2e33f72cec8df699a08513a",
       "subject": "feat(auth): sessions and the login route"
     },
     {
@@ -454,7 +454,7 @@
         ]
       ],
       "seq": 7,
-      "sha": "706aabe45c63e1b3e85747066add3226335d0bf7",
+      "sha": "affcb4fded1e80d515288641d43acf47797213a0",
       "subject": "docs: user guide and architecture notes"
     },
     {
@@ -472,7 +472,7 @@
       "files": [
         [
           "src/api/routes/users.test.ts",
-          6,
+          8,
           0,
           0
         ],
@@ -490,7 +490,7 @@
         ]
       ],
       "seq": 8,
-      "sha": "41ce2a7dd800207403b3426a084f5d1b8c67690d",
+      "sha": "dc7067430083784735a6898c2be0b5da3ac9357b",
       "subject": "feat(api): paging for users"
     },
     {
@@ -508,19 +508,19 @@
       "files": [
         [
           "src/ui/components/table.ts",
-          30,
+          31,
           0,
           0
         ],
         [
           "src/ui/pages/home.ts",
-          25,
+          28,
           0,
           0
         ]
       ],
       "seq": 9,
-      "sha": "4adc8da362789b3baf53a72eaef1d61b958083af",
+      "sha": "9f82e2f6a59a77f00bdc1ec6d26a6d4fdc75dd03",
       "subject": "feat(ui): table and the home page"
     },
     {
@@ -550,7 +550,7 @@
         ]
       ],
       "seq": 10,
-      "sha": "d27befc86db07fae94ccf106df078c9542f3634a",
+      "sha": "1672f4ec00b2fb47a3ddf38b292905dfef51478e",
       "subject": "feat(legacy): xml import"
     },
     {
@@ -574,7 +574,7 @@
         ],
         [
           "src/auth/tokens.test.ts",
-          9,
+          11,
           0,
           0
         ],
@@ -586,7 +586,7 @@
         ]
       ],
       "seq": 11,
-      "sha": "efc57d2392646863763b91cd316a78abdc788db2",
+      "sha": "6045e666a3692211aff6cf50eab403a03a0a5b27",
       "subject": "feat(auth): refresh tokens"
     },
     {
@@ -610,7 +610,7 @@
         ],
         [
           "src/billing/refunds.ts",
-          70,
+          72,
           0,
           0
         ],
@@ -622,7 +622,7 @@
         ]
       ],
       "seq": 12,
-      "sha": "575c25b1acbde950c1bc9414edc803e9de6f0a5e",
+      "sha": "263f778926ac9bc558b032a26fc7c2cacd2defa1",
       "subject": "feat(billing): refunds"
     },
     {
@@ -646,7 +646,7 @@
         ],
         [
           "src/sync/conflict.ts",
-          31,
+          32,
           0,
           0
         ],
@@ -658,7 +658,7 @@
         ]
       ],
       "seq": 13,
-      "sha": "8c8f4d9d3806d67f955f0a85fe210bd7161847ea",
+      "sha": "09c4f17ef2365e900245ca245d6cce8d9e4b3ab8",
       "subject": "feat(sync): conflict handling"
     },
     {
@@ -682,19 +682,19 @@
         ],
         [
           "scripts/release.ts",
-          15,
+          16,
           0,
           0
         ],
         [
           "scripts/seed.ts",
-          10,
+          12,
           0,
           0
         ]
       ],
       "seq": 14,
-      "sha": "d5044963f44d40eb1aacf831be49cabcb5927a02",
+      "sha": "07b6502abc606434d6c5892952bd17a0b5b2197c",
       "subject": "chore: release and seed scripts"
     },
     {
@@ -712,7 +712,7 @@
       "files": [
         [
           "src/api/routes/orders.ts",
-          25,
+          27,
           0,
           0
         ],
@@ -730,7 +730,7 @@
         ]
       ],
       "seq": 15,
-      "sha": "ea0446d62475bd0e62649c8afff2e909a4839e8c",
+      "sha": "66a2840144151b0ac3313681ba08b142aecda735",
       "subject": "feat(api): orders"
     },
     {
@@ -748,19 +748,19 @@
       "files": [
         [
           "src/auth/password.test.ts",
-          6,
+          8,
           0,
           0
         ],
         [
           "src/auth/password.ts",
-          20,
+          21,
           0,
           0
         ],
         [
           "src/auth/roles.test.ts",
-          6,
+          8,
           0,
           0
         ],
@@ -772,7 +772,7 @@
         ]
       ],
       "seq": 16,
-      "sha": "7f8ae0f3c58efbc34157d7d22e2dd1fb55f6767b",
+      "sha": "3e967f603ba42d1c3b784d50fc6bc25cf257baa1",
       "subject": "feat(auth): passwords and roles, with tests"
     },
     {
@@ -790,19 +790,19 @@
       "files": [
         [
           "src/ui/components/table.test.ts",
-          6,
+          8,
           0,
           0
         ],
         [
           "src/ui/pages/settings.ts",
-          25,
+          27,
           0,
           0
         ]
       ],
       "seq": 17,
-      "sha": "0edc0e35d5052e1818cbe224b6224e4a463790f9",
+      "sha": "a5f410987addbfd9e74a104e77aa14d687f96093",
       "subject": "feat(ui): settings page"
     },
     {
@@ -832,7 +832,7 @@
         ]
       ],
       "seq": 18,
-      "sha": "c469069d7dad71bd518d480865cc115b81834f8c",
+      "sha": "89ed9c08e207fb7d8a204582cdf8756aad6b2f0a",
       "subject": "fix(legacy): fixed-width rows for the old reader"
     },
     {
@@ -856,7 +856,7 @@
         ],
         [
           "src/sync/offline.ts",
-          30,
+          32,
           0,
           0
         ],
@@ -868,7 +868,7 @@
         ]
       ],
       "seq": 19,
-      "sha": "9e23192171d22b37868e29af799ec977ac4888f4",
+      "sha": "d91edba9457407627d5b7d7fda11bde8d66978c1",
       "subject": "feat(sync): offline outbox"
     },
     {
@@ -898,7 +898,7 @@
         ]
       ],
       "seq": 20,
-      "sha": "0c453216166d3c089b4a7e6f06c2842e706916fb",
+      "sha": "80c6d6e3abb8436b7c9184798ff5b5a630090287",
       "subject": "test(billing): invoice cases and user fixtures"
     },
     {
@@ -928,7 +928,7 @@
         ]
       ],
       "seq": 21,
-      "sha": "3d77bd18ce730a86ee4bfad083bef705c22de63c",
+      "sha": "7477c30f2a25224ba761dff6b9af0f59c03ee6ed",
       "subject": "feat(auth): remember me"
     },
     {
@@ -958,7 +958,7 @@
         ]
       ],
       "seq": 22,
-      "sha": "4dc5de4ff517968ec5c8db13d3a7615e4096e8a5",
+      "sha": "9e5819493784ea916eb57c8da48e89109a06afe1",
       "subject": "docs: layout overview"
     },
     {
@@ -988,7 +988,7 @@
         ]
       ],
       "seq": 23,
-      "sha": "57e5224c80133687ebc7c10c8c0b2f46fe67a240",
+      "sha": "f2c419b84cf8496be945df40c92a43e7cd4bbb96",
       "subject": "feat(api): order totals"
     },
     {
@@ -1006,13 +1006,13 @@
       "files": [
         [
           "test/e2e/smoke.test.ts",
-          6,
+          8,
           0,
           0
         ]
       ],
       "seq": 24,
-      "sha": "34a08469fd567ddfd3b611d0c677fc98e7e69422",
+      "sha": "831b990e09bbe4dc44615a7070dc944faf358076",
       "subject": "test: end-to-end smoke test"
     },
     {
@@ -1048,7 +1048,7 @@
         ]
       ],
       "seq": 25,
-      "sha": "de838d22a969a498a707f495eb09899a392306e2",
+      "sha": "079cb2c3c23d46d2e23022fe8c3ed5919cb8195a",
       "subject": "feat(api): user avatars"
     },
     {
@@ -1078,7 +1078,7 @@
         ]
       ],
       "seq": 26,
-      "sha": "03587843dc72a341cec1d47c4fc2767194bd75e8",
+      "sha": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
       "subject": "fix(billing): tax rounding"
     },
     {
@@ -1108,7 +1108,7 @@
         ]
       ],
       "seq": 27,
-      "sha": "d646a904be5620602a6370586736bb0bbef3406b",
+      "sha": "78bbb4c113321bca704375687f673300c04a02ab",
       "subject": "feat(ui): dark theme buttons"
     },
     {
@@ -1158,7 +1158,7 @@
         ]
       ],
       "seq": 28,
-      "sha": "0a0190379d315f8ac37dd2af80877dbb405efafa",
+      "sha": "298e9f6fed81f083af64fc1ccab45ee27b18b238",
       "subject": "feat(api): order status filters"
     },
     {
@@ -1182,7 +1182,7 @@
         ]
       ],
       "seq": 29,
-      "sha": "3473cdf62d630a105d40efc9daae9003f59b9440",
+      "sha": "2d0808895ce0144596c187a81d37559deed005e6",
       "subject": "fix(api): login rate limit"
     },
     {
@@ -1222,7 +1222,7 @@
         ]
       ],
       "seq": 30,
-      "sha": "e16fc9ce0f7f1c012d9d1349e7a1be0cd06b24ed",
+      "sha": "3762fc21e0de3e4afcb0af639a00c1b011546442",
       "subject": "feat(sync): retry with backoff"
     },
     {
@@ -1268,7 +1268,7 @@
         ]
       ],
       "seq": 31,
-      "sha": "10f9b94c7dc3103261527ed91a131f27b24ba21c",
+      "sha": "8f891b1a2a257bfd1edf68a32af025b62b392256",
       "subject": "feat(ui): sortable tables"
     },
     {
@@ -1292,7 +1292,7 @@
         ]
       ],
       "seq": 32,
-      "sha": "6d53661f65a14ef9348d73c46f0978cc61ca1ef6",
+      "sha": "ade5e13e2e8fe1c0e5809561db15662a7e8ea332",
       "subject": "fix(legacy): hotfix the export for the old reader"
     },
     {
@@ -1338,7 +1338,7 @@
         ]
       ],
       "seq": 33,
-      "sha": "08846a79dca4aaac5dc94750f56c32acfd85c7f0",
+      "sha": "c40b309cc83e5a709bfec3fa90d6669ec750bcd0",
       "subject": "feat(auth): rotate refresh tokens"
     },
     {
@@ -1368,7 +1368,7 @@
         ]
       ],
       "seq": 34,
-      "sha": "f09002173034bde0e3a2408d664f70a9b389949a",
+      "sha": "93063e24f7fcb278e2ddf907378a6edb95ebd9bb",
       "subject": "docs: offline mode in the guide"
     },
     {
@@ -1414,7 +1414,7 @@
         ]
       ],
       "seq": 35,
-      "sha": "962d7de2fd547de1f187411cd552df38ae1530a1",
+      "sha": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
       "subject": "chore: lint script and offline notes"
     },
     {
@@ -1438,7 +1438,7 @@
         ]
       ],
       "seq": 36,
-      "sha": "ed786432e87468feabf596aae4026392a3a5dacf",
+      "sha": "aedc48f74a37d8551da0fea57245433cef74bb86",
       "subject": "feat(api): user search"
     },
     {
@@ -1462,7 +1462,7 @@
         ]
       ],
       "seq": 37,
-      "sha": "75b09c64aede4cf1275d224a30d4797dbec8aacf",
+      "sha": "f5bacb86a57d8d70164277e76291eecf6d788301",
       "subject": "chore(release): 0.2.0"
     },
     {
@@ -1486,7 +1486,7 @@
         ]
       ],
       "seq": 38,
-      "sha": "bfc296837450a831c2704205437ecc4406e1e3b3",
+      "sha": "bee9711060347b0b074bcdd18a47270c41e632ee",
       "subject": "feat(ui): home page activity card"
     }
   ],
@@ -1550,7 +1550,7 @@
         "seed": 3072658344,
         "sessions": [],
         "subject": "wip: csv quoting",
-        "tip": "e2a026672d5e9909c8fecf83492cd7147eec59b4",
+        "tip": "dca03963b017706fd779ce8da7254e0cce9c6486",
         "worktree": null,
         "worktreeOnly": false
       },
@@ -1577,7 +1577,7 @@
         "seed": 3319552741,
         "sessions": [],
         "subject": "fix(billing): tax rounding",
-        "tip": "03587843dc72a341cec1d47c4fc2767194bd75e8",
+        "tip": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
         "worktree": null,
         "worktreeOnly": false
       },
@@ -1605,7 +1605,7 @@
           "s_530c0fb9dd8be2"
         ],
         "subject": "refactor(legacy): chunked reads",
-        "tip": "17224aab26e2b4b8168bc62cd3a6ea94e4cb3154",
+        "tip": "0a7df17fbc64731762774f02cbb937b8f56545d0",
         "worktree": null,
         "worktreeOnly": false
       },
@@ -1631,7 +1631,7 @@
         "seed": 4106862001,
         "sessions": [],
         "subject": "spike: cache remote settings",
-        "tip": "617b8bdc3e3dbd87feef21846beb144b75d9ec0e",
+        "tip": "9e999ccf62948724abb29f559a078352a0662dcf",
         "worktree": {
           "folder": "harbor-spike",
           "locked": false,
@@ -1919,7 +1919,7 @@
       },
       "id": "f_21f9896491d7",
       "isTest": false,
-      "loc": 15,
+      "loc": 16,
       "path": "scripts/release.ts",
       "qodo": null,
       "testOf": null
@@ -1933,7 +1933,7 @@
       },
       "id": "f_dc31c45b12f0",
       "isTest": false,
-      "loc": 10,
+      "loc": 12,
       "path": "scripts/seed.ts",
       "qodo": null,
       "testOf": null
@@ -1947,7 +1947,7 @@
       },
       "id": "f_5355663a9861",
       "isTest": false,
-      "loc": 25,
+      "loc": 27,
       "path": "src/api/routes/login.ts",
       "qodo": null,
       "testOf": null
@@ -1961,7 +1961,7 @@
       },
       "id": "f_e493eb049f9f",
       "isTest": false,
-      "loc": 45,
+      "loc": 47,
       "path": "src/api/routes/orders.ts",
       "qodo": null,
       "testOf": null
@@ -1975,7 +1975,7 @@
       },
       "id": "f_c97cf5d4896a",
       "isTest": true,
-      "loc": 12,
+      "loc": 14,
       "path": "src/api/routes/users.test.ts",
       "qodo": null,
       "testOf": "f_593d80a0699a"
@@ -1989,7 +1989,7 @@
       },
       "id": "f_593d80a0699a",
       "isTest": false,
-      "loc": 40,
+      "loc": 42,
       "path": "src/api/routes/users.ts",
       "qodo": null,
       "testOf": null
@@ -2031,7 +2031,7 @@
       },
       "id": "f_4f5348f6211c",
       "isTest": false,
-      "loc": 25,
+      "loc": 28,
       "path": "src/api/server.ts",
       "qodo": null,
       "testOf": null
@@ -2045,7 +2045,7 @@
       },
       "id": "f_f16db3a38a73",
       "isTest": true,
-      "loc": 6,
+      "loc": 8,
       "path": "src/auth/password.test.ts",
       "qodo": null,
       "testOf": "f_421fedcf0738"
@@ -2059,7 +2059,7 @@
       },
       "id": "f_421fedcf0738",
       "isTest": false,
-      "loc": 20,
+      "loc": 21,
       "path": "src/auth/password.ts",
       "qodo": null,
       "testOf": null
@@ -2073,7 +2073,7 @@
       },
       "id": "f_ede861bc6f91",
       "isTest": true,
-      "loc": 6,
+      "loc": 8,
       "path": "src/auth/roles.test.ts",
       "qodo": null,
       "testOf": "f_33286ea64642"
@@ -2101,7 +2101,7 @@
       },
       "id": "f_4a5dcf6c9fd4",
       "isTest": true,
-      "loc": 6,
+      "loc": 8,
       "path": "src/auth/session.test.ts",
       "qodo": null,
       "testOf": "f_947e1ee9f63e"
@@ -2115,7 +2115,7 @@
       },
       "id": "f_947e1ee9f63e",
       "isTest": false,
-      "loc": 35,
+      "loc": 37,
       "path": "src/auth/session.ts",
       "qodo": null,
       "testOf": null
@@ -2129,7 +2129,7 @@
       },
       "id": "f_596fa4315bc0",
       "isTest": true,
-      "loc": 15,
+      "loc": 17,
       "path": "src/auth/tokens.test.ts",
       "qodo": null,
       "testOf": "f_a04ae49e1a85"
@@ -2157,7 +2157,7 @@
       },
       "id": "f_421498fcee17",
       "isTest": true,
-      "loc": 12,
+      "loc": 14,
       "path": "src/billing/invoice.test.ts",
       "qodo": null,
       "testOf": "f_aa2833cd23c2"
@@ -2171,7 +2171,7 @@
       },
       "id": "f_aa2833cd23c2",
       "isTest": false,
-      "loc": 95,
+      "loc": 97,
       "path": "src/billing/invoice.ts",
       "qodo": null,
       "testOf": null
@@ -2185,7 +2185,7 @@
       },
       "id": "f_0b4afe7d4e0f",
       "isTest": false,
-      "loc": 70,
+      "loc": 72,
       "path": "src/billing/refunds.ts",
       "qodo": null,
       "testOf": null
@@ -2241,7 +2241,7 @@
       },
       "id": "f_aa6b223a20e7",
       "isTest": true,
-      "loc": 6,
+      "loc": 8,
       "path": "src/core/events.test.ts",
       "qodo": null,
       "testOf": "f_0ae3ab276502"
@@ -2255,7 +2255,7 @@
       },
       "id": "f_0ae3ab276502",
       "isTest": false,
-      "loc": 25,
+      "loc": 26,
       "path": "src/core/events.ts",
       "qodo": null,
       "testOf": null
@@ -2269,7 +2269,7 @@
       },
       "id": "f_a2a171449d86",
       "isTest": false,
-      "loc": 15,
+      "loc": 18,
       "path": "src/index.ts",
       "qodo": null,
       "testOf": null
@@ -2283,7 +2283,7 @@
       },
       "id": "f_394a5bdfe331",
       "isTest": false,
-      "loc": 79,
+      "loc": 80,
       "path": "src/legacy/export.ts",
       "qodo": null,
       "testOf": null
@@ -2297,7 +2297,7 @@
       },
       "id": "f_e861b5a2e81f",
       "isTest": false,
-      "loc": 77,
+      "loc": 80,
       "path": "src/legacy/importer.ts",
       "qodo": null,
       "testOf": null
@@ -2325,7 +2325,7 @@
       },
       "id": "f_765c97cf2342",
       "isTest": false,
-      "loc": 31,
+      "loc": 32,
       "path": "src/sync/conflict.ts",
       "qodo": null,
       "testOf": null
@@ -2339,7 +2339,7 @@
       },
       "id": "f_3485ef5adba8",
       "isTest": false,
-      "loc": 40,
+      "loc": 42,
       "path": "src/sync/offline.ts",
       "qodo": null,
       "testOf": null
@@ -2353,7 +2353,7 @@
       },
       "id": "f_25664083d8d6",
       "isTest": false,
-      "loc": 60,
+      "loc": 62,
       "path": "src/sync/queue.ts",
       "qodo": null,
       "testOf": null
@@ -2381,7 +2381,7 @@
       },
       "id": "f_c959dec5dbe2",
       "isTest": false,
-      "loc": 20,
+      "loc": 22,
       "path": "src/ui/components/modal.ts",
       "qodo": null,
       "testOf": null
@@ -2395,7 +2395,7 @@
       },
       "id": "f_a22dbe4e69ac",
       "isTest": true,
-      "loc": 9,
+      "loc": 11,
       "path": "src/ui/components/table.test.ts",
       "qodo": null,
       "testOf": "f_cc1ff6b04e25"
@@ -2409,7 +2409,7 @@
       },
       "id": "f_cc1ff6b04e25",
       "isTest": false,
-      "loc": 45,
+      "loc": 46,
       "path": "src/ui/components/table.ts",
       "qodo": null,
       "testOf": null
@@ -2423,7 +2423,7 @@
       },
       "id": "f_dc203112eb44",
       "isTest": false,
-      "loc": 30,
+      "loc": 33,
       "path": "src/ui/pages/home.ts",
       "qodo": null,
       "testOf": null
@@ -2437,7 +2437,7 @@
       },
       "id": "f_8c2b8d96568b",
       "isTest": false,
-      "loc": 30,
+      "loc": 32,
       "path": "src/ui/pages/settings.ts",
       "qodo": null,
       "testOf": null
@@ -2465,7 +2465,7 @@
       },
       "id": "f_4c98aa80b676",
       "isTest": true,
-      "loc": 6,
+      "loc": 8,
       "path": "test/e2e/smoke.test.ts",
       "qodo": null,
       "testOf": null
@@ -2518,8 +2518,284 @@
     "version": "0.0.0"
   },
   "imports": {
-    "edges": [],
-    "external": [],
+    "edges": [
+      {
+        "from": "f_0ae3ab276502",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_0b4afe7d4e0f",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_0b4afe7d4e0f",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_21f9896491d7",
+        "statements": 1,
+        "to": "f_a2a171449d86"
+      },
+      {
+        "from": "f_25664083d8d6",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_25664083d8d6",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_3485ef5adba8",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_3485ef5adba8",
+        "statements": 1,
+        "to": "f_25664083d8d6"
+      },
+      {
+        "from": "f_394a5bdfe331",
+        "statements": 1,
+        "to": "f_aa17e0ec638b"
+      },
+      {
+        "from": "f_421498fcee17",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_421fedcf0738",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_4a5dcf6c9fd4",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_4c98aa80b676",
+        "statements": 1,
+        "to": "f_a2a171449d86"
+      },
+      {
+        "from": "f_4f5348f6211c",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_4f5348f6211c",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_5355663a9861",
+        "statements": 1,
+        "to": "f_421fedcf0738"
+      },
+      {
+        "from": "f_5355663a9861",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_593d80a0699a",
+        "statements": 1,
+        "to": "f_044e16a3d231"
+      },
+      {
+        "from": "f_593d80a0699a",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_596fa4315bc0",
+        "statements": 1,
+        "to": "f_a04ae49e1a85"
+      },
+      {
+        "from": "f_765c97cf2342",
+        "statements": 1,
+        "to": "f_25664083d8d6"
+      },
+      {
+        "from": "f_8c2b8d96568b",
+        "statements": 1,
+        "to": "f_33286ea64642"
+      },
+      {
+        "from": "f_8c2b8d96568b",
+        "statements": 1,
+        "to": "f_c959dec5dbe2"
+      },
+      {
+        "from": "f_947e1ee9f63e",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_947e1ee9f63e",
+        "statements": 1,
+        "to": "f_a04ae49e1a85"
+      },
+      {
+        "from": "f_a22dbe4e69ac",
+        "statements": 1,
+        "to": "f_cc1ff6b04e25"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_4f5348f6211c"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_aa2833cd23c2",
+        "statements": 1,
+        "to": "f_0ef1938598db"
+      },
+      {
+        "from": "f_aa2833cd23c2",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_aa6b223a20e7",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_c959dec5dbe2",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_c959dec5dbe2",
+        "statements": 1,
+        "to": "f_3b35d7c818c8"
+      },
+      {
+        "from": "f_c97cf5d4896a",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_cc1ff6b04e25",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_3b35d7c818c8"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_cc1ff6b04e25"
+      },
+      {
+        "from": "f_dc31c45b12f0",
+        "statements": 1,
+        "to": "f_044e16a3d231"
+      },
+      {
+        "from": "f_dc31c45b12f0",
+        "statements": 1,
+        "to": "f_bdd3e6d94214"
+      },
+      {
+        "from": "f_e493eb049f9f",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_e493eb049f9f",
+        "statements": 1,
+        "to": "f_bdd3e6d94214"
+      },
+      {
+        "from": "f_e861b5a2e81f",
+        "statements": 1,
+        "to": "f_aa17e0ec638b"
+      },
+      {
+        "from": "f_ede861bc6f91",
+        "statements": 1,
+        "to": "f_33286ea64642"
+      },
+      {
+        "from": "f_f16db3a38a73",
+        "statements": 1,
+        "to": "f_421fedcf0738"
+      }
+    ],
+    "external": [
+      {
+        "count": 1,
+        "fileId": "f_421498fcee17"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4a5dcf6c9fd4"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4c98aa80b676"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4f5348f6211c"
+      },
+      {
+        "count": 1,
+        "fileId": "f_596fa4315bc0"
+      },
+      {
+        "count": 1,
+        "fileId": "f_a22dbe4e69ac"
+      },
+      {
+        "count": 1,
+        "fileId": "f_aa6b223a20e7"
+      },
+      {
+        "count": 1,
+        "fileId": "f_c97cf5d4896a"
+      },
+      {
+        "count": 2,
+        "fileId": "f_e861b5a2e81f"
+      },
+      {
+        "count": 1,
+        "fileId": "f_ede861bc6f91"
+      },
+      {
+        "count": 1,
+        "fileId": "f_f16db3a38a73"
+      }
+    ],
     "read": 40,
     "settings": {
       "maxFileBytes": 1048576,
@@ -2577,9 +2853,9 @@
   },
   "repo": {
     "branch": "main",
-    "head": "bfc296837450a831c2704205437ecc4406e1e3b3",
+    "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
     "headDate": "2026-11-18T13:00:00Z",
-    "repoId": "e6b8e35ac522b01d",
+    "repoId": "605a82471e50acc0",
     "selfPersonIds": [
       "p_f2f3041fac62"
     ]
@@ -2643,7 +2919,7 @@
     {
       "branch": "main",
       "commits": [
-        "0a0190379d315f8ac37dd2af80877dbb405efafa"
+        "298e9f6fed81f083af64fc1ccab45ee27b18b238"
       ],
       "editBuckets": [
         1,
@@ -2705,7 +2981,7 @@
       "agentType": "general-purpose",
       "branch": "main",
       "commits": [
-        "0a0190379d315f8ac37dd2af80877dbb405efafa"
+        "298e9f6fed81f083af64fc1ccab45ee27b18b238"
       ],
       "editBuckets": [
         1,
@@ -2762,7 +3038,7 @@
     {
       "branch": "main",
       "commits": [
-        "e16fc9ce0f7f1c012d9d1349e7a1be0cd06b24ed"
+        "3762fc21e0de3e4afcb0af639a00c1b011546442"
       ],
       "editBuckets": [
         1,
@@ -2823,7 +3099,7 @@
     {
       "branch": "main",
       "commits": [
-        "10f9b94c7dc3103261527ed91a131f27b24ba21c"
+        "8f891b1a2a257bfd1edf68a32af025b62b392256"
       ],
       "editBuckets": [
         1,
@@ -2889,7 +3165,7 @@
     {
       "branch": "main",
       "commits": [
-        "08846a79dca4aaac5dc94750f56c32acfd85c7f0"
+        "c40b309cc83e5a709bfec3fa90d6669ec750bcd0"
       ],
       "editBuckets": [
         1,
@@ -2955,7 +3231,7 @@
     {
       "branch": "main",
       "commits": [
-        "962d7de2fd547de1f187411cd552df38ae1530a1"
+        "bfb06d90fc2ffffe3167e644029e8cb0706328d2"
       ],
       "editBuckets": [
         1,

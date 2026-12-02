@@ -1,15 +1,15 @@
 {
   "ok": true,
   "schemaVersion": "debris-detail.1",
-  "head": "bfc296837450a831c2704205437ecc4406e1e3b3",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
   "id": "x_3b8ba8162dd0",
   "cls": "branch",
   "name": "feature/csv-export",
   "remoteOnly": false,
   "ageDays": 112,
   "lastCommit": {
-    "sha": "e2a026672d5e9909c8fecf83492cd7147eec59b4",
-    "short": "e2a0266",
+    "sha": "dca03963b017706fd779ce8da7254e0cce9c6486",
+    "short": "dca0396",
     "subject": "wip: csv quoting",
     "date": "2026-07-28T14:00:00Z"
   },

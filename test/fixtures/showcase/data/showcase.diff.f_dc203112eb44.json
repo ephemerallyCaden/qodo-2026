@@ -1,9 +1,9 @@
 {
   "ok": true,
   "fileId": "f_dc203112eb44",
-  "at": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "since": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "base": "75b09c64aede4cf1275d224a30d4797dbec8aacf",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "base": "f5bacb86a57d8d70164277e76291eecf6d788301",
   "sections": [
     {
       "status": "modified",
@@ -12,7 +12,7 @@
       "binary": false,
       "hunks": [
         {
-          "header": "@@ -2,7 +2,7 @@ export interface HomeCardDraft { id: string; label: string }",
+          "header": "@@ -5,7 +5,7 @@ export interface HomeCardDraft { id: string; label: string }",
           "lines": [
             " const homeCardDraftStore = new Map<string, HomeCardDraft>();",
             " export function loadHomeCardDraft(id: string): HomeCardDraft | undefined { return homeCardDraftStore.get(id); }",
@@ -25,7 +25,7 @@
           ]
         },
         {
-          "header": "@@ -23,3 +23,8 @@ const homeCardSharedStore = new Map<string, HomeCardShared>();",
+          "header": "@@ -26,3 +26,8 @@ const homeCardSharedStore = new Map<string, HomeCardShared>();",
           "lines": [
             " export function loadHomeCardShared(id: string): HomeCardShared | undefined { return homeCardSharedStore.get(id); }",
             " export function saveHomeCardShared(item: HomeCardShared): void { homeCardSharedStore.set(item.id, item); }",

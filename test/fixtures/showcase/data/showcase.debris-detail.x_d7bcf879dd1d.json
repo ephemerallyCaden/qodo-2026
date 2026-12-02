@@ -1,15 +1,15 @@
 {
   "ok": true,
   "schemaVersion": "debris-detail.1",
-  "head": "bfc296837450a831c2704205437ecc4406e1e3b3",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
   "id": "x_d7bcf879dd1d",
   "cls": "branch",
   "name": "spike/remote-config",
   "remoteOnly": false,
   "ageDays": 190,
   "lastCommit": {
-    "sha": "617b8bdc3e3dbd87feef21846beb144b75d9ec0e",
-    "short": "617b8bd",
+    "sha": "9e999ccf62948724abb29f559a078352a0662dcf",
+    "short": "9e999cc",
     "subject": "spike: cache remote settings",
     "date": "2026-05-12T10:00:00Z"
   },

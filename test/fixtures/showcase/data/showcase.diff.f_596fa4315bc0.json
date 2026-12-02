@@ -1,9 +1,9 @@
 {
   "ok": true,
   "fileId": "f_596fa4315bc0",
-  "at": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "since": "08846a79dca4aaac5dc94750f56c32acfd85c7f0",
-  "base": "6d53661f65a14ef9348d73c46f0978cc61ca1ef6",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "c40b309cc83e5a709bfec3fa90d6669ec750bcd0",
+  "base": "ade5e13e2e8fe1c0e5809561db15662a7e8ea332",
   "sections": [
     {
       "status": "modified",
@@ -12,7 +12,7 @@
       "binary": false,
       "hunks": [
         {
-          "header": "@@ -7,3 +7,9 @@ test('token pending has a positive limit', () => { expect(tokenPendingLimit).toB",
+          "header": "@@ -9,3 +9,9 @@ test('token pending has a positive limit', () => { expect(tokenPendingLimit).toB",
           "lines": [
             " test('token active is empty for a missing id', () => { expect(loadTokenActive('missing')).toBeUndefined(); });",
             " test('token active saves and loads', () => { saveTokenActive({ id: 'a', label: 'A' }); expect(loadTokenActive('a')?.label).toBe('A'); });",
