@@ -40,9 +40,12 @@ export async function readDaily(repoDir: string, day: string): Promise<DailyView
     const v = view(kept.mission);
     if (kept.head === fog.head || v.done) return v;
   }
-  const files: DailyFile[] = src.base.files.map((f) => {
+  // Per file, the newest change by someone else (a non-own content touch): what "most recently changed" means (Qodo adf90fc9).
+  const files: DailyFile[] = src.base.files.map((f, i) => {
     const l = level.get(f.id)!;
-    return { fileId: f.id, path: f.path, home: src.base.home.get(f.id) ?? null, state: l.state, sinceSeq: l.since === null ? null : src.base.seqOf.get(l.since) ?? null };
+    let newestSeq: number | null = null;
+    if (l.state === 'fogged') for (const t of src.base.touches[i]!) if (t.content && t.reasons.length > 0 && (newestSeq === null || t.seq > newestSeq)) newestSeq = t.seq;
+    return { fileId: f.id, path: f.path, home: src.base.home.get(f.id) ?? null, state: l.state, newestSeq };
   });
   // #210: each body's share understood by weight, and its "start here" order (learningOrder).
   const body = (b: BodyMastery) => ({ share: b.weight > 0 ? b.clearWeight / b.weight : 0, start: b.start.map((x) => x.fileId) });

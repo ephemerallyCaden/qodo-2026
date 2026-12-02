@@ -12,43 +12,45 @@ import type { DirId, FileId } from './snapshot/types.js';
 /** A day as the server's local date. */
 export const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** One file as the pick sees it: where it is counted, its level, and the seq of its oldest unreviewed change (fogged only). */
-export interface DailyFile { fileId: FileId; path: string; home: DirId | null; state: FogLevel; sinceSeq: number | null }
+/**
+ * One file as the pick sees it: where it is counted, its level, and (fogged only) the seq of its newest
+ * unreviewed change by someone else, never the oldest (Qodo adf90fc9).
+ */
+export interface DailyFile { fileId: FileId; path: string; home: DirId | null; state: FogLevel; newestSeq: number | null }
 
+/** A body's mastery as #210 gives it: its share understood by weight, and its "start here" order (drawn, not clear, not trivial). */
+export interface DailyBody { share: number; start: readonly FileId[] }
 
 /** How many of the least understood bodies the day's seed chooses among, so the pick moves day to day. */
 export const FOGGIEST_SPREAD = 3;
 
 /**
- * The day's mission. Bodies (planets, and the star as `null`) with a file not yet clear are candidates:
- * - `foggiest`: the FOGGIEST_SPREAD with the smallest share understood (#210's clear weight ÷ weight when
- *   `mastery` is given, else clear ÷ files), more files not clear first, then by id;
- * - `changed`: the body of the fogged file whose unreviewed change is newest.
- * The seed picks the kind (one in two, when anything is fogged) and which of the foggiest. Within the body,
- * the file is the top of its "start here" order when given (#210), else fogged before misted, then by path.
- * Null when every file is clear.
+ * The day's mission, always the top of a body's "start here" list (#210): never a trivial or undrawn file, and
+ * a body with an empty list is never a candidate (Qodo dcaaefad).
+ * - `foggiest`: the FOGGIEST_SPREAD candidates with the smallest share understood, more files not yet clear
+ *   first, then by id;
+ * - `changed`: the candidate holding the fogged file whose newest unreviewed change is the newest of all.
+ * The seed picks the kind (one in two, when a candidate has a fogged file) and which of the foggiest. Linear in
+ * the files (Qodo e506c76a): one pass counts every body. Null when no body has anything left to start on.
  */
-export function pickDaily(day: string, head: string, files: readonly DailyFile[],
-  mastery?: ReadonlyMap<DirId | null, { share: number; start: readonly FileId[] }>): DailyPick | null {
+export function pickDaily(day: string, head: string, files: readonly DailyFile[], mastery: ReadonlyMap<DirId | null, DailyBody>): DailyPick | null {
   const seed = u32(`daily\0${day}\0${head}`);
-  const bodies = new Map<DirId | null, DailyFile[]>();
-  for (const f of files) bodies.set(f.home, [...(bodies.get(f.home) ?? []), f]);
-  const open = [...bodies].filter(([, fs]) => fs.some((f) => f.state !== 'clear'));
-  if (open.length === 0) return null;
-  const share = (home: DirId | null, fs: readonly DailyFile[]) => mastery?.get(home)?.share ?? fs.filter((f) => f.state === 'clear').length / fs.length;
-  const key = (h: DirId | null) => h ?? '';
-  const foggiest = [...open].sort(([a, x], [b, y]) => share(a, x) - share(b, y)
-    || y.filter((f) => f.state !== 'clear').length - x.filter((f) => f.state !== 'clear').length || byCodepoint(key(a), key(b))).slice(0, FOGGIEST_SPREAD);
+  const paths = new Map<FileId, string>();
+  const open = new Map<DirId | null, number>();
   let newest: DailyFile | null = null;
   for (const f of files) {
-    if (f.state !== 'fogged' || f.sinceSeq === null) continue;
-    if (!newest || f.sinceSeq > newest.sinceSeq! || (f.sinceSeq === newest.sinceSeq && byCodepoint(f.path, newest.path) < 0)) newest = f;
+    paths.set(f.fileId, f.path);
+    if (!(mastery.get(f.home)?.start.length)) continue; // nothing to start on there
+    if (f.state !== 'clear') open.set(f.home, (open.get(f.home) ?? 0) + 1);
+    if (f.state === 'fogged' && f.newestSeq !== null
+      && (!newest || f.newestSeq > newest.newestSeq! || (f.newestSeq === newest.newestSeq && byCodepoint(f.path, newest.path) < 0))) newest = f;
   }
+  const key = (h: DirId | null) => h ?? '';
+  const candidates = [...mastery].filter(([home, b]) => b.start.length > 0 && b.start.some((id) => paths.has(id)) && open.has(home))
+    .map(([home, b]) => ({ home, share: b.share, open: open.get(home)!, top: b.start.find((id) => paths.has(id))! }));
+  if (candidates.length === 0) return null;
+  const foggiest = candidates.sort((a, b) => a.share - b.share || b.open - a.open || byCodepoint(key(a.home), key(b.home))).slice(0, FOGGIEST_SPREAD);
   const why: DailyWhy = newest && seed % 2 === 1 ? 'changed' : 'foggiest';
-  const home = why === 'changed' ? newest!.home : foggiest[(seed >>> 1) % foggiest.length]![0];
-  const mine = bodies.get(home)!.filter((f) => f.state !== 'clear');
-  const start = mastery?.get(home)?.start.map((id) => mine.find((f) => f.fileId === id)).find((f) => f !== undefined);
-  const rank: Record<FogLevel, number> = { fogged: 0, haze: 1, clear: 2 };
-  const file = start ?? [...mine].sort((a, b) => rank[a.state] - rank[b.state] || byCodepoint(a.path, b.path))[0]!;
-  return { fileId: file.fileId, path: file.path, home, why };
+  const body = why === 'changed' ? candidates.find((c) => c.home === newest!.home)! : foggiest[(seed >>> 1) % foggiest.length]!;
+  return { fileId: body.top, path: paths.get(body.top)!, home: body.home, why };
 }

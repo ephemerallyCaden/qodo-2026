@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DAILY_FILE } from '../src/core/contract/daily.js';
-import { pickDaily, type DailyFile } from '../src/core/daily.js';
+import { pickDaily, type DailyBody, type DailyFile } from '../src/core/daily.js';
 import { EXIT } from '../src/core/errors.js';
 import { fileIdOf } from '../src/core/fog/index.js';
 import type { DirId, FileId } from '../src/core/snapshot/types.js';
@@ -16,42 +16,55 @@ import { readDaily } from '../src/state/daily.js';
 import { cli } from './fixtures/cli.js';
 import { realTempDir } from './fixtures/tmp.js';
 
-const f = (n: number, home: string | null, state: DailyFile['state'], sinceSeq: number | null = state === 'fogged' ? n : null): DailyFile =>
-  ({ fileId: `f_${String(n).padStart(12, '0')}` as FileId, path: `${home ?? ''}/${String.fromCharCode(97 + n)}.ts`, home: home as DirId | null, state, sinceSeq });
+const f = (n: number, home: string | null, state: DailyFile['state'], newestSeq: number | null = state === 'fogged' ? n : null): DailyFile =>
+  ({ fileId: `f_${String(n).padStart(12, '0')}` as FileId, path: `${home ?? ''}/${String.fromCharCode(97 + n)}.ts`, home: home as DirId | null, state, newestSeq });
 const FILES = [f(1, 'd_aa', 'fogged'), f(2, 'd_aa', 'clear'), f(3, 'd_bb', 'haze'), f(4, 'd_bb', 'fogged'), f(5, 'd_cc', 'clear'), f(6, 'd_cc', 'haze'), f(7, null, 'fogged'), f(8, 'd_dd', 'clear')];
+const id = (n: number) => `f_${String(n).padStart(12, '0')}` as FileId;
+/** #210's mastery for FILES: each body's start list is its non-clear files, fogged first (d_dd has none). */
+const MASTERY = new Map<DirId | null, DailyBody>([
+  ['d_aa' as DirId, { share: 0.5, start: [id(1)] }], ['d_bb' as DirId, { share: 0, start: [id(4), id(3)] }],
+  ['d_cc' as DirId, { share: 0.5, start: [id(6)] }], [null, { share: 0, start: [id(7)] }], ['d_dd' as DirId, { share: 1, start: [] }],
+]);
 const HEAD = 'a'.repeat(40);
 const days = Array.from({ length: 30 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`);
 
 describe('pickDaily', () => {
   it('is the same for the same day, head and fog', () => {
-    for (const d of days) expect(pickDaily(d, HEAD, FILES)).toEqual(pickDaily(d, HEAD, [...FILES].reverse()));
+    for (const d of days) expect(pickDaily(d, HEAD, FILES, MASTERY)).toEqual(pickDaily(d, HEAD, [...FILES].reverse(), MASTERY));
   });
   it('changes with the day and with the head', () => {
-    const byDay = new Set(days.map((d) => JSON.stringify(pickDaily(d, HEAD, FILES))));
+    const byDay = new Set(days.map((d) => JSON.stringify(pickDaily(d, HEAD, FILES, MASTERY))));
     expect(byDay.size).toBeGreaterThan(1);
-    const byHead = new Set(['a', 'b', 'c', 'd', 'e', 'f'].map((h) => JSON.stringify(pickDaily(days[0]!, h.repeat(40), FILES))));
+    const byHead = new Set(['a', 'b', 'c', 'd', 'e', 'f'].map((h) => JSON.stringify(pickDaily(days[0]!, h.repeat(40), FILES, MASTERY))));
     expect(byHead.size).toBeGreaterThan(1);
   });
-  it('never picks a clear file or a fully clear body, and says why', () => {
+  it('always picks a body\'s start-here top, never a clear body, and says why', () => {
     for (const d of days) {
-      const p = pickDaily(d, HEAD, FILES)!;
-      expect(FILES.find((x) => x.fileId === p.fileId)!.state).not.toBe('clear');
+      const p = pickDaily(d, HEAD, FILES, MASTERY)!;
+      expect(p.fileId).toBe(MASTERY.get(p.home)!.start[0]);
       expect(p.home).not.toBe('d_dd');
-      // changed: the body of the newest fogged change (f(7) on the star); foggiest: fogged before misted within the body.
-      if (p.why === 'changed') expect(p).toMatchObject({ home: null, fileId: f(7, null, 'fogged').fileId });
-      else expect(['d_aa', 'd_bb', 'd_cc', null]).toContain(p.home);
+      if (p.why === 'changed') expect(p).toMatchObject({ home: null, fileId: id(7) }); // f(7) holds the newest change
     }
-    expect(new Set(days.map((d) => pickDaily(d, HEAD, FILES)!.why))).toEqual(new Set(['changed', 'foggiest']));
-    expect(pickDaily(days[0]!, HEAD, FILES.map((x) => ({ ...x, state: 'clear' as const })))).toBeNull();
+    expect(new Set(days.map((d) => pickDaily(d, HEAD, FILES, MASTERY)!.why))).toEqual(new Set(['changed', 'foggiest']));
+    expect(pickDaily(days[0]!, HEAD, FILES, new Map([...MASTERY].map(([h, b]) => [h, { ...b, start: [] }])))).toBeNull();
   });
-  it('takes the body\'s "start here" order when #210 gives one', () => {
-    const mastery = new Map<DirId | null, { share: number; start: FileId[] }>([['d_bb' as DirId, { share: 0, start: [f(3, 'd_bb', 'haze').fileId] }],
-      ['d_aa' as DirId, { share: 0.9, start: [] }], ['d_cc' as DirId, { share: 0.9, start: [] }], [null, { share: 0.9, start: [] }], ['d_dd' as DirId, { share: 1, start: [] }]]);
-    const onlyHaze = FILES.map((x) => (x.state === 'fogged' ? { ...x, state: 'haze' as const, sinceSeq: null } : x)); // nothing fogged: always foggiest
+  it('never picks a trivial or undrawn file: a body without a start list is no candidate, even when foggy (Qodo dcaaefad)', () => {
+    // d_ee's only file is fogged but not in any start list (trivial, or not drawn): it must never be the mission.
+    const files = [...FILES, f(9, 'd_ee', 'fogged', 99)];
+    const mastery = new Map([...MASTERY, ['d_ee' as DirId, { share: 0, start: [] }]]);
     for (const d of days) {
-      const p = pickDaily(d, HEAD, onlyHaze, mastery)!;
-      if (p.home === 'd_bb') expect(p.fileId).toBe(f(3, 'd_bb', 'haze').fileId);
+      const p = pickDaily(d, HEAD, files, mastery)!;
+      expect(p.home).not.toBe('d_ee');
+      expect(p.fileId).not.toBe(id(9));
     }
+  });
+  it('"most recently changed" is the newest unreviewed change, not the oldest (Qodo adf90fc9)', () => {
+    // aa's file has the newest change (9) but an old first one; bb's has one change, at 5. Newest wins: aa.
+    const files = [f(1, 'd_aa', 'fogged', 9), f(4, 'd_bb', 'fogged', 5)];
+    const mastery = new Map<DirId | null, DailyBody>([['d_aa' as DirId, { share: 0, start: [id(1)] }], ['d_bb' as DirId, { share: 0, start: [id(4)] }]]);
+    const changed = days.map((d) => pickDaily(d, HEAD, files, mastery)!).filter((p) => p.why === 'changed');
+    expect(changed.length).toBeGreaterThan(0);
+    for (const p of changed) expect(p.home).toBe('d_aa');
   });
 });
 
@@ -103,5 +116,30 @@ describe('readDaily on a scanned repo', () => {
     writeFileSync(join(state, DAILY_FILE), '{"schemaVersion":"daily-state.1"}');
     await expect(readDaily(dir, '2026-12-04')).rejects.toMatchObject({ exitCode: EXIT.state });
     expect(readFileSync(join(state, DAILY_FILE), 'utf8')).toBe('{"schemaVersion":"daily-state.1"}');
+  });
+});
+
+describe('readDaily: "most recently changed" from the scan (Qodo adf90fc9)', () => {
+  it('is the file whose newest unreviewed change is newest, not the one whose oldest is', async () => {
+    const dir = realTempDir('commet-daily-newest-');
+    const git = (...a: string[]) => execFileSync('git', a, { cwd: dir, encoding: 'utf8' });
+    git('init', '-q', '-b', 'main');
+    for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']]) git('config', k!, v!);
+    const commit = (path: string, text: string, t: string) => {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), text);
+      git('add', '-A');
+      execFileSync('git', ['commit', '-q', '-m', path], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: t, GIT_COMMITTER_DATE: t } });
+    };
+    // aa/x.ts: changed first and last; bb/y.ts: once, in between. Nothing is reviewed (no logs: all fogged).
+    commit('aa/x.ts', 'x1\n', '2026-10-10T09:00:00Z');
+    commit('bb/y.ts', 'y1\n', '2026-10-10T10:00:00Z');
+    commit('aa/x.ts', 'x2\n', '2026-10-10T11:00:00Z');
+    expect((await cli(['scan', '--no-ingest', '--no-root'], dir, { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude-205b') })).code).toBe(0);
+    const picks = [];
+    for (let d = 1; d <= 20; d++) picks.push(await readDaily(dir, `2026-12-${String(d).padStart(2, '0')}`));
+    const changed = picks.filter((p) => p.mission?.why === 'changed');
+    expect(changed.length).toBeGreaterThan(0);
+    for (const p of changed) expect(p.mission!.path).toBe('aa/x.ts');
   });
 });
