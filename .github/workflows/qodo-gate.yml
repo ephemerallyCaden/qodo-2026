@@ -9,8 +9,12 @@ name: qodo-gate
 # Required on session/week1 (once the lead adds the rule); on main it only reports. Require the status
 # context `qodo-gate`, not this job's check: the job passes whenever it delivered a verdict, pass or fail,
 # and fails only when it couldn't (then it marks the head failed too).
-# Each run polls Qodo until it has finished on the head (pending meanwhile), then posts the verdict once
-# two polls in a row agree; after 30 minutes without a finished review it posts failure, "review incomplete".
+# A push (opened, synchronize, reopened) posts pending "waiting for Qodo on <sha7>" and re-reads Qodo
+# every 45 s until it has finished on the head, then posts the verdict once two reads in a row agree
+# (findings can land just after a run completes); after 25 minutes it posts failure "review incomplete
+# after 25 min", never success. A label (or Qodo comment) event posts at once when Qodo has finished, so
+# `human-read` takes effect straight away; while Qodo is still going it waits like a push, since it
+# cancelled that push's wait. The verdict is posted only while the head is the one this run read.
 # Tiers: Merge Risk from Qodo's `Risk: <Level>` label, else its summary comment (the higher if both). A High
 # or unknown Merge Risk fails until the PR has the `human-read` label, which only the human adds, after
 # reading the PR. "Qodo approved" (Qodo's own label) counts a Medium Merge Risk as Low.
@@ -20,16 +24,21 @@ name: qodo-gate
 # - It never checks out or runs the PR's code, and runs no action: only the pinned qodo CLI, gh api and jq.
 #   Event fields reach the shell only through env. The key is in the env of the one step that reads
 #   Qodo; nothing prints it or qodo's stderr.
-# - Residual risk, accepted for tonight (lead, 2026-12-02): under pull_request GitHub runs this file as
-#   the PR's merge ref has it, so a same-repo branch that edits it runs its own copy with the key, and any
-#   workflow can post a `qodo-gate` status. After the freeze, move the PR trigger to pull_request_target
-#   (the base branch's copy; still no checkout) and rotate the key.
+# - pull_request_target runs this file as the base branch has it, and issue_comment as the default branch
+#   has it, so a PR can't rewrite the gate it is judged by (under pull_request a branch's own copy of this
+#   file would run with the key). The flip side: the PR that adds or changes this file isn't gated by its
+#   own copy; the first run is the next PR event after it lands on the base branch.
+# - Same repository only: pull_request_target gives fork PRs the key too, and although nothing runs their
+#   code, anyone could open fork PRs on this public repo to spend the human's key. The job's `if:` skips
+#   fork PRs, and "Read the PR" skips a comment on one (the head repo from the API); neither posts a status.
+# - Any workflow with `statuses: write` can post a `qodo-gate` status; `npm run factory -- gate` is the
+#   check of record before a merge.
 #
 # issue_comment (Qodo editing its comments when a review finishes) only fires from the default branch's
 # copy of this file, so it starts working once this file is on main.
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     branches: [session/week1, main]
   issue_comment:
@@ -40,7 +49,8 @@ permissions: {}
 jobs:
   gate:
     if: >-
-      vars.QODO_GATE == 'on' && (github.event_name == 'pull_request' ||
+      vars.QODO_GATE == 'on' && ((github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event.issue.pull_request && github.event.comment.user.login == 'qodo-code-review[bot]' &&
       github.event.comment.user.type == 'Bot'))
     # One poll per PR: a newer push or label restarts it. On the job, so a skipped run (another
@@ -49,7 +59,8 @@ jobs:
       group: qodo-gate-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Covers the 25-minute wait, the install and the reads around it.
+    timeout-minutes: 35
     permissions:
       statuses: write
       pull-requests: read
@@ -70,7 +81,8 @@ jobs:
       QODO_DISABLE_ANALYTICS: '1'
       QODO_NO_KEYCHAIN: '1'
       POLL_SECONDS: '45'
-      POLL_MINUTES: '30'
+      POLL_MINUTES: '25'
+      ACTION: ${{ github.event.action }}
     steps:
       - name: Read the PR
         id: pr
@@ -82,6 +94,11 @@ jobs:
           base=$(jq -r '.base.ref' "$RUNNER_TEMP/pr.json")
           state=$(jq -r '.state' "$RUNNER_TEMP/pr.json")
           [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the PR head is not a commit SHA"; exit 1; }
+          # A fork's PR (or one whose fork is gone) never spends the key; the job's if: already skips fork events.
+          if [ "$(jq -r '.head.repo.full_name // ""' "$RUNNER_TEMP/pr.json")" != "$REPO" ]; then
+            echo "PR #$PR comes from another repository: not gated"
+            exit 0
+          fi
           if [ "$state" != open ] || { [ "$base" != session/week1 ] && [ "$base" != main ]; }; then
             echo "PR #$PR is $state into $base: nothing to gate"
             exit 0
@@ -237,8 +254,14 @@ jobs:
             echo "::error::the QODO_API_KEY secret is missing"
             exit 1
           fi
+          # A push waits for Qodo's review of its head; a label or a comment posts at once if Qodo is done.
+          case "$ACTION" in
+            labeled | unlabeled | created | edited) once=true ;;
+            *) once=false; post pending "waiting for Qodo on ${HEAD_SHA:0:7}" ;;
+          esac
           deadline=$(( $(date +%s) + POLL_MINUTES * 60 ))
           prev=""
+          first=""
           misses=0
           while :; do
             rc=0
@@ -271,30 +294,30 @@ jobs:
               first=$(jq -r '.reasons[0] // ""' "$work/verdict.json")
               if [ "$(jq -r '.waiting' "$work/verdict.json")" = true ]; then
                 prev=""
-                post pending "waiting for Qodo: $first"
+                post pending "waiting for Qodo on ${HEAD_SHA:0:7}"
               else
-                # Findings can land just after a run completes: the verdict counts once two polls agree.
                 result=$(jq -c '{verdict, tier, reasons}' "$work/verdict.json")
-                if [ "$result" = "$prev" ]; then
+                if [ "$once" = true ] || [ "$result" = "$prev" ]; then
                   more=$(jq -r '.reasons | length - 1' "$work/verdict.json")
                   desc="$verdict, tier $tier: $first"
                   if [ "$more" -gt 0 ]; then desc="$desc (+$more more)"; fi
                   case "$verdict" in
                     pass) state=success ;;
-                    pending) state=pending ;;
                     *) state=failure ;;
                   esac
                   summary "$verdict (tier $tier)"
                   post "$state" "$desc"
                   exit 0
                 fi
+                # Findings can land just after a run completes: a push's verdict counts once two reads agree.
                 prev=$result
                 post pending "Qodo finished on ${HEAD_SHA:0:7}; confirming its findings"
               fi
+              once=false
             fi
             if [ "$(date +%s)" -ge "$deadline" ]; then
               if [ -s "$work/verdict.json" ]; then summary "review incomplete"; fi
-              post failure "review incomplete: no settled Qodo review of ${HEAD_SHA:0:7} after $POLL_MINUTES minutes"
+              post failure "review incomplete after $POLL_MINUTES min${first:+: $first}"
               exit 0
             fi
             sleep "$POLL_SECONDS"
