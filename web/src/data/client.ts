@@ -5,6 +5,8 @@ import { AGENT_API, type SummaryResult } from '../../../src/core/contract/agent.
 import type { BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
 import { DAILY_API, type DailyView } from '../../../src/core/contract/daily.js';
+import { DRILL_API, type DrillAnswerBody, type DrillAnswerResult, type DrillFileResult, type DrillHintBody, type DrillHintResult, type DrillStartBody, type DrillStartResult } from '../../../src/core/contract/drill.js';
+import { checkDrillAnswer, checkDrillFile, checkDrillHint, checkDrillStart } from '../drill/check.js';
 import type { ImportView } from '../../../src/core/contract/imports.js';
 import type { ChartAction, FogView } from '../../../src/core/contract/fog.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
@@ -43,6 +45,15 @@ export interface QuizClient {
   flag(body: QuizFlagBody): Promise<QuizFlagResult>;
   /** A file's lines at the head the view shows, for pointing at a line. */
   file(fileId: FileId, at: Sha): Promise<QuizFileResult>;
+}
+
+/** #206: the drill routes. Refusals come back as answers, never thrown. */
+export interface DrillClient {
+  start(body: DrillStartBody): Promise<DrillStartResult>;
+  answer(body: DrillAnswerBody): Promise<DrillAnswerResult>;
+  hint(body: DrillHintBody): Promise<DrillHintResult>;
+  /** The bugged copy, read-only, once the file step is answered. */
+  file(drillId: string): Promise<DrillFileResult>;
 }
 
 export interface DataClient {
@@ -96,6 +107,8 @@ export interface DataClient {
   tourSeen?(): Promise<TourView | null>;
   /** #203: missions. Absent where there is no quiz (the dev fixtures): the view says missions need `commet open`. */
   quiz?: QuizClient;
+  /** #206: incident drills. Absent where there are none (the dev fixtures). */
+  drill?: DrillClient;
   /** #205: today's mission at the server's head, for its local date. Absent: no chip. */
   daily?(): Promise<DailyView>;
 }
@@ -229,6 +242,12 @@ export function serverClient(token: string): DataClient {
       return r.tour;
     },
     daily: async () => parseChecked(await get(DAILY_API), 'daily mission', DAILY_API, checkDaily),
+    drill: {
+      start: (body) => answer(DRILL_API.start, DRILL_API.start, 'drill', checkDrillStart, JSON.stringify(body)),
+      answer: (body) => answer(DRILL_API.answer, DRILL_API.answer, 'drill answer', checkDrillAnswer, JSON.stringify(body)),
+      hint: (body) => answer(DRILL_API.hint, DRILL_API.hint, 'drill hint', checkDrillHint, JSON.stringify(body)),
+      file: (drillId) => answer(`${DRILL_API.file}?${new URLSearchParams({ drillId })}`, DRILL_API.file, 'drill file', checkDrillFile),
+    },
     quiz: {
       start: (body) => answer(AGENT_API.quizStart, AGENT_API.quizStart, 'quiz', checkQuizStart, JSON.stringify(body)),
       answer: (body) => answer(AGENT_API.quizAnswer, AGENT_API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),

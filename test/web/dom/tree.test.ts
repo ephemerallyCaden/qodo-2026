@@ -32,6 +32,7 @@ const panelHosts = vi.hoisted(() => [] as { openStart?: (f: { fileId: string; pa
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
+vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
 // The debris panel (R13) needs a DOM: a no-op here.
 vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} } }));

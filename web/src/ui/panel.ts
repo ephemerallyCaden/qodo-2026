@@ -37,6 +37,8 @@ export interface PanelHost {
   connections?(file: { fileId: FileId; path: string }): void;
   /** #203: start a mission on this body's top file (`file` null), or on the file whose diff is open. */
   startMission?(home: DirId | null, file: { fileId: FileId; path: string } | null): void;
+  /** #206: start an incident drill (the bug may be anywhere: finding its planet is the first step). */
+  startDrill?(): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -593,7 +595,9 @@ export class Panel {
     top.className = 'top';
     // #203: no "start mission" where the start list is empty: nothing there is left to understand (Qodo e7e4a5a3).
     const mission = this.host.startMission && !this.open && startFiles(fog, this.home.id).length > 0;
-    top.append(this.heading(this.home.name, 'h2'), ...(mission ? [this.missionButton(null)] : []), this.button('close', 'close', 'Close the review panel', () => this.close()));
+    top.append(this.heading(this.home.name, 'h2'), ...(mission ? [this.missionButton(null)] : []),
+      ...(this.host.startDrill && !this.open ? [this.button('drill', 'incident drill', 'Start an incident drill: find a planted bug from its symptom', () => this.host.startDrill?.())] : []),
+      this.button('close', 'close', 'Close the review panel', () => this.close()));
     const parts: HTMLElement[] = [top];
     const start = this.open ? null : this.startBox(fog); // #210: first under the title
     if (start) parts.push(start);

@@ -28,6 +28,7 @@ import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
+import { DrillPanel } from './drill/panel.js';
 import { DailyChip, refreshOnWake } from './mission/daily.js';
 import { MissionPanel } from './mission/panel.js';
 import { missionFile } from './mission/target.js';
@@ -104,7 +105,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     focusFile: (id) => { reviewFile = id; fileFocus(id ?? connections.current?.fileId ?? null); }, // #211: the open diff's constellation
     openStart: (f, home) => { const place = startPlace(view.model, f.fileId, home); openPlace(place, startText(f, place, view.model)); }, // #210
     connections: (f) => openConnections({ fileId: f.fileId, path: f.path, home: null }, false), // #212
-    startMission: (home, file) => void startMission(home, file) }); // #203: a quiz on the body's top file, or on the open diff's
+    startMission: (home, file) => void startMission(home, file), // #203: a quiz on the body's top file, or on the open diff's
+    startDrill: () => void drill.start() }); // #206
   // #209: the directory view, which hands a file or folder to the map (openPlace).
   const tree = new TreePanel({ client, open: (place, said) => openPlace(place, said), announce: (t) => hud.announce(t),
     release: () => view.pass.canvas.focus({ preventScroll: true }),
@@ -151,6 +153,28 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   };
   // A new day while the page sits open: asked again on waking and every few minutes (Qodo 598579be).
   if (client.daily) refreshOnWake(() => void refreshDaily(), { doc: document, win: window, every: (fn, ms) => setInterval(fn, ms), stop: (h) => clearInterval(h as ReturnType<typeof setInterval>) });
+  /** File paths by id at the drawn head (the directory view's source), fetched when a drill first needs them. */
+  let pathsAt: { head: string; paths: Map<FileId, string> } | null = null;
+  // #206: incident drills. The map stays live for the planet step; a find refetches the fog so its front clears the file.
+  const drill = new DrillPanel({ drill: client.drill, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
+    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
+    focused: () => {
+      const p = focus === null ? undefined : view.model?.planets[focus];
+      return p ? { home: p.dirId as DirId, name: p.path } : { home: null, name: 'the star' };
+    },
+    filesOn: async (home) => {
+      const m = view.model;
+      if (!m) return [];
+      if (pathsAt?.head !== drawnHead) {
+        const t = await client.files().catch(() => null);
+        if (!t) return [];
+        pathsAt = { head: t.head, paths: new Map(t.files.map((f) => [f.id, f.path])) };
+      }
+      const p = home === null ? null : m.planets.find((x) => x.dirId === home);
+      const ids = (p ? [...p.surface.settlements.map((x) => x.fileId), ...p.moons.map((x) => x.fileId)] : m.star.moonlets.map((x) => x.fileId)) as FileId[];
+      return ids.flatMap((fileId) => { const path = pathsAt!.paths.get(fileId); return path ? [{ fileId, path }] : []; })
+        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    } });
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
   const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
     const f = file ?? missionFile(view.fog, home);
@@ -197,6 +221,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     rig.focus(i === null ? null : view.focusTarget(i, shown()), reduced, facing);
     panel.select(focusId as DirId | null, i === null ? null : view.model?.planets[i]?.path ?? null);
     say();
+    drill.focusChanged(); // #206: the planet step answers with the body in focus
     dirty = true;
   };
 
@@ -374,7 +399,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     if (!loaded) return;
     const now = shown();
     let changed = rig.step(input.take(), dtMs);
-    if (focus !== null && !rig.focused()) { focus = focusId = null; panel.select(null, null); say(); } // flying away left the focus
+    if (focus !== null && !rig.focused()) { focus = focusId = null; panel.select(null, null); say(); drill.focusChanged(); } // flying away left the focus
     if (focus !== null) {
       const t = view.focusTarget(focus, now);
       if (t) changed = rig.track(t) || changed;
@@ -406,7 +431,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,
   // which reduced motion's still frame would otherwise not.
   const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections'), byId('tour'), byId('help-panel')];
-  panels.push(mission.element); // #203
+  panels.push(mission.element, drill.element); // #203, #206
   view.covered = () => coveredBy(view.labels.canvas, panels);
   const watch = new ResizeObserver(redraw);
   for (const p of panels) watch.observe(p);
