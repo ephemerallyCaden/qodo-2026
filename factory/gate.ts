@@ -3,7 +3,7 @@
 // closed: anything unreadable, missing or unknown is a fail with a reason, and only a completed,
 // non-skipped review of the head with every High and Medium finding settled can pass.
 // `.github/workflows/qodo-gate.yml` runs the same rule in jq (its GATE_JQ), since that job never
-// checks out code; test/factory/gate.test.ts holds the two to the same verdict and tier.
+// checks out code; test/factory/gate.test.ts holds the two to the same verdict, tier and `waiting`.
 import { defaults, slugFromRemote } from './config.js';
 import type { Exec } from './exec.js';
 import { guarded } from './guard.js';
@@ -18,6 +18,12 @@ export interface GateResult {
   verdict: Verdict;
   reasons: string[];
   tier: Tier;
+  /**
+   * Qodo hasn't finished on the head yet: a run is still going, or there is no completed run (skips
+   * aside). The verdict stands as is (pending, or fail with "no review run"); the workflow keeps polling
+   * while this is true and only then posts a final status.
+   */
+  waiting: boolean;
 }
 
 export interface GateInput {
@@ -37,7 +43,10 @@ export interface GateInput {
 export const QODO_BOT = 'qodo-code-review[bot]';
 /** Only the human adds it, after reading the PR; it lets a High (or unknown) Merge Risk pass. */
 export const HUMAN_READ = 'human-read';
-/** Qodo adds it when a PR matches its approval policy; it counts a Medium Merge Risk as Low. */
+/**
+ * Qodo adds it when a PR matches its approval policy (no Medium-or-higher finding, a src/server/** guard,
+ * never on a skip). Supporting evidence only: it counts a Medium Merge Risk as Low, never replaces the review check.
+ */
 export const QODO_APPROVED = 'Qodo approved';
 
 /** Our mapping (AGENTS.md "Definition of done"); any other action_level fails. */
@@ -57,17 +66,44 @@ const RISK_START = '<!-- qodo-describe-risk -->';
 const RISK_END = '<!-- /qodo-describe-risk -->';
 const RISK_SUMMARY = /<summary>Merge Risk <code>([^<]*)<\/code><\/summary>/g;
 const RISK_TEXT = /^\s*(?:\S+\s+)?(Low|Medium|High)\s*$/;
+/** Merge Risk's own label (`[pr_risk] publish_labels = true`), e.g. `Risk: High`. Any other `Risk:` label is unreadable. */
+const RISK_LABEL = /^Risk:\s*(Low|Medium|High)\s*$/;
+const RANK: Record<RiskLevel, number> = { Low: 0, Medium: 1, High: 2 };
 
 const short = (sha: string) => sha.slice(0, 7);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const quoted = (v: unknown) => JSON.stringify(v ?? null).slice(0, 60);
 
+export interface Risk {
+  /** null is unknown, which the gate treats as High. */
+  level: RiskLevel | null;
+  why: string;
+}
+
 /**
- * Qodo's Merge Risk for `head`, from the risk block of its PR summary comment (`Merge Risk <code>🟡 Medium</code>`).
- * Only blocks in comments by Qodo's bot count, and only those whose assessed-commit markers all name the head.
- * None, an unreadable one or two that disagree give null: unknown, which the gate treats as High.
+ * Qodo's Merge Risk for `head`: its `Risk: <Level>` label first, else the risk block of its PR summary
+ * comment (`Merge Risk <code>🟡 Medium</code>`). When both are readable and disagree, the higher counts:
+ * the label carries no commit and may be a push behind. A `Risk:` label that isn't one readable level,
+ * or two that disagree, is unknown.
  */
-export function mergeRisk(comments: readonly unknown[], head: string, slug: string): { level: RiskLevel | null; why: string } {
+export function mergeRisk(comments: readonly unknown[], labels: readonly string[], head: string, slug: string): Risk {
+  const fromComment = commentRisk(comments, head, slug);
+  const tagged = labels.filter((l) => /^risk:/i.test(l));
+  if (!tagged.length) return fromComment;
+  const levels = new Set(tagged.map((l) => RISK_LABEL.exec(l)?.[1] ?? 'unreadable'));
+  const [label] = levels as Set<RiskLevel | 'unreadable'>;
+  if (levels.size > 1 || label === 'unreadable') return { level: null, why: `unreadable Merge Risk label ${tagged.map(quoted).join(', ')}` };
+  if (!fromComment.level || fromComment.level === label) return { level: label!, why: `Merge Risk ${label!}` };
+  const higher = RANK[fromComment.level] > RANK[label!] ? fromComment.level : label!;
+  return { level: higher, why: `Merge Risk ${higher} (the label says ${label!}, Qodo's comment on ${short(head)} ${fromComment.level}; the higher counts)` };
+}
+
+/**
+ * The risk block of Qodo's PR summary comment on `head`. Only blocks in comments by Qodo's bot count, and
+ * only those whose assessed-commit markers all name the head. None, an unreadable one or two that disagree
+ * give null.
+ */
+function commentRisk(comments: readonly unknown[], head: string, slug: string): Risk {
   const marker = new RegExp(`<!-- https://github\\.com/${slug.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/commit/([0-9a-f]{40}) -->`, 'g');
   const found = new Set<string>();
   for (const c of comments) {
@@ -139,7 +175,7 @@ interface Finding { id: string; title?: unknown; action_level: string; attributi
  * the head is pending. Everything else fails, each reason listed.
  */
 export function evaluateGate(g: GateInput): GateResult {
-  const risk = mergeRisk(g.comments, g.head, g.slug);
+  const risk = mergeRisk(g.comments, g.labels, g.head, g.slug);
   const labels = new Set(g.labels);
   const tier: Tier = risk.level === 'Low' ? 'low' : risk.level === 'Medium' ? (labels.has(QODO_APPROVED) ? 'low' : 'medium') : 'high';
   let o: unknown;
@@ -149,11 +185,11 @@ export function evaluateGate(g: GateInput): GateResult {
     o = null;
   }
   const bad = problems(o, g);
-  if (bad.length) return { verdict: 'fail', reasons: bad, tier };
+  if (bad.length) return { verdict: 'fail', reasons: bad, tier, waiting: false };
   const q = o as { review_runs: Run[]; findings: Finding[] };
   const onHead = q.review_runs.filter((r) => r.commit_sha === g.head);
   const running = onHead.find((r) => r.status === 'started');
-  if (running) return { verdict: 'pending', reasons: [`Qodo review run ${String(running.run_id)} is still running on ${short(g.head)}`], tier };
+  if (running) return { verdict: 'pending', reasons: [`Qodo review run ${String(running.run_id)} is still running on ${short(g.head)}`], tier, waiting: true };
 
   const fails: string[] = [];
   const reviewed = onHead.find((r) => r.status === 'completed' && EFFORTS.has(r.review_effort as string));
@@ -170,17 +206,17 @@ export function evaluateGate(g: GateInput): GateResult {
     fails.push(`${SEVERITY.get(f.action_level)!} finding ${f.id.slice(0, 8)} is unsettled (${f.attribution_status})${title}`);
   }
   if (tier === 'high' && !labels.has(HUMAN_READ)) {
-    fails.push(`${risk.level === 'High' ? 'Merge Risk High' : `${risk.why}, treated as High`}: the human reads this PR first and adds the ${HUMAN_READ} label`);
+    fails.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}: the human reads this PR first and adds the ${HUMAN_READ} label`);
   }
-  if (fails.length) return { verdict: 'fail', reasons: fails, tier };
+  if (fails.length) return { verdict: 'fail', reasons: fails, tier, waiting: !reviewed && !skipped };
 
   const low = q.findings.filter((f) => SEVERITY.get(f.action_level) === 'Low' && OPEN.has(f.attribution_status)).length;
   const reasons = [`Qodo review run ${String(reviewed!.run_id)} (${String(reviewed!.review_effort)}) completed on ${short(g.head)}`, 'no unsettled High or Medium finding'];
   if (low) reasons.push(`${low} Low finding${low === 1 ? '' : 's'} open, listed for the human (never blocks)`);
-  if (tier === 'low') reasons.push(risk.level === 'Low' ? 'Merge Risk Low' : `Merge Risk Medium, counted Low by the "${QODO_APPROVED}" label`);
-  else if (tier === 'medium') reasons.push('Merge Risk Medium: a pass, flagged for the lead');
-  else reasons.push(`${risk.level === 'High' ? 'Merge Risk High' : `${risk.why}, treated as High`}, read by the human (${HUMAN_READ})`);
-  return { verdict: 'pass', reasons, tier };
+  if (tier === 'low') reasons.push(risk.level === 'Low' ? risk.why : `${risk.why}, counted Low by the "${QODO_APPROVED}" label`);
+  else if (tier === 'medium') reasons.push(`${risk.why}: a pass, flagged for the lead`);
+  else reasons.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}, read by the human (${HUMAN_READ})`);
+  return { verdict: 'pass', reasons, tier, waiting: false };
 }
 
 // ----- `npm run factory -- gate --pr <N> [--json]` -----
@@ -189,6 +225,7 @@ export const GATE_USAGE = `usage: agent-runner gate --pr <N> [--json] [--github 
 
 The qodo gate's verdict for PR N's current head: Qodo's review of that commit, its findings and its
 Merge Risk, and the PR's labels (AGENTS.md "Definition of done"). Reads Qodo and GitHub only.
+Merge Risk comes from Qodo's "Risk: <Level>" label, else its summary comment (the higher if they disagree).
 A High or unknown Merge Risk fails until the PR has the ${HUMAN_READ} label, which only the human adds,
 after reading the PR; "${QODO_APPROVED}" (Qodo's own label) counts a Medium Merge Risk as Low.
 exit 0 pass, 1 fail, 2 pending or bad usage
@@ -276,7 +313,7 @@ export async function gateCommand(argv: readonly string[], d: GateDeps): Promise
     else d.print(`qodo-gate #${a.pr}${head ? ` ${short(head)}` : ''}: ${r.verdict} (tier ${r.tier})\n${r.reasons.map((x) => `  - ${x}\n`).join('')}`);
     return EXIT[r.verdict];
   };
-  const unread = (head: string | null, why: string) => report(head, { verdict: 'fail', reasons: [why], tier: 'high' });
+  const unread = (head: string | null, why: string) => report(head, { verdict: 'fail', reasons: [why], tier: 'high', waiting: false });
 
   const first = await gh(prArgs);
   const pr = first.code === 0 ? readPr(first.stdout) : null;
@@ -293,6 +330,6 @@ export async function gateCommand(argv: readonly string[], d: GateDeps): Promise
   const again = await gh(prArgs);
   const now = again.code === 0 ? readPr(again.stdout) : null;
   if (!now) return unread(pr.head, `could not re-read PR #${a.pr} from GitHub`);
-  if (now.head !== pr.head) return report(now.head, { verdict: 'pending', reasons: [`the head moved from ${short(pr.head)} during the read`], tier: 'high' });
+  if (now.head !== pr.head) return report(now.head, { verdict: 'pending', reasons: [`the head moved from ${short(pr.head)} during the read`], tier: 'high', waiting: true });
   return report(now.head, evaluateGate({ findings: qodo.stdout, head: now.head, labels: now.labels, comments: thread, slug, pr: a.pr }));
 }
