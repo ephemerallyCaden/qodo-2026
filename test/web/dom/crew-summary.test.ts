@@ -22,14 +22,15 @@ vi.mock('../../../web/src/labels/overlay.js', async (original) => ({
   LabelLayer: class { px = 2; canvas = {}; },
 }));
 // The panel's DOM has its own test (crew-panel.test.ts); here it records what the controller shows in it.
-const shown = vi.hoisted(() => ({ summaries: [] as SummaryState[], panel: null as null | { onSummarise: () => void } }));
+const shown = vi.hoisted(() => ({ summaries: [] as SummaryState[], panel: null as null | { onSummarise: () => void; onClose: () => void } }));
 vi.mock('../../../web/src/crew/panel.js', () => ({
   CrewPanel: class {
     onClose = () => {};
     onSummarise = () => {};
+    open = false;
     constructor() { shown.panel = this; }
-    show() {}
-    hide() {}
+    show() { this.open = true; }
+    hide() { this.open = false; }
     showDetail() {}
     showSummary(s: SummaryState) { shown.summaries.push(s); }
   },
@@ -149,6 +150,28 @@ describe("a teammate's summary through the crew controller", () => {
     expect(last()).toMatchObject({ retry: true, text: expect.stringContaining("isn't logged in") });
     press();
     await until(() => asked.length === 2);
+  });
+
+  it('sends nothing when the panel was closed, or another teammate picked, while the opt-in card was open (69d4796f)', async () => {
+    const ctlHost = ctl as unknown as { host: { ensureConsent(): Promise<boolean> } };
+    let answer: (granted: boolean) => void = () => {};
+    ctlHost.host.ensureConsent = () => new Promise((resolve) => { answer = resolve; });
+    const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+    open(mate);
+    press();
+    shown.panel!.onClose();
+    answer(true);
+    await settle();
+    expect(asked).toEqual([]);
+    open(mate);
+    press();
+    open(other);
+    answer(true);
+    await settle();
+    expect(asked).toEqual([]);
+    expect(shown.summaries.some((s) => s.kind === 'loading')).toBe(false);
+    open(mate); // their panel offers the button again
+    expect(last()).toEqual({ kind: 'idle' });
   });
 
   it("shows an answer only on its own teammate's panel", async () => {

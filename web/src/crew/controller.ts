@@ -151,6 +151,8 @@ export class Crew {
     let allowed: boolean | Error;
     try { allowed = await this.host.ensureConsent(); } catch (e) { allowed = e instanceof Error ? e : new Error(String(e)); } finally { this.consenting = false; }
     if (this.data?.head !== head) return; // rescanned while the card was open: the panel offers the button again
+    // Closed, or someone else picked, while the card was open: nothing is sent (Qodo PR #286 69d4796f).
+    if (this.host.view.selectedPerson !== m.person || !this.panel.open) return;
     const gen = ++this.summaryGen;
     let got: Parameters<typeof summaryState>[0];
     if (allowed instanceof Error) got = allowed; // the opt-in couldn't be checked: said as a failed request, nothing sent
