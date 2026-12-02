@@ -121,16 +121,20 @@ async function streamGit(git: Git, args: string[], onData: (chunk: string) => vo
   }
 }
 
-/** The first parent of commit `sha`, or null for a root commit. */
-export async function firstParent(git: Git, sha: Sha, signal?: AbortSignal): Promise<Sha | null> {
+/** Commit `sha`'s parents in order: none for a root commit, two or more for a merge. */
+async function parentsOf(git: Git, sha: Sha, signal?: AbortSignal): Promise<Sha[]> {
   if (!isSha(sha)) throw new Error('not a full commit id');
   let out = '';
   await streamGit(git, ['rev-list', '--parents', '-n', '1', sha, '--'], (c) => { out += c; }, signal);
-  const [self, parent] = out.trim().split(' ');
+  const [self, ...parents] = out.trim().split(' ');
   if (self !== sha) throw new Error('rev-list answered for another commit');
-  if (parent === undefined) return null;
-  if (!isSha(parent)) throw new Error('rev-list gave a malformed parent');
-  return parent;
+  if (!parents.every(isSha)) throw new Error('rev-list gave a malformed parent');
+  return parents;
+}
+
+/** The first parent of commit `sha`, or null for a root commit. */
+export async function firstParent(git: Git, sha: Sha, signal?: AbortSignal): Promise<Sha | null> {
+  return (await parentsOf(git, sha, signal))[0] ?? null;
 }
 
 export interface FileDiff { sections: DiffSection[]; truncated: boolean; shownLines: number }
@@ -156,16 +160,17 @@ const MAX_COMMIT_RAW = 4 * 1024 * 1024;
  */
 /**
  * A commit's diff for the summary: each section's git file modes (`modes[i]`, old then new; `000000` for a
- * side that doesn't exist), and how many sections the patch reached (`read`): past a cut, the rest have no
- * hunks because they weren't read, and the last one read may be partial.
+ * side that doesn't exist), how many sections the patch reached (`read`): past a cut, the rest have no
+ * hunks because they weren't read, and the last one read may be partial; and whether the commit is a merge
+ * (`merge`, from the same `rev-list --parents` that names its first parent; Qodo PR #286 11a4767f).
  */
-export interface CommitDiff extends FileDiff { modes: [from: string, to: string][]; read: number }
+export interface CommitDiff extends FileDiff { modes: [from: string, to: string][]; read: number; merge: boolean }
 
 export async function commitDiff(git: Git, at: Sha, signal?: AbortSignal): Promise<CommitDiff> {
-  const base = (await firstParent(git, at, signal)) ?? emptyTreeFor(at);
+  const parents = await parentsOf(git, at, signal);
   const modes: [string, string][] = [];
-  const d = await treeDiff(git, base, at, null, MAX_COMMIT_RAW, signal, modes);
-  return { ...d, modes, read: d.read };
+  const d = await treeDiff(git, parents[0] ?? emptyTreeFor(at), at, null, MAX_COMMIT_RAW, signal, modes);
+  return { ...d, modes, read: d.read, merge: parents.length > 1 };
 }
 
 /** The diff from `base` to `at`, over `paths` or (null) the whole tree. */

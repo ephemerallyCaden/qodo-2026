@@ -46,7 +46,7 @@ const excludedPath = (p: string, binary: boolean) => exclusionOf(p, binary) !== 
  * secret's shape) and every other §9 refusal; and every section past a cut, which was never read. The
  * last section read before a cut is sent marked partial.
  */
-function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 'modes' | 'read'>): ReadCommit {
+function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 'modes' | 'read' | 'merge'>): ReadCommit {
   const rows = new Map(c.files.map(([path, added, removed]) => [path, { added, removed }]));
   const files: R1xFile[] = [];
   let leftOut = 0;
@@ -67,7 +67,7 @@ function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 
     const partial = d.truncated && i === d.read - 1;
     files.push({ path: s.path, oldPath: s.oldPath, status: STATUS[s.status], ...(row ?? counted), body: lines, ...(partial ? { partial: true } : {}) });
   });
-  return { commit: { merge: false, files }, leftOut, secret };
+  return { commit: { merge: d.merge, files }, leftOut, secret };
 }
 
 /**
@@ -108,20 +108,14 @@ export async function summaryInput(repoDir: string, q: SummaryBody, signal?: Abo
   const mine = teammateCommits(s, q.person);
   if (mine === null) return { ok: false, error: 'not-found' };
   const shown = mine.slice(-SUMMARY_COMMITS);
+  // Each commit's own read says whether it's a merge, so a commit git can't read is only that commit left out (Qodo 11a4767f).
   const got = await readCommits(gitRunner(repoDir), shown, signal);
-  const merges = new Set(await mergeShas(gitRunner(repoDir), shown));
-  const commits = got.map((r, i) => ({ ...r.commit, merge: merges.has(shown[i]!.sha) }));
+  const commits = got.map((r) => r.commit);
   const leftOut = got.reduce((n, r) => n + r.leftOut, 0);
   if (commits.every((c) => c.files.length === 0)) return { ok: false, error: 'not-sendable', why: got.some((r) => r.secret) ? 'secret' : 'excluded' };
   const rendered = renderR1x({ commits, leftOut, older: mine.length - shown.length }).text;
   const newest = shown.at(-1)!.sha;
   return { person: q.person, newestSha: newest, rendered, range: { from: shown[0]!.sha, to: newest, commits: shown.length } };
-}
-
-/** Which of `commits` are merges: one `rev-list --no-walk --min-parents=2` over their full SHAs. */
-async function mergeShas(git: Git, commits: readonly Commit[]): Promise<string[]> {
-  const out = await git(['rev-list', '--no-walk=unsorted', '--min-parents=2', ...commits.map((c) => c.sha), '--']);
-  return out.split('\n').filter((l) => l !== '');
 }
 
 /** `p`, or a rejection with `signal`'s reason once it aborts, whichever comes first. */

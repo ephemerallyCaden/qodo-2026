@@ -4,7 +4,7 @@
 // of refused file. The bridge is a fake that caches by the person's newest window commit, as §3's key does,
 // so a summary holds until that person commits again.
 import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -285,5 +285,20 @@ describe('PR #286 round 2 (Qodo)', () => {
     const bridge = fakeBridge();
     await expect(readTeammateSummary(dir, { person: ADA_ID, at: head }, bridge.ask, already.signal)).rejects.toThrow('gone');
     expect(bridge.asked).toEqual([]);
+  });
+});
+
+describe("a summary with a commit git can't read at all", () => {
+  it("leaves that commit's files out and counted, whether or not it's a merge, and still summarises the rest (11a4767f)", async () => {
+    const repo = await buildCrewRepo(realTempDir('commet-summary-'));
+    const head = await scan(repo.dir);
+    const c2 = repo.shas[1]!; // Ada's first: engine/core.ts and engine/physics.ts
+    rmSync(join(repo.dir, '.git/objects', c2.slice(0, 2), c2.slice(2)));
+    const input = await summaryInput(repo.dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error(`refused: ${JSON.stringify(input)}`);
+    expect(input.range.commits).toBe(2);
+    expect(input.rendered).toContain('### Commit 1 of 2\nFiles changed:\n- (none after filtering)');
+    expect(input.rendered).toContain('=== ui/hud.ts'); // c12 still read
+    expect(input.rendered).toContain('[2 more changed files left out');
   });
 });
