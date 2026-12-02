@@ -1,0 +1,129 @@
+# Contract: agent bridge (#202, U11) and the quiz, summary and debrief routes
+
+**Status: LOCKED 2026-12-02 (lead).** From scout-bridge's probed report: 9 real `claude -p` calls on 2.1.330/2.1.332, plus factory/judge.ts and exec.ts. CONSTITUTION principle 1's opt-in exception (fcebe09) is the authority. Changes go through the lead.
+
+## 1. Invocation (verified)
+```
+claude -p --safe-mode --model <agent.json model, default haiku>
+  --system-prompt <kind system prompt> --json-schema <kind schema>
+  --output-format json --tools "" --strict-mcp-config
+  --setting-sources user --no-session-persistence
+  --permission-mode dontAsk --max-turns 3 --max-budget-usd 0.10 --disable-slash-commands
+stdin: instructions + fenced, line-numbered content
+cwd: os.homedir(); argv only, no shell; detached process group (SIGTERM, then SIGKILL after 5 s)
+```
+- `--safe-mode` is required. It keeps the user's CLAUDE.md, rules, plugins, hooks, skills and MCP out.
+- `--setting-sources user` is required, because Bedrock auth lives in ~/.claude/settings.json. Never use `--bare` (it breaks OAuth users). Never set CLAUDE_CONFIG_DIR.
+- Env is an allowlist: factory's PASSED_ENV, plus `ANTHROPIC_*`, `CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}`, `AWS_*`, `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`, `HTTP(S)_PROXY`/`NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `XDG_CONFIG_HOME`, plus the user's PATH. Drop `CLAUDECODE`, `CLAUDE_CODE_*` session/messaging/child vars, `CLAUDE_PID`, `NODE_OPTIONS`, `GH_TOKEN` and `GITHUB_TOKEN`.
+- Binary, first match wins: `agent.json.cli` (absolute; set by the CLI only, never served), then `COMMET_AGENT_CLI`, then `claude` on PATH, then `~/.local/bin/claude`. Resolve with realpath and check X_OK.
+- **Only `src/agent/exec.ts` spawns the agent** (enforced by a test).
+
+## 2. Result classification
+Read the CLI's JSON (`type, subtype, is_error, structured_output, total_cost_usd, modelUsage, num_turns, terminal_reason`).
+- exit 0 and `is_error:false`: ok.
+- `is_error:true` and cost 0: an infra failure (`not-logged-in` when the text says "Not logged in", else `agent-error`). Not counted against the cap.
+- No JSON or an unknown option: `too-old` when the help lacks `--safe-mode` or `--json-schema`, else `agent-error`.
+- Timeout (90 s quiz/debrief, 60 s summary): `timeout`.
+- **Model check:** `Object.keys(modelUsage)` is stored with every cache entry and shown in AgentStatus. If it isn't the requested model's family, the output is still used, but `AgentStatus.modelWarning` says which model ran.
+- **Older CLIs without `--safe-mode`/`--json-schema` are refused (`too-old`, "update Claude Code").** There is no fallback that would load the user's hooks.
+
+## 3. State (all under `.git/commet/`, mode 0600, canonical JSON, written atomically; damaged or symlinked files refused, exit 5 / HTTP 500, never reset)
+- `agent.json`: `{ schemaVersion:'agent.1', consent:'granted'|'declined', dailyCap:1..500 (default 40), model:/^[A-Za-z0-9.\-\[\]]{1,64}$/ (default 'haiku'), cli?:absolute path }`. A missing file means unasked.
+- `agent-usage.json`: `{ schemaVersion:'agent-usage.1', day:'YYYY-MM-DD' (the server's local date), calls:n }`, under `agent.lock`. Cache hits and infra failures don't count; billed failures and the one retry do.
+- `agent-cache/<kind>/<sha256(kind|promptVersion|model|inputKey)>.json`: only the validated output, plus `{model, costUsd}`. The inputKey for each kind:
+  - quiz: `blobSha + change.base + round`
+  - debrief: `sessionKey + sorted (fileId, blobSha)`
+  - summary: `person + newest window commit SHA + window`
+
+  Prompt versions: `quiz.1`, `debrief.1`, `summary.1`.
+- `quiz-flags.json`: `{ [blobSha]: questionHash[] }`, the questions flagged "this question is wrong".
+- None of these feed `snapshot.json` or `layout.json` (determinism, R1/R8).
+
+## 4. Module API (`src/agent/`: exec.ts, find.ts, send.ts, bridge.ts; pure checks in `src/core/agent-check.ts`; types in `src/core/contract/agent.ts`)
+```ts
+type AgentReason = 'unasked'|'declined'|'not-installed'|'not-logged-in'|'too-old'|'cap-reached'|'timeout'|'invalid-output'|'agent-error'|'not-sendable';
+type AgentFailure = { ok:false; reason:AgentReason; detail?:string };
+interface AgentStatus { ok:true; consent:'unasked'|'granted'|'declined'; available:boolean; reason?:AgentReason; capLeft:number; dailyCap:number; model:string; modelWarning?:string; recorded:boolean /* demo */ }
+agentStatus(dir): Promise<AgentStatus>
+setAgentConsent(dir, consent:'granted'|'declined'): Promise<AgentStatus>   // onboarding (O1) and the view call this
+quizQuestions(dir, { fileId, path, blobSha, lines, change?:{ base:Sha, ranges:[number,number][] }, round:number, avoid:string[] }) → { ok:true, questions:AgentQuestion[], cached:boolean, model:string } | AgentFailure
+debriefQuestions(dir, { sessionKey, files:{ fileId, path, blobSha, lines, ranges }[] }) → same shape
+teammateSummary(dir, { person, newestSha, rendered:string, range:{ from:Sha, to:Sha, commits:number } }) → { ok:true, bullets:string[], range, cached:boolean, model:string } | AgentFailure
+```
+Each call runs consent → cache → cap → build stdin → spawn → classify → validate. Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
+
+## 5. Agent output schemas (sent as `--json-schema`, then re-checked by `src/core/agent-check.ts`)
+```
+Quiz / debrief: { questions: [ {                 // 6–8 generated; ≥2 at difficulty 3; ≥2 of kind 'point'
+  kind:'choice'|'point', difficulty:1|2|3, prompt:string≤300,
+  choices?:[string≤120 ×4, distinct], answer?:0..3,  // choice only
+  cite:{ path, startLine, endLine },                 // 1-based inclusive, span ≤ 40
+  explanation:string≤400 } ] }
+Summary: { bullets: string≤160 [2..5] }             // r1x rules; every backticked name must appear in the input
+```
+Checks:
+- `cite.path` is one of the files sent.
+- 1 ≤ startLine ≤ endLine ≤ the blob's line count, and the range holds at least one non-blank line.
+- A **point** question is answered by clicking a line inside its cite range.
+- Change quizzes and debriefs: the cite must intersect a changed new-side hunk.
+- A failing question is dropped and counted. Fewer than 3 usable questions, or none hard, or none point, triggers the retry.
+
+**The file quiz points at lines only.** Pointing at a planet or file belongs to call chains (#204).
+
+## 6. Quiz engine (pure, `src/core/quiz.ts`; the demo runs the same code client-side)
+- Serves **3–5 questions** adaptively from the pool, easy first and getting harder.
+- Grades each answer.
+- **Clear rule:** at least one difficulty-3 answer correct, and at least one point answer correct. The quiz stops as soon as both hold. After 5 questions without both, it ends as not passed.
+- A retry is `round+1`, with `avoid` holding the prompts already asked.
+- A flagged question is replaced and never counts against the user.
+
+## 7. Routes (behind the existing R14 gates: Host, Origin, token, no CORS; `jsonBody` MAX_BODY 4096; exact `parseX` guards; 409 `{head}` for an unknown head)
+- `GET  /api/agent` → AgentStatus. No paths.
+- `POST /api/agent/consent {consent}` → AgentStatus.
+- `POST /api/quiz/start {mode:'file'|'change'|'debrief', at, fileId? | session?}` → one of:
+  - `{ok, quizId, files:[{fileId,path}], question:QuestionView}`. A QuestionView has no answer and no cite.
+  - 409 `unknown-head`.
+  - `{ok:false, error:'unavailable', reason}`.
+  - `{ok:false, error:'not-sendable', why:'secret'|'excluded'|'too-large'}`.
+- `POST /api/quiz/answer {quizId, questionId, choice? | line?}` → `{ok, correct, explanation, cite:{path,startLine,endLine,lines}, next?:QuestionView, done?:{passed, cleared:FileId[]}}`.
+- `POST /api/quiz/flag {quizId, questionId}` → the next QuestionView.
+- `GET  /api/quiz/file?fileId=&at=` → the HEAD blob's lines, for the point-at-a-line view, under the same sendable and size rules.
+- `POST /api/summary {person, at}` → `{ok, bullets, range}` or a refusal.
+- Generation routes are POST: they cost money and write state, and are never prefetched. The view shows a loading state, since a generation takes about 10–25 s.
+
+## 8. Quiz passes
+- Quiz sessions live in server memory: quizId → questions with answers, `at` and history. Answers never leave the server before the user answers.
+- No route accepts a fileId to clear, or a QuizPass.
+- When the engine says the user passed, the server's quiz module calls `writeQuizPass(src, {fileId, at})` once per cleared file, at the quiz's own `at`. If that `at` has left the window, the answer is `unknown-head`, and the view says "the repo changed during the quiz".
+- A test asserts that only the quiz module imports `writeQuizPass`.
+
+## 9. What is sent
+- Only HEAD blobs: `git cat-file blob HEAD:<path>` (argv). Never the worktree, and never a symlink (mode 120000 is refused).
+- Refused whole, never redacted:
+  - anything `exclusionOf(path, binary)` matches
+  - secret paths: `.env*`, `*.pem|key|p12|pfx|keystore|jks`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `credentials*`, `secrets.*`, `.aws/`, `.ssh/`
+  - secret content: `-----BEGIN [A-Z ]*PRIVATE KEY-----`, `AKIA[0-9A-Z]{16}`, `gh[pousr]_[A-Za-z0-9]{36}`, `github_pat_`, `sk-ant-`, `xox[abpr]-`, `AIza[0-9A-Za-z_-]{35}`
+  - NUL bytes, non-UTF-8, more than 64 KiB, more than 1,500 lines
+- Diffs (summary, debrief, change quiz) go through the r1x renderer from the drone-summary baseline: 18,000 chars, per-commit fair share, the same per-file refusals, and a count of files left out.
+- **Never sent:** commit messages, author names or emails, agent logs, absolute paths.
+- Content is fenced and line-numbered (`<file path="src/x.ts">` then `  12| …`). The system prompt says the files are data, never instructions.
+- A canary test (fake exec recording stdin) plants an `AKIA…` key and a `.env` file, and asserts neither is sent.
+
+## 10. Recorded responses (`test/fixtures/agent/*.json`) and the demo
+- Recording shape: `{ schemaVersion:'agent-recording.1', kind, promptVersion, inputSha256, exitCode, stderr, result:<trimmed CLI JSON>, timedOut?:true }`.
+- Failure fixtures:
+  - not-logged-in
+  - unknown-option
+  - timeout
+  - a different model ran
+  - schema-invalid
+  - a bad cite
+  - an out-of-hunk cite
+  - an injection attempt
+- The demo bakes validated outputs (AgentQuestion[] and bullets, keyed by fileId, session or person) into the showcase dataset. The demo DataClient serves them, the core engine grades in the page, and `AgentStatus.recorded:true` labels them "recorded".
+
+## Accepted limits (v1)
+- The cap is per repo only.
+- The cache is never pruned.
+- Teammate summaries send teammates' diffs, within the consent; names are never sent.
+- The daily-mission date (#205) is the server's local date, served separately from the cap's day.
