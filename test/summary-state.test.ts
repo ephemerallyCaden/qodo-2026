@@ -1,0 +1,178 @@
+// POST /api/summary's reader (#208 AC 2–4, agent bridge §9): one teammate's window commits, read from local
+// git and rendered by r1x, with every refused file left out and counted, and nothing that names a person
+// (no commit message, name or email). Over the crew fixture plus a few commits of Ada's that hold every kind
+// of refused file. The bridge is a fake that caches by the person's newest window commit, as §3's key does,
+// so a summary holds until that person commits again.
+import { execFile } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { SummaryInput, SummaryOutcome } from '../src/core/contract/agent.js';
+import { personId } from '../src/core/hash.js';
+import type { PersonId, SnapshotV02 } from '../src/core/snapshot/types.js';
+import { readTeammateSummary, SUMMARY_COMMITS, summaryInput, type AskSummary } from '../src/state/teammate-summary.js';
+import { cli } from './fixtures/cli.js';
+import { ADA, buildCrewRepo, CLEO, DEPENDABOT, IDENTITIES, NOVA, type Who } from './fixtures/crew/repo.js';
+import { realTempDir } from './fixtures/tmp.js';
+
+const run = promisify(execFile);
+const ADA_ID = personId(ADA.email);
+const BULLETS = ['Added a `retry` helper in `engine/net.ts` that retries a failed call.', 'Changed the menu copy in the navigation bar to shorter words.'];
+
+/** The fake bridge: records each input and caches by person and newest commit (§3's summary key, window aside). */
+function fakeBridge(answer: (i: SummaryInput) => SummaryOutcome = (i) => ({ ok: true, bullets: BULLETS, range: i.range, cached: false, model: 'haiku' })) {
+  const asked: SummaryInput[] = [];
+  const cache = new Map<string, SummaryOutcome>();
+  const ask: AskSummary = async (input) => {
+    asked.push(input);
+    const key = `${input.person}|${input.newestSha}`;
+    const hit = cache.get(key);
+    if (hit?.ok) return { ...hit, cached: true };
+    const got = answer(input);
+    if (got.ok) cache.set(key, got);
+    return got;
+  };
+  return { ask, asked };
+}
+
+async function git(dir: string, args: string[], env: Record<string, string> = {}): Promise<string> {
+  return (await run('git', args, { cwd: dir, encoding: 'utf8', env: { ...process.env, ...env } })).stdout.trim();
+}
+
+let hour = 0;
+/** Writes `files` (text or bytes) and commits them as `who`, an hour after the last (fixed dates, after the fixture's). */
+async function commitAs(dir: string, who: Who, subject: string, files: Record<string, string | Buffer>): Promise<string> {
+  for (const [p, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), body);
+  }
+  const date = new Date(Date.UTC(2026, 9, 20, 10) + 3_600_000 * hour++).toISOString().replace('.000Z', 'Z');
+  await git(dir, ['add', '-A']);
+  await git(dir, ['commit', '-q', '--allow-empty', '-m', subject], {
+    GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email, GIT_AUTHOR_DATE: date, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_COMMITTER_DATE: date,
+  });
+  return git(dir, ['rev-parse', 'HEAD']);
+}
+
+const scan = async (dir: string) => {
+  const r = await cli(['scan', '--no-ingest', '--no-root'], dir, { CLAUDE_CONFIG_DIR: join(dir, 'no-logs') });
+  if (r.code !== 0) throw new Error(`scan failed: ${r.err}`);
+  return git(dir, ['rev-parse', 'HEAD']);
+};
+
+const KEY = `AKIA${'Z'.repeat(16)}`;
+const SUBJECT = 'SECRET-SUBJECT do not send this commit message';
+
+describe("a teammate's summary input", () => {
+  let dir: string;
+  let head: string;
+  let adaShas: string[];
+  beforeAll(async () => {
+    dir = (await buildCrewRepo(realTempDir('commet-summary-'))).dir;
+    const first = await commitAs(dir, ADA, SUBJECT, {
+      'engine/net.ts': 'export function retry() {\n  return 3;\n}\n',
+      'package-lock.json': '{"lockfileVersion": 3}\n',
+      '.env': 'TOKEN=hunter2\n',
+      'engine/keys.ts': `export const key = "${KEY}";\n`,
+      'ui/logo.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 0xff]),
+      'test/golden/out.json': '{"golden": true}\n',
+    });
+    // A merge of Ada's: its diff is against its first parent, as the window reads it.
+    await git(dir, ['checkout', '-q', '-b', 'side']);
+    await commitAs(dir, ADA, 'side work', { 'ui/side.ts': 'export const side = 1;\n' });
+    await git(dir, ['checkout', '-q', 'main']);
+    const env = { GIT_AUTHOR_NAME: ADA.name, GIT_AUTHOR_EMAIL: ADA.email, GIT_AUTHOR_DATE: '2026-11-20T10:00:00Z', GIT_COMMITTER_NAME: ADA.name,
+      GIT_COMMITTER_EMAIL: ADA.email, GIT_COMMITTER_DATE: '2026-11-20T10:00:00Z' };
+    await git(dir, ['merge', '-q', '--no-ff', '-m', 'merge side', 'side'], env);
+    const merge = await git(dir, ['rev-parse', 'HEAD']);
+    head = await scan(dir);
+    const snap = JSON.parse(readFileSync(join(dir, '.git/commet/snapshot.json'), 'utf8')) as SnapshotV02;
+    adaShas = snap.commits.filter((c) => c.author === ADA_ID).sort((a, b) => a.seq - b.seq).map((c) => c.sha);
+    expect(adaShas.slice(-2)).toEqual([first, merge]);
+  });
+
+  it('is her window commits, oldest first, with each refused file left out and counted, never named', async () => {
+    const input = await summaryInput(dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error(`refused: ${JSON.stringify(input)}`);
+    expect(input).toMatchObject({ person: ADA_ID, newestSha: adaShas.at(-1), range: { from: adaShas[0], to: adaShas.at(-1), commits: adaShas.length } });
+    const t = input.rendered;
+    expect(t).toContain(`### Commit 1 of ${adaShas.length}`);
+    expect(t).toContain('=== engine/net.ts\n@@ -0,0 +1,3 @@\n+export function retry() {');
+    expect(t).toContain('(a merge: its diff against its first parent)');
+    expect(t).toContain('=== ui/side.ts');
+    // The lockfile, .env, the key in engine/keys.ts, the binary and the golden: five files, counted.
+    expect(t).toContain('[5 more changed files left out: lockfiles, binaries, generated, secret or unreadable files]');
+    for (const never of ['package-lock.json', '.env', 'hunter2', 'engine/keys.ts', KEY, 'logo.png', 'test/golden', SUBJECT, 'side work', 'merge side', 'c2: physics']) {
+      expect(t, never).not.toContain(never);
+    }
+    for (const who of IDENTITIES) {
+      expect(t, who.email).not.toContain(who.email);
+      expect(t, who.name).not.toContain(who.name);
+    }
+    expect(t).not.toContain(dir);
+  });
+
+  it('answers the checked bullets and the range it covers, and passes refusals through plainly', async () => {
+    const { ask, asked } = fakeBridge();
+    const got = await readTeammateSummary(dir, { person: ADA_ID, at: head }, ask);
+    expect(got).toEqual({ ok: true, bullets: BULLETS, range: { from: adaShas[0], to: adaShas.at(-1), commits: adaShas.length }, cached: false });
+    expect(asked).toHaveLength(1);
+    const failing = fakeBridge(() => ({ ok: false, reason: 'cap-reached' }));
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: head }, failing.ask)).toEqual({ ok: false, error: 'unavailable', reason: 'cap-reached' });
+    const invented = fakeBridge((i) => ({ ok: true, bullets: ['Rewrote lib/ghost.ts to call the payments service directly.'], range: i.range, cached: false, model: 'haiku' }));
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: head }, invented.ask)).toEqual({ ok: false, error: 'unavailable', reason: 'invalid-output' });
+  });
+
+  it("refuses you, a bot, a stranger and another head before asking the agent", async () => {
+    const { ask, asked } = fakeBridge();
+    const refuse = async (person: PersonId, at = head) => readTeammateSummary(dir, { person, at }, ask);
+    expect(await refuse(personId(NOVA.email))).toEqual({ ok: false, error: 'not-found' });
+    expect(await refuse(personId(DEPENDABOT.email))).toEqual({ ok: false, error: 'not-found' });
+    expect(await refuse(personId('nobody@crew.test'))).toEqual({ ok: false, error: 'not-found' });
+    expect(await refuse(ADA_ID, 'f'.repeat(40))).toEqual({ ok: false, error: 'unknown-head', head });
+    expect(asked).toEqual([]);
+  });
+
+  it('is cached until she commits again, and only her own commits move it (AC 4)', async () => {
+    const { ask, asked } = fakeBridge();
+    const at = await scan(dir);
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at }, ask)).toMatchObject({ ok: true, cached: false });
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at }, ask)).toMatchObject({ ok: true, cached: true });
+    // Cleo commits: a new head, but Ada's newest commit, so her summary's key, is the same.
+    const cleoHead = await (async () => { await commitAs(dir, CLEO, 'cleo again', { 'ui/nav.ts': 'export const nav = 2;\n' }); return scan(dir); })();
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: cleoHead }, ask)).toMatchObject({ ok: true, cached: true });
+    // Ada commits: a new key, so a new summary.
+    await commitAs(dir, ADA, 'ada again', { 'engine/net.ts': 'export function retry() {\n  return 4;\n}\n' });
+    const adaHead = await scan(dir);
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: adaHead }, ask)).toMatchObject({ ok: true, cached: false });
+    expect(asked.map((i) => i.newestSha)).toEqual([adaShas.at(-1), adaShas.at(-1), adaShas.at(-1), adaHead]);
+  });
+});
+
+describe('a teammate with nothing sendable, or many commits', () => {
+  const FAY: Who = { name: 'Fay Orlov', email: 'fay@crew.test' };
+  let dir: string;
+  let head: string;
+  beforeAll(async () => {
+    dir = (await buildCrewRepo(realTempDir('commet-summary-'))).dir;
+    await commitAs(dir, FAY, 'env only', { '.env.local': 'A=1\n', 'yarn.lock': '# lock\n' });
+    for (let i = 0; i < SUMMARY_COMMITS + 2; i++) await commitAs(dir, CLEO, `empty ${i}`, {});
+    await commitAs(dir, CLEO, 'last', { 'ui/nav.ts': 'export const nav = 3;\n' });
+    head = await scan(dir);
+  });
+
+  it('refuses one whose every file is refused, with the reason, without asking the agent', async () => {
+    const { ask, asked } = fakeBridge();
+    expect(await readTeammateSummary(dir, { person: personId(FAY.email), at: head }, ask)).toEqual({ ok: false, error: 'not-sendable', why: 'secret' });
+    expect(asked).toEqual([]);
+  });
+
+  it(`reads only the newest ${SUMMARY_COMMITS} commits and counts the older ones`, async () => {
+    const input = await summaryInput(dir, { person: personId(CLEO.email), at: head });
+    if ('ok' in input) throw new Error('refused');
+    expect(input.range.commits).toBe(SUMMARY_COMMITS);
+    expect(input.rendered).toMatch(/\[\d+ older commits not shown\]/);
+    expect(input.rendered).toContain('=== ui/nav.ts');
+  });
+});

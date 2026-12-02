@@ -7,6 +7,7 @@ import { DIFF_LIMITS, type DiffHunk, type DiffSection, type DiffStatus } from '.
 import { isSha } from '../core/sha.js';
 import type { Sha } from '../core/snapshot/types.js';
 import { DIFF_OPTS, type Git } from './git.js';
+import { emptyTreeFor } from './repo.js';
 
 /**
  * Pinned on top of the scan's config: an empty context line stays " " (hunk counts rely on it), and
@@ -140,10 +141,30 @@ export interface FileDiff { sections: DiffSection[]; truncated: boolean; shownLi
 export async function fileDiff(git: Git, base: Sha, at: Sha, paths: readonly string[], signal?: AbortSignal): Promise<FileDiff> {
   if (!isSha(base) || !isSha(at)) throw new Error('not a full object id');
   if (paths.length === 0 || paths.some((p) => p === '')) throw new Error('no path to diff');
+  return treeDiff(git, base, at, paths, MAX_RAW, signal);
+}
+
+/** A whole commit's listing larger than this is refused (about 40,000 files). */
+const MAX_COMMIT_RAW = 4 * 1024 * 1024;
+
+/**
+ * #208: everything commit `at` changed against its first parent (the empty tree below a root commit), as
+ * the scan reads the window (`--first-parent -m`), cut at DIFF_LIMITS like a file's diff. Every pair is
+ * listed; past the cut a pair has no hunks and `truncated` is set.
+ */
+export async function commitDiff(git: Git, at: Sha, signal?: AbortSignal): Promise<FileDiff> {
+  const base = (await firstParent(git, at, signal)) ?? emptyTreeFor(at);
+  return treeDiff(git, base, at, null, MAX_COMMIT_RAW, signal);
+}
+
+/** The diff from `base` to `at`, over `paths` or (null) the whole tree. */
+async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] | null, maxRaw: number, signal?: AbortSignal): Promise<FileDiff> {
+  if (!isSha(base) || !isSha(at)) throw new Error('not a full object id');
+  const spec = ['--', ...(paths ?? [])];
   let raw = '';
-  await streamGit(git, [...DIFF_TREE, '-z', '--raw', base, at, '--', ...paths], (c) => {
+  await streamGit(git, [...DIFF_TREE, '-z', '--raw', base, at, ...spec], (c) => {
     raw += c;
-    if (raw.length > MAX_RAW) throw new Error('raw diff listing too large');
+    if (raw.length > maxRaw) throw new Error('raw diff listing too large');
   }, signal);
   const pairs = parseRaw(raw);
   if (pairs.length === 0) return { sections: [], truncated: false, shownLines: 0 };
@@ -151,7 +172,7 @@ export async function fileDiff(git: Git, base: Sha, at: Sha, paths: readonly str
   let text = '';
   let newlines = 0;
   try {
-    await streamGit(git, [...DIFF_TREE, '-p', '-U3', '--inter-hunk-context=0', base, at, '--', ...paths], (c) => {
+    await streamGit(git, [...DIFF_TREE, '-p', '-U3', '--inter-hunk-context=0', base, at, ...spec], (c) => {
       text += c;
       for (let i = c.indexOf('\n'); i >= 0; i = c.indexOf('\n', i + 1)) newlines++;
       // Past a limit: stop git; the cut below keeps whole lines within both.
