@@ -7,6 +7,7 @@ import { formatLayout } from '../core/layout/index.js';
 import { formatSummary } from '../core/summary.js';
 import { scan, type ScanResult } from '../scan/index.js';
 import { QODO_CACHE_FILE } from '../scan/qodo.js';
+import { AGENT_USAGE, agentCommand } from './agent.js';
 import { BEACON_USAGE, beaconCommand } from './beacon.js';
 import { CHART_USAGE, chartCommand } from './chart.js';
 import { loadOrCreateKey } from '../state/key.js';
@@ -37,6 +38,7 @@ const USAGE = START_USAGE
   + CHART_USAGE
   + BEACON_USAGE
   + HOOK_USAGE
+  + AGENT_USAGE
   + '  --with-qodo  opt in to reading this repo\'s Qodo review findings (read-only, over the network via gh and qodo)\n'
   + '  --root <dir> a main folder whose subfolders become planets (repeatable; saved), --no-root: none (saved),\n'
   + '               --ask: ask again (at a terminal; the first scan there asks too); with --out, no roots are saved\n';
@@ -134,6 +136,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === 'open') return runOpen(rest, io);
   if (cmd === 'chart') return chartCommand(rest, io);
   if (cmd === 'beacon') return beaconCommand(rest, io);
+  if (cmd === 'agent') return agentCommand(rest, io);
   if (cmd === 'hook') return hookCommand(rest, io, (quiet) => runScan([], quiet));
   if (cmd !== 'scan') {
     io.stderr(`commet: unknown command ${JSON.stringify(cmd)}\n${USAGE}`);

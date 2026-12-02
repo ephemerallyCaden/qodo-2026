@@ -4,6 +4,7 @@ import { isUtf8 } from 'node:buffer';
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import { API, TOKEN_HEADER, type ChartResult, type DiffQuery, type DiffResult, type LiveEvent, type ResourceEvent, type UnseenQuery, type UnseenResult } from '../core/contract/api.js';
 import { beaconTextProblem } from '../core/beacons.js';
+import { AGENT_API, type AgentConsent, type AgentStatus } from '../core/contract/agent.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../core/contract/beacons.js';
 import type { CoChangeView } from '../core/contract/cochange.js';
 import type { CrewDetailQuery, CrewDetailResult, CrewView } from '../core/contract/crew.js';
@@ -17,7 +18,7 @@ import { CHART_FILE } from '../state/chart.js';
 import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
-  BIND_HOST, hostAllowed, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery, parseUnseenQuery, sameOrigin, tokenMatches,
+  BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery, parseUnseenQuery, sameOrigin, tokenMatches,
 } from './guard.js';
 import { watchState, type StateWatcher } from './watch.js';
 
@@ -65,6 +66,11 @@ export interface ServerOptions {
    * client goes away or DIFF_TIMEOUT_MS passes, and must stop git.
    */
   diff?: (q: DiffQuery, signal: AbortSignal) => Promise<DiffResult>;
+  /**
+   * #202 (U11): the agent bridge's status and the one-time opt-in, through src/agent/bridge.ts. Without
+   * it, `GET /api/agent` and `POST /api/agent/consent` answer 501. The status carries no path.
+   */
+  agent?: { status: () => Promise<AgentStatus>; consent: (consent: AgentConsent) => Promise<AgentStatus> };
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
   diffTimeoutMs?: number;
   /** Fallback poll for state changes, in ms (fs.watch is the fast path). */
@@ -177,6 +183,15 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     [API.events, { method: 'GET', handle: async (req, res) => events(req, res) }],
     [API.unseen, { method: 'GET', handle: (req, res) => unseen(req, res) }],
     [API.diff, { method: 'GET', handle: (req, res) => diff(req, res) }],
+    // ---- #202: the agent bridge (docs/contracts/agent-bridge.md §7) ----
+    [AGENT_API.agent, {
+      method: 'GET',
+      handle: async (req, res) => {
+        if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' });
+        return o.agent ? sendJson(res, 200, await o.agent.status()) : sendJson(res, 501, { ok: false, error: 'agent bridge not available' });
+      },
+    }],
+    [AGENT_API.agentConsent, { method: 'POST', handle: (req, res) => agentConsent(req, res) }],
   ]);
 
   /** 200, 409 for a head that isn't the current one (refetch the fog), 404 for an id it doesn't have. */
@@ -293,6 +308,21 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     const result = await o.beacon(action);
     // No event here either: the watcher announces the beacons.json change to every view.
     sendJson(res, result.ok ? 200 : result.head !== undefined ? 409 : 400, result);
+  }
+
+  /**
+   * #202: the one-time opt-in, from the view's consent card. A write: same gates as every route, plus
+   * an exact `{ consent }` JSON body (a form post can't send application/json without a preflight,
+   * which no CORS header ever answers).
+   */
+  async function agentConsent(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' });
+    const parsed = await jsonBody(req, res, 'consent answers');
+    if (parsed === undefined) return;
+    const consent = parseAgentConsent(parsed);
+    if (!consent) return sendJson(res, 400, { ok: false, error: 'expected exactly {"consent": "granted"|"declined"}' });
+    if (!o.agent) return sendJson(res, 501, { ok: false, error: 'agent bridge not available' });
+    sendJson(res, 200, await o.agent.consent(consent));
   }
 
   async function events(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -424,6 +454,9 @@ function liveEvent(name: string, body: Buffer): ResourceEvent | null {
   const [type, head] = name === STATE_FILES.snapshot ? ['snapshot', d?.repo?.head] as const : ['layout', d?.source?.head] as const;
   return isSha(head) ? { type, head } : null;
 }
+
+/** Whether the request target is the bare route: no query string or fragment. */
+const exactPath = (req: IncomingMessage) => !/[?#]/.test(req.url ?? '');
 
 function header(req: IncomingMessage, name: string): string | undefined {
   const v = req.headers[name];

@@ -2,6 +2,7 @@
 // so each one has a direct unit test as well as the real-socket round trips in test/server.test.ts.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { STAR_HOME, type DiffQuery, type UnseenQuery } from '../core/contract/api.js';
+import type { AgentConsent } from '../core/contract/agent.js';
 import type { BeaconAction } from '../core/contract/beacons.js';
 import type { CrewDetailQuery } from '../core/contract/crew.js';
 import type { DebrisDetailQuery } from '../core/contract/debris.js';
@@ -139,4 +140,12 @@ export function parseBeaconAction(value: unknown): BeaconAction | null {
   const { at, fileId, text } = o;
   return isSha(at) && typeof fileId === 'string' && FILE_ID.test(fileId) && typeof text === 'string'
     ? { fileId: fileId as FileId, at, text } : null;
+}
+
+/** `POST /api/agent/consent` (#202): exactly `{ consent: 'granted' | 'declined' }`, or null. */
+export function parseAgentConsent(value: unknown): AgentConsent | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const o = value as Record<string, unknown>;
+  if (Object.keys(o).join() !== 'consent') return null;
+  return o['consent'] === 'granted' || o['consent'] === 'declined' ? o['consent'] : null;
 }

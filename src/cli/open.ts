@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { agentStatus, setAgentConsent } from '../agent/bridge.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
 import { gitRunner, tryGit, type Git } from '../scan/git.js';
@@ -77,7 +78,9 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       // R13: the stale work and one piece's own panel.
       debris: () => readDebrisView(io.cwd), debrisDetail: (q) => readDebrisDetail(io.cwd, q),
       // #75: reviewing from the view. Diffs come from local git on demand and are never stored.
-      unseen: (q) => readUnseen(io.cwd, q), diff: (q, signal) => readDiff(io.cwd, q, signal) };
+      unseen: (q) => readUnseen(io.cwd, q), diff: (q, signal) => readDiff(io.cwd, q, signal),
+      // #202 (U11): the agent bridge's status and the one-time opt-in, in .git/commet/agent.json.
+      agent: { status: () => agentStatus(dir), consent: (c) => setAgentConsent(dir, c) } };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
