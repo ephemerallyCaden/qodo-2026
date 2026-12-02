@@ -52,8 +52,8 @@ const okOrThrow = <T extends { ok: boolean }>(what: string, r: T): Extract<T, { 
  * files, name → text, and the scanned repo's folder. Never reads this machine's agent logs: the scan's
  * `CLAUDE_CONFIG_DIR` is the fixture's own.
  */
-export function buildShowcase(work: string): Promise<{ files: Map<string, string>; repoDir: string }> {
-  return withoutGitEnv(() => build(work));
+export function buildShowcase(work: string, opts: { summaries?: boolean } = {}): Promise<{ files: Map<string, string>; repoDir: string }> {
+  return withoutGitEnv(() => build(work, opts.summaries ?? true));
 }
 
 /**
@@ -71,7 +71,8 @@ async function withoutGitEnv<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function build(work: string): Promise<{ files: Map<string, string>; repoDir: string }> {
+/** `summaries: false` leaves the recorded summaries out (record-summaries.ts, which is about to replace them). */
+async function build(work: string, summaries: boolean): Promise<{ files: Map<string, string>; repoDir: string }> {
   const repo = await buildShowcaseRepo(work);
   writeFileSync(join(stateDir(join(repo.dir, '.git')), 'key'), KEY, { mode: 0o600, flag: 'wx' });
   let err = '';
@@ -140,9 +141,9 @@ async function build(work: string): Promise<{ files: Map<string, string>; repoDi
     manifest.debrisDetail[p.id] = put(showcaseFile('debris-detail', p.id), okOrThrow(`debris ${p.id}`, await readDebrisDetail(repo.dir, { id: p.id, at: head })));
   }
   // #208: every teammate's summary, through the real reader with the recorded answers in the agent's place
-  const ask = recordedAsk(readRecordedSummaries());
+  const ask = summaries ? recordedAsk(readRecordedSummaries()) : null;
   for (const m of crew.members) {
-    if (m.captain) continue;
+    if (m.captain || !ask) continue;
     const got = okOrThrow(`summary ${m.person}`, await readTeammateSummary(repo.dir, { person: m.person, at: head }, ask));
     manifest.summary![m.person] = put(showcaseFile('summary', m.person), { ...got, recorded: true });
   }
