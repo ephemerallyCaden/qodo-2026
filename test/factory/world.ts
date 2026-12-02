@@ -41,6 +41,9 @@ export interface FakeIssue {
   /** Comments by other people (the runner's own are `comments`). */
   foreign?: { login: string; body: string }[];
   state: 'OPEN' | 'CLOSED';
+  /** When the human closed it, and GitHub's reason (NOT_PLANNED reads as rejected). */
+  closedAt?: string;
+  stateReason?: string;
 }
 
 export interface FakePr {
@@ -141,6 +144,7 @@ export const tagged = <T>(prompt: string, tag: string): T => JSON.parse(new RegE
 export const kindOf = (f: { id: string; title: string }) => /^\[([a-z0-9-]+)\]/.exec(f.title)?.[1] ?? f.id;
 
 export const DRAFT = {
+  enforce: { kind: 'none', why: 'Which byte frames git output is a choice no lint rule can see across a parse.', check: '' },
   mistake: 'Git output is framed with a byte other than NUL.',
   rule: { name: 'Frame path-listing git output on NUL', what: 'Read git output that lists paths with -z and split it on NUL only.', where: 'src/scan/** and src/attrib/**', why: 'Seen 3 times across 2 tickets.' },
   category: 'Correctness',
@@ -153,6 +157,8 @@ export const DRAFT = {
  */
 export const kindJudge: Judge = (_, call) => {
   if (call.schema.properties?.['rule']) return judgeOut(DRAFT);
+  // A match: by default no filed proposal covers the new mistake.
+  if (call.schema.properties?.['match']) return judgeOut({ match: 0, why: 'None of them covers it.' });
   const groups = tagged<{ group: string; mistake: string }[]>(call.prompt, 'groups');
   const findings = tagged<{ id: string; title: string }[]>(call.prompt, 'findings');
   return judgeOut({
@@ -457,6 +463,7 @@ export class World {
       list.sort((x, y) => y.number - x.number);
       return ok(JSON.stringify(list.map((i) => ({
         number: i.number, createdAt: i.createdAt, labels: [...i.labels].map((name) => ({ name })), title: i.title, body: i.body, author: { login: i.author }, state: i.state,
+        stateReason: i.stateReason ?? (i.state === 'CLOSED' ? 'COMPLETED' : ''), closedAt: i.closedAt ?? (i.state === 'CLOSED' ? '2026-11-09T00:00:00Z' : null),
       }))));
     }
     if (a === 'issue' && b === 'create') {

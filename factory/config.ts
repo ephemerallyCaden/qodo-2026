@@ -72,6 +72,12 @@ export interface Config {
   prListLimit: number;
   /** A settled closed PR is still read again after this long. */
   prRereadMs: number;
+  /** No new `rule-proposal` issue while this many are open: a repeat comments on its match or waits in the ledger. */
+  proposalCap: number;
+  /** A mistake matching a closed proposal is proposed again only after this many findings arrive after the close. */
+  reproposeAfter: number;
+  /** A finding's weight in a proposal's score halves every this many days. */
+  scoreHalfLifeDays: number;
   dryRun: boolean;
   /** Dry-run preview of one issue as if the owner had just labelled it. */
   previewIssue: number | null;
@@ -95,6 +101,7 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
     heartbeatStaleMs: 30 * MIN, wisdom: { maxReads: 20, budgetMs: 8 * MIN, budgetUsd: 1 }, disputeWaitMs: 10 * MIN,
     evidenceDir: join(repoDir, '.archive/docs/hackathon/evidence'),
     sweepMaxCalls: 4, judgeBatch: 20, judgeBudgetUsd: 1, sweepBudgetMs: 20 * MIN, prListLimit: 1000, prRereadMs: 24 * 60 * MIN,
+    proposalCap: 10, reproposeAfter: 3, scoreHalfLifeDays: 14,
     dryRun: false, previewIssue: null,
   };
 }

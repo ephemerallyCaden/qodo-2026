@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, LABELS } from '../../factory/config.js';
 import type { ExecResult } from '../../factory/exec.js';
-import { judgeArgs, parseDraft, parseGroupAnswer, readJudge } from '../../factory/judge.js';
+import { Garbled, judgeArgs, parseDraft, parseGroupAnswer, readJudge } from '../../factory/judge.js';
 import {
   classifyPrRead, emptyLedger, exportStem, ingest, parseLedger, parseLocalExport, prTickets, sources, type Ledger,
 } from '../../factory/ledger.js';
@@ -831,7 +831,7 @@ describe('cost and scope (R1, R3, R10)', () => {
     w.startLedger();
     framing(w);
     const s = await w.sweep({}, { dryRun: true });
-    expect(s.would).toEqual([`open "Rule proposal: ${DRAFT.rule.name}" for g-a1 (3 findings from 2 sources): ${DRAFT.mistake}`]);
+    expect(s.would).toEqual([expect.stringMatching(new RegExp(`^open "Rule proposal: ${DRAFT.rule.name}" for g-a1 \\(3 findings from 2 sources, score [0-9.]+\\): `))]);
     expect(proposals(w)).toEqual([]);
     expect(ledger(w)).toEqual(emptyLedger('2000-01-01T00:00:00.000Z'));
     expect(existsSync(sweepsLog(w.config()))).toBe(false);
@@ -1013,23 +1013,27 @@ describe('judge answers (R4)', () => {
       .toEqual([{ finding: 'a', group: 'g-1', rename: 'Broader.' }, { finding: 'b', group: 'g-1' }]);
   });
 
+  // AC5: each refusal names the check it failed, for the log.
   it.each([
-    ['null', null], ['no list', {}], ['a duplicate', { assignments: [{ finding: 'a', group: 'g-1' }, { finding: 'a', group: 'g-1' }] }],
-    ['a bad label', { assignments: [{ finding: 'a', group: 'new:has space', mistake: 'm' }, { finding: 'b', group: 'g-1' }] }],
-    ['an overlong mistake', { assignments: [{ finding: 'a', group: 'new:x', mistake: 'm'.repeat(501) }, { finding: 'b', group: 'g-1' }] }],
-    ['an overlong new name for a group', { assignments: [{ finding: 'a', group: 'g-1', mistake: 'm'.repeat(501) }, { finding: 'b', group: 'g-1' }] }],
-  ])('refuses %s', (_, answer) => expect(parseGroupAnswer(answer, ['a', 'b'], groups)).toBeNull());
+    ['null', null, 'the answer is "null", not an object'], ['no list', {}, 'the answer has no "assignments" list'],
+    ['a duplicate', { assignments: [{ finding: 'a', group: 'g-1' }, { finding: 'a', group: 'g-1' }] }, 'assignment 2 repeats finding "a"'],
+    ['a bad label', { assignments: [{ finding: 'a', group: 'new:has space', mistake: 'm' }, { finding: 'b', group: 'g-1' }] },
+      'assignment 1\'s group "new:has space" is neither a listed group nor "new:<label>" (letters, digits, - and _, at most 80)'],
+    ['an overlong mistake', { assignments: [{ finding: 'a', group: 'new:x', mistake: 'm'.repeat(501) }, { finding: 'b', group: 'g-1' }] }, 'assignment 1\'s mistake runs 501 characters, over 500'],
+    ['an overlong new name for a group', { assignments: [{ finding: 'a', group: 'g-1', mistake: 'm'.repeat(501) }, { finding: 'b', group: 'g-1' }] }, 'assignment 1\'s mistake runs 501 characters, over 500'],
+  ])('refuses %s, saying why', (_, answer, why) => expect(parseGroupAnswer(answer, ['a', 'b'], groups)).toEqual(new Garbled(why)));
 
   it('refuses an incomplete draft', () => {
+    const garbled = (a: unknown) => parseDraft(a) instanceof Garbled;
     expect(parseDraft(DRAFT)).toEqual(DRAFT);
-    expect(parseDraft({ ...DRAFT, category: 'Vibes' })).toBeNull();
-    expect(parseDraft({ ...DRAFT, rule: { ...DRAFT.rule, why: '' } })).toBeNull();
-    expect(parseDraft({ ...DRAFT, criteria: ['ok', 3] })).toBeNull();
+    expect(garbled({ ...DRAFT, category: 'Vibes' })).toBe(true);
+    expect(garbled({ ...DRAFT, rule: { ...DRAFT.rule, why: '' } })).toBe(true);
+    expect(garbled({ ...DRAFT, criteria: ['ok', 3] })).toBe(true);
     // PR #99 697440e9: the schema's 2 to 4 criteria, no more and no fewer.
-    expect(parseDraft({ ...DRAFT, criteria: ['only one'] })).toBeNull();
-    expect(parseDraft({ ...DRAFT, criteria: ['a', 'b', 'c', 'd', 'e'] })).toBeNull();
-    expect(parseDraft({ ...DRAFT, rule: { ...DRAFT.rule, what: 'w'.repeat(2001) } })).toBeNull();
-    expect(parseDraft({ ...DRAFT, rule: { ...DRAFT.rule, what: 'w'.repeat(1000) } })).not.toBeNull();
+    expect(garbled({ ...DRAFT, criteria: ['only one'] })).toBe(true);
+    expect(garbled({ ...DRAFT, criteria: ['a', 'b', 'c', 'd', 'e'] })).toBe(true);
+    expect(garbled({ ...DRAFT, rule: { ...DRAFT.rule, what: 'w'.repeat(2001) } })).toBe(true);
+    expect(garbled({ ...DRAFT, rule: { ...DRAFT.rule, what: 'w'.repeat(1000) } })).toBe(false);
   });
 
   it('reads the structured output, or a JSON result, and tells a failed call from a bad answer', () => {

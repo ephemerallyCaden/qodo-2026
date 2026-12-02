@@ -1,24 +1,29 @@
 // The findings sweep (docs/features/repeat-findings.md R1–R10): read the Qodo findings on every
 // PR the repo owner opened and every local review export, keep them in a ledger under
 // `.git/factory/findings/`, have the judge group them by mistake, and open one `rule-proposal`
-// issue when a mistake repeats across tickets, or comment on it when it repeats again.
-// Fails closed throughout: an incomplete read is retried, an unusable judge answer decides nothing.
+// issue when a mistake repeats across tickets, or comment on it when it repeats again. Before
+// opening one it matches the mistake against the proposals already filed (a match comments there),
+// holds it in the ledger while `proposalCap` are open, and follows up a closed one only after
+// `reproposeAfter` new findings. Fails closed throughout: an incomplete read is retried, and an
+// unusable judge answer is retried once, logged with the check it failed, and decides nothing.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { findingsDir, LABELS, machinePaths, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { guarded } from './guard.js';
 import {
-  draftCall, findingText, groupCall, judgeArgs, parseDraft, parseGroupAnswer, readJudge, ruleQuery, type CatalogueGroup, type JudgeCall,
+  draftCall, findingText, Garbled, groupCall, isEnforced, judgeArgs, matchCall, parseDraft, parseGroupAnswer, parseMatch, readJudge, retryCall, ruleQuery,
+  type CatalogueGroup, type JudgeCall, type JudgeResult, type ProposalCandidate,
 } from './judge.js';
 import {
-  classifyPrRead, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, parseLedger, parseLocalExport,
-  prReviewedAt, prTickets, sources, THRESHOLD, unjudged, unsettled, type GroupState, type Ledger, type LedgerFinding, type LedgerPr, type Sources,
+  classifyPrRead, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, oneLine, parseLedger, parseLocalExport,
+  prReviewedAt, prTickets, sources, THRESHOLD, unjudged, unsettled, type Group, type GroupState, type Ledger, type LedgerFinding, type LedgerPr, type Sources,
 } from './ledger.js';
 import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialsExpired, isExecutable } from './preflight.js';
 import {
-  postedIds, proposalBody, proposalComment, proposalMarker, proposalTitle, scrubLocalPaths, type ProposalFinding, type QodoRule,
+  bodyEnforce, bodyScore, ENFORCE_NAMES, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle, scrubLocalPaths,
+  type ProposalFinding, type QodoRule, type RankedProposal, type Reproposal, type Score,
 } from './proposal.js';
 import { firstJson } from './review.js';
 import { Shell } from './shell.js';
@@ -60,10 +65,16 @@ export interface SweepSummary {
   capped: boolean;
   waiting: number;
   unjudgeable: number;
+  /** Judge answers that were no decision (each logged with the check it failed), retries included (AC5). */
+  garbled: number;
   /** Groups at the threshold (R5), proposed or not. */
   meeting: GroupReport[];
   proposed: number[];
   commented: number[];
+  /** Groups the judge matched to an open proposal, so they commented there instead (AC2). */
+  matched: { group: string; issue: number }[];
+  /** Groups held in the ledger: the proposal cap is reached (AC1), or they match a closed proposal with too few findings since (AC2). */
+  queued: { group: string; why: 'capped' | 'closed' }[];
   /** Dry run: the issues and comments it would post. */
   would: string[];
 }
@@ -73,7 +84,7 @@ export const sweepsLog = (cfg: Config) => join(findingsDir(cfg), 'sweeps.jsonl')
 
 const emptySummary = (): SweepSummary => ({
   state: 'ok', reason: null, seeding: false, prsRead: 0, prsFailed: [], exports: 0, exportsPartial: [], newFindings: 0,
-  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, meeting: [], proposed: [], commented: [], would: [],
+  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, garbled: 0, meeting: [], proposed: [], commented: [], matched: [], queued: [], would: [],
 });
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -110,6 +121,38 @@ interface OwnerPr {
 
 const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
 
+/** An owner `rule-proposal` issue as the sweep reads it, open or closed. */
+interface ProposalIssue {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  stateReason: string;
+  closedAt: string | null;
+}
+
+/**
+ * The sweep's own fields on a ledger group (AC1, AC2), beside ledger.ts's: optional, so an older
+ * ledger reads as before, and kept in the same file.
+ */
+interface GateGroup extends Group {
+  /** Held in the ledger instead of opened: why, and since when. Cleared once it opens or comments. */
+  queued?: { why: 'capped' | 'closed'; at: string } | null;
+  /** The last match answer, and the proposals (number and state) it was asked about: an unchanged list isn't asked again. */
+  match?: { key: string; issue: number } | null;
+  /** Garbled match answers; at MAX_ATTEMPTS the group is set aside, never opened without a decision. */
+  matchAttempts?: number;
+}
+
+/** A finding reviewed after `t` (ISO): one that "arrived since" a proposal was closed. */
+const after = (t: string | null) => {
+  const ms = t === null ? NaN : Date.parse(t);
+  return (f: LedgerFinding) => Number.isFinite(ms) && f.reviewedAt !== null && Date.parse(f.reviewedAt) > ms;
+};
+
+/** The mistake a proposal body names, for the match prompt. */
+const bodyMistake = (body: string) => oneLine(/^\*\*The shared mistake:\*\* (.*)$/m.exec(body)?.[1] ?? '').slice(0, 300);
+
 class Sweep {
   private log: RunLog;
   private shell: Shell;
@@ -121,7 +164,7 @@ class Sweep {
   private files = 0;
   private llm: string | null | undefined;
   private owner: boolean | undefined;
-  private proposals: { number: number; body: string; state: string }[] | null | undefined;
+  private proposals: ProposalIssue[] | null | undefined;
   private s = emptySummary();
 
   constructor(private cfg: Config, private deps: SweepDeps, private opts: SweepOptions) {
@@ -348,24 +391,96 @@ class Sweep {
 
   // ----- proposals (R5, R6, R7) -----
 
+  /** The score a group, or every group on one issue, would carry now (AC3). */
+  private score(members: LedgerFinding[], sources: number): Score {
+    return proposalScore(members, sources, this.deps.clock.now(), this.cfg.scoreHalfLifeDays);
+  }
+
   private async propose(): Promise<void> {
     const src = sources(this.ledger);
-    for (const st of groupStates(this.ledger, src)) {
-      const due = st.group.issue !== null ? st.members.some((f) => !st.group.reported.includes(f.id)) : st.meets && st.live;
-      if (due && this.late('proposals')) return;
-      if (st.group.issue !== null) {
-        const reported = new Set(st.group.reported);
-        const fresh = st.members.filter((f) => !reported.has(f.id));
-        if (fresh.length) await this.comment(st, fresh, src);
-      } else if (st.meets && st.live) {
-        await this.open(st, src);
-      }
+    const states = groupStates(this.ledger, src);
+    // Sightings of filed proposals first: they're never capped. A group held back last sweep is due again.
+    for (const st of states) {
+      const g = st.group as GateGroup;
+      if (g.issue === null) continue;
+      const reported = new Set(g.reported);
+      const fresh = st.members.filter((f) => !reported.has(f.id));
+      if (!fresh.length && !g.queued) continue;
+      if (this.late('proposals')) return;
+      await this.comment(st, fresh, src);
+    }
+    // Then new proposals, highest score first, so a slot under the cap goes to the strongest (AC1, AC3).
+    const due = states.filter((st) => st.group.issue === null && st.meets && st.live)
+      .map((st) => ({ st, score: this.score(st.members, st.sources.length).score }))
+      .sort((a, b) => b.score - a.score || (a.st.group.id < b.st.group.id ? -1 : 1));
+    for (const { st } of due) {
+      if (this.late('proposals')) return;
+      await this.open(st, src);
     }
   }
 
-  private async open(st: GroupState, src: Sources): Promise<void> {
-    const g = st.group;
-    if (!g.draft) {
+  /** Holds a group in the ledger (AC1, AC2); the summary and the log say why. */
+  private queue(g: GateGroup, why: 'capped' | 'closed', data: Record<string, unknown>): void {
+    if (g.queued?.why !== why) g.queued = { why, at: iso(this.deps.clock.now()) };
+    // propose() runs twice a sweep: one entry and one log line each.
+    if (this.s.queued.some((q) => q.group === g.id && q.why === why)) return;
+    this.s.queued.push({ group: g.id, why });
+    this.log.event('findings-proposal', { proposal: why === 'capped' ? 'capped' : 'waiting', group: g.id, ...data, retry: 'next sweep' });
+  }
+
+  /**
+   * Opens a proposal for a group at the threshold, or doesn't: an issue a lost write left behind
+   * is adopted; a mistake the judge matches to an open proposal comments there; one matching a
+   * closed proposal waits for `reproposeAfter` findings since it closed; at the cap it waits in the
+   * ledger. `reopens` is set when the group's own proposal was closed and enough findings followed.
+   */
+  private async open(st: GroupState, src: Sources, reopens?: Reproposal): Promise<void> {
+    const g = st.group as GateGroup;
+    const list = await this.proposalList();
+    if (!list) return;
+    // A re-proposal adopts only an open issue with the marker: the closed one is what it follows up.
+    const existing = this.markerIssue(list, g.id, !!reopens);
+    if (existing) {
+      // An earlier sweep opened it and lost the ledger write: adopt it rather than open a second.
+      // Only what its body lists counts as reported; anything newer goes out as a comment (PR #99 87b8de13).
+      const listed = postedIds([existing.body]);
+      g.queued = null;
+      this.posted(g, existing.number, st.members.filter((f) => listed.has(f.id)));
+      this.log.event('findings-adopted', { group: g.id, issue: existing.number, listed: [...listed] });
+      return;
+    }
+    if (!reopens) {
+      // AC2: one proposal per mistake. A garbled or missing answer decides nothing: no issue, no comment.
+      const m = await this.match(st, list);
+      if (m === undefined) return;
+      const hit = list.find((i) => i.number === m);
+      if (hit?.state === 'OPEN') {
+        g.issue = hit.number;
+        g.queued = null;
+        this.save();
+        this.s.matched.push({ group: g.id, issue: hit.number });
+        this.log.event('findings-proposal', { proposal: 'matched', group: g.id, issue: hit.number });
+        await this.comment(st, st.members, src, g.mistake);
+        return;
+      }
+      if (hit) {
+        const since = st.members.filter(after(hit.closedAt)).length;
+        if (since < this.cfg.reproposeAfter) {
+          this.queue(g, 'closed', { issue: hit.number, since, needs: this.cfg.reproposeAfter });
+          return;
+        }
+        reopens = { issue: hit.number, closedAt: hit.closedAt ?? '', stateReason: hit.stateReason, since, after: this.cfg.reproposeAfter };
+      }
+    }
+    // AC1: no new issue while `proposalCap` are open; the group waits in the ledger, its draft unspent.
+    const open = list.filter((i) => i.state === 'OPEN').length;
+    if (open >= this.cfg.proposalCap) {
+      this.queue(g, 'capped', { open, cap: this.cfg.proposalCap, score: this.score(st.members, st.sources.length).score });
+      return;
+    }
+    // AC4: a draft from before enforce-as-code-first is drafted again, so every new proposal says first whether a check can catch it.
+    if (!isEnforced(g.draft)) {
+      g.draft = null;
       if (g.draftAttempts >= MAX_ATTEMPTS || this.capped('draft', 1) || this.late('drafting') || !(await this.llmReady())) return;
       const call = draftCall(g.mistake, st.members.map((f) => ({ ...findingText(f), source: src.label(src.of(f)).text })));
       const draft = await this.ask('draft', call, parseDraft, { group: g.id });
@@ -378,22 +493,18 @@ class Sweep {
       // The draft may have used up the budget: rule search and posting wait for the next sweep (PR #99 a53a285e).
       if (this.late('proposals')) return;
     }
-    const rules = await this.ruleSearch(g.id, ruleQuery(g.draft));
+    const draft = g.draft;
+    if (!isEnforced(draft)) return;
+    const rules = await this.ruleSearch(g.id, ruleQuery(draft));
     if (rules === null) return;
-    const existing = await this.proposalIssue(g.id);
-    if (existing === undefined) return;
-    if (existing !== null) {
-      // An earlier sweep opened it and lost the ledger write: adopt it rather than open a second.
-      // Only what its body lists counts as reported; anything newer goes out as a comment (PR #99 87b8de13).
-      const listed = postedIds([existing.body]);
-      this.posted(g, existing.number, st.members.filter((f) => listed.has(f.id)));
-      this.log.event('findings-adopted', { group: g.id, issue: existing.number, listed: [...listed] });
-      return;
-    }
     // The title gets the body's redaction too (PR #99 53ee33c4).
-    const title = scrubLocalPaths(redact(proposalTitle(g.draft), machinePaths(this.cfg)));
-    const body = proposalBody({ group: g.id, draft: g.draft, findings: st.members.map((f) => this.cite(f, src)), sources: st.sources.length, rules });
-    const res = await this.post(`open "${title}" for ${g.id} (${st.members.length} findings from ${st.sources.length} sources): ${g.draft.mistake}`,
+    const title = scrubLocalPaths(redact(proposalTitle(draft), machinePaths(this.cfg)));
+    const score = this.score(st.members, st.sources.length);
+    const body = proposalBody({
+      group: g.id, draft, findings: st.members.map((f) => this.cite(f, src)), sources: st.sources.length, rules,
+      score, nowMs: this.deps.clock.now(), halfLifeDays: this.cfg.scoreHalfLifeDays, ...(reopens ? { reopens } : {}),
+    });
+    const res = await this.post(`open "${title}" for ${g.id} (${st.members.length} findings from ${st.sources.length} sources, score ${score.score}): ${draft.mistake}`,
       `proposal-${g.id}.md`, body, (file) => ['issue', 'create', '--repo', this.cfg.slug, '--title', title, '--body-file', file, '--label', LABELS.proposal]);
     if (!res) return;
     const n = /\/issues\/(\d+)/.exec(res.stdout)?.[1];
@@ -401,40 +512,91 @@ class Sweep {
       this.log.event('findings-post-failed', { group: g.id, action: 'issue create', why: 'no issue URL', retry: 'next sweep' });
       return;
     }
+    // Counted at once, so the cap holds within this sweep too.
+    list.push({ number: Number(n), title, body, state: 'OPEN', stateReason: '', closedAt: null });
+    g.queued = null;
+    g.match = null;
+    g.reported = [];
     this.posted(g, Number(n), st.members);
     this.s.proposed.push(g.issue!);
-    this.log.event('findings-proposed', { group: g.id, issue: g.issue, findings: g.reported, sources: st.sources.length });
+    this.log.event('findings-proposed', { group: g.id, issue: g.issue, findings: g.reported, sources: st.sources.length, score: score.score, ...(reopens ? { follows: reopens.issue } : {}) });
   }
 
-  private async comment(st: GroupState, unreported: LedgerFinding[], src: Sources): Promise<void> {
-    const g = st.group;
+  /**
+   * The filed proposal this group's mistake repeats (AC2): its number, 0 for none, or undefined
+   * when there is no decision yet (garbled, capped, out of time, no LLM). Asked once per list of
+   * proposals: the answer is kept with the list's numbers and states, and asked again when it changes.
+   */
+  private async match(st: GroupState, list: ProposalIssue[]): Promise<number | undefined> {
+    const g = st.group as GateGroup;
+    const candidates: ProposalCandidate[] = list.map((i) => ({
+      issue: i.number, state: i.state === 'OPEN' ? 'open' : 'closed', title: oneLine(i.title).slice(0, 120), mistake: bodyMistake(i.body),
+    }));
+    if (!candidates.length) return 0;
+    const key = candidates.map((c) => `${c.issue}:${c.state}`).sort().join(',');
+    if (g.match?.key === key) return g.match.issue;
+    if ((g.matchAttempts ?? 0) >= MAX_ATTEMPTS || this.capped('match', 1) || this.late('matching') || !(await this.llmReady())) return undefined;
+    const m = await this.ask('match', matchCall(g.mistake, st.members.map(findingText), candidates), (a) => parseMatch(a, candidates), { group: g.id });
+    if (m === 'infra') return undefined;
+    if (m === null) {
+      g.matchAttempts = (g.matchAttempts ?? 0) + 1;
+      return undefined;
+    }
+    g.match = { key, issue: m };
+    g.matchAttempts = 0;
+    this.log.event('findings-match', { group: g.id, issue: m, candidates: candidates.length });
+    return m;
+  }
+
+  /**
+   * Posts the group's unreported findings on its issue. `matched` (the group's own mistake) says
+   * the judge matched it to this proposal (AC2). On a closed proposal nothing is posted; once
+   * `reproposeAfter` findings arrived after it closed, the group is proposed again (AC2).
+   */
+  private async comment(st: GroupState, unreported: LedgerFinding[], src: Sources, matched?: string): Promise<void> {
+    const g = st.group as GateGroup;
     const issue = g.issue!;
-    const open = await this.issueOpen(issue);
-    if (open === undefined) return;
+    const info = await this.issueInfo(issue);
+    if (info === undefined) return;
+    const open = info.state === 'OPEN';
     // Findings an earlier comment already listed (its ledger save was lost) are reported, not posted again.
     const already = open ? await this.commentedIds(issue) : new Set<string>();
     if (already === null) return;
     const posted = unreported.filter((f) => already.has(f.id));
     if (posted.length) {
-      g.reported.push(...posted.map((f) => f.id));
+      g.reported.push(...posted.map((f) => f.id).filter((id) => !g.reported.includes(id)));
       this.save();
       this.log.event('findings-already-posted', { group: g.id, issue, findings: posted.map((f) => f.id) });
     }
     const fresh = unreported.filter((f) => !already.has(f.id));
-    if (!fresh.length) return;
     if (!open) {
-      // The human closed it (rejected, or done with): the sightings stay in the ledger and the log, unposted.
-      g.reported.push(...fresh.map((f) => f.id));
-      this.save();
-      this.log.event('findings-closed', { group: g.id, issue, findings: fresh.map((f) => f.id), why: 'the proposal is closed; not commenting' });
+      if (fresh.length) {
+        // The human closed it (rejected, or done with): the sightings stay in the ledger and the log, unposted.
+        g.reported.push(...fresh.map((f) => f.id).filter((id) => !g.reported.includes(id)));
+        this.save();
+        this.log.event('findings-closed', { group: g.id, issue, findings: fresh.map((f) => f.id), why: 'the proposal is closed; not commenting' });
+      }
+      const since = st.members.filter(after(info.closedAt)).length;
+      if (since < this.cfg.reproposeAfter) {
+        if (g.queued) g.queued = null;
+        return;
+      }
+      await this.open(st, src, { issue, closedAt: info.closedAt ?? '', stateReason: info.stateReason, since, after: this.cfg.reproposeAfter });
       return;
     }
-    const body = proposalComment({ findings: fresh.map((f) => this.cite(f, src)), total: st.members.length, sources: st.sources.length });
-    const res = await this.post(`comment on #${issue} (${g.id}): ${fresh.length} more finding(s)`, `comment-${issue}.md`, body,
+    if (!fresh.length) return;
+    // Every group on this issue counts toward its totals and score.
+    const on = groupStates(this.ledger, src).filter((x) => x.group.issue === issue);
+    const all = new Map(on.flatMap((x) => x.members).map((f) => [f.id, f]));
+    const srcs = new Set(on.flatMap((x) => x.sources));
+    const body = proposalComment({
+      findings: fresh.map((f) => this.cite(f, src)), total: all.size, sources: srcs.size, score: this.score([...all.values()], srcs.size), ...(matched ? { matched } : {}),
+    });
+    const res = await this.post(`comment on #${issue} (${g.id}): ${fresh.length} more finding(s)${matched ? ' (matched)' : ''}`, `comment-${issue}.md`, body,
       (file) => ['issue', 'comment', String(issue), '--repo', this.cfg.slug, '--body-file', file]);
     if (!res) return;
     this.posted(g, issue, fresh);
-    this.s.commented.push(issue);
+    if (!this.s.commented.includes(issue)) this.s.commented.push(issue);
     this.log.event('findings-commented', { group: g.id, issue, findings: fresh.map((f) => f.id) });
   }
 
@@ -491,28 +653,21 @@ class Sweep {
   }
 
   /** The owner's `rule-proposal` issues, open or closed, read once per sweep; null if unreadable. */
-  private async proposalList(): Promise<{ number: number; body: string; state: string }[] | null> {
+  private async proposalList(): Promise<ProposalIssue[] | null> {
     if (this.proposals === undefined) {
-      const res = await this.shell.gh(['issue', 'list', '--repo', this.cfg.slug, '--label', LABELS.proposal, '--state', 'all', '--limit', '1000', '--json', 'number,body,author,state']);
-      try {
-        const list = res.code === 0 ? JSON.parse(res.stdout) as { number: number; body?: string; author?: { login?: string }; state?: string }[] : null;
-        this.proposals = list ? list.filter((i) => i.author?.login === this.cfg.owner).map((i) => ({ number: i.number, body: i.body ?? '', state: i.state ?? '' })) : null;
-      } catch {
-        this.proposals = null;
-      }
+      const res = await this.shell.gh(proposalListArgs(this.cfg, 'all'));
+      this.proposals = res.code === 0 ? ownerProposals(res.stdout, this.cfg.owner) : null;
       if (!this.proposals) this.log.event('findings-post-failed', { action: 'list proposals', exit: res.code, retry: 'next sweep' });
     }
-    return this.proposals;
+    return this.proposals ?? null;
   }
 
   /**
-   * The proposal whose body ends with this group's marker: the issue, null for none, undefined if
-   * unreadable. Only its last line counts, so a marker quoted in a finding can't be matched (PR #99 28f6b127).
+   * The proposal whose body ends with this group's marker, if any (only an open one when
+   * `openOnly`). Only its last line counts, so a marker quoted in a finding can't be matched (PR #99 28f6b127).
    */
-  private async proposalIssue(group: string): Promise<{ number: number; body: string } | null | undefined> {
-    const list = await this.proposalList();
-    if (!list) return undefined;
-    return list.find((i) => i.body.trimEnd().split('\n').at(-1) === proposalMarker(group)) ?? null;
+  private markerIssue(list: ProposalIssue[], group: string, openOnly: boolean): ProposalIssue | null {
+    return list.find((i) => (!openOnly || i.state === 'OPEN') && i.body.trimEnd().split('\n').at(-1) === proposalMarker(group)) ?? null;
   }
 
   /**
@@ -527,12 +682,10 @@ class Sweep {
     return null;
   }
 
-  /** Whether a proposal is still open: undefined if that can't be read (no comment this sweep). */
-  private async issueOpen(n: number): Promise<boolean | undefined> {
+  /** A proposal's state: undefined if that can't be read (no comment this sweep). */
+  private async issueInfo(n: number): Promise<ProposalIssue | undefined> {
     const list = await this.proposalList();
-    if (!list) return undefined;
-    const issue = list.find((i) => i.number === n);
-    return issue ? issue.state === 'OPEN' : undefined;
+    return list?.find((i) => i.number === n);
   }
 
   /** Posts go out under the owner's login only, so a proposal passes the runner's own ticket checks. */
@@ -565,27 +718,48 @@ class Sweep {
   }
 
   /**
-   * One judge call: the parsed answer, `infra` when the call itself failed (stop LLM work for this
-   * sweep, no attempt counted), or null for an answer that is no decision (R4). Both failures are logged.
+   * One judge decision: the parsed answer, `infra` when the call itself failed (stop LLM work for
+   * this sweep, no attempt counted), or null for an answer that is no decision (R4). An answer that
+   * fails a check is retried once at once, told which check (AC5); every failure is logged with it
+   * and its answer kept under `findings/garbled/`, and none counts as a match or a non-match.
    */
-  private async ask<T>(kind: string, call: JudgeCall, parse: (answer: unknown) => T | null, ctx: Record<string, unknown>): Promise<T | 'infra' | null> {
-    this.s.calls++;
-    // From HOME: not the repo (no project CLAUDE.md in the prompt) and not a temp dir, which
-    // agent-run code may write (factory/sandbox.ts), so nothing there can plant context for the judge.
-    const out = readJudge(await this.shell.sh(this.cfg.claude, judgeArgs(call, this.cfg.judgeBudgetUsd), {
-      cwd: this.cfg.home, timeoutMs: this.cfg.timeouts.judge, env: { ...this.shell.env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
-    }));
-    this.s.costUsd += out.costUsd;
-    this.log.event('findings-judge', { kind, ok: out.ok, ...(out.ok ? {} : { reason: out.reason }), costUsd: out.costUsd });
-    if (!out.ok && out.infra) {
-      // No more LLM calls this sweep, drafts included.
-      this.llm = `a judge call failed (${out.reason})`;
-      this.log.event('findings-judge-failed', { ...ctx, why: out.reason, retry: 'next sweep' });
-      return 'infra';
+  private async ask<T>(kind: string, call: JudgeCall, parse: (answer: unknown) => T | Garbled, ctx: Record<string, unknown>): Promise<T | 'infra' | null> {
+    for (let attempt = 1; ; attempt++) {
+      this.s.calls++;
+      // From HOME: not the repo (no project CLAUDE.md in the prompt) and not a temp dir, which
+      // agent-run code may write (factory/sandbox.ts), so nothing there can plant context for the judge.
+      const out = readJudge(await this.shell.sh(this.cfg.claude, judgeArgs(call, this.cfg.judgeBudgetUsd), {
+        cwd: this.cfg.home, timeoutMs: this.cfg.timeouts.judge, env: { ...this.shell.env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
+      }));
+      this.s.costUsd += out.costUsd;
+      this.log.event('findings-judge', { kind, attempt, ok: out.ok, ...(out.ok ? {} : { reason: out.reason }), costUsd: out.costUsd });
+      if (!out.ok && out.infra) {
+        // No more LLM calls this sweep, drafts included.
+        this.llm = `a judge call failed (${out.reason})`;
+        this.log.event('findings-judge-failed', { ...ctx, why: out.reason, retry: 'next sweep' });
+        return 'infra';
+      }
+      const parsed = out.ok ? parse(out.answer) : new Garbled(out.reason);
+      if (!(parsed instanceof Garbled)) return parsed;
+      this.s.garbled++;
+      this.keepGarbled(kind, attempt, parsed.why, out);
+      const retry = attempt < 2 && !this.capped(`${kind} retry`, 1) && !this.late(`${kind} retry`);
+      this.log.event('findings-judge-garbled', { ...ctx, kind, attempt, why: parsed.why, decided: 'nothing', retry: retry ? 'now' : 'next sweep' });
+      if (!retry) return null;
+      call = retryCall(call, parsed.why);
     }
-    const parsed = out.ok ? parse(out.answer) : null;
-    if (parsed === null) this.log.event('findings-judge-garbled', { ...ctx, why: out.ok ? `the ${kind} answer is no decision` : out.reason });
-    return parsed;
+  }
+
+  /** A garbled answer, redacted and bounded, beside the ledger: the raw material for test fixtures (AC5). */
+  private keepGarbled(kind: string, attempt: number, why: string, out: JudgeResult): void {
+    if (this.cfg.dryRun) return;
+    const dir = join(findingsDir(this.cfg), 'garbled');
+    mkdirSync(dir, { recursive: true });
+    const raw = out.ok ? JSON.stringify(out.answer) ?? 'undefined' : null;
+    const answer = raw === null ? null : raw.length > 8000 ? `${raw.slice(0, 8000)}…` : JSON.parse(raw) as unknown;
+    const text = JSON.stringify({ kind, attempt, why, ...(out.ok ? { answer } : { failure: out.reason }), costUsd: out.costUsd }, null, 1);
+    writeFileSync(join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${kind}-a${attempt}.json`),
+      scrubLocalPaths(redact(text, machinePaths(this.cfg))), { mode: 0o600 });
   }
 
   private late(what: string): boolean {
@@ -615,6 +789,69 @@ class Sweep {
     const file = join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${name}`);
     writeFileSync(file, scrubLocalPaths(redact(text, machinePaths(this.cfg))));
     return file;
+  }
+}
+
+/** The read of the owner's proposals: every field the sweep and `factory proposals` use. */
+const proposalListArgs = (cfg: Config, state: 'all' | 'open') =>
+  ['issue', 'list', '--repo', cfg.slug, '--label', LABELS.proposal, '--state', state, '--limit', '1000', '--json', 'number,title,body,author,state,stateReason,closedAt'];
+
+/** The owner's issues in a `gh issue list` answer, or null if it isn't one. */
+function ownerProposals(stdout: string, owner: string): ProposalIssue[] | null {
+  let list: unknown;
+  try {
+    list = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(list)) return null;
+  return (list as { number?: unknown; title?: unknown; body?: unknown; author?: { login?: unknown }; state?: unknown; stateReason?: unknown; closedAt?: unknown }[])
+    .filter((i) => i && Number.isInteger(i.number) && i.author?.login === owner)
+    .map((i) => ({
+      number: i.number as number, title: typeof i.title === 'string' ? i.title : '', body: typeof i.body === 'string' ? i.body : '',
+      state: typeof i.state === 'string' ? i.state : '', stateReason: typeof i.stateReason === 'string' ? i.stateReason : '',
+      closedAt: typeof i.closedAt === 'string' ? i.closedAt : null,
+    }));
+}
+
+/**
+ * `factory proposals` (AC3): the open proposals ranked by score, as markdown, for the human to
+ * triage. Read-only: one `gh issue list` and the ledger, which it never writes. A proposal's score
+ * comes from the ledger's groups on it (all of them, when the judge matched several), else from
+ * the score its body was filed with.
+ */
+export async function listProposals(cfg: Config, deps: SweepDeps): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+  const shell = new Shell(cfg, guarded(deps.exec), deps.clock, () => new RunLog(null, deps.clock, () => {}), deps.env);
+  const res = await shell.gh(proposalListArgs(cfg, 'open'));
+  const list = res.code === 0 ? ownerProposals(res.stdout, cfg.owner) : null;
+  if (!list) return { ok: false, reason: `listing the rule proposals failed (gh exit ${res.code}${res.timedOut ? ', timed out' : ''})` };
+  const ledger = readLedgerQuietly(cfg);
+  const now = deps.clock.now();
+  const src = ledger ? sources(ledger) : null;
+  const states = ledger ? groupStates(ledger, src!) : [];
+  const ranked: RankedProposal[] = list.map((i) => {
+    const on = states.filter((st) => st.group.issue === i.number);
+    const draft = on.map((st) => st.group.draft).find(isEnforced);
+    const enforce = bodyEnforce(i.body) ?? (draft ? ENFORCE_NAMES[draft.enforce.kind] : null);
+    if (on.length) {
+      const members = new Map(on.flatMap((st) => st.members).map((f) => [f.id, f]));
+      const srcs = new Set(on.flatMap((st) => st.sources));
+      return { issue: i.number, title: i.title, score: proposalScore([...members.values()], srcs.size, now, cfg.scoreHalfLifeDays), scoreFrom: 'ledger', enforce };
+    }
+    const filed = bodyScore(i.body);
+    return { issue: i.number, title: i.title, score: filed, scoreFrom: filed ? 'body' : null, enforce };
+  });
+  return { ok: true, text: proposalsTable(ranked, { slug: cfg.slug, cap: cfg.proposalCap, nowMs: now, halfLifeDays: cfg.scoreHalfLifeDays }) };
+}
+
+/** The ledger for a read-only report, or null when there is none or it is damaged (never reset, never written). */
+export function readLedgerQuietly(cfg: Config): Ledger | null {
+  const file = ledgerFile(cfg);
+  try {
+    if (!lstatSync(file).isFile()) return null;
+    return parseLedger(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
   }
 }
 
@@ -650,8 +887,11 @@ export function summaryLines(s: SweepSummary): string[] {
     `  ${s.meeting.length} group(s) at the threshold (${THRESHOLD.findings} findings from ${THRESHOLD.sources} tickets):`,
     ...s.meeting.map((m) => `  - ${m.group}: ${m.findings} findings from ${m.sources.join(', ')}${m.issue ? ` → #${m.issue}` : ''}. ${m.mistake}`),
   ];
+  if (s.garbled) out.push(`  ${s.garbled} judge answer(s) garbled: each logged with the check it failed, none decided anything`);
   if (s.proposed.length) out.push(`  opened: ${s.proposed.map((n) => `#${n}`).join(', ')}`);
   if (s.commented.length) out.push(`  commented on: ${s.commented.map((n) => `#${n}`).join(', ')}`);
+  if (s.matched.length) out.push(`  matched to an open proposal: ${s.matched.map((m) => `${m.group} → #${m.issue}`).join(', ')}`);
+  if (s.queued.length) out.push(`  held in the ledger: ${s.queued.map((q) => `${q.group} (${q.why === 'capped' ? 'proposal cap' : 'matches a closed proposal'})`).join(', ')}`);
   for (const w of s.would) out.push(`  would ${w}`);
   return out;
 }
