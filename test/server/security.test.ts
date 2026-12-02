@@ -8,12 +8,19 @@ import { API, TOKEN_HEADER, type ChartResult } from '../../src/core/contract/api
 import type { ChartAction } from '../../src/core/contract/fog.js';
 import { hostAllowed, newToken, sameOrigin, tokenMatches } from '../../src/server/guard.js';
 import { parseChartAction } from '../../src/server/routes/chart.js';
+import { routeTable } from '../../src/server/routes/index.js';
 import { bundleKey, loadBundle, MAX_FILE_BYTES } from '../../src/server/files.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { writeAtomic } from '../../src/state/io.js';
 import { miniFog } from '../fixtures/contract/mini.js';
 import { liveEvents, openStream, rawHttp, req, waitFor } from '../fixtures/http.js';
 import { realTempDir } from '../fixtures/tmp.js';
+
+/**
+ * Every route the server registers (src/server/routes/index.ts, the table startServer builds), so a new
+ * feature's routes are covered by the gate tests here without a line of their own.
+ */
+const REGISTERED = [...routeTable({ stateDir: '' }, { events: async () => {} }).values()].map(({ path, method }) => ({ path, method }));
 
 /** A head the view was showing; every chart action carries one (#58). */
 const AT = 'a'.repeat(40);
@@ -190,11 +197,11 @@ describe('R14 server on a real socket', () => {
   describe('AC 3: token on every data and write route', () => {
     it('refuses a missing, wrong, or URL-borne token on every API route', async () => {
       const wrong = `${f.token.slice(0, -1)}${f.token.endsWith('A') ? 'B' : 'A'}`;
-      const routes: [string, string][] = [[API.snapshot, 'GET'], [API.layout, 'GET'], [API.fog, 'GET'], [API.drones, 'GET'], [API.events, 'GET'],
-        [API.chart, 'POST'], [API.beacon, 'POST'], [API.beacons, 'GET'], [API.cochange, 'GET'], [API.imports, 'GET'], [`${API.unseen}?home=star&at=${AT}`, 'GET'],
-        [`${API.diff}?fileId=f_000000000001&at=${AT}`, 'GET'], [`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, 'GET'], [API.crew, 'GET'],
-        [`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, 'GET'], [API.debris, 'GET'], [`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, 'GET'],
-        [API.tour, 'GET'], [API.tourSeen, 'POST'], ['/api/nope', 'GET']];
+      // Every registered route, a few with a query that passes their own parser, and a path no route has.
+      const routes: [string, string][] = [...REGISTERED.map(({ path, method }): [string, string] => [path, method]),
+        [`${API.unseen}?home=star&at=${AT}`, 'GET'], [`${API.diff}?fileId=f_000000000001&at=${AT}`, 'GET'],
+        [`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, 'GET'], [`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, 'GET'],
+        [`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, 'GET'], ['/api/nope', 'GET']];
       for (const [path, method] of routes) {
         for (const headers of [{}, { [TOKEN_HEADER]: wrong }, { [TOKEN_HEADER]: '' }, { [TOKEN_HEADER]: 'x' }]) {
           const r = await req(f.port, { method, path, headers });
@@ -230,16 +237,17 @@ describe('R14 server on a real socket', () => {
         { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }]) {
         expect((await api(API.chart, { ...headers, 'content-type': 'application/json' }, 'POST', body)).status).toBe(403);
         expect((await api(API.beacon, headers, 'POST', '{}')).status).toBe(403);
-        expect((await api(API.snapshot, headers)).status).toBe(403);
         expect((await api(`${API.diff}?fileId=f_000000000001&at=${AT}`, headers)).status).toBe(403);
         expect((await api(`${API.unseen}?home=star&at=${AT}`, headers)).status).toBe(403);
         expect((await api(`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, headers)).status).toBe(403);
-        expect((await api(API.crew, headers)).status).toBe(403);
         expect((await api(`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, headers)).status).toBe(403);
-        expect((await api(API.debris, headers)).status).toBe(403);
         expect((await api(`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, headers)).status).toBe(403);
-        expect((await api(API.tour, headers)).status).toBe(403);
         expect((await api(API.tourSeen, { ...headers, 'content-type': 'application/json' }, 'POST', '{"seen":true}')).status).toBe(403);
+        // Every registered route, a write with a JSON body.
+        for (const { path, method } of REGISTERED) {
+          const r = method === 'POST' ? await api(path, { ...headers, 'content-type': 'application/json' }, method, '{}') : await api(path, headers, method);
+          expect(r.status, `${method} ${path} ${JSON.stringify(headers)}`).toBe(403);
+        }
       }
       // Our own origin reaches the route (501 until R5 is wired).
       expect((await api(API.chart, { origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
@@ -260,6 +268,13 @@ describe('R14 server on a real socket', () => {
         ['POST', API.tour, 405], ['DELETE', API.tour, 405], ['GET', API.tourSeen, 405], ['PUT', API.tourSeen, 405], ['GET', `${API.tour}/`, 404],
       ];
       for (const [method, path, status] of cases) expect((await api(path, {}, method)).status, `${method} ${path}`).toBe(status);
+      // Every registered route takes exactly its one method.
+      for (const { path, method } of REGISTERED) {
+        for (const other of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'].filter((m) => m !== method)) {
+          const r = await api(path, {}, other);
+          expect([r.status, r.headers['allow']], `${other} ${path}`).toEqual([405, method]);
+        }
+      }
       for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE']) {
         expect((await req(f.port, { method, path: '/' })).status, method).toBe(405);
       }
@@ -332,6 +347,52 @@ describe('R14 server on a real socket', () => {
       const r = await api(API.chart, { 'content-type': 'application/json; charset=utf-8' }, 'POST', JSON.stringify({ kind: 'chart', fileId: 'f_000000000001', at: AT }));
       expect(r.status).toBe(501);
       expect(JSON.parse(r.body)).toEqual({ ok: false, error: 'chart writes are not implemented yet (R5)' });
+    });
+  });
+
+  describe('every registered route sits behind the gates (src/server/routes/index.ts)', () => {
+    it('lists every feature\'s routes', () => {
+      const paths = REGISTERED.map((r) => r.path);
+      expect(new Set(paths).size).toBe(paths.length);
+      for (const path of [API.snapshot, API.layout, API.events, API.fog, API.chart, API.beacon, API.diff, API.tourSeen]) expect(paths).toContain(path);
+      expect(REGISTERED.every((r) => r.path.startsWith('/api/'))).toBe(true);
+    });
+
+    it('refuses a missing token, a bad Host and a cross-origin request on each, with the gate\'s own answer before the route runs', async () => {
+      const own = { origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin' };
+      for (const { path, method } of REGISTERED) {
+        const what = `${method} ${path}`;
+        // A write carries a body its own parser would read, so only a gate can answer first.
+        const body = method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : { headers: {} };
+        const noToken = await req(f.port, { method, path, headers: { ...body.headers, ...own }, ...(body.body ? { body: body.body } : {}) });
+        expect([noToken.status, JSON.parse(noToken.body)], what).toEqual([401, { error: `missing or wrong ${TOKEN_HEADER}` }]);
+        const badHost = await req(f.port, { method, path, host: `rebind.attacker.example:${f.port}`,
+          headers: { ...body.headers, [TOKEN_HEADER]: f.token }, ...(body.body ? { body: body.body } : {}) });
+        expect([badHost.status, badHost.body], what).toEqual([421, 'host not allowed\n']);
+        for (const cross of [{ origin: 'http://evil.example' }, { 'sec-fetch-site': 'cross-site' }]) {
+          const r = await req(f.port, { method, path, headers: { ...body.headers, ...cross, [TOKEN_HEADER]: f.token }, ...(body.body ? { body: body.body } : {}) });
+          expect([r.status, JSON.parse(r.body)], `${what} ${JSON.stringify(cross)}`).toEqual([403, { error: 'cross-origin request refused' }]);
+        }
+        for (const r of [noToken, badHost]) expect(Object.keys(r.headers).filter((h) => h.startsWith('access-control-')), what).toEqual([]);
+      }
+    });
+
+    it('reaches each route once every gate passes, so the refusals above are the gates\' (not a missing route)', async () => {
+      const headers = { [TOKEN_HEADER]: f.token, origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin' };
+      for (const { path, method } of REGISTERED) {
+        if (path === API.events) {
+          const stream = openStream(f.port, path, headers);
+          try {
+            expect(await stream.status, path).toBe(200);
+          } finally {
+            stream.close();
+          }
+          continue;
+        }
+        const r = await req(f.port, { method, path, headers: { ...headers, 'content-type': 'application/json' }, ...(method === 'POST' ? { body: '{}' } : {}) });
+        expect([401, 403, 405, 421], `${method} ${path}`).not.toContain(r.status);
+        expect(r.body, `${method} ${path}`).not.toContain('no such route');
+      }
     });
   });
 
