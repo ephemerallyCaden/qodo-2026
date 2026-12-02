@@ -23,7 +23,8 @@ export function checkDemoDrill(v: unknown): Checked<DemoDrill> {
   return ok ? { ok: true, value: v as unknown as DemoDrill } : { ok: false, errors: ['a recorded drill is a file, its lines and a planted bug'] };
 }
 
-interface Running { rec: DemoDrill; home: DirId | null; step: DrillStep; hints: number }
+/** `hinted`: the steps a hint was asked on (one hint a step, counted once, as the server does). */
+interface Running { rec: DemoDrill; home: DirId | null; step: DrillStep; hinted: Set<DrillStep> }
 
 /** A DrillClient over the recorded drill; `homeOf` places its file, `filesOn` lists a body's files for the file step, `passed` records a find. */
 export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fileId: FileId) => Promise<DirId | 'star' | null>,
@@ -43,7 +44,7 @@ export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fi
       if (!rec) return { ok: false, error: 'no-target' };
       const home = await homeOf(rec.fileId);
       const drillId = `demo${++n}`;
-      drills.set(drillId, { rec, home: home === 'star' ? null : home, step: 'planet', hints: 0 });
+      drills.set(drillId, { rec, home: home === 'star' ? null : home, step: 'planet', hinted: new Set() });
       return { ok: true, drillId, symptom: rec.drill.symptom, error: rec.drill.error, step: 'planet', hintsUsed: 0, recorded: true };
     },
     async answer(body) {
@@ -64,8 +65,8 @@ export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fi
     async hint(body) {
       const r = drills.get(body.drillId);
       if (!r) return { ok: false, error: 'not-found' };
-      r.hints++;
-      return { ok: true, step: r.step, hint: r.rec.drill.hints[['planet', 'file', 'line'].indexOf(r.step)]!, hintsUsed: r.hints };
+      r.hinted.add(r.step);
+      return { ok: true, step: r.step, hint: r.rec.drill.hints[['planet', 'file', 'line'].indexOf(r.step)]!, hintsUsed: r.hinted.size };
     },
     async file(drillId) {
       const r = drills.get(drillId);

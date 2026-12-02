@@ -2,11 +2,11 @@
 // plants a small bug in a copy of one file (the bridge's `drill` kind, checked by `checkDrill`); the copy
 // lives in this server's memory only and is never written to the work tree, the index, the git dir or a
 // state file. The user finds the planet, then the file, then the line, with one hint per step; hints used
-// are counted for the drill shown and never stored, and nothing is timed or scored (CONSTITUTION 2).
+// (the steps a hint was asked on) are counted for the drill shown and never stored, and nothing is timed or scored (CONSTITUTION 2).
 // Finding the line clears the file through the quiz module's `recordPasses`, the one writer of quiz passes.
 import { randomBytes } from 'node:crypto';
 import { bugged } from '../core/agent-check.js';
-import type { AgentDrill, DrillInput, DrillResult } from '../core/contract/agent.js';
+import type { AgentDrill, DrillInput, DrillResult, NotSendableWhy } from '../core/contract/agent.js';
 import type { DrillAnswerBody, DrillAnswerResult, DrillChoice, DrillDone, DrillFileResult, DrillHintBody, DrillHintResult, DrillStartBody, DrillStartResult, DrillStep } from '../core/contract/drill.js';
 import type { FogBase } from '../core/fog/index.js';
 import { u32 } from '../core/hash.js';
@@ -49,10 +49,15 @@ interface Drill {
   lines: string[];
   plan: AgentDrill;
   step: DrillStep;
-  hints: number;
+  /** The steps a hint was asked on: one hint a step, counted once however often it is asked (Qodo d05fca7c). */
+  hinted: Set<DrillStep>;
 }
 
 const STEP_INDEX: Record<DrillStep, number> = { planet: 0, file: 1, line: 2 };
+
+const NOT_SENDABLE: readonly NotSendableWhy[] = ['secret', 'excluded', 'too-large', 'empty'];
+/** The bridge's not-sendable detail as §9's reason (it always is one; anything else reads as left out). */
+const notSendableWhy = (detail: string | undefined): NotSendableWhy => NOT_SENDABLE.find((w) => w === detail) ?? 'excluded';
 
 /** The files the map draws on a body (a planet, or the star: null), by path: the file step's choices. */
 function choicesOn(base: FogBase, home: DirId | null): DrillChoice[] {
@@ -92,10 +97,11 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
         const sent = await deps.readFile(f.path, head);
         if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent; continue; }
         const got = await deps.plan({ fileId: f.fileId, path: f.path, blobSha: sent.blobSha, lines: sent.lines, round });
-        if (!got.ok) return got.reason === 'not-sendable' ? { ok: false, error: 'not-sendable', why: 'excluded' } : { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
+        // The bridge's own reason (its detail), never a stand-in for it (Qodo affa4c45).
+        if (!got.ok) return got.reason === 'not-sendable' ? { ok: false, error: 'not-sendable', why: notSendableWhy(got.detail) } : { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
         const drillId = newId();
         const home = src.base.home.get(f.fileId) ?? null;
-        const d: Drill = { at: head, fileId: f.fileId, path: f.path, home, choices: choicesOn(src.base, home), lines: sent.lines, plan: got.drill, step: 'planet', hints: 0 };
+        const d: Drill = { at: head, fileId: f.fileId, path: f.path, home, choices: choicesOn(src.base, home), lines: sent.lines, plan: got.drill, step: 'planet', hinted: new Set() };
         drills.set(drillId, d);
         while (drills.size > MAX_DRILLS) drills.delete(drills.keys().next().value!);
         return { ok: true, drillId, symptom: got.drill.symptom, error: got.drill.error, step: 'planet', hintsUsed: 0 };
@@ -134,8 +140,8 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
     async hint(body) {
       const d = drills.get(body.drillId);
       if (!d) return { ok: false, error: 'not-found' };
-      d.hints++;
-      return { ok: true, step: d.step, hint: d.plan.hints[STEP_INDEX[d.step]]!, hintsUsed: d.hints };
+      d.hinted.add(d.step);
+      return { ok: true, step: d.step, hint: d.plan.hints[STEP_INDEX[d.step]]!, hintsUsed: d.hinted.size };
     },
 
     async file(drillId) {

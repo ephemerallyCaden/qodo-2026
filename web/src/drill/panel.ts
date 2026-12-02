@@ -5,6 +5,7 @@
 // during the drill only, never stored, and nothing is timed or scored. Afterwards: the real file's lines and
 // the planted change as a diff, and why. Finding it clears the file (the fog is refetched). Crisp DOM,
 // textContent only (the agent wrote the text); Escape ends it and focus goes back to what started it.
+import type { NotSendableWhy } from '../../../src/core/contract/agent.js';
 import { DRILL_STEPS, type DrillAnswerResult, type DrillChoice, type DrillDone, type DrillStep, type DrillView } from '../../../src/core/contract/drill.js';
 import type { DirId } from '../../../src/core/snapshot/types.js';
 import { reasonText } from '../agent/reasons.js';
@@ -37,6 +38,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
 };
 const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went wrong');
 const STEP_TEXT: Record<DrillStep, string> = { planet: 'the planet', file: 'the file', line: 'the line' };
+/** Why a file is never sent (§9), as the server says it (Qodo affa4c45). */
+const WHY: Record<NotSendableWhy, string> = { secret: 'it looks like it holds a secret', excluded: 'the scan leaves it out', 'too-large': 'it is too large', empty: 'it is empty' };
 const PAGE = 20;
 /** A line as shown: shortened on screen only, as the line step's copy is. */
 const shown = (l: string) => (l.length > SHOWN_LINE ? `${l.slice(0, SHOWN_LINE)}…` : l);
@@ -114,7 +117,7 @@ export class DrillPanel {
           return this.show({ kind: 'problem', text: 'The repository changed before the drill started.', next: 'Start it again.', retry: true });
         }
         if (r.error === 'unavailable') { const t = reasonText(r.reason); return this.show({ kind: 'problem', text: t.text, next: t.next, retry: true }); }
-        if (r.error === 'not-sendable') return this.show({ kind: 'problem', text: 'None of the files to drill on may be sent to an agent.', next: '', retry: false });
+        if (r.error === 'not-sendable') return this.show({ kind: 'problem', text: `A file the drill picked may not be sent to an agent: ${WHY[r.why]}.`, next: '', retry: false });
         return this.show({ kind: 'problem', text: 'There is nothing left to drill on: every file is understood or trivial.', next: '', retry: false });
       }
       this.view = { drillId: r.drillId, symptom: r.symptom, error: r.error, step: r.step, hintsUsed: r.hintsUsed, ...(r.recorded ? { recorded: true as const } : {}) };

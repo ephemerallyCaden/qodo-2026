@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrillAnswerBody, DrillDone } from '../../../src/core/contract/drill.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import type { DrillClient } from '../../../web/src/data/client.js';
-import { checkDrillAnswer, checkDrillFile } from '../../../web/src/drill/check.js';
+import { checkDrillAnswer, checkDrillFile, checkDrillHint } from '../../../web/src/drill/check.js';
 import { DrillPanel, type DrillHost } from '../../../web/src/drill/panel.js';
 
 type Listener = (e: { key: string; preventDefault(): void }) => void;
@@ -158,6 +158,9 @@ describe('the incident drill panel (#206)', () => {
     host.drill = { ...host.drill!, start: async () => ({ ok: false, error: 'unavailable', reason: 'not-logged-in' }) };
     await panel.start();
     expect(root.text()).toContain("isn't logged in");
+    host.drill = { ...host.drill, start: async () => ({ ok: false, error: 'not-sendable', why: 'too-large' }) };
+    await panel.start();
+    expect(root.text()).toContain('A file the drill picked may not be sent to an agent: it is too large.'); // the server's reason (Qodo affa4c45)
     host.drill = undefined;
     await panel.start();
     expect(root.text()).toContain('Drills need `commet open`');
@@ -301,5 +304,10 @@ describe('the drill answers the view takes (#206)', () => {
     expect(end({ ...DONE, lines: [] })).toBe(false);
     expect(end({ ...DONE, lines: LINES })).toBe(false); // its "before" isn't what the file holds there
     expect(end({ ...DONE, lines: REAL.slice(0, 1) })).toBe(false); // the change runs past the file's end
+  });
+
+  it('takes at most one hint a step (Qodo d05fca7c)', () => {
+    expect(checkDrillHint({ ok: true, step: 'line', hint: 'h', hintsUsed: 3 }).ok).toBe(true);
+    expect(checkDrillHint({ ok: true, step: 'line', hint: 'h', hintsUsed: 4 }).ok).toBe(false);
   });
 });

@@ -70,7 +70,8 @@ export function checkDrillAnswer(v: unknown): Checked<DrillAnswerResult> {
 export function checkDrillHint(v: unknown): Checked<DrillHintResult> {
   if (!isObj(v)) return { ok: false, errors: ['the hint must be an object'] };
   if (v['ok'] !== true) return done(v['error'] === 'not-found' ? [] : ['an unknown refusal'], v);
-  return done(step(v['step']) && str(v['hint'], 160) && int(v['hintsUsed'], 1, 1000) ? [] : ['a hint is its step, its text and the hints used'], v);
+  // At most one hint a step is counted: 1 to 3.
+  return done(step(v['step']) && str(v['hint'], 160) && int(v['hintsUsed'], 1, DRILL_STEPS.length) ? [] : ['a hint is its step, its text and the hints used'], v);
 }
 
 export function checkDrillFile(v: unknown): Checked<DrillFileResult> {

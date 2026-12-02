@@ -148,6 +148,8 @@ describe('#206 incident drills', () => {
     expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home })).body).toEqual({ ok: true, correct: true, step: 'file', files });
     const h = await post<DrillHintResult>(DRILL_API.hint, { drillId: id });
     expect(h.body).toEqual({ ok: true, step: 'file', hint: plan.hints[1], hintsUsed: 1 });
+    // One hint a step: asking again shows it again and counts it once (Qodo d05fca7c).
+    expect((await post<DrillHintResult>(DRILL_API.hint, { drillId: id })).body).toEqual(h.body);
     expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'file', fileId: target.fileId })).body).toEqual({ ok: true, correct: true, step: 'line' });
     // The bugged copy, from memory: HEAD's lines except the patched one.
     const f = await get<DrillFileResult>(`${DRILL_API.file}?drillId=${id}`);
@@ -185,6 +187,18 @@ describe('#206 incident drills', () => {
     expect(passes).not.toHaveBeenCalled();
     await post<DrillStartResult>(DRILL_API.start, { at: head });
     expect(asked[1]!.round).toBe(asked[0]!.round + 1);
+  });
+});
+
+describe('#206 a refusal names its real reason (Qodo affa4c45)', () => {
+  it('passes the bridge\'s own not-sendable reason through, never a stand-in', async () => {
+    const r = repo();
+    expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+    const at = (await chart.readFog(r.dir)).head;
+    for (const why of ['secret', 'too-large', 'empty', 'excluded'] as const) {
+      const drill = drillRoutes({ repoDir: r.dir, readFile: r.readFile, plan: async () => ({ ok: false, reason: 'not-sendable', detail: why }) });
+      expect(await drill.start({ at })).toEqual({ ok: false, error: 'not-sendable', why });
+    }
   });
 });
 

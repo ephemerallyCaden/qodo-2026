@@ -151,6 +151,9 @@ describe('the showcase\'s recorded incident drill (#206)', () => {
     const planet = layout.planets.find((p) => rec.path.startsWith(`${p.path}/`));
     const home = planet ? planet.dirId : 'star';
     expect((await client.drill!.file(s.drillId)).ok).toBe(false); // not before the file step
+    // One hint a step, counted once however often it is asked (Qodo d05fca7c).
+    expect(await client.drill!.hint({ drillId: s.drillId })).toMatchObject({ ok: true, step: 'planet', hintsUsed: 1 });
+    expect(await client.drill!.hint({ drillId: s.drillId })).toMatchObject({ ok: true, step: 'planet', hintsUsed: 1 });
     // The right planet comes with its files, as the baked layout draws them, by path (Qodo 3e8785be).
     const drawn = planet ? [...planet.surface.settlements, ...planet.moons].map((x) => x.fileId) : layout.star.moonlets.map((x) => x.fileId);
     const right = await client.drill!.answer({ drillId: s.drillId, step: 'planet', home });
