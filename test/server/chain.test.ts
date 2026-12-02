@@ -144,6 +144,17 @@ describe('#204 the call-chain routes', () => {
     expect(sent[0]!.files.reduce((n, f) => n + f.lines.join('\n').length, 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
   });
 
+  it('settles a hop once: two answers to it at the same moment grade one, and the other is never graded against the next hop (Qodo e5384bd4)', async () => {
+    const r = routes();
+    const s = await r.chainStart({ at: head, fileId: fileIdOf('api/app.ts') }) as Extract<ChainStartResult, { ok: true }>;
+    const right = { chainId: s.chainId, hop: 1, target: { dirId: dirIdOf('core') } };
+    const [a, b] = await Promise.all([r.chainAnswer(right), r.chainAnswer(right)]);
+    expect(a).toMatchObject({ ok: true, correct: true, step: { path: 'core/router.ts' }, next: { hop: 2, misses: 0 } });
+    expect(b).toEqual({ ok: false, error: 'not-found' }); // hop 1 is settled
+    // hop 2 untouched by it: one miss now is its first
+    expect(await r.chainAnswer({ chainId: s.chainId, hop: 2, target: { star: true } })).toMatchObject({ ok: true, correct: false, next: { hop: 2, misses: 1 } });
+  });
+
   it('refuses a chain naming a file it wasn\'t sent, a file with nothing to follow, another head, an unknown file or hop, and malformed bodies', async () => {
     answer = (i) => ({ ok: true, chain: { ...chainOver(i), hops: [...chainOver(i).hops.slice(0, 1), { path: 'db/ghost.ts', symbol: 'x', why: 'y', startLine: 1, endLine: 1 }] }, cached: false, model: 'm' });
     expect((await start()).body).toEqual({ ok: false, error: 'no-chain' });

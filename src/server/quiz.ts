@@ -90,8 +90,8 @@ export async function recordPasses(repoDir: string, passes: readonly QuizPass[])
   return w.ok ? { ok: true } : { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(repoDir)).base.snapshot.repo.head };
 }
 
-/** A running chain: its head and the engine's state. */
-interface Chain { at: Sha; state: ChainState }
+/** A running chain: its head, the engine's state, and its hops' bodies by name at that head (for the hints). */
+interface Chain { at: Sha; state: ChainState; bodies: ReadonlyMap<Home, string> }
 
 /**
  * #204: the files a chain from `startId` may go through: its import neighbourhood (#212's edges followed
@@ -285,8 +285,10 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const first = stepOf(got.chain.start, null);
     const hops: Step[] = [];
     for (const h of got.chain.hops) hops.push(stepOf(h, (hops[hops.length - 1] ?? first).fileId));
+    const dirs = new Map(src.base.snapshot.dirs.map((d) => [d.id, d.path]));
+    const bodies = new Map(hops.map((h): [Home, string] => [h.home, h.home === 'star' ? 'the star' : dirs.get(h.home) ?? 'its planet']));
     const id = newId();
-    chains.set(id, { at: head, state: startChain(first, hops) });
+    chains.set(id, { at: head, state: startChain(first, hops), bodies });
     while (chains.size > MAX_QUIZZES) chains.delete(chains.keys().next().value!);
     return { ok: true, chainId: id, at: head, start: first, hop: hopView(chains.get(id)!.state)! };
   }
@@ -295,10 +297,9 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const chain = chains.get(body.chainId);
     const pending = chain && hopView(chain.state);
     if (!chain || !pending || pending.hop !== body.hop) return { ok: false, error: 'not-found' };
-    const src = await openFogSource(deps.repoDir);
-    const dirs = new Map(src.base.snapshot.dirs.map((d) => [d.id, d.path]));
-    // Settled before anything else is awaited, so a second answer to the same hop is refused, never graded twice.
-    const r = answerHop(chain.state, body.target, (home) => (home === 'star' ? 'the star' : dirs.get(home) ?? 'its planet'))!;
+    // Graded against the hop just checked, before anything is awaited (Qodo e5384bd4): an answer to a hop settled
+    // meanwhile is refused above, never graded against the next one.
+    const r = answerHop(chain.state, body.target, (home) => chain.bodies.get(home) ?? 'its planet')!;
     chain.state = r.state;
     const out = r.correct ? { ok: true as const, correct: true, step: r.step }
       : r.revealed ? { ok: true as const, correct: false, revealed: true as const, step: r.step }
