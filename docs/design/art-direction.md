@@ -36,6 +36,7 @@ You look down at a small, softly lit solar system that loops on its own. Clouds 
 - **Deterministic.** The same seed and time always give the same pixels. No `Math.random` in render code.
 - **Labels and UI** are drawn at native resolution **outside** the pixel pass, in a crisp bitmap pixel font (Planetarium-style tiny lowercase).
 - **Reading font (opt-in):** a reader can switch UI text to a reading font, OpenDyslexic or the system sans-serif. It's drawn crisp at the screen's native resolution, still outside the pixel pass and never into the low-resolution target. The default stays the bitmap font. Planet and scene labels on the label canvas stay bitmap for now (human, 2026-12-02, `docs/features/readable-fonts.md`).
+- **Wordmark:** the Commet wordmark and its comet emblem are the one piece of UI drawn on the scene's grid: one wordmark pixel is one internal pixel, at the current upscale. They aren't drawn at native resolution in the label font. They're code-drawn pixel shapes in palette colours, under one top-left key light, with the clouds' two flat bands and 1 px offset shadow (concept E, `mockups/logo-lab/` on `feature/logo-lab`; human, 2026-12-02, `docs/features/title-logo.md`). The 16 px comet is the favicon.
 
 ## 4. Colour
 
