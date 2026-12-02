@@ -32,6 +32,8 @@ export interface ShowcaseManifest {
     '/api/cochange': string;
     '/api/beacons': string;
     '/api/debris': string;
+    /** #212. */
+    '/api/imports': string;
   };
   droneDetail: Record<SessionKey, string>;
   crewDetail: Record<PersonId, string>;

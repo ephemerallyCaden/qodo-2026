@@ -14,11 +14,11 @@ Files: `repo.ts` scripts the repo, its branches and worktree and its agent logs,
 
 | Planet | Look (band) | Why | Fog: fogged / misted / clear (mastery) |
 |---|---|---|---|
-| `src/core` | ice (healthy) | no debt markers; small (50 LOC) | 0 / 1 / 3 (51% by weight) |
-| `src/sync` | toxic | 1 marker in 131 LOC | 2 / 1 / 0 (0%) |
+| `src/core` | ice (healthy) | no debt markers; small (51 LOC) | 0 / 1 / 3 (51% by weight) |
+| `src/sync` | toxic | 1 marker in 136 LOC | 2 / 1 / 0 (0%) |
 | `src/api` | ocean (healthy) | continents `routes/` and `schema/` | 5 / 1 / 1 |
-| `src/billing` | desert (ash) | 1 marker in 241 LOC | 2 / 1 / 1 |
-| `src/legacy` | lava | 7 markers in 212 LOC; stale, all teammate code | 1 / 2 / 0 (0%) |
+| `src/billing` | desert (ash) | 1 marker in 245 LOC | 2 / 1 / 1 |
+| `src/legacy` | lava | 7 markers in 216 LOC; stale, all teammate code | 1 / 2 / 0 (0%) |
 | `src/ui` | lush (healthy) | continents `components/` and `pages/` | 5 / 1 / 1 |
 | `src/auth` | lush (healthy) | well tested: 4 test moons | 2 / 1 / 5 |
 | `docs` (outer) | lush (healthy) | a top-level folder outside the root | 1 / 1 / 1 |
@@ -54,6 +54,10 @@ Fog: a first-run baseline at the 2026-08-27 commit (everything before it is seen
 ## Co-change
 
 16 links, within planets (`routes/users.ts` with `schema/users.ts`) and across them (`api/routes/login.ts` with `auth/session.ts`, `core/events.ts` with `sync/queue.ts`), test pairs (`auth/tokens.ts` with its test), and two missing-pair flags: `src/api/schema/users.ts` (its route changed on 2026-11-12 without it) and `src/core/events.ts` (the queue changed on 2026-10-14 without it). Charting a flagged file dismisses its flag.
+
+## Imports (#212)
+
+Each source file is created with a few invented import lines (`repo.ts` `IMPORTS_OF`), so the connections panel has something to show: 46 edges the scan resolves (relative ESM `./x.js` imports naming `x.ts`), within planets (`api/routes/users.ts` → `api/schema/users.ts`) and across them (`ui/pages/home.ts` → `api/routes/users.ts`, `sync/queue.ts` → `core/events.ts`), and 12 external specifiers (`vitest`, `node:http`, `csv-parse/sync`), counted, never named. `data/showcase.imports.json` is `GET /api/imports`.
 
 ## Beacons
 

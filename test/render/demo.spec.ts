@@ -8,6 +8,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiffView, UnseenFile, UnseenList } from '../../src/core/contract/api.js';
 import type { FogCounts, FogView } from '../../src/core/contract/fog.js';
+import type { ImportView } from '../../src/core/contract/imports.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { DEFAULT_BASE, DEMO_DIST, ROOT, siteHits } from '../../web/demo/site.js';
 import type { CrewView } from '../../src/core/contract/crew.js';
@@ -227,6 +228,44 @@ test.describe('demo site', () => {
     await page.keyboard.press('Escape');
     for (let i = 0; i <= r!.index; i++) await page.locator('#view').press(']');
     await expect(page.locator('#summary')).toContainText(fogLine(r!.counts.fogged, r!.counts.haze));
+  });
+
+  test('a file\'s connections from the directory view: what imports it, what it imports, and a row followed and back (#212)', async ({ page }) => {
+    const imports = baked<ImportView>('/api/imports');
+    // the file most imported that imports something too: every column has rows
+    const ins = (id: string) => imports?.links.filter((l) => l.to === id) ?? [];
+    const outs = (id: string) => imports?.links.filter((l) => l.from === id) ?? [];
+    const file = imports?.files.filter((f) => ins(f.fileId).length > 0 && outs(f.fileId).length > 0)
+      .sort((a, b) => ins(b.fileId).length - ins(a.fileId).length || (a.path < b.path ? -1 : 1))[0];
+    test.skip(!imports || !file, 'the dataset has no import view with a file both imported and importing');
+    const name = (id: string) => { const p = imports!.files.find((f) => f.fileId === id)!.path; return p.slice(p.lastIndexOf('/') + 1); };
+    const v = await visit(page);
+    await play(v);
+    await page.keyboard.press('Escape'); // the legend
+    await page.click('#tree-toggle');
+    const parts = file!.path.split('/');
+    for (const [i, dir] of parts.slice(0, -1).entries()) {
+      await page.locator(`#tree .row.dir[aria-level="${i + 1}"]`, { has: page.locator('.name', { hasText: new RegExp(`^${dir.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/$`) }) }).click();
+    }
+    const row = page.locator(`#tree .row.file[aria-level="${parts.length}"]`, { has: page.locator('.name', { hasText: parts.at(-1)! }) }).first();
+    await row.click();
+    await row.focus();
+    await page.keyboard.press('c');
+    const col = (c: string) => page.locator(`#connections .col.${c}`);
+    await expect(col('file')).toContainText(file!.path);
+    for (const l of ins(file!.fileId).slice(0, 8)) await expect(col('in')).toContainText(name(l.from));
+    for (const l of outs(file!.fileId)) await expect(col('out')).toContainText(name(l.to));
+    // Enter follows the first in row; Backspace comes back; Escape closes it and brings the tree back
+    await page.keyboard.press('Enter');
+    await expect(col('file')).not.toContainText(file!.path);
+    await expect(page.locator('#connections .trail')).toBeVisible();
+    await page.keyboard.press('Backspace');
+    await expect(col('file')).toContainText(file!.path);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#connections')).toBeHidden();
+    await expect(page.locator('#tree')).toBeVisible();
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
   });
 
   test("clicking a piece of debris opens its panel: its branch, its kind and the commands to copy, none of them run (R13)", async ({ page }) => {

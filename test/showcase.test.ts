@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { privacyHits, servedTexts } from '../.claude/skills/visual-proof/scripts/privacy.js';
 import type { CoChangeView } from '../src/core/contract/cochange.js';
+import type { ImportView } from '../src/core/contract/imports.js';
 import type { CrewDetail, CrewView } from '../src/core/contract/crew.js';
 import type { DroneDetail, DroneView } from '../src/core/contract/drones.js';
 import type { BeaconView } from '../src/core/contract/beacons.js';
@@ -167,6 +168,7 @@ describe('showcase fixture data', () => {
       expect((await c.crew()).total).toBeGreaterThan(0);
       expect((await c.beacons()).beacons.length).toBeGreaterThan(0);
       expect((await c.cochange()).links.length).toBeGreaterThan(0);
+      expect((await c.imports()).links.length).toBeGreaterThan(0); // #212, through the view's own checks
       expect((await c.files()).files.length).toBe(snapshot.files.length);
       // R13: the debris and every piece's panel, through the view's own client and checks
       const debris = await c.debris();
@@ -253,6 +255,20 @@ describe('showcase fixture data', () => {
     expect(cc.links.some((l) => home.get(l.a) === home.get(l.b))).toBe(true);
     expect(cc.links.some((l) => home.get(l.a) !== home.get(l.b))).toBe(true);
     expect(cc.flags.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('has import edges for the connections panel, within and across planets, external ones counted, nothing unread (#212)', () => {
+    const v = read<ImportView>(manifest.routes['/api/imports']);
+    const home = new Map(v.files.map((f) => [f.fileId, f.home]));
+    expect(v.links.some((l) => home.get(l.from) === home.get(l.to))).toBe(true);
+    expect(v.links.some((l) => home.get(l.from) !== home.get(l.to))).toBe(true);
+    expect(v.external.length).toBeGreaterThan(0);
+    expect(v.unread).toEqual([]);
+    // a file both imported and importing, and one that co-changes with an import of its: the panel's three groups have rows
+    const cc = read<CoChangeView>(manifest.routes['/api/cochange']);
+    const linked = new Set(v.links.map((l) => [l.from, l.to].sort().join()));
+    expect(cc.links.some((l) => linked.has([l.a, l.b].sort().join()))).toBe(true);
+    expect(cc.links.some((l) => !linked.has([l.a, l.b].sort().join()))).toBe(true);
   });
 
   it('has the captain\'s log beacons', () => {

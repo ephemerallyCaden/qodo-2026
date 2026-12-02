@@ -14,6 +14,7 @@ import { readCoChange } from '../../../src/state/cochange.js';
 import { readCrew, readCrewDetail } from '../../../src/state/crew.js';
 import { readDebrisDetail, readDebrisView } from '../../../src/state/debris.js';
 import { readDiff, readUnseen } from '../../../src/state/diff.js';
+import { readImportView } from '../../../src/state/imports.js';
 import { readStateBytes, stateDir } from '../../../src/state/io.js';
 import { SHOWCASE_MANIFEST, showcaseFile, type ShowcaseManifest } from './manifest.js';
 import { buildShowcaseRepo, ROOT } from './repo.js';
@@ -112,6 +113,7 @@ async function build(work: string): Promise<{ files: Map<string, string>; repoDi
       [API.cochange]: put(showcaseFile('cochange'), await readCoChange(repo.dir)),
       [API.beacons]: put(showcaseFile('beacons'), await readBeacons(repo.dir)),
       [API.debris]: put(showcaseFile('debris'), debris),
+      [API.imports]: put(showcaseFile('imports'), await readImportView(repo.dir)),
     },
     droneDetail: {},
     crewDetail: {},

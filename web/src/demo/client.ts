@@ -14,7 +14,7 @@ import type { DebrisDetailResult } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult } from '../../../src/core/contract/drones.js';
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCrewDetail } from '../crew/check.js';
-import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource, ViewError, type DataClient } from '../data/client.js';
+import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseImports, parseLayout, parseTreeSource, ViewError, type DataClient } from '../data/client.js';
 import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
@@ -266,8 +266,11 @@ export function demoClient(source: DemoSource): DemoClient {
     beacons: beaconsNow,
     beacon,
     cochange,
-    // #212: the demo dataset bakes no import view yet: said, never drawn as a file with no connections (Rule 1).
-    imports: () => Promise.reject(missing('import data')),
+    // #212: a dataset without it says so, never answered as a file with no connections (Rule 1).
+    imports: async () => {
+      if (!has(API.imports)) throw missing('import data');
+      return baked(API.imports, (t) => parseImports(t, SOURCE));
+    },
     files: async () => {
       if (!has(API.snapshot)) throw missing('file list');
       return filesOf();

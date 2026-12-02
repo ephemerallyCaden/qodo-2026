@@ -21,7 +21,7 @@ export interface DemoSource {
 }
 
 /** The GET routes a dataset may bake: everything but the writes (chart, beacon) and the event stream. */
-const BAKED: readonly string[] = [API.snapshot, API.layout, API.fog, API.drones, API.crew, API.beacons, API.cochange, API.debris];
+const BAKED: readonly string[] = [API.snapshot, API.layout, API.fog, API.drones, API.crew, API.beacons, API.cochange, API.debris, API.imports];
 /** The per-item routes, by the one query parameter that names the item (`at` is checked by the client, never baked). */
 const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.diff]: 'fileId', [API.droneDetail]: 'key', [API.crewDetail]: 'person', [API.debrisDetail]: 'id' };
 /** A data file: a plain name in the data folder, so a manifest can't point outside it. */

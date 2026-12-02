@@ -91,6 +91,46 @@ const NOUNS: Record<string, string> = {
   'test/e2e/smoke.test.ts': 'Smoke',
 };
 
+/**
+ * #212: each source file's import lines, written once at the top when the file is created, so the connections
+ * panel has edges to show: relative imports the scan resolves to files here (ESM `./x.js` naming `x.ts`), and a
+ * few packages it counts as external. Invented, like the rest; the names are block 0's exports.
+ */
+const IMPORTS_OF: Record<string, readonly string[]> = {
+  'src/index.ts': ["import { loadEndpointDraft } from './api/server.js';", "import { loadPaletteDraft } from './ui/theme.js';", "import { loadSessionDraft } from './auth/session.js';"],
+  'src/core/events.ts': ["import { loadFailureDraft } from './errors.js';"],
+  'src/core/events.test.ts': ["import { expect, test } from 'vitest';", "import { loadEventDraft } from './events.js';"],
+  'src/sync/queue.ts': ["import { loadEventDraft } from '../core/events.js';", "import { loadSettingDraft } from '../core/config.js';"],
+  'src/sync/conflict.ts': ["import { loadJobDraft } from './queue.js';"],
+  'src/sync/offline.ts': ["import { loadJobDraft } from './queue.js';", "import { loadFailureDraft } from '../core/errors.js';"],
+  'src/api/server.ts': ["import { createServer } from 'node:http';", "import { loadUserRouteDraft } from './routes/users.js';",
+    "import { loadSettingDraft } from '../core/config.js';"],
+  'src/api/routes/users.ts': ["import { loadUserShapeDraft } from '../schema/users.js';", "import { loadEventDraft } from '../../core/events.js';"],
+  'src/api/routes/users.test.ts': ["import { expect, test } from 'vitest';", "import { loadUserRouteDraft } from './users.js';"],
+  'src/api/routes/orders.ts': ["import { loadOrderShapeDraft } from '../schema/orders.js';", "import { loadInvoiceDraft } from '../../billing/invoice.js';"],
+  'src/api/routes/login.ts': ["import { loadSessionDraft } from '../../auth/session.js';", "import { loadPasswordDraft } from '../../auth/password.js';"],
+  'src/billing/invoice.ts': ["import { loadTaxRateDraft } from './tax.js';", "import { loadSettingDraft } from '../core/config.js';"],
+  'src/billing/invoice.test.ts': ["import { expect, test } from 'vitest';", "import { loadInvoiceDraft } from './invoice.js';"],
+  'src/billing/refunds.ts': ["import { loadInvoiceDraft } from './invoice.js';", "import { loadEventDraft } from '../core/events.js';"],
+  'src/legacy/importer.ts': ["import { loadXmlNodeDraft } from './xml.js';", "import { loadCsvRowDraft } from './csv.js';", "import { parse } from 'csv-parse/sync';"],
+  'src/legacy/export.ts': ["import { loadXmlNodeDraft } from './xml.js';"],
+  'src/ui/components/modal.ts': ["import { loadButtonDraft } from './button.js';", "import { loadPaletteDraft } from '../theme.js';"],
+  'src/ui/components/table.ts': ["import { loadPaletteDraft } from '../theme.js';"],
+  'src/ui/components/table.test.ts': ["import { expect, test } from 'vitest';", "import { loadTableDraft } from './table.js';"],
+  'src/ui/pages/home.ts': ["import { loadButtonDraft } from '../components/button.js';", "import { loadTableDraft } from '../components/table.js';",
+    "import { loadUserRouteDraft } from '../../api/routes/users.js';"],
+  'src/ui/pages/settings.ts': ["import { loadModalDraft } from '../components/modal.js';", "import { loadRoleDraft } from '../../auth/roles.js';"],
+  'src/auth/session.ts': ["import { loadTokenDraft } from './tokens.js';", "import { loadEventDraft } from '../core/events.js';"],
+  'src/auth/session.test.ts': ["import { expect, test } from 'vitest';", "import { loadSessionDraft } from './session.js';"],
+  'src/auth/tokens.test.ts': ["import { expect, test } from 'vitest';", "import { loadTokenDraft } from './tokens.js';"],
+  'src/auth/password.ts': ["import { loadFailureDraft } from '../core/errors.js';"],
+  'src/auth/password.test.ts': ["import { expect, test } from 'vitest';", "import { loadPasswordDraft } from './password.js';"],
+  'src/auth/roles.test.ts': ["import { expect, test } from 'vitest';", "import { loadRoleDraft } from './roles.js';"],
+  'scripts/release.ts': ["import { loadAppDraft } from '../src/index.js';"],
+  'scripts/seed.ts': ["import { loadUserShapeDraft } from '../src/api/schema/users.js';", "import { loadOrderShapeDraft } from '../src/api/schema/orders.js';"],
+  'test/e2e/smoke.test.ts': ["import { expect, test } from 'vitest';", "import { loadAppDraft } from '../../src/index.js';"],
+};
+
 const kindOf = (path: string) => (path.endsWith('.md') ? 'md' : /\.test\.ts$/.test(path) ? 'test' : 'ts');
 
 // ---- Agent session logs, in the Claude Code v2.1.31x shape of test/fixtures/claude (invented content only) ----
@@ -147,7 +187,8 @@ export async function buildShowcaseRepo(work: string): Promise<ShowcaseRepo> {
   const grow = (path: string, n: number): string[] => {
     const noun = NOUNS[path];
     if (noun === undefined) throw new Error(`no noun for ${path}`);
-    const added: string[] = [];
+    // A new file starts with its import lines (#212).
+    const added: string[] = files.has(path) ? [] : [...(IMPORTS_OF[path] ?? [])];
     for (let i = 0; i < n; i++) {
       const k = blocks.get(path) ?? 0;
       blocks.set(path, k + 1);
@@ -169,7 +210,7 @@ export async function buildShowcaseRepo(work: string): Promise<ShowcaseRepo> {
   /** Changes the limit in block `k` of a source file to `value`: a changed line, so its diff shows a removal too. */
   const tweak = (path: string, k: number, value: number) => {
     const lines = [...files.get(path)!];
-    const i = lines.findIndex((l, j) => j >= k * 5 && /^export const \w+Limit = \d+;$/.test(l));
+    const i = lines.findIndex((l, j) => j >= (IMPORTS_OF[path]?.length ?? 0) + k * 5 && /^export const \w+Limit = \d+;$/.test(l));
     if (i < 0) throw new Error(`no limit in block ${k} of ${path}`);
     lines[i] = lines[i]!.replace(/= \d+;$/, `= ${value};`);
     set(path, lines);
