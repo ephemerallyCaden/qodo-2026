@@ -34,7 +34,12 @@ async function visit(page: Page): Promise<{ posts: string[]; offsite: string[]; 
   await page.getByRole('button', { name: 'Play' }).click();
   await expect(page.locator('#demo-title')).toBeHidden();
   await expect(page.locator('#summary')).toContainText('planets:', { timeout: 60_000 });
-  await page.keyboard.press('Escape'); // the legend
+  // The first-run tour (onboarding O8, #280) opens after Play and makes the map inert while a card is open, so
+  // a key pressed before it opens is lost and one pressed while it is open never reaches the map. Wait for it,
+  // skip it with Escape, and see it gone before driving the map (as test/render/demo.spec.ts and the monitor's journey do).
+  await expect(page.locator('#tour')).toBeVisible({ timeout: 60_000 }); // once the drones, crew and debris are in
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#tour')).toBeHidden();
   return v;
 }
 
