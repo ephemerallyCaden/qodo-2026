@@ -15,7 +15,9 @@ import { byId } from '../ui/dom.js';
 import { Hud } from '../ui/hud.js';
 import type { View } from '../view.js';
 import { demoClient, type DemoClient } from './client.js';
-import { Legend, paintAll, showBadge, titleScreen } from './page.js';
+import { paintAll } from '../ui/bitmap.js';
+import { helpParts, Legend } from '../ui/legend.js';
+import { showBadge, titleScreen } from './page.js';
 import { DemoView } from './view.js';
 import { staticSource } from './source.js';
 
@@ -93,8 +95,9 @@ async function main(): Promise<void> {
   view.showHelp = true; // the still hid the help line and the info lines; live mode shows them
   view.showInfo = true;
   byId('stage').inert = false;
-  const legend = new Legend();
-  legend.release = () => view.pass.canvas.focus({ preventScroll: true });
+  // The legend is the product's help panel (O6), opened from the badge as well as the HUD's help control.
+  const legend = new Legend(helpParts());
+  legend.addToggle(byId<HTMLButtonElement>('demo-legend-toggle'));
   let dpr = devicePixelRatio || 1;
   addEventListener('resize', () => {
     if ((devicePixelRatio || 1) === dpr) return;
@@ -104,8 +107,9 @@ async function main(): Promise<void> {
   });
   hud.show(); // it keeps the review panel under the HUD (style.css --hud-bottom, #250)
   showBadge();
-  await runLive(view, hud, client); // it hands keyboard focus to the map once the system is in
-  legend.open(); // then the legend takes it, and gives it back to the map when it closes
+  // It hands keyboard focus to the map once the system is in, then the first-run tour takes it (O8), and gives it
+  // back when it ends; the legend stays one click away on the badge.
+  await runLive(view, hud, client, { help: legend });
 }
 
 void main();

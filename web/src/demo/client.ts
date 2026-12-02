@@ -13,6 +13,7 @@ import type { CrewDetailResult } from '../../../src/core/contract/crew.js';
 import type { DebrisDetailResult } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult } from '../../../src/core/contract/drones.js';
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
+import { TOUR_SCHEMA } from '../../../src/core/contract/tour.js';
 import { checkCrewDetail } from '../crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseImports, parseLayout, parseTreeSource, ViewError, type DataClient } from '../data/client.js';
 import { checkDebrisDetail } from '../debris/check.js';
@@ -64,6 +65,7 @@ export function demoClient(source: DemoSource): DemoClient {
   const notes: Beacon[] = [];
   const replaced = new Set<FileId>();
   let writes = 0;
+  let tourSeen = false;
   const listeners = new Set<(ev: LiveEvent) => void>();
   /** The event the server's watcher sends after a write, on the next task, as a real one arrives after the answer. */
   const raise = (ev: LiveEvent) => { setTimeout(() => { for (const l of listeners) l(ev); }, 0); };
@@ -275,6 +277,10 @@ export function demoClient(source: DemoSource): DemoClient {
       if (!has(API.snapshot)) throw missing('file list');
       return filesOf();
     },
+    // The first-run tour (onboarding O8): shown after Play on every visit, its "seen" kept for the visit only.
+    // It isn't one of the visit's writes (wrote()): nothing of the map changes.
+    tour: async () => ({ schemaVersion: TOUR_SCHEMA, seen: tourSeen }),
+    tourSeen: async () => { tourSeen = true; return { schemaVersion: TOUR_SCHEMA, seen: true }; },
     // No server, so no stream: the only events are the ones this visit's own writes raise.
     follow(onEvent) {
       listeners.add(onEvent);

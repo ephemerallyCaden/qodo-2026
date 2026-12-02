@@ -88,11 +88,15 @@ const notBlank = (f: Frame) => {
 };
 const same = (a: Frame, b: Frame) => a.width === b.width && a.height === b.height && Buffer.from(a.rgba).equals(Buffer.from(b.rgba));
 
-/** Presses Play and waits until the live view has drawn its system (the summary says what it shows). */
+/**
+ * Presses Play and waits until the live view has drawn its system (the summary says what it shows) and the
+ * first-run tour (onboarding O8) has opened over it, holding the keyboard: Escape skips it.
+ */
 async function play(v: Visit): Promise<void> {
   await v.page.getByRole('button', { name: 'Play' }).click();
   await expect(v.page.locator('#demo-title')).toBeHidden();
   await expect(v.page.locator('#summary')).toContainText('planets:', { timeout: 60_000 }); // SwiftShader compiles every shader first
+  await expect(v.page.locator('#tour')).toBeVisible({ timeout: 60_000 }); // once the drones, crew and debris are in
 }
 
 /**
@@ -161,12 +165,21 @@ test.describe('demo site', () => {
     expect(v.errors).toEqual([]);
   });
 
-  test('Play starts the real view: a frame that is not blank and moves, the badge and the legend', async ({ page }) => {
+  test('Play starts the real view: a frame that is not blank and moves, the badge, the tour and the legend', async ({ page }) => {
     const v = await visit(page);
     await play(v);
     await expect(page.locator('#demo-badge')).toBeVisible();
     await expect(page.locator('#demo-badge')).toContainText('Demo: invented data');
-    const legend = page.locator('#demo-legend');
+    // the first-run tour holds the keyboard; Escape skips it and hands it to the map
+    await expect(page.locator('#tour-title')).toContainText('welcome aboard, captain');
+    await expect(page.locator('#tour [data-key="next"]')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tour')).toBeHidden();
+    await expect(page.locator('#view')).toBeFocused();
+    // the legend is one click away on the badge
+    const legend = page.locator('#help-panel');
+    await expect(legend).toBeHidden();
+    await page.locator('#demo-legend-toggle').click();
     await expect(legend).toBeVisible();
     await expect(legend).toContainText('fog of war');
     await page.keyboard.press('Escape');
@@ -183,10 +196,52 @@ test.describe('demo site', () => {
     expect(v.errors).toEqual([]);
   });
 
+  test('the first-run tour after Play walks every card by keyboard, each inside the window and over no control, panel or the badge (O8)', async ({ page }) => {
+    const v = await visit(page);
+    await play(v);
+    const box = (sel: string) => page.evaluate((q) => {
+      const e = document.querySelector<HTMLElement>(q);
+      if (!e || e.hidden || e.closest('[hidden]')) return null;
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 ? { x: r.left, y: r.top, w: r.width, h: r.height } : null;
+    }, sel);
+    const clear = async () => {
+      const c = await box('#tour');
+      if (!c) return ['no card'];
+      const win = page.viewportSize()!;
+      const out = c.x < 0 || c.y < 0 || c.x + c.w > win.width || c.y + c.h > win.height ? ['outside the window'] : [];
+      for (const sel of ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle', '#demo-badge', '#panel', '#drone-panel', '#crew-panel', '#debris-panel']) {
+        const b = await box(sel);
+        if (b && Math.min(c.x + c.w, b.x + b.w) > Math.max(c.x, b.x) && Math.min(c.y + c.h, b.y + b.h) > Math.max(c.y, b.y)) out.push(`covers ${sel}`);
+      }
+      return out;
+    };
+    const titles: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const t = (await page.locator('#tour-title .sr').textContent()) ?? '';
+      titles.push(t);
+      await expect.poll(clear, { message: t }).toEqual([]);
+      await expect(page.locator('#tour [data-key="next"]')).toBeFocused();
+      const last = (await page.locator('#tour [data-key="next"]').getAttribute('data-text')) === 'finish';
+      await page.keyboard.press('Enter');
+      if (last) break;
+      await expect(page.locator('#tour-title .sr')).not.toHaveText(t);
+    }
+    expect(titles).toEqual(['welcome aboard, captain', 'fog of war', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
+    await expect(page.locator('#tour')).toBeHidden();
+    await expect(page.locator('#view')).toBeFocused();
+    // the visit's "seen" is in memory: nothing was sent, and a new visit shows it again
+    expect(v.requests.filter((q) => q.method !== 'GET' || !q.path.startsWith(DEFAULT_BASE))).toEqual([]);
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
+    await page.reload();
+    await play(v);
+  });
+
   test('focusing a planet shows its name and file count (the monitor\'s journey)', async ({ page }) => {
     const v = await visit(page);
     await play(v);
-    await page.keyboard.press('Escape'); // the legend
+    await page.keyboard.press('Escape'); // the tour
     await page.locator('#view').press(']');
     const p = bakedLayout().planets[0]!;
     const n = p.surface.settlements.length;
@@ -202,7 +257,7 @@ test.describe('demo site', () => {
     test.skip(r === null, 'the dataset has no planet with an unseen file and its diff');
     const v = await visit(page);
     await play(v);
-    await page.keyboard.press('Escape'); // the legend
+    await page.keyboard.press('Escape'); // the tour
     const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
     const fogLine = (fogged: number, haze: number) => `uncharted: ${fogged} of ${files(r!.counts.total)}; ${haze} misted (read)`;
     for (let i = 0; i <= r!.index; i++) await page.locator('#view').press(']');
@@ -225,7 +280,7 @@ test.describe('demo site', () => {
     // and a reload starts from the dataset again
     await page.reload();
     await play(v);
-    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape'); // the tour, again: a reload starts the visit over
     for (let i = 0; i <= r!.index; i++) await page.locator('#view').press(']');
     await expect(page.locator('#summary')).toContainText(fogLine(r!.counts.fogged, r!.counts.haze));
   });
@@ -273,7 +328,7 @@ test.describe('demo site', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' }); // the view's clock holds at frame 0 and focus cuts
     const v = await visit(page);
     await play(v);
-    await page.keyboard.press('Escape'); // the legend
+    await page.keyboard.press('Escape'); // the tour
     await expect(page.locator('#debris-hud')).toContainText('debris: ');
     await expect(page.locator('#crew-hud')).toContainText('crew:'); // the ship is drawn, so Home framed it
     const box = (await page.locator('#view').boundingBox())!;
@@ -310,7 +365,9 @@ test.describe('demo site', () => {
   test('a display change while the legend is open keeps its keyboard focus, so Escape still closes it (Qodo PR249 f215e7b5)', async ({ page }) => {
     const v = await visit(page);
     await play(v);
-    const legend = page.locator('#demo-legend');
+    await page.keyboard.press('Escape'); // the tour
+    await page.locator('#demo-legend-toggle').click();
+    const legend = page.locator('#help-panel');
     const close = legend.locator('[data-key="close"]');
     await expect(close).toBeFocused();
     // browser zoom changes the device pixel ratio, which redraws the legend's pictures

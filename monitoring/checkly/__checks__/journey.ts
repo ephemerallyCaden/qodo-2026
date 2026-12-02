@@ -113,7 +113,10 @@ export async function journey(page: Page, planet: { path: string; files: number 
   await expect(page.locator('#demo-title')).toBeHidden();
   await expect(page.locator('#summary')).toContainText('planets:', { timeout: 60_000 });
   await expect(page.locator('#demo-badge')).toContainText('Demo: invented data');
-  await page.keyboard.press('Escape'); // the legend, which opens with Play
+  // What Play opens holds the keyboard: the first-run tour (onboarding O8), or the legend on a demo built before it.
+  // Wait for it, so Escape always closes it and never races it.
+  await page.locator('#tour, #demo-legend').first().waitFor({ state: 'visible', timeout: 60_000 });
+  await page.keyboard.press('Escape');
   // a drawn frame, not a blank canvas
   const shot = pixels(await page.locator('#view').screenshot());
   const colours = new Set<number>();

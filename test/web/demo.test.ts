@@ -162,6 +162,20 @@ describe('demo client', () => {
     await expect(bad.fog()).rejects.toThrow(/not JSON/);
   });
 
+  it('keeps the first-run tour\'s "seen" in memory for the visit (O8): unseen at first, seen once it ends, never a write or a fetch', async () => {
+    const c = client();
+    const events: LiveEvent[] = [];
+    c.follow((e) => events.push(e), () => {});
+    expect(await c.tour!()).toEqual({ schemaVersion: 'tour.1', seen: false });
+    expect(await c.tourSeen!()).toEqual({ schemaVersion: 'tour.1', seen: true });
+    expect(await c.tour!()).toEqual({ schemaVersion: 'tour.1', seen: true });
+    expect(await client().tour!()).toEqual({ schemaVersion: 'tour.1', seen: false }); // a new visit sees it again
+    expect(c.wrote()).toBe(false); // nothing of the map changed
+    await vi.runAllTimersAsync();
+    expect(events).toEqual([]);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('charts a file in memory: the fog, the counts, the unseen list and the diff follow, as the server\'s would', async () => {
     const c = client();
     const events: LiveEvent[] = [];
