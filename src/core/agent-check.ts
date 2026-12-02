@@ -1,0 +1,185 @@
+// The agent's output schemas (docs/contracts/agent-bridge.md §5), sent as `--json-schema`, and the pure
+// re-checks every answer goes through before anything uses it. The agent's output is untrusted: a
+// question that fails a check is dropped and counted, never repaired. Pure and isomorphic: the bridge,
+// the quiz engine and the demo (client-side) share it.
+import { canonicalJson } from './canonical-json.js';
+import type { AgentCite, AgentQuestion, LineRange } from './contract/agent.js';
+import { sha256Hex } from './hash.js';
+
+export const MIN_QUESTIONS = 6;
+export const MAX_QUESTIONS = 8;
+export const MAX_PROMPT = 300;
+export const MAX_CHOICE = 120;
+export const MAX_EXPLANATION = 400;
+export const MAX_CITE_SPAN = 40;
+export const MIN_BULLETS = 2;
+export const MAX_BULLETS = 5;
+export const MAX_BULLET = 160;
+/** Fewer usable questions than this, or none hard, or none point, triggers the one retry. */
+export const MIN_USABLE = 3;
+
+/** Quiz and debrief output (§5). The re-check below is stricter (e.g. choice-only fields). */
+export const QUESTIONS_SCHEMA = {
+  type: 'object',
+  properties: {
+    questions: {
+      type: 'array',
+      minItems: MIN_QUESTIONS,
+      maxItems: MAX_QUESTIONS,
+      items: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['choice', 'point'] },
+          difficulty: { type: 'integer', enum: [1, 2, 3] },
+          prompt: { type: 'string', maxLength: MAX_PROMPT },
+          choices: { type: 'array', items: { type: 'string', maxLength: MAX_CHOICE }, minItems: 4, maxItems: 4, description: "choice only: 4 distinct options" },
+          answer: { type: 'integer', minimum: 0, maximum: 3, description: "choice only: the index of the right option" },
+          cite: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'the file path exactly as given' },
+              startLine: { type: 'integer', minimum: 1 },
+              endLine: { type: 'integer', minimum: 1 },
+            },
+            required: ['path', 'startLine', 'endLine'],
+            additionalProperties: false,
+          },
+          explanation: { type: 'string', maxLength: MAX_EXPLANATION },
+        },
+        required: ['kind', 'difficulty', 'prompt', 'cite', 'explanation'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['questions'],
+  additionalProperties: false,
+} as const;
+
+/** Teammate summary output (§5). */
+export const SUMMARY_SCHEMA = {
+  type: 'object',
+  properties: {
+    bullets: { type: 'array', items: { type: 'string', maxLength: MAX_BULLET }, minItems: MIN_BULLETS, maxItems: MAX_BULLETS },
+  },
+  required: ['bullets'],
+  additionalProperties: false,
+} as const;
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v);
+
+/**
+ * Control characters (other than a newline or tab where `multiline`) and bidi overrides are refused: the
+ * text is shown as-is, and an override could make a choice read as something else.
+ */
+const BIDI = /[\u202A-\u202E\u2066-\u2069]/u;
+function plainText(v: unknown, max: number, multiline: boolean): v is string {
+  if (typeof v !== 'string' || v.trim() === '' || v.length > max || BIDI.test(v)) return false;
+  for (const ch of v) {
+    const c = ch.codePointAt(0)!;
+    if ((c < 0x20 || (c >= 0x7f && c <= 0x9f)) && !(multiline && (ch === '\n' || ch === '\t'))) return false;
+  }
+  return true;
+}
+
+/** A file the agent was sent: its path, its blob's lines, and (change quiz, debrief) its new-side hunks. */
+export interface CheckFile { path: string; lines: readonly string[]; ranges?: readonly LineRange[] }
+
+export interface CheckOptions {
+  /** Change quizzes and debriefs: every cite must intersect one of its file's `ranges`. */
+  change: boolean;
+  /** Prompts already asked this quiz (a retry gets fresh questions): a repeat is dropped. */
+  avoid?: readonly string[];
+}
+
+const QUESTION_KEYS = new Set(['kind', 'difficulty', 'prompt', 'choices', 'answer', 'cite', 'explanation']);
+
+/** Whether `cite` is a real range of a file that was sent (§5). Null when it's fine, else why not. */
+export function citeProblem(cite: unknown, files: readonly CheckFile[], change: boolean): string | null {
+  if (!isObject(cite) || Object.keys(cite).sort().join(',') !== 'endLine,path,startLine') return 'cite shape';
+  const { path, startLine, endLine } = cite;
+  const file = files.find((f) => f.path === path);
+  if (!file) return 'cite names a file that was not sent';
+  if (!isInt(startLine) || !isInt(endLine) || startLine < 1 || endLine < startLine || endLine > file.lines.length) return 'cite outside the file';
+  if (endLine - startLine + 1 > MAX_CITE_SPAN) return 'cite too long';
+  if (!file.lines.slice(startLine - 1, endLine).some((l) => l.trim() !== '')) return 'cite has only blank lines';
+  if (change && !(file.ranges ?? []).some(([a, b]) => startLine <= b && a <= endLine)) return 'cite outside the change';
+  return null;
+}
+
+/** One question's problem, or null when it's usable. */
+export function questionProblem(q: unknown, files: readonly CheckFile[], opts: CheckOptions): string | null {
+  if (!isObject(q) || Object.keys(q).some((k) => !QUESTION_KEYS.has(k))) return 'question shape';
+  const { kind, difficulty, prompt, choices, answer, cite, explanation } = q;
+  if (kind !== 'choice' && kind !== 'point') return 'kind';
+  if (difficulty !== 1 && difficulty !== 2 && difficulty !== 3) return 'difficulty';
+  if (!plainText(prompt, MAX_PROMPT, true)) return 'prompt';
+  if (!plainText(explanation, MAX_EXPLANATION, true)) return 'explanation';
+  if (kind === 'choice') {
+    if (!Array.isArray(choices) || choices.length !== 4 || !choices.every((c) => plainText(c, MAX_CHOICE, false))) return 'choices';
+    if (new Set((choices as string[]).map((c) => c.trim())).size !== 4) return 'choices not distinct';
+    if (!isInt(answer) || answer < 0 || answer > 3) return 'answer';
+  } else if (choices !== undefined || answer !== undefined) {
+    return 'point question with choices';
+  }
+  if (opts.avoid?.includes(prompt)) return 'already asked';
+  return citeProblem(cite, files, opts.change);
+}
+
+export interface QuestionsCheck {
+  /** The usable questions, in the agent's order, copied to exactly the contract's fields. */
+  questions: AgentQuestion[];
+  /** Questions dropped by a check (an unusable answer as a whole counts as none dropped). */
+  dropped: number;
+  /** Fewer than MIN_USABLE usable, or none at difficulty 3, or none of kind 'point': ask once more. */
+  retry: boolean;
+}
+
+/** §5's re-check of a quiz or debrief answer. Repeated prompts keep their first. */
+export function checkQuestions(answer: unknown, files: readonly CheckFile[], opts: CheckOptions): QuestionsCheck {
+  const list = isObject(answer) && Object.keys(answer).join() === 'questions' && Array.isArray(answer['questions']) ? answer['questions'] as unknown[] : null;
+  if (list === null) return { questions: [], dropped: 0, retry: true };
+  const questions: AgentQuestion[] = [];
+  const seen = new Set<string>();
+  let dropped = 0;
+  for (const q of list.slice(0, MAX_QUESTIONS)) {
+    if (questionProblem(q, files, opts) !== null || seen.has((q as { prompt: string }).prompt)) {
+      dropped++;
+      continue;
+    }
+    const v = q as unknown as AgentQuestion;
+    seen.add(v.prompt);
+    const cite: AgentCite = { path: v.cite.path, startLine: v.cite.startLine, endLine: v.cite.endLine };
+    questions.push(v.kind === 'choice'
+      ? { kind: 'choice', difficulty: v.difficulty, prompt: v.prompt, choices: [...v.choices!] as [string, string, string, string], answer: v.answer!, cite, explanation: v.explanation }
+      : { kind: 'point', difficulty: v.difficulty, prompt: v.prompt, cite, explanation: v.explanation });
+  }
+  dropped += Math.max(0, list.length - MAX_QUESTIONS);
+  const retry = questions.length < MIN_USABLE || !questions.some((q) => q.difficulty === 3) || !questions.some((q) => q.kind === 'point');
+  return { questions, dropped, retry };
+}
+
+/** A question's identity for `quiz-flags.json`: sha256 of its canonical JSON, first 16 hex. */
+export const questionHash = (q: AgentQuestion): string => sha256Hex(canonicalJson(q)).slice(0, 16);
+
+/** Whether a clicked line (1-based) answers a point question: inside its cite range. */
+export const pointHits = (cite: AgentCite, line: number): boolean => isInt(line) && line >= cite.startLine && line <= cite.endLine;
+
+/** The names a bullet puts in backticks. */
+const backticked = (s: string): string[] => [...s.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
+
+/**
+ * §5's re-check of a summary: 2..5 plain one-line bullets of at most 160 characters, and every
+ * backticked name must appear in the input the agent was given (so it can't name what it never saw).
+ */
+export function checkSummary(answer: unknown, input: string): { ok: true; bullets: string[] } | { ok: false; why: string } {
+  if (!isObject(answer) || Object.keys(answer).join() !== 'bullets' || !Array.isArray(answer['bullets'])) return { ok: false, why: 'summary shape' };
+  const bullets = answer['bullets'] as unknown[];
+  if (bullets.length < MIN_BULLETS || bullets.length > MAX_BULLETS) return { ok: false, why: 'bullet count' };
+  for (const b of bullets) {
+    if (!plainText(b, MAX_BULLET, false)) return { ok: false, why: 'bullet text' };
+    if (b.split('`').length % 2 === 0) return { ok: false, why: 'unbalanced backticks' };
+    if (backticked(b).some((name) => !input.includes(name))) return { ok: false, why: 'names something not in the input' };
+  }
+  return { ok: true, bullets: bullets as string[] };
+}
