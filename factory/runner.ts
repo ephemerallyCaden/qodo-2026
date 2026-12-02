@@ -702,7 +702,8 @@ class Tick {
       ticket: t, base: cfg.base, branch: this.branch, head: this.head!, summary: impl.summary, criteria: this.criteria,
       evidence: impl.criteria, checks: this.checks, sessionId: this.sessionId, turns: this.turns, costUsd: this.costUsd,
     });
-    const file = this.writeRunFile('pr-body.md', `${body}\n\n## Runner checks\n${this.checkLines().map((l) => `- ${l}`).join('\n')}`);
+    // The other gates (notes, disputes, Merge Risk) aren't settled yet; the run's summary comment gives them all.
+    const file = this.writeRunFile('pr-body.md', `${body}\n\n## Runner checks\n- ${wisdomLine(this.wisdom)}`);
     const out = await this.ghOk(['pr', 'create', '--repo', cfg.slug, '--base', cfg.base, '--head', this.branch, '--title', title, '--body-file', file], 'open the PR');
     const url = /https:\/\/github\.com\/\S+\/pull\/(\d+)/.exec(out);
     if (!url) throw new Stop('gh pr create printed no PR URL');
@@ -911,7 +912,7 @@ class Tick {
     };
   }
 
-  /** The runner's own gates, for the PR body and the run's summary. */
+  /** The runner's own gates, for the run's summary. */
   private checkLines(): string[] {
     const risk = !this.risk ? 'Merge Risk (Qodo): no completed review'
       : `Merge Risk (Qodo): ${this.risk.tier ?? 'not shown'}, on the review of \`${shortSha(this.risk.head)}\``;
