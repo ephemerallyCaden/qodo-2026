@@ -8,29 +8,32 @@ claude -p --safe-mode --model <agent.json model, default haiku>
   --system-prompt <kind system prompt> --json-schema <kind schema>
   --output-format json --tools "" --strict-mcp-config
   --setting-sources user --no-session-persistence
-  --permission-mode dontAsk --max-turns 3 --max-budget-usd 0.10 --disable-slash-commands
+  --permission-mode dontAsk --max-turns 4 --max-budget-usd 0.10 --disable-slash-commands
 stdin: instructions + fenced, line-numbered content
 cwd: os.homedir(); argv only, no shell; detached process group (SIGTERM, then SIGKILL after 5 s)
 ```
+- `--max-turns 4` (amended 2026-12-02): the real call (`test/fixtures/agent/quiz-real.json`) used all 3, so `error_max_turns` retries would be common. The $0.10 budget stays the backstop.
 - `--safe-mode` is required. It keeps the user's CLAUDE.md, rules, plugins, hooks, skills and MCP out.
 - `--setting-sources user` is required, because Bedrock auth lives in ~/.claude/settings.json. Never use `--bare` (it breaks OAuth users). Never set CLAUDE_CONFIG_DIR.
-- Env is an allowlist: factory's PASSED_ENV, plus `ANTHROPIC_*`, `CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}`, `AWS_*`, `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`, `HTTP(S)_PROXY`/`NO_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `XDG_CONFIG_HOME`, plus the user's PATH. Drop `CLAUDECODE`, `CLAUDE_CODE_*` session/messaging/child vars, `CLAUDE_PID`, `NODE_OPTIONS`, `GH_TOKEN` and `GITHUB_TOKEN`.
-- Binary, first match wins: `agent.json.cli` (absolute; set by the CLI only, never served), then `COMMET_AGENT_CLI`, then `claude` on PATH, then `~/.local/bin/claude`. Resolve with realpath and check X_OK.
+- Env is an allowlist: factory's PASSED_ENV, plus `ANTHROPIC_*`, `CLAUDE_CODE_USE_{BEDROCK,VERTEX,FOUNDRY}`, `AWS_*`, `CLOUD_ML_REGION`, `GOOGLE_APPLICATION_CREDENTIALS`, `HTTP(S)_PROXY`/`NO_PROXY` (and their lowercase spellings), `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `XDG_CONFIG_HOME`, plus the user's PATH. Drop `CLAUDECODE`, `CLAUDE_CODE_*` session/messaging/child vars, `CLAUDE_PID`, `NODE_OPTIONS`, `GH_TOKEN` and `GITHUB_TOKEN`.
+- Binary, first match wins: `agent.json.cli` (absolute; set by the CLI only, never served), then `COMMET_AGENT_CLI`, then `claude` on PATH (absolute entries only), then `~/.local/bin/claude`. Its realpath must be an executable regular file (X_OK), but the link itself is what runs (amended 2026-12-02): a toolbox launcher is one binary behind many links that dispatch on the name they're run by, and run by its realpath it refuses.
 - **Only `src/agent/exec.ts` spawns the agent** (enforced by a test).
 
 ## 2. Result classification
 Read the CLI's JSON (`type, subtype, is_error, structured_output, total_cost_usd, modelUsage, num_turns, terminal_reason`).
 - exit 0 and `is_error:false`: ok.
 - `is_error:true` and cost 0: an infra failure (`not-logged-in` when the text says "Not logged in", else `agent-error`). Not counted against the cap.
-- No JSON or an unknown option: `too-old` when the help lacks `--safe-mode` or `--json-schema`, else `agent-error`.
-- Timeout (90 s quiz/debrief, 60 s summary): `timeout`.
+- `is_error:true` with a cost (billed): `invalid-output` when the subtype is `max_turns` or `structured_output` (counted, and the one retry), else `agent-error` (counted).
+- No JSON or an unknown option: `too-old` when the help lacks `--safe-mode` or `--json-schema`, else `agent-error`. Not counted. The `too-old` verdict is remembered per binary (its path, size and mtime), so the status says it without running anything, and an update is noticed.
+- Timeout (90 s quiz/debrief, 60 s summary): `timeout`. Counted: the model may have run.
+- A CLI that can't start (ENOENT, EACCES): `not-installed`. Not counted.
 - **Model check:** `Object.keys(modelUsage)` is stored with every cache entry and shown in AgentStatus. If it isn't the requested model's family, the output is still used, but `AgentStatus.modelWarning` says which model ran.
 - **Older CLIs without `--safe-mode`/`--json-schema` are refused (`too-old`, "update Claude Code").** There is no fallback that would load the user's hooks.
 
 ## 3. State (all under `.git/commet/`, mode 0600, canonical JSON, written atomically; damaged or symlinked files refused, exit 5 / HTTP 500, never reset)
 - `agent.json`: `{ schemaVersion:'agent.1', consent:'granted'|'declined', dailyCap:1..500 (default 40), model:/^[A-Za-z0-9.\-\[\]]{1,64}$/ (default 'haiku'), cli?:absolute path }`. A missing file means unasked.
-- `agent-usage.json`: `{ schemaVersion:'agent-usage.1', day:'YYYY-MM-DD' (the server's local date), calls:n }`, under `agent.lock`. Cache hits and infra failures don't count; billed failures and the one retry do.
-- `agent-cache/<kind>/<sha256(kind|promptVersion|model|inputKey)>.json`: only the validated output, plus `{model, costUsd}`. The inputKey for each kind:
+- `agent-usage.json`: `{ schemaVersion:'agent-usage.1', day:'YYYY-MM-DD' (the server's local date), calls:n }`, under `agent.lock`. Cache hits, refusals (consent, the send filter) and infra failures don't count; billed failures, timeouts and the one retry do. A call is reserved under the lock before it runs and given back when it never reached the model, so two processes can't overrun the cap.
+- `agent-cache/<kind>/<sha256(kind|promptVersion|model|inputKey)>.json`: only the validated output, plus `{model, costMicroUsd}` (the cost in millionths of a dollar: canonical JSON holds integers only). An entry that no longer passes the checks is a miss and is replaced. The inputKey for each kind:
   - quiz: `blobSha + change.base + round`
   - debrief: `sessionKey + sorted (fileId, blobSha)`
   - summary: `person + newest window commit SHA + window`
@@ -52,7 +55,7 @@ teammateSummary(dir, { person, newestSha, rendered:string, range:{ from:Sha, to:
 ```
 **Amended 2026-12-02 (lead):** wherever this section says `dir`, a function takes `ctx: AgentContext` (`{ repoDir /* worktree root */, stateDir /* <git-common-dir>/commet */ }`) or just the state dir (`AgentDir`); the bridge itself reads only `stateDir`.
 
-Each call runs consent → cache → cap → build stdin → spawn → classify → validate. Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
+Each call runs consent → cache → build stdin (the send filter) → cap → spawn → classify → validate (amended 2026-12-02: the send filter runs before the cap, so a refused file never touches it). Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
 
 ## 5. Agent output schemas (sent as `--json-schema`, then re-checked by `src/core/agent-check.ts`)
 ```
@@ -82,6 +85,7 @@ Checks:
 ## 7. Routes (behind the existing R14 gates: Host, Origin, token, no CORS; `jsonBody` MAX_BODY 4096; exact `parseX` guards; 409 `{head}` for an unknown head)
 - `GET  /api/agent` → AgentStatus. No paths.
 - `POST /api/agent/consent {consent}` → AgentStatus.
+  - The view's card (`web/src/agent/consent.ts`, amended 2026-12-02): "Turn on" records `granted`; "Not now" records `declined`, and the next AI start the user makes asks again (never unprompted); Escape closes it and records nothing. "Not now" has the focus first.
 - `POST /api/quiz/start {mode:'file'|'change'|'debrief', at, fileId? | session?}` → one of:
   - `{ok, quizId, files:[{fileId,path}], question:QuestionView}`. A QuestionView has no answer and no cite.
   - 409 `unknown-head`.
@@ -93,7 +97,7 @@ Checks:
 - `POST /api/quiz/flag {quizId, questionId}` → `{ok, next?:QuestionView, done?}` (amended 2026-12-02: like an answer's, so a flag that empties the pool can end the quiz).
 - `GET  /api/quiz/file?fileId=&at=` → the HEAD blob's lines, for the point-at-a-line view, under the same sendable and size rules.
 - `POST /api/summary {person, at}` → `{ok, bullets, range}` or a refusal.
-- Generation routes are POST: they cost money and write state, and are never prefetched. The view shows a loading state, since a generation takes about 10–25 s.
+- Generation routes are POST: they cost money and write state, and are never prefetched. The view shows a loading state that says it takes about 30 s (amended 2026-12-02: the real haiku call took 33 s, with about 4.6k thinking tokens).
 
 ## 8. Quiz passes
 - Quiz sessions live in server memory: quizId → questions with answers, `at` and history. Answers never leave the server before the user answers.
