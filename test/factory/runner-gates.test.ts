@@ -1,7 +1,7 @@
 // The runner's gates added after the Nov 10 – Dec 2 run data: hard timers on its own checks, the
 // WIP limit, heartbeats and orphaned runs, the pre-build Codebase Wisdom check, the ticket's
 // decisions as Qodo review notes, disputes through @qodo and Qodo's Merge Risk tier.
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
@@ -181,5 +181,115 @@ describe('the WIP limit', () => {
     expect(withLocalConfig(defaults('/h', '/r', '/r/.git', 'o/r'), { wipLimit: 3 }).wipLimit).toBe(3);
     expect(withLocalConfig(defaults('/h', '/r', '/r/.git', 'o/r'), {}).wipLimit).toBe(0);
     for (const bad of ['-1', '2.5', '"3"']) expect(parseLocalConfig(`{"wipLimit": ${bad}}`)).toBe('"wipLimit" must be a whole number of open PRs, 0 for off');
+  });
+});
+
+describe('heartbeats and orphaned runs', () => {
+  const runsDir = (w: World) => join(w.commonDir, 'factory/runs');
+  /** An earlier run on #n, as its heartbeat left it. */
+  function earlierRun(w: World, n: number, hb: { pid: number; ms: number; ended?: boolean } | null): string {
+    const dir = join(runsDir(w), `20261109T110000Z-issue${n}`);
+    mkdirSync(dir, { recursive: true });
+    if (hb) writeFileSync(join(dir, 'heartbeat.json'), JSON.stringify({ ...hb, at: new Date(hb.ms).toISOString() }));
+    return dir;
+  }
+  const heartbeat = (dir: string) => JSON.parse(readFileSync(join(dir, 'heartbeat.json'), 'utf8')) as Record<string, unknown>;
+  const DEAD = 999_999;
+  const alive = (pid: number) => pid !== DEAD;
+
+  it('a claimed run writes its PID and the time in its run dir, beats between commands, and marks the end', async () => {
+    const w = world();
+    w.addIssue(24);
+    const beats: (() => void)[] = [];
+    let seen: Record<string, unknown> | null = null;
+    w.claude.push((x, args) => {
+      // Mid-run: the heartbeat names this process and was written moments ago; the timer beats too.
+      seen = heartbeat(w.runDir());
+      x.now += 5 * MIN;
+      beats.forEach((b) => b());
+      expect(heartbeat(w.runDir())).toMatchObject({ pid: 4242, ms: x.now });
+      return implementDone()(x, args);
+    });
+    expect(await w.tick({}, { pid: 4242, every: (fn, ms) => { expect(ms).toBe(MIN); beats.push(fn); return () => beats.splice(0); } })).toMatchObject({ state: 'done' });
+    expect(seen).toMatchObject({ pid: 4242, at: expect.any(String) });
+    expect(beats).toHaveLength(0);
+    expect(heartbeat(w.runDir())).toMatchObject({ pid: 4242, ended: true, ms: w.now });
+  });
+
+  it('a ticket whose run\'s process is gone is an orphaned run: agent-needs-help, one comment, the reason in the log', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    const dir = earlierRun(w, 21, { pid: DEAD, ms: w.now - MIN });
+    expect(await w.tick({}, { alive })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.help]);
+    expect(w.issues.get(21)!.comments).toEqual([expect.stringMatching(/^\*\*Orphaned run\.\*\* .*stopped mid-run.*\(its process 999999 is gone\)/s)]);
+    const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
+    expect(ticks.find((e) => e['event'] === 'orphan')).toMatchObject({ issue: 21, reason: 'orphaned run', why: 'its process 999999 is gone', run: '20261109T110000Z-issue21' });
+    expect(existsSync(join(dir, 'orphan-reported'))).toBe(true);
+  });
+
+  it('a stale heartbeat is an orphaned run even with its PID alive (a reused or wedged process)', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    earlierRun(w, 21, { pid: 4242, ms: w.now - 31 * MIN });
+    await w.tick({}, { alive });
+    expect(labels(w, 21)).toEqual([LABELS.help]);
+    expect(w.issues.get(21)!.comments[0]).toContain('its heartbeat is 31 min old');
+  });
+
+  it('a run that ended but left its ticket agent-working is an orphaned run', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    earlierRun(w, 21, { pid: 4242, ms: w.now - MIN, ended: true });
+    await w.tick({}, { alive });
+    expect(w.issues.get(21)!.comments[0]).toContain('its run ended without relabelling it');
+  });
+
+  it('a live run (fresh heartbeat, PID alive) is left alone, and nothing else is claimed beside it', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    w.addIssue(24);
+    earlierRun(w, 21, { pid: 4242, ms: w.now - 2 * MIN });
+    expect(await w.tick({}, { alive })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.working]);
+    expect(labels(w, 24)).toEqual([LABELS.ready]);
+    expect(w.issues.get(21)!.comments).toEqual([]);
+    expect(w.callsTo('claude')).toHaveLength(0);
+    const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
+    expect(ticks.find((e) => e['event'] === 'orphan-check')).toMatchObject({ issue: 21, live: true, pid: 4242 });
+  });
+
+  it('comments once: a relabel that failed is retried by the next tick without a second comment', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    earlierRun(w, 21, { pid: DEAD, ms: w.now - MIN });
+    w.editFailures = 1;
+    expect(await w.tick({}, { alive })).toMatchObject({ state: 'error' });
+    expect(labels(w, 21)).toEqual([LABELS.working]);
+    w.now += 15 * MIN;
+    expect(await w.tick({}, { alive })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.help]);
+    expect(w.issues.get(21)!.comments).toHaveLength(1);
+  });
+
+  it('never re-claims an orphaned ticket: the next tick leaves it with the human', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    earlierRun(w, 21, { pid: DEAD, ms: w.now - MIN });
+    await w.tick({}, { alive });
+    w.now += 15 * MIN;
+    expect(await w.tick({}, { alive })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.help]);
+    expect(w.callsTo('claude')).toHaveLength(0);
+    expect(w.issues.get(21)!.comments).toHaveLength(1);
+  });
+
+  it('a dry run only says it would', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    earlierRun(w, 21, { pid: DEAD, ms: w.now - MIN });
+    expect(await w.tick({ dryRun: true }, { alive })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.working]);
+    expect(w.issues.get(21)!.comments).toEqual([]);
   });
 });

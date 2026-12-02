@@ -245,6 +245,8 @@ export class World {
   proposalListOk = true;
   /** `gh pr list --base <base>` (the WIP limit's count) works. */
   prListOk = true;
+  /** The next this many `gh issue edit` calls fail. */
+  editFailures = 0;
   readonly evidenceDir = join(this.repoDir, '.archive/docs/hackathon/evidence');
   /** How the probe fares under claude's sandbox and under sandbox-exec: 'on' refuses what it should. */
   claudeSandbox: SandboxMode = 'on';
@@ -438,6 +440,7 @@ export class World {
       }));
     }
     if (a === 'issue' && b === 'edit') {
+      if (this.editFailures > 0 && this.editFailures--) return fail();
       const i = issue(args[2]!);
       i.labels.delete(flag('--remove-label'));
       i.labels.add(flag('--add-label'));

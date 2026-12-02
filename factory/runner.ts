@@ -3,7 +3,7 @@
 // publish its branch as a PR, then loop on CI and Qodo with at most two fix rounds.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   agentEnv, agentRecord, claudeArgs, fixPrompt, fixResult, implementPrompt, implementResult, isPrTitle, readClaude,
   systemPrompt, unmetCriteria, type AgentCall, type Disposition, type FixInput, type ImplementResult,
@@ -11,7 +11,8 @@ import {
 import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { guarded, GuardError } from './guard.js';
-import { redact, RunLog, stamp, type Clock } from './log.js';
+import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
+import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
 import { dispositionsComment, prBody, summaryComment, type CheckResult } from './report.js';
 import {
@@ -19,7 +20,7 @@ import {
   type CheckRun, type CiState, type Finding, type QodoState, type ReviewRun,
 } from './review.js';
 import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfile, worktreeGit, type SandboxPaths } from './sandbox.js';
-import { Shell } from './shell.js';
+import { Shell, type ShOptions } from './shell.js';
 import { acceptanceCriteria, branchStem, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
 
 export interface Deps {
@@ -28,6 +29,12 @@ export interface Deps {
   /** Base environment for every child process. */
   env: NodeJS.ProcessEnv;
   print: (line: string) => void;
+  /** This process, as a claimed run's heartbeat names it (default `process.pid`). */
+  pid?: number;
+  /** Whether a process exists (default `kill(pid, 0)`). */
+  alive?: (pid: number) => boolean;
+  /** Calls `fn` every `ms` until cancelled: the heartbeat between commands (default an unref'd interval). */
+  every?: (fn: () => void, ms: number) => () => void;
 }
 
 export type Outcome =
@@ -128,6 +135,8 @@ class Tick {
   private lastReview: Review | null = null;
   private dispositions: (Disposition & { round: number })[] = [];
   private files = 0;
+  /** Stops the heartbeat's timer; set while a claimed run is live. */
+  private stopBeat: (() => void) | null = null;
 
   constructor(private cfg: Config, private deps: Deps) {
     this.log = new RunLog(cfg.dryRun ? null : ticksFile(cfg), deps.clock, deps.print, machinePaths(cfg));
@@ -176,7 +185,10 @@ class Tick {
       '--repo', this.cfg.slug, '--state', 'open', '--search', `sort:created-asc label:${LABELS.ready},${LABELS.working}`,
       '--limit', '100', '--json', 'number,createdAt,labels'], 'list labelled issues'), 'labelled issues');
     const has = (i: (typeof list)[number], label: string) => !!i.labels?.some((l) => l.name === label);
-    for (const orphan of list.filter((i) => has(i, LABELS.working))) await this.sweep(orphan.number);
+    let live = false;
+    for (const claimed of list.filter((i) => has(i, LABELS.working))) live = (await this.sweep(claimed.number)) || live;
+    // One run at a time (R1): a live run outside the lock (its lockf gone) still owns the machine.
+    if (live) return null;
     const ready = list.filter((i) => has(i, LABELS.ready) && !has(i, LABELS.working));
     if (!ready.length) return null;
     ready.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.number - b.number));
@@ -196,20 +208,38 @@ class Tick {
   }
 
   /**
-   * A tick runs under the lock, so no live run owns an `agent-working` ticket: its run died
-   * (killed, rebooted, past the time cap). Hand it to the human rather than leave it claimed.
+   * A tick runs under the lock, so an `agent-working` ticket's run has normally died (killed,
+   * rebooted, past the time cap). Its heartbeat says: a gone PID, an ended run or a stale beat is an
+   * orphaned run, handed to the human with one comment and never re-claimed; a live one (a run
+   * whose lockf died under it) is left alone. True when the run is live.
    */
-  private async sweep(n: number): Promise<void> {
-    const action = `#${n} has ${LABELS.working} but no live run: relabel ${LABELS.help} and comment`;
-    if (this.cfg.dryRun) {
-      this.log.event('would', { action });
-      return;
+  private async sweep(n: number): Promise<boolean> {
+    const { cfg } = this;
+    const now = this.deps.clock.now();
+    const dir = latestRunDir(cfg.stateDir, n);
+    const state = runLiveness(dir ? readHeartbeat(dir) : null, now, cfg.heartbeatStaleMs, this.deps.alive ?? processAlive);
+    const run = dir ? basename(dir) : null;
+    if (state.live) {
+      this.log.event('orphan-check', { issue: n, live: true, pid: state.pid, run });
+      return true;
     }
-    this.log.event('orphan', { issue: n });
-    await this.post('issue', String(n), `The agent runner stopped mid-run on this ticket (killed, rebooted or past its time cap) ` +
-      `and could not report why. Its log is in \`.git/factory/runs/\` (the latest \`*-issue${n}\`). Re-apply \`${LABELS.ready}\` to retry.`,
-    join(this.cfg.stateDir, 'sweep', `${stamp(this.deps.clock.now())}-issue${n}`));
+    const action = `#${n} is an orphaned run (${state.why}): relabel ${LABELS.help} and comment once`;
+    if (cfg.dryRun) {
+      this.log.event('would', { action });
+      return false;
+    }
+    this.log.event('orphan', { issue: n, reason: 'orphaned run', why: state.why, run });
+    const sweepDir = join(cfg.stateDir, 'sweep');
+    const told = dir ? join(dir, ORPHAN_MARK) : join(sweepDir, `issue${n}-${ORPHAN_MARK}`);
+    if (!existsSync(told)) {
+      await this.post('issue', String(n), `**Orphaned run.** The agent runner stopped mid-run on this ticket (${state.why}) and could not report why. ` +
+        `Its log is in \`.git/factory/runs/\` (the latest \`*-issue${n}\`). The runner never re-claims it by itself: re-apply \`${LABELS.ready}\` to retry.`,
+      join(sweepDir, `${stamp(now)}-issue${n}`));
+      mkdirSync(dirname(told), { recursive: true });
+      writeFileSync(told, `${iso(now)}\n`);
+    }
     await this.relabel(LABELS.working, LABELS.help, n);
+    return false;
   }
 
   /** Trust and acceptance checks, pre-flight, claim, then the work (R2, R3, R12, R13). */
@@ -262,6 +292,7 @@ class Tick {
     if (!sandbox.ok) return this.handBack(`sandbox self-test failed: ${sandbox.failures.join('; ')}`);
 
     this.startRunLog();
+    this.startHeartbeat();
     try {
       await this.claim();
       await this.work();
@@ -269,8 +300,33 @@ class Tick {
     } catch (e) {
       const reason = e instanceof Stop ? e.message
         : e instanceof GuardError ? `guardrail: ${e.message}` : `runner error: ${e instanceof Error ? e.message : String(e)}`;
-      return this.needsHelp(reason);
+      return await this.needsHelp(reason);
+    } finally {
+      this.endHeartbeat();
     }
+  }
+
+  // ----- the heartbeat (a later tick's orphan check) -----
+
+  private startHeartbeat(): void {
+    this.beat();
+    this.stopBeat = (this.deps.every ?? every)(() => this.beat(), HEARTBEAT_MS);
+  }
+
+  /** Before and after every command and poll, and every minute between. Never fails the run. */
+  private beat(ended = false): void {
+    try {
+      mkdirSync(this.runDir, { recursive: true });
+      writeHeartbeat(this.runDir, this.deps.pid ?? process.pid, this.deps.clock.now(), ended);
+    } catch {
+      // A heartbeat that can't be written reads as stale, and the next tick says so.
+    }
+  }
+
+  private endHeartbeat(): void {
+    this.stopBeat?.();
+    this.stopBeat = null;
+    this.beat(true);
   }
 
   // ----- decisions before the claim -----
@@ -727,12 +783,22 @@ class Tick {
 
   // ----- commands -----
 
-  private sh(cmd: string, args: readonly string[], opts: { cwd?: string; timeoutMs: number; env?: NodeJS.ProcessEnv }): Promise<ExecResult> {
-    return this.shell.sh(cmd, args, opts);
+  private sh(cmd: string, args: readonly string[], opts: ShOptions): Promise<ExecResult> {
+    return this.beating(() => this.shell.sh(cmd, args, opts));
   }
 
   private gh(args: string[]): Promise<ExecResult> {
-    return this.shell.gh(args);
+    return this.beating(() => this.shell.gh(args));
+  }
+
+  /** A claimed run beats before and after each command. */
+  private async beating<T>(f: () => Promise<T>): Promise<T> {
+    if (this.stopBeat) this.beat();
+    try {
+      return await f();
+    } finally {
+      if (this.stopBeat) this.beat();
+    }
   }
 
   private async ghOk(args: string[], what: string): Promise<string> {
@@ -742,7 +808,7 @@ class Tick {
   }
 
   private qodo(args: string[]): Promise<ExecResult> {
-    return this.shell.qodo(args);
+    return this.beating(() => this.shell.qodo(args));
   }
 
   /** npm in the worktree runs agent-written code, so it gets the agent's environment and limits (S5). */
