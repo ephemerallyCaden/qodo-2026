@@ -31,6 +31,7 @@ import { Panel } from './ui/panel.js';
 import { DrillPanel } from './drill/panel.js';
 import { DailyChip, refreshOnWake } from './mission/daily.js';
 import { MissionPanel } from './mission/panel.js';
+import { ChainPanel } from './chain/panel.js';
 import { missionFile } from './mission/target.js';
 import type { View } from './view.js';
 import type { DirId, FileId } from '../../src/core/snapshot/types.js';
@@ -106,11 +107,13 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     openStart: (f, home) => { const place = startPlace(view.model, f.fileId, home); openPlace(place, startText(f, place, view.model)); }, // #210
     connections: (f) => openConnections({ fileId: f.fileId, path: f.path, home: null }, false), // #212
     startMission: (home, file) => void startMission(home, file), // #203: a quiz on the body's top file, or on the open diff's
-    startDrill: () => void drill.start() }); // #206
+    startChain: (f) => startChain(f), // #204: a call chain from the open diff's file
+    startDrill: () => { chainPanel.close(); void drill.start(); } }); // #206: where the chain panel sits, one at a time
   // #209: the directory view, which hands a file or folder to the map (openPlace).
   const tree = new TreePanel({ client, open: (place, said) => openPlace(place, said), announce: (t) => hud.announce(t),
     release: () => view.pass.canvas.focus({ preventScroll: true }),
-    connections: (f) => openConnections({ fileId: f.id, path: f.path, home: null }, true) }); // #212
+    connections: (f) => openConnections({ fileId: f.id, path: f.path, home: null }, true), // #212
+    pick: (f) => { if (!chainPanel.awaiting) return false; void chainPanel.answer({ fileId: f.id }); return true; } }); // #204: a hop's file
   // #212: the connections panel (in / file / out, and what changes together). Following a row focuses that file on
   // the map and draws its constellation; the review panel's open diff and the panel's file take turns, the latest wins.
   let reviewFile: string | null = null;
@@ -143,7 +146,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const mission = new MissionPanel({ quiz: client.quiz, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
     refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }) });
   // #205: today's mission, a HUD chip that starts the file quiz; refetched with every layout load and fog event.
-  const daily = new DailyChip((m) => void mission.start({ mode: 'file', fileId: m.fileId, path: m.path }));
+  const daily = new DailyChip((m) => { chainPanel.close(); void mission.start({ mode: 'file', fileId: m.fileId, path: m.path }); });
   let dailyGen = 0;
   const refreshDaily = async () => {
     if (!client.daily) return;
@@ -161,7 +164,15 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       return p ? { home: p.dirId as DirId, name: p.path } : { home: null, name: 'the star' };
     } });
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
+  // #204: call-chain missions, where the mission panel sits (one at a time). A hop is answered by clicking its planet,
+  // opening its file in the directory view, or the panel's star button; the chain so far is drawn on the map.
+  const chainPanel = new ChainPanel({ chain: client.chain, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
+    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
+    draw: (bodies) => { view.setChain(bodies); redraw(); },
+    bodyName: (h) => (h === 'star' ? 'the star' : view.model?.planets.find((p) => p.dirId === h)?.path ?? 'a planet') });
+  const startChain = (f: { fileId: FileId; path: string }) => { mission.close(); drill.close(); void chainPanel.start(f); };
   const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
+    chainPanel.close();
     const f = file ?? missionFile(view.fog, home);
     if (!f) { hud.announce('no mission here: nothing left to understand on it, or the fog view isn\'t loaded'); return; }
     return mission.start({ mode: 'file', ...f });
@@ -346,6 +357,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       if (crew.pick(x, y, rig.pose(), shown())) { drones.deselect(); debris.deselect(); return; }
       if (debris.pick(x, y, rig.pose(), shown())) { drones.deselect(); crew.deselect(); return; }
       const i = view.pickAt(x, y, rig.pose(), shown());
+      // #204: while a call chain waits for its next hop, a planet clicked is the answer (the map still focuses it)
+      if (i !== null && chainPanel.awaiting) void chainPanel.answer({ dirId: view.model!.planets[i]!.dirId as DirId });
       if (i !== null) { deselect(); setFocus(i); }
     },
     cycle: (dir) => {
@@ -416,7 +429,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,
   // which reduced motion's still frame would otherwise not.
   const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections'), byId('tour'), byId('help-panel')];
-  panels.push(mission.element, drill.element); // #203, #206
+  panels.push(mission.element, drill.element, chainPanel.element); // #203, #206, #204
   view.covered = () => coveredBy(view.labels.canvas, panels);
   const watch = new ResizeObserver(redraw);
   for (const p of panels) watch.observe(p);

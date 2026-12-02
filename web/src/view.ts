@@ -15,7 +15,7 @@ import { LabelLayer, labelBox, lineHeight, type Label } from './labels/overlay.j
 import { textWidth } from './labels/font.js';
 import { clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
 import { coChangeIndex, coChangeLines, focusFor, shortName, type CoIndex, type Focus } from './cochange/model.js';
-import { OVERLAY_COLOURS, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
+import { OVERLAY_COLOURS, planChain, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
 import { FPS, LOOP_SECONDS, loopPhase } from './model/motion.js';
 import { BEACON_MARK } from './render/beacons.js';
 import { SHARED } from './render/materials.js';
@@ -125,6 +125,14 @@ export class View {
   get beacons(): BeaconInfo | null {
     const m = this.system?.model;
     return m && this.beaconView && this.beaconHead === this.layoutHead ? beaconSpots(this.beaconView, m) : null;
+  }
+
+  /** #204: the bodies a running call chain has reached, by home (a planet's dirId or 'star'), in order; empty when none runs. */
+  private chainHomes: readonly string[] = [];
+
+  /** #204: the chain's bodies so far; null when it ends. Each frame draws them on the map drawn (a body not on it is left out). */
+  setChain(homes: readonly string[] | null): void {
+    this.chainHomes = homes ?? [];
   }
 
   /** #212: the co-change view drawn over the current layout (the connections panel's "changes together"), or null. */
@@ -401,6 +409,12 @@ export class View {
     const scale = this.pass.scale, px = this.labels.px;
     const plan = planConstellation({ model: s.model, index: this.coIndex, focus: this.focusOf(focus), frame, pose, W: this.pass.width, H: this.pass.height,
       textW: (t) => (textWidth(t) * px) / scale });
+    // #204: a running call chain's lines, body to body, drawn after the constellation's (their ranks follow its own)
+    const chainBodies = this.chainHomes.flatMap((h) => (h === 'star' ? [-1] : [s.model.planets.findIndex((p) => p.dirId === h)].filter((i) => i >= 0)));
+    if (chainBodies.length > 1) {
+      const lines = planChain({ model: s.model, bodies: chainBodies, frame, pose, W: this.pass.width, H: this.pass.height });
+      plan.lines.push(...lines.map((l) => ({ ...l, rank: l.rank + plan.lines.length })));
+    }
     const labels = this.labelsFor(s, frame, pose, focus, plan);
     const boxes = labels.map((l) => { const b = labelBox(l, px); return { x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale }; });
     const since = Math.max(0, frame - this.focusSince) / FPS;

@@ -31,6 +31,7 @@ const selected = vi.hoisted(() => [] as (string | null)[]);
 const panelHosts = vi.hoisted(() => [] as { openStart?: (f: { fileId: string; path: string; state: 'fogged' | 'haze'; weight: number }, home: string | null) => void }[]);
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
+vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
 vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
 // The debris panel (R13) needs a DOM: a no-op here.

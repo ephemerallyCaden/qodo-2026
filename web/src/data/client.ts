@@ -14,8 +14,10 @@ import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { TourView } from '../../../src/core/contract/tour.js';
+import type { ChainAnswerBody, ChainAnswerResult, ChainStartBody, ChainStartResult } from '../../../src/core/contract/chain.js';
 import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStartBody, QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
+import { checkChainAnswer, checkChainStart } from '../chain/check.js';
 import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
 import { checkCrew, checkCrewDetail, checkSummaryResult } from '../crew/check.js';
@@ -54,6 +56,12 @@ export interface DrillClient {
   hint(body: DrillHintBody): Promise<DrillHintResult>;
   /** The bugged copy, read-only, once the file step is answered. */
   file(drillId: string): Promise<DrillFileResult>;
+}
+
+/** #204: the call-chain routes. */
+export interface ChainClient {
+  start(body: ChainStartBody): Promise<ChainStartResult>;
+  answer(body: ChainAnswerBody): Promise<ChainAnswerResult>;
 }
 
 export interface DataClient {
@@ -109,6 +117,8 @@ export interface DataClient {
   quiz?: QuizClient;
   /** #206: incident drills. Absent where there are none (the dev fixtures). */
   drill?: DrillClient;
+  /** #204: call-chain missions; absent where there are none (the dev fixtures). */
+  chain?: ChainClient;
   /** #205: today's mission at the server's head, for its local date. Absent: no chip. */
   daily?(): Promise<DailyView>;
 }
@@ -253,6 +263,10 @@ export function serverClient(token: string): DataClient {
       answer: (body) => answer(AGENT_API.quizAnswer, AGENT_API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),
       flag: (body) => answer(AGENT_API.quizFlag, AGENT_API.quizFlag, 'quiz answer', checkQuizFlag, JSON.stringify(body)),
       file: (fileId, at) => answer(`${AGENT_API.quizFile}?${new URLSearchParams({ fileId, at })}`, AGENT_API.quizFile, 'file', checkQuizFile),
+    },
+    chain: {
+      start: (body) => answer(AGENT_API.chainStart, AGENT_API.chainStart, 'chain', checkChainStart, JSON.stringify(body)),
+      answer: (body) => answer(AGENT_API.chainAnswer, AGENT_API.chainAnswer, 'chain answer', checkChainAnswer, JSON.stringify(body)),
     },
     follow(onEvent, onStatus) {
       const abort = new AbortController();

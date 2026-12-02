@@ -39,6 +39,8 @@ export interface PanelHost {
   startMission?(home: DirId | null, file: { fileId: FileId; path: string } | null): void;
   /** #206: start an incident drill (the bug may be anywhere: finding its planet is the first step). */
   startDrill?(): void;
+  /** #204: a call-chain mission from the open diff's file. */
+  startChain?(file: { fileId: FileId; path: string }): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -553,6 +555,11 @@ export class Panel {
         () => connections({ fileId: o.file.fileId, path: o.file.path })));
     }
     if (this.host.startMission) actions.append(this.missionButton({ fileId: o.file.fileId, path: o.file.path }));
+    const startChain = this.host.startChain;
+    if (startChain) {
+      actions.append(this.button('chain', 'trace a chain from here', `Trace a call chain from ${o.file.path}: find where its flow goes next, hop by hop`,
+        () => startChain({ fileId: o.file.fileId, path: o.file.path })));
+    }
     actions.append(this.button('back', 'back', 'Back to the list of unseen files', () => this.back()));
     box.append(actions, o.pre);
     return box;

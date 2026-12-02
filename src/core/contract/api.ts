@@ -171,6 +171,8 @@ export interface RenderInput {
    * Default: nothing, as before.
    */
   focus?: { dirId: DirId; fileId?: FileId } | null;
+  /** #204: a running call chain's bodies in the order reached (a planet's dirId or 'star'): its lines between them. Default: none. */
+  chain?: (DirId | 'star')[] | null;
   reducedMotion?: boolean;
   /** Internal resolution height in pixels, 120..480. Default 180. */
   pixelHeight?: number;

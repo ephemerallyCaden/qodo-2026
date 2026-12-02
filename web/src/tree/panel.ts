@@ -25,6 +25,8 @@ export interface TreeHost {
   release(): void;
   /** #212: opens the connections panel on a file (the button above the rows, or C on a file row). */
   connections?(file: TreeFile): void;
+  /** #204: a file opened while something wants one picked (a call chain's hop): true when it took it, so the map isn't moved. */
+  pick?(file: TreeFile): boolean;
 }
 
 const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went wrong');
@@ -285,6 +287,7 @@ export class TreePanel {
     this.moveTo(i, false);
     const n = r.node;
     if (n.kind === 'more') { this.showMore(n); return; }
+    if (n.kind === 'file' && this.host.pick?.(n)) return;
     const said = openText(n, this.rowFog(t), layout);
     if (n.kind === 'dir' && !this.expanded.has(n.path)) this.setExpanded(n.path, true);
     this.host.open(n.place, said);

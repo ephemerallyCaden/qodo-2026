@@ -70,6 +70,7 @@ function check(next: RenderInput): Checked {
   }
   const focusAt = next.focus ? checked.value.planets.findIndex((p) => p.dirId === next.focus!.dirId) : -1;
   if (next.focus && focusAt < 0) throw new Error('invalid focus: dirId is not a planet of the layout');
+  if (next.chain && !next.chain.every((h) => h === 'star' || checked.value.planets.some((p) => p.dirId === h))) throw new Error('invalid chain: a body is not a planet of the layout');
   return { input: next, layout: checked.value, drones: drones.map(entryOf), seating, debris, focus: next.focus ? focusAt : null };
 }
 
@@ -88,6 +89,7 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
     view.setCoChange(next.cochange ?? null, head); // #211: and its co-change, the same
     view.reducedMotion = next.reducedMotion ?? false; // the constellation draws at once, its beads frozen (#211)
     view.focusFile = next.focus?.fileId ?? null;
+    view.setChain(next.chain ?? null); // #204
     view.focusSince = 0; // focused from frame 0: the lines draw in from it
     const vp = viewport();
     view.showHelp = false;

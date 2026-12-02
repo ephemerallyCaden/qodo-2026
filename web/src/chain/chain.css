@@ -1,0 +1,26 @@
+/* The call-chain mission (#204): where the mission panel sits (right, under the HUD), palette colours only
+   (AGENTS.md Rule 5). Nothing transitions, so reduced motion has nothing to stop here. */
+#chain { position: fixed; z-index: 10; right: 8px; top: calc(var(--hud-bottom, 48px) + 8px); max-height: calc(100vh - var(--hud-bottom, 48px) - 16px); box-sizing: border-box; width: min(64ch, 42vw);
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; overflow: auto; background: var(--space); border: 1px solid var(--rule);
+  color: var(--ink); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#chain[hidden] { display: none; }
+#chain > * { flex-shrink: 0; }
+#chain h2 { margin: 0; font-size: 13px; overflow-wrap: anywhere; flex: 1 1 auto; }
+#chain p { margin: 0; overflow-wrap: anywhere; }
+#chain .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#chain .dim { color: var(--dim); }
+#chain .prompt { font-size: 13px; white-space: pre-wrap; }
+#chain .win { font-size: 13px; color: var(--accent); }
+#chain .verdict.right { color: var(--added); }
+#chain .verdict.wrong { color: var(--removed); }
+#chain .steps { margin: 0; padding: 0 0 0 3ch; display: flex; flex-direction: column; gap: 6px; }
+#chain .step .head { display: flex; flex-wrap: wrap; gap: 1ch; align-items: baseline; }
+#chain .step .symbol { color: var(--accent); }
+#chain .step .path { color: var(--ink); white-space: pre-wrap; }
+#chain .step .tag { color: var(--dim); border: 1px dashed var(--rule); padding: 0 4px; }
+#chain .step.revealed .symbol { color: var(--dim); }
+#chain .step .why { color: var(--dim); }
+#chain .lines { margin: 2px 0 0; padding: 2px 4px; border-left: 1px solid var(--rule); overflow-x: auto; white-space: pre; color: var(--ink); font: inherit; }
+#chain .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#chain button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 3px 6px; cursor: pointer; font: inherit; text-align: left; }
+#chain button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
