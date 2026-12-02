@@ -31,7 +31,8 @@ export const AI_QUESTION = 'Turn on AI features for this repo? [y/N] ';
 export const aiExplanation = (s: Pick<AgentStatus, 'model' | 'dailyCap'>): string[] => [
   'Commet can ask your own coding agent (your Claude Code, run with no tools) to write quiz questions and teammate summaries.',
   "  Sent, only when you start one: the chosen file's committed text, or a teammate's diffs, to your agent CLI under your own login.",
-  '  Never sent: secrets, files the scan leaves out, names, emails or commit messages. Commet itself uploads nothing.',
+  '  Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.',
+  "  Other committed text is sent as is, so don't start an AI mission on a file that holds a password. Commet itself uploads nothing.",
   `  Model ${s.model}, at most ${s.dailyCap} calls a day. Everything else works without it; \`commet agent on|off\` changes it any time.`,
 ];
 

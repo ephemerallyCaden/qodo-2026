@@ -16,7 +16,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
 };
 
 /** The card's words for a status: pure, so tests read exactly what the user reads. */
-export function consentCopy(s: Pick<AgentStatus, 'consent' | 'model' | 'dailyCap'>): { title: string; paragraphs: string[]; sent: string; never: string; yes: string; no: string } {
+export function consentCopy(s: Pick<AgentStatus, 'consent' | 'model' | 'dailyCap'>): { title: string; paragraphs: string[]; sent: string; never: string; caution: string; yes: string; no: string } {
   const on = s.consent === 'granted';
   return {
     title: on ? 'Your own agent writes your quiz questions' : 'Let your own agent write quiz questions?',
@@ -26,7 +26,9 @@ export function consentCopy(s: Pick<AgentStatus, 'consent' | 'model' | 'dailyCap
       'Everything else in Commet works without it. You can change this any time, here or with `commet agent on` / `commet agent off`.',
     ],
     sent: "Sent, only when you start a quiz or a summary: the chosen file's committed text, or a teammate's diffs.",
-    never: 'Never sent: secrets, files the scan leaves out, names, emails or commit messages.',
+    // Exactly what the send filter refuses (src/agent/send.ts): secret-looking files and known key formats, not every secret.
+    never: 'Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.',
+    caution: "Other committed text is sent as is, so don't start an AI mission on a file that holds a password.",
     yes: on ? 'Keep on' : 'Turn on',
     no: on ? 'Turn off' : 'Not now',
   };
@@ -86,7 +88,7 @@ export class ConsentCard {
     const body = el('div', undefined, 'body');
     body.id = 'agent-consent-body';
     const list = el('ul');
-    list.append(el('li', copy.sent), el('li', copy.never));
+    list.append(el('li', copy.sent), el('li', copy.never), el('li', copy.caution));
     body.append(el('p', copy.paragraphs[0]), list, el('p', copy.paragraphs[1]), el('p', copy.paragraphs[2]));
     if (status.consent === 'granted' && !status.available && status.reason) {
       const r = reasonText(status.reason, status);

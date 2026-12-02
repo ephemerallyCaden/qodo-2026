@@ -89,7 +89,9 @@ describe('the consent card', () => {
     expect(card().attrs.get('role')).toBe('dialog');
     expect(card().attrs.get('aria-modal')).toBe('true');
     expect(text).toContain("the chosen file's committed text, or a teammate's diffs");
-    expect(text).toContain('Never sent: secrets, files the scan leaves out, names, emails or commit messages');
+    expect(text).toContain('Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, names, emails or commit messages.');
+    expect(text).toContain("Other committed text is sent as is, so don't start an AI mission on a file that holds a password.");
+    expect(text).not.toMatch(/Never sent: secrets\b/);
     expect(text).toContain('your Claude Code, run with no tools');
     expect(text).toContain('with model haiku and at most 25 calls a day');
     expect(text).toContain('Everything else in Commet works without it');

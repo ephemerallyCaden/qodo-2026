@@ -22,7 +22,8 @@ describe('commet agent', () => {
     const before = await cli(['agent', 'status'], dir, {});
     expect(before.code).toBe(0);
     expect(before.out).toMatch(/not turned on yet/);
-    expect(before.out).toMatch(/Never sent: secrets/);
+    expect(before.out).toContain('Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats,');
+    expect(before.out).toContain("Other committed text is sent as is, so don't start an AI mission on a file that holds a password.");
     const on = await cli(['agent', 'on', '--cap', '12', '--model', 'sonnet', '--cli', agentCli], dir, {});
     expect(on.code).toBe(0);
     expect(on.out).toMatch(/AI features: on/);
