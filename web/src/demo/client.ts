@@ -19,6 +19,8 @@ import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, pars
 import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
+import { AGENT_API } from '../../../src/core/contract/agent.js';
+import { checkDemoQuiz, demoQuiz } from './quiz.js';
 import { routeKey, unseenKey, type DemoSource } from './source.js';
 
 /** How the demo names its data in errors: it has no server to blame. */
@@ -61,6 +63,8 @@ export function demoClient(source: DemoSource): DemoClient {
   const charted = new Map<FileId, Home>();
   const everCharted = new Set<FileId>();
   const baselines: Sha[] = [];
+  /** #203: files a recorded quiz cleared this visit, each with the body it's counted on. */
+  const cleared = new Map<FileId, Home>();
   /** Notes left this visit, oldest first, and the baked notes they replaced (one note per file). */
   const notes: Beacon[] = [];
   const replaced = new Set<FileId>();
@@ -88,16 +92,33 @@ export function demoClient(source: DemoSource): DemoClient {
         c.haze++;
       }
     }
-    // #210: charting moves no weight (only a quiz clears), but a start file it saw reads misted now
-    const startNow = <T extends BodyMastery>(m: T): T => ({ ...m, start: m.start.map((f) => (f.state === 'fogged' && seen(f.fileId) ? { ...f, state: 'haze' } : f)) });
+    // #203: a pass this visit clears its file, from whatever it was after the visit's charts.
+    const seenState = (f: FogView['files'][number]) => (f.state === 'fogged' && seen(f.fileId) ? 'haze' : f.state);
+    const gained = new Map<Home, number>();
+    const weightOf = new Map(base.mastery.files.map((f) => [f.fileId, f.weight]));
+    for (const [fileId, home] of cleared) {
+      const f = base.files.find((x) => x.fileId === fileId);
+      const from = f ? seenState(f) : 'clear';
+      if (from === 'clear') continue;
+      const c = home === 'star' ? star : planets.find((p) => p.dirId === home);
+      if (!c) continue;
+      c[from]--;
+      c.clear++;
+      gained.set(home, (gained.get(home) ?? 0) + (weightOf.get(fileId) ?? 0));
+    }
+    // #210: charting moves no weight (only a quiz clears), but a start file it saw reads misted now; a file
+    // a recorded quiz cleared leaves the start list and adds its weight to the body's clear weight (#203).
+    const startNow = <T extends BodyMastery>(m: T, home: Home): T => ({ ...m, clearWeight: m.clearWeight + (gained.get(home) ?? 0),
+      start: m.start.filter((f) => !cleared.has(f.fileId)).map((f) => (f.state === 'fogged' && seen(f.fileId) ? { ...f, state: 'haze' } : f)) });
     return {
       ...base,
       baseline: baselines.at(-1) ?? base.baseline, // the visit's newest, else the dataset's own
-      charted: base.charted || everCharted.size > 0,
-      files: base.files.map((f) => (f.state === 'fogged' && seen(f.fileId) ? { fileId: f.fileId, state: 'haze', reasons: [], since: null } : f)),
+      charted: base.charted || everCharted.size > 0 || cleared.size > 0,
+      files: base.files.map((f) => (cleared.has(f.fileId) ? { fileId: f.fileId, state: 'clear', reasons: [], since: null }
+        : f.state === 'fogged' && seen(f.fileId) ? { fileId: f.fileId, state: 'haze', reasons: [], since: null } : f)),
       planets,
       star,
-      mastery: { ...base.mastery, planets: base.mastery.planets.map(startNow), star: startNow(base.mastery.star) },
+      mastery: { ...base.mastery, planets: base.mastery.planets.map((p) => startNow(p, p.dirId)), star: startNow(base.mastery.star, 'star') },
     };
   };
 
@@ -224,8 +245,26 @@ export function demoClient(source: DemoSource): DemoClient {
     return { ...base, flags: standing, dismissed: base.dismissed + base.flags.length - standing.length };
   };
 
+  // #203: missions from recorded pools, graded by the same engine in the page.
+  const quizRoutes = source.routes.filter((r) => r.startsWith(`${AGENT_API.quizStart}?`));
+  const recorded = async (fileId: FileId) => {
+    const route = routeKey(AGENT_API.quizStart, fileId);
+    return has(route) ? baked(route, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz)) : null;
+  };
+  const quiz = quizRoutes.length === 0 ? undefined : demoQuiz(recorded,
+    async () => (await Promise.all(quizRoutes.map((r) => baked(r, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz))))).map((q) => q.path).sort(),
+    headNow,
+    async (fileId) => {
+      const home = await homeOf(fileId);
+      if (home === null) return;
+      cleared.set(fileId, home);
+      writes++;
+      raise({ type: 'fog', head: await headNow() });
+    });
+
   return {
     wrote: () => writes > 0,
+    ...(quiz ? { quiz } : {}),
     layout: layoutOf,
     fog: fogNow,
     drones: async () => {

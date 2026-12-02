@@ -56,6 +56,7 @@ export function startProblem(r: QuizStartResult): { text: string; next: string; 
     case 'not-found': return { text: 'That file or session is no longer in the repository at this head.', next: 'Pick another one.', retry: false };
     case 'no-change': return { text: 'Nothing changed in this file since you last cleared it.', next: '', retry: false };
     case 'no-questions': return { text: 'Every question about this version was flagged as wrong.', next: 'Retry to ask your agent for fresh ones.', retry: true };
+    case 'not-recorded': return { text: `This demo has recorded questions for a few files only: ${r.files.join(', ')}.`, next: 'Open one in the review panel and start a mission on that file.', retry: false };
   }
 }
 

@@ -5,11 +5,17 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleHits, privacyHits, servedTexts, tokenRuns, type Hit } from '../../.claude/skills/visual-proof/scripts/privacy.js';
+import { createHash } from 'node:crypto';
+import { questionProblem } from '../../src/core/agent-check.js';
+import { startQuiz } from '../../src/core/quiz.js';
+import { AGENT_API } from '../../src/core/contract/agent.js';
 import { API } from '../../src/core/contract/api.js';
+import { fileIdOf } from '../../src/core/fog/index.js';
 import { palette } from '../../src/core/palette.js';
 import { checkCrewDetail } from '../src/crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource } from '../src/data/client.js';
 import { checkDebrisDetail } from '../src/debris/check.js';
+import { checkDemoQuiz } from '../src/demo/quiz.js';
 import { checkManifest, MANIFEST_SCHEMA, routeKey, type DemoManifest } from '../src/demo/source.js';
 import { checkDroneDetail } from '../src/drones/check.js';
 import { checkDiff, checkUnseen } from '../src/model/validate.js';
@@ -21,7 +27,35 @@ export const DEMO_DIST = 'dist/demo';
 export const DEFAULT_BASE = '/qodo-2026/';
 
 /** A dataset: a folder of JSON files and the manifest naming which route each one answers. */
-export interface Dataset { name: string; dir: string; manifest: DemoManifest }
+/** `extra`: files the manifest names that live outside `dir` (the showcase's recorded quizzes), name → path. */
+export interface Dataset { name: string; dir: string; manifest: DemoManifest; extra?: Readonly<Record<string, string>> }
+
+/**
+ * #203: the showcase's recorded quiz pools (DemoQuiz, `npm run demo:record-quiz`), beside its data: one
+ * `showcase.quiz.<fileId>.json` per file, each served as that file's `POST /api/quiz/start`.
+ */
+export const SHOWCASE_QUIZ_DIR = 'test/fixtures/showcase/quiz';
+const QUIZ_FILE = /^showcase\.quiz\.(f_[0-9a-f]{12,64})\.json$/;
+
+/** `d` with the recorded quizzes in `dir` (none when it doesn't exist) added to its manifest. */
+function withQuizzes(d: Dataset, dir: string): Dataset {
+  if (!existsSync(dir)) return d;
+  const routes: Record<string, string> = { ...d.manifest.routes };
+  const extra: Record<string, string> = { ...d.extra };
+  for (const name of readdirSync(dir).sort()) {
+    const m = QUIZ_FILE.exec(name);
+    if (!m) continue;
+    routes[routeKey(AGENT_API.quizStart, m[1])] = name;
+    extra[name] = join(dir, name);
+  }
+  return { ...d, manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }), extra };
+}
+
+/** git's id for a blob holding `lines` (each ended by a newline), as `git hash-object` gives it. */
+const blobId = (lines: readonly string[]) => {
+  const body = Buffer.from(lines.map((l) => `${l}\n`).join(''), 'utf8');
+  return createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex');
+};
 
 /** The contract's `mini` fixture: the dataset when the showcase fixture isn't in the tree. */
 export const MINI: Dataset = {
@@ -69,7 +103,7 @@ export function fromShowcase(v: unknown): { head: string; manifest: DemoManifest
 export function dataset(dir?: string): Dataset {
   const showcase = (at: string): Dataset => {
     const { head, manifest } = fromShowcase(JSON.parse(readFileSync(join(at, SHOWCASE_INDEX), 'utf8')));
-    const d = { name: relative(ROOT, at) || at, dir: at, manifest };
+    const d = withQuizzes({ name: relative(ROOT, at) || at, dir: at, manifest }, resolve(at, '..', 'quiz'));
     const fogHead = (JSON.parse(dataFile(d, manifest.routes[API.fog]!)) as { head?: unknown }).head;
     if (fogHead !== head) throw new Error(`demo data: the showcase's fog is of ${String(fogHead)}, but its index says ${head}`);
     return d;
@@ -138,6 +172,15 @@ export function datasetProblems(d: Dataset): string[] {
       const v = read(route, (t) => parseChecked(t, 'crew detail', SOURCE, checkCrewDetail));
       success(route, 'crew detail', v);
       if (v?.ok) same(route, v.head);
+    } else if (path === AGENT_API.quizStart) {
+      // #203: a recorded pool must hold on its own lines, be of the file its key names, and its lines be that file's blob.
+      const v = read(route, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz));
+      const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
+      if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId)) problems.push(`${route}: the recorded quiz is of ${v.path}, not this file`);
+      if (v && blobId(v.lines) !== v.blobSha) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
+      // Every question holds on the recorded lines by the server's own rule (§5), and together they can make a quiz that passes.
+      v?.questions.forEach((q, i) => { if (questionProblem(q, [{ path: v.path, lines: v.lines }], { change: false })) problems.push(`${route}: question ${i + 1} doesn't hold on the recorded lines`); });
+      if (v && startQuiz(v.questions).done) problems.push(`${route}: the questions can't make a quiz that passes (a hard one and a point one, at least 3)`);
     } else if (path === API.debrisDetail) {
       const v = read(route, (t) => parseChecked(t, 'debris detail', SOURCE, checkDebrisDetail));
       success(route, 'debris detail', v);
@@ -217,8 +260,8 @@ export function siteOut(raw: string | undefined): string {
 
 /** One file of a dataset, read only when it's a plain file in the dataset's own folder (no symlink) and JSON. */
 export function dataFile(d: Dataset, file: string): string {
-  const path = resolve(d.dir, file);
-  if (!path.startsWith(d.dir + sep)) throw new Error(`demo data: ${file} is outside the dataset`);
+  const path = d.extra?.[file] ?? resolve(d.dir, file);
+  if (!d.extra?.[file] && !path.startsWith(d.dir + sep)) throw new Error(`demo data: ${file} is outside the dataset`);
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st) throw new Error(`demo data: ${file} is missing from ${d.name}`);
   if (!st.isFile()) throw new Error(`demo data: ${file} in ${d.name} is not a plain file`);

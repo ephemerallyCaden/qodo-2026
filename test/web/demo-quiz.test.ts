@@ -1,0 +1,93 @@
+// #203: the demo's recorded missions. The showcase dataset bakes its recorded pools (each checked: usable on
+// its own lines, of the file its key names, its lines that file's blob); the demo client runs the same
+// engine in the page, says "recorded", and a pass clears the file in the client's fog for this visit only.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { AGENT_API } from '../../src/core/contract/agent.js';
+import type { LiveEvent } from '../../src/core/contract/api.js';
+import type { DemoQuiz, QuestionView } from '../../src/core/contract/quiz.js';
+import { dataFile, dataset, datasetProblems } from '../../web/demo/site.js';
+import { demoClient } from '../../web/src/demo/client.js';
+import { checkDemoQuiz } from '../../web/src/demo/quiz.js';
+import { memorySource, routeKey } from '../../web/src/demo/source.js';
+import { tempDir } from '../fixtures/tmp.js';
+
+const d = dataset();
+const quizRoutes = Object.keys(d.manifest.routes).filter((r) => r.startsWith(`${AGENT_API.quizStart}?`));
+const source = () => memorySource(d.manifest, Object.fromEntries([...new Set(Object.values(d.manifest.routes))].map((f) => [f, dataFile(d, f)])));
+
+describe('the showcase\'s recorded quizzes', () => {
+  it('bakes two or three, each checked like the rest of the dataset', () => {
+    expect(quizRoutes.length).toBeGreaterThanOrEqual(2);
+    expect(quizRoutes.length).toBeLessThanOrEqual(3);
+    expect(datasetProblems(d)).toEqual([]);
+  });
+
+  it('refuses a recording whose lines aren\'t its blob, or of another file, or whose questions don\'t hold', () => {
+    const route = quizRoutes[0]!;
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[route]!)) as DemoQuiz;
+    const dir = tempDir('commet-demo-quiz-');
+    const problemsWith = (v: unknown) => {
+      writeFileSync(join(dir, 'x.json'), JSON.stringify(v));
+      return datasetProblems({ ...d, extra: { ...d.extra, 'x.json': join(dir, 'x.json') }, manifest: { ...d.manifest, routes: { ...d.manifest.routes, [route]: 'x.json' } } }).join(' ');
+    };
+    expect(problemsWith(rec)).toBe('');
+    expect(problemsWith({ ...rec, lines: rec.lines.map((l, i) => (i === 0 ? `${l} // changed` : l)) })).toMatch(/not the blob/);
+    expect(problemsWith({ ...rec, fileId: 'f_000000000000' })).toMatch(/not this file/);
+    expect(problemsWith({ ...rec, questions: rec.questions.map((q) => ({ ...q, cite: { ...q.cite, startLine: rec.lines.length + 1, endLine: rec.lines.length + 1 } })) })).toMatch(/citing lines of this file/);
+    // Four choices, two the same: the page's shape check passes it, the server's rule (at build time) doesn't.
+    expect(problemsWith({ ...rec, questions: rec.questions.map((q) => (q.kind === 'choice' ? { ...q, choices: ['a', 'a', 'b', 'c'] } : q)) })).toMatch(/doesn't hold/);
+    expect(checkDemoQuiz({ ...rec, schemaVersion: 'demo-quiz.2' }).ok).toBe(false);
+  });
+
+  it('runs a mission in the page: recorded, graded by the engine, and a pass clears the file for this visit', async () => {
+    const client = demoClient(source());
+    const quiz = client.quiz!;
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[quizRoutes[0]!]!)) as DemoQuiz;
+    const fog = await client.fog();
+    const events: LiveEvent[] = [];
+    client.follow((e) => events.push(e), () => {});
+    const s = await quiz.start({ mode: 'file', at: fog.head, fileId: rec.fileId });
+    if (!s.ok) throw new Error(JSON.stringify(s));
+    expect(s.recorded).toBe(true);
+    expect(JSON.stringify(s)).not.toMatch(/"answer"|"cite"|explanation/);
+    let q: QuestionView | undefined = s.question;
+    let done = false;
+    while (q) {
+      const p = rec.questions.find((x) => x.prompt === q!.prompt)!;
+      const a = await quiz.answer({ quizId: s.quizId, questionId: q.questionId, ...(p.kind === 'choice' ? { choice: p.answer! } : { line: p.cite.startLine }) });
+      if (!a.ok) throw new Error('refused');
+      expect(a.correct).toBe(true);
+      done = a.done?.passed ?? false;
+      q = a.next;
+    }
+    expect(done).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(events).toContainEqual({ type: 'fog', head: fog.head });
+    const after = await client.fog();
+    expect(after.files.find((f) => f.fileId === rec.fileId)?.state).toBe('clear');
+    const sum = (v: typeof fog) => v.planets.reduce((n, p) => n + p.clear, v.star.clear);
+    expect(sum(after)).toBe(sum(fog) + 1);
+    expect(client.wrote()).toBe(true);
+    // A fresh client (a reload) starts from the dataset again.
+    expect((await demoClient(source()).fog()).files.find((f) => f.fileId === rec.fileId)?.state).not.toBe('clear');
+  });
+
+  it('says which files have recordings, and refuses another head', async () => {
+    const client = demoClient(source());
+    const fog = await client.fog();
+    const other = fog.files.find((f) => !quizRoutes.includes(routeKey(AGENT_API.quizStart, f.fileId)))!;
+    const r = await client.quiz!.start({ mode: 'file', at: fog.head, fileId: other.fileId });
+    expect(r).toMatchObject({ ok: false, error: 'not-recorded' });
+    expect(r.ok === false && r.error === 'not-recorded' ? r.files.length : 0).toBe(quizRoutes.length);
+    expect(await client.quiz!.start({ mode: 'file', at: 'b'.repeat(40), fileId: other.fileId })).toEqual({ ok: false, error: 'unknown-head', head: fog.head });
+  });
+
+  it('keeps the recordings to what the server would serve: no absolute paths or private text', () => {
+    for (const r of quizRoutes) {
+      const text = readFileSync(join(d.extra![d.manifest.routes[r]!]!), 'utf8');
+      expect(text).not.toMatch(/\/Users\/|\/home\/|[A-Z]:\\\\|AKIA[0-9A-Z]{16}|sk-ant-/);
+    }
+  });
+});

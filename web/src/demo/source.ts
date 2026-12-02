@@ -1,6 +1,7 @@
 // The demo's data (live-demo L2): every read route the view asks for, answered from a JSON file baked
 // into the site, through a manifest of route → file. Writes and the event stream are never baked: the
 // demo client keeps writes in memory (client.ts). Nothing here reaches any origin but the page's own.
+import { AGENT_API } from '../../../src/core/contract/agent.js';
 import { API, STAR_HOME } from '../../../src/core/contract/api.js';
 
 export const MANIFEST_SCHEMA = 'commet-demo.1';
@@ -23,7 +24,9 @@ export interface DemoSource {
 /** The GET routes a dataset may bake: everything but the writes (chart, beacon) and the event stream. */
 const BAKED: readonly string[] = [API.snapshot, API.layout, API.fog, API.drones, API.crew, API.beacons, API.cochange, API.debris, API.imports];
 /** The per-item routes, by the one query parameter that names the item (`at` is checked by the client, never baked). */
-const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.diff]: 'fileId', [API.droneDetail]: 'key', [API.crewDetail]: 'person', [API.debrisDetail]: 'id' };
+const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.diff]: 'fileId', [API.droneDetail]: 'key', [API.crewDetail]: 'person', [API.debrisDetail]: 'id',
+  // #203: a recorded quiz pool per file (DemoQuiz), keyed by the route a mission starts with
+  [AGENT_API.quizStart]: 'fileId' };
 /** A data file: a plain name in the data folder, so a manifest can't point outside it. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/;
 /** An item id as the contract writes them (f_…, d_…, s_…, p_…, x_…), or the star's home. */

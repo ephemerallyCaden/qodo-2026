@@ -1,0 +1,179 @@
+{
+  "schemaVersion": "demo-quiz.1",
+  "fileId": "f_e493eb049f9f",
+  "path": "src/api/routes/orders.ts",
+  "blobSha": "b0d71167c04b495e29b9895956ca75e5a9e540f6",
+  "lines": [
+    "export interface OrderRouteDraft { id: string; label: string }",
+    "const orderRouteDraftStore = new Map<string, OrderRouteDraft>();",
+    "export function loadOrderRouteDraft(id: string): OrderRouteDraft | undefined { return orderRouteDraftStore.get(id); }",
+    "export function saveOrderRouteDraft(item: OrderRouteDraft): void { orderRouteDraftStore.set(item.id, item); }",
+    "export const orderRouteDraftLimit = 10;",
+    "export interface OrderRoutePending { id: string; label: string }",
+    "const orderRoutePendingStore = new Map<string, OrderRoutePending>();",
+    "export function loadOrderRoutePending(id: string): OrderRoutePending | undefined { return orderRoutePendingStore.get(id); }",
+    "export function saveOrderRoutePending(item: OrderRoutePending): void { orderRoutePendingStore.set(item.id, item); }",
+    "export const orderRoutePendingLimit = 17;",
+    "export interface OrderRouteActive { id: string; label: string }",
+    "const orderRouteActiveStore = new Map<string, OrderRouteActive>();",
+    "export function loadOrderRouteActive(id: string): OrderRouteActive | undefined { return orderRouteActiveStore.get(id); }",
+    "export function saveOrderRouteActive(item: OrderRouteActive): void { orderRouteActiveStore.set(item.id, item); }",
+    "export const orderRouteActiveLimit = 24;",
+    "export interface OrderRouteArchived { id: string; label: string }",
+    "const orderRouteArchivedStore = new Map<string, OrderRouteArchived>();",
+    "export function loadOrderRouteArchived(id: string): OrderRouteArchived | undefined { return orderRouteArchivedStore.get(id); }",
+    "export function saveOrderRouteArchived(item: OrderRouteArchived): void { orderRouteArchivedStore.set(item.id, item); }",
+    "export const orderRouteArchivedLimit = 31;",
+    "export interface OrderRouteShared { id: string; label: string }",
+    "const orderRouteSharedStore = new Map<string, OrderRouteShared>();",
+    "export function loadOrderRouteShared(id: string): OrderRouteShared | undefined { return orderRouteSharedStore.get(id); }",
+    "export function saveOrderRouteShared(item: OrderRouteShared): void { orderRouteSharedStore.set(item.id, item); }",
+    "export const orderRouteSharedLimit = 38;",
+    "export interface OrderRouteCached { id: string; label: string }",
+    "const orderRouteCachedStore = new Map<string, OrderRouteCached>();",
+    "export function loadOrderRouteCached(id: string): OrderRouteCached | undefined { return orderRouteCachedStore.get(id); }",
+    "export function saveOrderRouteCached(item: OrderRouteCached): void { orderRouteCachedStore.set(item.id, item); }",
+    "export const orderRouteCachedLimit = 45;",
+    "export interface OrderRouteBatch { id: string; label: string }",
+    "const orderRouteBatchStore = new Map<string, OrderRouteBatch>();",
+    "export function loadOrderRouteBatch(id: string): OrderRouteBatch | undefined { return orderRouteBatchStore.get(id); }",
+    "export function saveOrderRouteBatch(item: OrderRouteBatch): void { orderRouteBatchStore.set(item.id, item); }",
+    "export const orderRouteBatchLimit = 52;",
+    "export interface OrderRouteRemote { id: string; label: string }",
+    "const orderRouteRemoteStore = new Map<string, OrderRouteRemote>();",
+    "export function loadOrderRouteRemote(id: string): OrderRouteRemote | undefined { return orderRouteRemoteStore.get(id); }",
+    "export function saveOrderRouteRemote(item: OrderRouteRemote): void { orderRouteRemoteStore.set(item.id, item); }",
+    "export const orderRouteRemoteLimit = 59;",
+    "export interface OrderRouteLocal { id: string; label: string }",
+    "const orderRouteLocalStore = new Map<string, OrderRouteLocal>();",
+    "export function loadOrderRouteLocal(id: string): OrderRouteLocal | undefined { return orderRouteLocalStore.get(id); }",
+    "export function saveOrderRouteLocal(item: OrderRouteLocal): void { orderRouteLocalStore.set(item.id, item); }",
+    "export const orderRouteLocalLimit = 66;"
+  ],
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveOrderRouteActive do?",
+      "choices": [
+        "Stores the item in orderRouteActiveStore keyed by item.id, replacing any existing entry with that id",
+        "Checks orderRouteActiveLimit and rejects the item when the limit is reached",
+        "Appends the item to a list so that all saved active routes are kept in order",
+        "Writes the item to disk so it survives a process restart"
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 14,
+        "endLine": 14
+      },
+      "explanation": "The save function is a single Map.set call on the module-level store, keyed by id. It does no limit check, no list append, and no persistence."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "saveOrderRouteDraft is called with an item whose id already exists in the draft store. What happens?",
+      "choices": [
+        "The call throws a duplicate-key error",
+        "The new item is ignored and the old entry is kept",
+        "The stored entry is replaced by the new item",
+        "Both entries are stored under the same key"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 4,
+        "endLine": 4
+      },
+      "explanation": "Map.set overwrites the value for an existing key silently. Nothing in this file checks for an existing id before writing."
+    },
+    {
+      "kind": "point",
+      "difficulty": 1,
+      "prompt": "Click the line that looks up a pending order route by its id from the pending store.",
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 8,
+        "endLine": 8
+      },
+      "explanation": "Line 8 is the loader for the pending type, which calls get on orderRoutePendingStore. The save function on line 9 is the write counterpart."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "orderRouteDraftLimit is 10. What does this file do to stop more than 10 drafts being saved?",
+      "choices": [
+        "saveOrderRouteDraft rejects any save beyond 10 entries",
+        "loadOrderRouteDraft returns undefined once 10 entries exist",
+        "The Map constructor is given a max size of 10, so it evicts older entries",
+        "Nothing in this file reads the limit, so saves are not capped here"
+      ],
+      "answer": 3,
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 2,
+        "endLine": 5
+      },
+      "explanation": "The limit is only exported as a constant. No function in this file compares the store size to it, so enforcement must happen in some caller or not at all."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "An active route is saved with id \"o1\". Then loadOrderRouteArchived(\"o1\") is called. What is returned?",
+      "choices": [
+        "The active route object, since all stores share ids",
+        "undefined, because each route type has its own separate Map",
+        "A thrown error because the id is already in use elsewhere",
+        "A copy of the active route with its label cleared"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 12,
+        "endLine": 18
+      },
+      "explanation": "Each route type declares its own module-level Map. Keys are never shared between types, so a write to one store is invisible to the others."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that creates the in-memory store backing the shared order route entries.",
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 22,
+        "endLine": 22
+      },
+      "explanation": "Line 22 declares the Map named orderRouteSharedStore. The other lines in the range either declare types or define functions that use this Map."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "saveOrderRouteBatch stores the object it receives. If the caller later changes item.label, what does loadOrderRouteBatch(id).label return?",
+      "choices": [
+        "The original label, because the Map copies the object on save",
+        "The original label, because load returns a fresh copy",
+        "The new label, because the Map holds the same object reference",
+        "An error, because stored routes are frozen"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 33,
+        "endLine": 34
+      },
+      "explanation": "Map.set stores the reference it is given, not a clone. Mutations made by the caller after saving are visible through later loads."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that sets the capacity-style constant for remote order routes, the value a change would need to edit to allow more remote routes.",
+      "cite": {
+        "path": "src/api/routes/orders.ts",
+        "startLine": 40,
+        "endLine": 40
+      },
+      "explanation": "Line 40 exports orderRouteRemoteLimit at 59. Nothing in this file uses it, so changing it only changes what other modules read."
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { privacyHits, servedTexts } from '../.claude/skills/visual-proof/scripts/privacy.js';
 import type { CoChangeView } from '../src/core/contract/cochange.js';
 import type { ImportView } from '../src/core/contract/imports.js';
+import type { DemoQuiz } from '../src/core/contract/quiz.js';
 import type { CrewDetail, CrewView } from '../src/core/contract/crew.js';
 import type { DroneDetail, DroneView } from '../src/core/contract/drones.js';
 import type { BeaconView } from '../src/core/contract/beacons.js';
@@ -92,6 +93,13 @@ describe('showcase fixture build', () => {
 
   it('leaves the repo that GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE point at untouched', () => {
     expect(repoState(decoy)).toEqual(decoyBefore);
+  });
+
+  it('the demo\'s recorded quizzes are of the files at its HEAD, so a code change records them again (#203)', () => {
+    const dir = join(import.meta.dirname, 'fixtures/showcase/quiz');
+    const recs = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoQuiz);
+    expect(recs.length).toBeGreaterThanOrEqual(2);
+    for (const r of recs) expect(git(repoDir, 'rev-parse', `HEAD:${r.path}`), `${r.path}: run \`npm run demo:record-quiz\``).toEqual([r.blobSha]);
   });
 
   it('makes SHA-1 commits whatever init.defaultObjectFormat says', () => {

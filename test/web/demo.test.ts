@@ -12,7 +12,7 @@ import type { FogView } from '../../src/core/contract/fog.js';
 import { ViewError } from '../../web/src/data/client.js';
 import { demoClient } from '../../web/src/demo/client.js';
 import { checkManifest, MANIFEST_SCHEMA, memorySource, routeKey, staticSource, unseenKey, type DemoManifest } from '../../web/src/demo/source.js';
-import { dataset as siteDataset, SHOWCASE_DIR, SHOWCASE_INDEX } from '../../web/demo/site.js';
+import { dataFile as siteDataFile, dataset as siteDataset, SHOWCASE_DIR, SHOWCASE_INDEX } from '../../web/demo/site.js';
 import { miniCrew, miniDebris, miniDrones, miniFog, miniLayout } from '../fixtures/contract/mini.js';
 import { DEBRIS_WARNINGS, type DebrisDetail } from '../../src/core/contract/debris.js';
 
@@ -352,7 +352,7 @@ const SHOWCASE = process.env['DEMO_DATA'] ?? (existsSync(join(ROOT, SHOWCASE_DIR
 describe.skipIf(SHOWCASE === undefined)('the showcase dataset, through the demo client', () => {
   it('answers every route it names, and can chart every fogged file', async () => {
     const d = siteDataset(SHOWCASE);
-    const files = Object.fromEntries([...new Set(Object.values(d.manifest.routes))].map((f) => [f, readFileSync(join(d.dir, f), 'utf8')]));
+    const files = Object.fromEntries([...new Set(Object.values(d.manifest.routes))].map((f) => [f, siteDataFile(d, f)])); // #203: recorded quizzes live beside data/
     const c = demoClient(memorySource(d.manifest, files));
     const [layout, fog] = await Promise.all([c.layout(), c.fog()]);
     expect(fog.head).toBe(layout.source.head);

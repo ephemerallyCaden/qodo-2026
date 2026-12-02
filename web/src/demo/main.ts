@@ -5,10 +5,14 @@
 import 'virtual:commet-palette.css';
 import '../style.css';
 import './demo.css';
+import '../agent/consent.css';
+import '../mission/mission.css';
 import type { RenderInput } from '../../../src/core/contract/api.js';
 import { recordedAgentClient } from '../agent/client.js';
 import { setAgentClient } from '../agent/consent.js';
 import { ViewError } from '../data/client.js';
+import { recordedAgentClient } from '../agent/client.js';
+import { setAgentClient } from '../agent/consent.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
 import { byId } from '../ui/dom.js';
@@ -52,6 +56,8 @@ async function main(): Promise<void> {
   let client: DemoClient;
   try {
     client = demoClient(await staticSource(`${import.meta.env.BASE_URL}data/`, location.origin));
+    // #203: the demo's questions are recorded, so no opt-in is asked for; the mission says "recorded".
+    setAgentClient(recordedAgentClient());
   } catch (e) {
     byId('demo-title').hidden = true;
     hud.error('The demo data could not load.', [e instanceof Error ? e.message : String(e)]);

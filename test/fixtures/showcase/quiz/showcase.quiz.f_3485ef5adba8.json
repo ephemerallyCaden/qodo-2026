@@ -1,0 +1,170 @@
+{
+  "schemaVersion": "demo-quiz.1",
+  "fileId": "f_3485ef5adba8",
+  "path": "src/sync/offline.ts",
+  "blobSha": "4a9189e8a0d231b6af2dbad8e0e35299df147a48",
+  "lines": [
+    "export interface OutboxDraft { id: string; label: string }",
+    "const outboxDraftStore = new Map<string, OutboxDraft>();",
+    "export function loadOutboxDraft(id: string): OutboxDraft | undefined { return outboxDraftStore.get(id); }",
+    "export function saveOutboxDraft(item: OutboxDraft): void { outboxDraftStore.set(item.id, item); }",
+    "export const outboxDraftLimit = 10;",
+    "export interface OutboxPending { id: string; label: string }",
+    "const outboxPendingStore = new Map<string, OutboxPending>();",
+    "export function loadOutboxPending(id: string): OutboxPending | undefined { return outboxPendingStore.get(id); }",
+    "export function saveOutboxPending(item: OutboxPending): void { outboxPendingStore.set(item.id, item); }",
+    "export const outboxPendingLimit = 17;",
+    "export interface OutboxActive { id: string; label: string }",
+    "const outboxActiveStore = new Map<string, OutboxActive>();",
+    "export function loadOutboxActive(id: string): OutboxActive | undefined { return outboxActiveStore.get(id); }",
+    "export function saveOutboxActive(item: OutboxActive): void { outboxActiveStore.set(item.id, item); }",
+    "export const outboxActiveLimit = 24;",
+    "export interface OutboxArchived { id: string; label: string }",
+    "const outboxArchivedStore = new Map<string, OutboxArchived>();",
+    "export function loadOutboxArchived(id: string): OutboxArchived | undefined { return outboxArchivedStore.get(id); }",
+    "export function saveOutboxArchived(item: OutboxArchived): void { outboxArchivedStore.set(item.id, item); }",
+    "export const outboxArchivedLimit = 31;",
+    "export interface OutboxShared { id: string; label: string }",
+    "const outboxSharedStore = new Map<string, OutboxShared>();",
+    "export function loadOutboxShared(id: string): OutboxShared | undefined { return outboxSharedStore.get(id); }",
+    "export function saveOutboxShared(item: OutboxShared): void { outboxSharedStore.set(item.id, item); }",
+    "export const outboxSharedLimit = 38;",
+    "export interface OutboxCached { id: string; label: string }",
+    "const outboxCachedStore = new Map<string, OutboxCached>();",
+    "export function loadOutboxCached(id: string): OutboxCached | undefined { return outboxCachedStore.get(id); }",
+    "export function saveOutboxCached(item: OutboxCached): void { outboxCachedStore.set(item.id, item); }",
+    "export const outboxCachedLimit = 45;",
+    "export interface OutboxBatch { id: string; label: string }",
+    "const outboxBatchStore = new Map<string, OutboxBatch>();",
+    "export function loadOutboxBatch(id: string): OutboxBatch | undefined { return outboxBatchStore.get(id); }",
+    "export function saveOutboxBatch(item: OutboxBatch): void { outboxBatchStore.set(item.id, item); }",
+    "export const outboxBatchLimit = 52;",
+    "export interface OutboxRemote { id: string; label: string }",
+    "const outboxRemoteStore = new Map<string, OutboxRemote>();",
+    "export function loadOutboxRemote(id: string): OutboxRemote | undefined { return outboxRemoteStore.get(id); }",
+    "export function saveOutboxRemote(item: OutboxRemote): void { outboxRemoteStore.set(item.id, item); }",
+    "export const outboxRemoteLimit = 59;"
+  ],
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveOutboxPending do when called with an item whose id is already stored?",
+      "choices": [
+        "It appends a second entry, so both copies stay in the store.",
+        "It replaces the existing entry for that id in the Map, so only the new item remains.",
+        "It throws, because the id is already taken.",
+        "It ignores the new item and keeps the old one."
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 9,
+        "endLine": 9
+      },
+      "explanation": "Each store is a Map keyed by id, and Map.set overwrites any existing value for that key."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "What does loadOutboxActive return for an id that was never saved?",
+      "choices": [
+        "An empty OutboxActive object with a blank label.",
+        "null.",
+        "undefined.",
+        "It throws a not-found error."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 13,
+        "endLine": 13
+      },
+      "explanation": "The loader returns the Map.get result directly, and Map.get returns undefined for a missing key."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If outboxBatchLimit is changed from 52 to 5, what changes in this file's behavior?",
+      "choices": [
+        "Saving more than 5 batch items now throws an error.",
+        "Batch items beyond 5 are evicted from the store.",
+        "Nothing changes here, because no function in this file reads outboxBatchLimit.",
+        "loadOutboxBatch now returns undefined for ids above 5."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 35,
+        "endLine": 35
+      },
+      "explanation": "The limit is exported but never referenced in this file, and saveOutboxBatch does not check size, so enforcement must live in some other module."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "Suppose saveOutboxCached is called twice with the same id but different labels. What does loadOutboxCached return afterward, and why?",
+      "choices": [
+        "The first label, because Map keeps the earliest value for a key.",
+        "Both labels, because the store keeps a list per id.",
+        "The second label, because the later set overwrites the earlier value for that key.",
+        "An error, because duplicate ids are rejected."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 29,
+        "endLine": 29
+      },
+      "explanation": "saveOutboxCached calls Map.set, which replaces the value for an existing key, so the most recent save wins."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "After the process restarts, what do the loaders in this file return for previously saved items?",
+      "choices": [
+        "The items, restored from localStorage.",
+        "The items, restored from a database file next to the module.",
+        "undefined for all of them, because the stores are in-memory Maps that are not persisted.",
+        "The items, but only if outboxSharedLimit has not been exceeded."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 22,
+        "endLine": 23
+      },
+      "explanation": "The stores are module-level Map instances with no serialization, so their contents exist only for the life of the process."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "OutboxDraft and OutboxPending have different names. How does TypeScript treat a value typed as OutboxDraft when it is passed where OutboxPending is expected?",
+      "choices": [
+        "It is a compile error, because the interface names differ.",
+        "It is accepted, because the two interfaces have identical structure.",
+        "It is accepted only after an explicit cast.",
+        "It is accepted only if the ids match at runtime."
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 1,
+        "endLine": 6
+      },
+      "explanation": "TypeScript uses structural typing, so two interfaces with the same fields are interchangeable regardless of their names."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that writes an item into the Batch store.",
+      "cite": {
+        "path": "src/sync/offline.ts",
+        "startLine": 34,
+        "endLine": 34
+      },
+      "explanation": "saveOutboxBatch is the only function that writes to outboxBatchStore; the load function on line 33 only reads it."
+    }
+  ]
+}

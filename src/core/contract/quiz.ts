@@ -3,7 +3,8 @@
 // its two own refusals, and the right choice once a choice question is answered. A question goes out as a
 // QuestionView, with no answer and no cite; both come back only in the answer to it. The pool, the answers
 // and the session live in the server's memory (src/server/quiz.ts), or in the demo's page, never in a file.
-import type { QuizAnswerResult as BridgeAnswer, QuizMode, QuizStartResult as BridgeStart } from './agent.js';
+import type { AgentQuestion, QuizAnswerResult as BridgeAnswer, QuizMode, QuizStartResult as BridgeStart } from './agent.js';
+import type { FileId } from '../snapshot/types.js';
 
 export type {
   NotSendableWhy, QuestionView, QuizAnswerBody, QuizDone, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody,
@@ -17,14 +18,33 @@ export const QUIZ_MAX = 5;
  * `POST /api/quiz/start`'s answer. `mode` says which quiz it became: a file quiz on a file that was cleared
  * and has changed since is asked about the change only (U2). `no-change`: a change quiz on a file with no
  * change since its last pass. `no-questions`: the pool left nothing to ask (flags used it up); the next
- * start asks the agent for a fresh one.
+ * start asks the agent for a fresh one. `not-recorded` (the demo only): no recorded pool for that file.
  */
 export type QuizStartResult =
   | (Extract<BridgeStart, { ok: true }> & { mode: QuizMode })
   | Exclude<BridgeStart, { ok: true }>
-  | { ok: false; error: 'no-change' | 'no-questions'; head?: undefined };
+  | { ok: false; error: 'no-change' | 'no-questions'; head?: undefined }
+  /** The demo only: no recorded questions for this file; `files` are the paths that have them. */
+  | { ok: false; error: 'not-recorded'; files: string[]; head?: undefined };
 
 /** `POST /api/quiz/answer`'s answer; `answer` is a choice question's right choice, once it's been answered. */
 export type QuizAnswerResult =
   | (Extract<BridgeAnswer, { ok: true }> & { answer?: 0 | 1 | 2 | 3 })
   | Exclude<BridgeAnswer, { ok: true }>;
+
+/**
+ * A recorded quiz pool for the public demo (#203, bridge §10): one file of the showcase at its head, and
+ * the questions the real bridge wrote for it, as checked (`npm run demo:record-quiz`). The demo serves it
+ * as `POST /api/quiz/start` would, and runs the same engine in the page, labelled "recorded".
+ */
+export interface DemoQuiz {
+  schemaVersion: 'demo-quiz.1';
+  fileId: FileId;
+  path: string;
+  /** The HEAD blob `lines` were read from: `git hash-object` of `lines.join('\n') + '\n'`. */
+  blobSha: string;
+  lines: string[];
+  /** The model that wrote them (the bridge's modelUsage). */
+  model: string;
+  questions: AgentQuestion[];
+}
