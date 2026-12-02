@@ -4,6 +4,7 @@
 // (textContent) and never parsed. Rule 6: the panel shows the commit range a summary covers, never a count of
 // the person's commits, and nothing scores, ranks or compares them.
 import type { AgentReason, SummaryResult } from '../../../src/core/contract/agent.js';
+import { SUMMARY_FOOTER } from '../../../src/core/teammate-summary.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError } from '../data/client.js';
 
@@ -43,9 +44,10 @@ const short = (sha: string) => sha.slice(0, 7);
 
 /** The line under the bullets: who wrote it, the commits it covers (a range, never a count: Rule 6), cached or recorded. */
 export function summaryFooter(r: Extract<SummaryResult, { ok: true }>): string {
-  const span = r.range.from === r.range.to ? `covers ${short(r.range.to)}` : `covers ${short(r.range.from)}…${short(r.range.to)}`;
-  const how = r.recorded ? 'recorded' : r.cached ? 'cached' : null;
-  return ['summary by your agent', span, ...(how ? [how] : [])].join(' · ');
+  const f = SUMMARY_FOOTER;
+  const span = `${f.covers} ${r.range.from === r.range.to ? short(r.range.to) : `${short(r.range.from)}…${short(r.range.to)}`}`;
+  const how = r.recorded ? f.recorded : r.cached ? f.cached : null;
+  return [f.by, span, ...(how ? [how] : [])].join(f.sep);
 }
 
 /** What an answer (or a failed request) shows. */

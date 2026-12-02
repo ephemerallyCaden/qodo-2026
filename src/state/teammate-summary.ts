@@ -11,7 +11,7 @@ import { CommetError, EXIT } from '../core/errors.js';
 import { renderR1x, type R1xCommit, type R1xFile, type R1xStatus } from '../core/r1x.js';
 import { diffRefusal } from '../core/send-rules.js';
 import type { Commit, SnapshotV02 } from '../core/snapshot/types.js';
-import { checkedBullets } from '../core/teammate-summary.js';
+import { checkedBullets, SUMMARY_COMMITS } from '../core/teammate-summary.js';
 import { commitDiff } from '../scan/diff.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { gitRunner, type Git } from '../scan/git.js';
@@ -19,8 +19,6 @@ import { openFogSource } from './chart.js';
 
 const DAMAGED = 'state error: .git/commet/snapshot.json is damaged or from another commet version; run `commet scan`';
 
-/** The newest window commits a summary reads; older ones are counted in the input, never read. */
-export const SUMMARY_COMMITS = 60;
 /** git reads at most this many commits at once. */
 const PARALLEL = 4;
 

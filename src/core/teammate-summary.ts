@@ -9,6 +9,20 @@
 // prompt is served.
 import { MAX_BULLET, MAX_BULLETS } from './agent-check.js';
 
+// ---- The summary's two defaults (lead, 2026-12-02; docs/contracts/agent-bridge.md §4) ----
+
+/**
+ * How many of a teammate's window commits a summary reads: the newest 60. Older ones are one line in the
+ * agent's input only ("N older commits not shown"), never in the panel, and `range.from` is the oldest read.
+ */
+export const SUMMARY_COMMITS = 60;
+
+/**
+ * The panel's footer words. It names the range a summary covers (`covers abc1234…def5678`), never a count of
+ * the person's commits (AGENTS.md Rule 6: no per-person total as a headline figure).
+ */
+export const SUMMARY_FOOTER = { by: 'summary by your agent', covers: 'covers', cached: 'cached', recorded: 'recorded', sep: ' · ' } as const;
+
 const GLOSSARY = [
   'How the input is written:',
   '- "### Commit 2 of 5" starts one commit; commits run oldest first. "Files changed:" lists its files with their status and added and removed line counts.',
