@@ -72,3 +72,8 @@ Side quests (small; ship off a challenge day and note them in a post):
 - AI source: the user's own coding agent (`claude -p`, no tools), after a one-time per-repo opt-in (U11). The amendment text to CONSTITUTION principle 1 is approved; see JOURNAL.
 - Connections (U14, #212): the "no language parsers" rule gets an exception for line-level import matching (text patterns for import/require/from/use lines). It stays deterministic and offline, and is not a parser.
 - Must ship today: #202, #203, #205, #208, #213, #210, #212 and onboarding (docs/features/onboarding.md). #204 and #206 if time allows.
+- Model and cost: a fast (Haiku-class) model, a configurable daily cap on agent calls per repo, and results cached until the file changes.
+- File quiz: 3–5 questions. It stops as soon as the clear rule (U4/U4a) is met.
+- Tone: plain for explanations, in-world for mission starts and wins (e.g. "Fog cleared over cli/").
+- Demo: the public demo shows the quiz, a teammate summary and a debrief from recorded responses, labelled as recorded.
+- Stretch: #204 and #206 once the must-ship features are in. Whatever isn't green by the 05:00 UTC code freeze (Dec 3) is dropped.

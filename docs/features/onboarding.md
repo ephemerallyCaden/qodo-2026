@@ -24,7 +24,7 @@ Understanding (view)
 - [ ] O5. **Seen once, reopenable.** The tour is shown once per repo, and that is remembered across launches (the port changes on every launch, so per-origin browser storage isn't enough). It can always be replayed from the help control.
 - [ ] O6. **Always-on help.** The product view gets the legend the demo already has (what each colour, shape and line means) behind a help control.
 - [ ] O7. **Accessible.** Keyboard only (Tab/Enter/Esc), reduced motion respected (no camera flights, just cuts), labels and UI crisp outside the pixel pass (principle 4), and no control hidden under the tour's card (the #250 lesson).
-- [ ] O8. **The demo too.** The public demo (showcase fixture) shows the same tour after Play, since that's where judges meet Commet.
+- [ ] O8. **The demo too.** (Republish approved 2026-12-02, same gates as 11-28.) The public demo (showcase fixture) shows the same tour after Play, since that's where judges meet Commet.
 
 ## Assumptions
 - [x] The content-root confirm (#71), hook consent (#77) and `commet open` (R14) already exist; O1 orchestrates them rather than re-implementing them. (Verified in CLAUDE.md, Build & Test.)
@@ -34,3 +34,8 @@ Understanding (view)
 ## Tasks
 - O1–O3: onboard-cli (feature agent)
 - O4–O8: onboard-tour (feature agent)
+
+## Decisions (2026-12-02, the human)
+- Install: `npx github:ephemerallyCaden/qodo-2026`, which needs a `prepare` build step. No npm publish.
+- Tone: plain for explanations, in-world for mission starts and wins.
+- Code freeze: 05:00 UTC, Dec 3.
