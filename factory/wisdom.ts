@@ -11,7 +11,8 @@
 // they return is repo code and issue text, so it reaches only the judge, fenced as data: no tools,
 // no MCP servers, no saved session, run from HOME (factory/judge.ts `judgeArgs`). The agent never
 // sees the Qodo login, and nothing here reaches the agent's prompt.
-import type { JudgeCall } from './judge.js';
+import type { ExecResult } from './exec.js';
+import type { JudgeCall, JudgeResult } from './judge.js';
 import { firstJson, shortSha } from './review.js';
 import { cell, type Ticket } from './ticket.js';
 
@@ -75,7 +76,7 @@ export function wisdomReads(t: Ticket, slug: string, sha: string, max: number): 
   }
   const issues = new Set<number>();
   for (const m of text.matchAll(ISSUE)) if (Number(m[1]) !== t.number && Number(m[1]) > 0) issues.add(Number(m[1]));
-  for (const n of [...issues].slice(0, 3)) {
+  for (const n of [...issues].slice(0, 6)) {
     tickets.push({
       label: `issue #${n}`, args: ['read', 'codebase', 'get-issue', '--repo', slug, '--number', String(n), '--json'],
       fallback: { label: `PR #${n}`, args: ['read', 'codebase', 'get-pr', '--repo', slug, '--number', String(n), '--args', '{"include_diff":false}', '--json'] },
@@ -253,4 +254,44 @@ export function wisdomComment(w: Extract<WisdomResult, { state: 'failed' }>, rea
   }
   out.push('', 'Revise the ticket (or say why a point is wrong), then re-apply `ready-for-agent`. The check runs again on the new text.');
   return out.join('\n');
+}
+
+/**
+ * The whole check: the reads in order (a #N that isn't an issue read again as a PR), within
+ * `budgetMs`, then one judge call. Any tool error, the budget running out or an unusable answer is
+ * "unavailable". The caller supplies the commands, so a tick and `agent-runner wisdom` share it.
+ */
+export async function runWisdom(o: {
+  ticket: Ticket; criteria: string[]; slug: string; sha: string; maxReads: number; budgetMs: number;
+  now: () => number; qodo: (args: string[]) => Promise<ExecResult>; judge: (call: JudgeCall) => Promise<JudgeResult>;
+}): Promise<{ result: WisdomResult | null; reads: WisdomRead[]; prompt: string | null }> {
+  if (o.maxReads <= 0) return { result: null, reads: [], prompt: null };
+  const { reads, skipped } = wisdomReads(o.ticket, o.slug, o.sha, o.maxReads);
+  const unavailable = (reason: string, done: number, prompt: string | null = null) =>
+    ({ result: { state: 'unavailable' as const, reason, reads: done }, reads, prompt });
+  const deadline = o.now() + o.budgetMs;
+  const evidence: { read: WisdomRead; text: string }[] = [];
+  // A tool error is tried once more (Qodo's upstream drops single calls: MT-UPSTREAM-DOWN on #148's
+  // replay passed on the retry); a timeout is not, as it already cost the whole qodo timer.
+  const once = async (r: Pick<WisdomRead, 'label' | 'args'>) => {
+    const res = await o.qodo(r.args);
+    const e = readEvidence(r, res);
+    return e.ok || res.timedOut ? e : readEvidence(r, await o.qodo(r.args));
+  };
+  for (const read of reads) {
+    if (o.now() > deadline) return unavailable(`out of time after ${evidence.length} of ${reads.length} reads`, evidence.length);
+    let e = await once(read);
+    if (e.ok && e.notFound && read.fallback) e = await once(read.fallback);
+    if (!e.ok) return unavailable(e.why, evidence.length);
+    evidence.push({ read, text: e.text });
+  }
+  const call = wisdomCall(o.ticket, o.criteria, o.sha, evidence, skipped);
+  const res = await o.judge(call);
+  const n = evidence.length;
+  if (!res.ok) return unavailable(res.reason, n, call.prompt);
+  const found = parseWisdom(res.answer, reads.map((r) => r.id));
+  if (!found) return unavailable('the judge gave no usable answer', n, call.prompt);
+  const result: WisdomResult = found.wrong.length || found.missing.length
+    ? { state: 'failed', sha: o.sha, reads: n, ...found } : { state: 'passed', sha: o.sha, reads: n };
+  return { result, reads, prompt: call.prompt };
 }

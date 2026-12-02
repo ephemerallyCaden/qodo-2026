@@ -628,7 +628,7 @@ export class World {
         this.originRef = null;
         return ok();
       case 'worktree': return ok();
-      case 'ls-remote': return ok('');
+      case 'ls-remote': return ok(rest.includes(`refs/heads/${BASE}`) ? `${this.base}\trefs/heads/${BASE}\n` : '');
       case 'rev-list': return ok(`${this.commitsAfter(rest.find((a) => a.endsWith('..HEAD'))!.slice(0, -'..HEAD'.length)).length}\n`);
       case 'merge-base': return rest[1] === this.base || this.commits.includes(rest[1]!) ? ok() : fail();
       case 'diff': {

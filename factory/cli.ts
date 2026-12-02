@@ -7,6 +7,7 @@ import { install, setupLabels, uninstall } from './launchd.js';
 import { redact, RunLog, type Clock } from './log.js';
 import { runSweep, summaryLines } from './repeats.js';
 import { runTick, type Outcome } from './runner.js';
+import { wisdomPreview } from './wisdom-preview.js';
 
 export const USAGE = `usage: agent-runner <command> [options]
 
@@ -16,6 +17,7 @@ commands:
   install           copy the runner to <git-common-dir>/factory/bin and load the LaunchAgent
   uninstall         unload the LaunchAgent and remove it (run logs stay)
   labels            create or update the agent-* and rule-proposal labels (idempotent)
+  wisdom --issue N  read-only: the pre-build Codebase Wisdom check on issue N, printed (no claim, label or post)
 
 options:
   --dry-run         print each decision; no labels, comments, worktrees, agent, pushes, PRs,
@@ -120,7 +122,7 @@ async function resolveConfig(a: Args, d: CliDeps, exec: Exec): Promise<Config | 
   let cfg = defaults(d.home, dirname(commonDir), commonDir, slug);
   if (a.base) cfg.base = a.base;
   cfg.dryRun = a.dryRun;
-  cfg.previewIssue = a.issue;
+  cfg.previewIssue = a.command === 'wisdom' ? null : a.issue;
   // This machine's own values. Uninstall and labels never need them, so a broken file can't block either.
   if (!LOCAL_FREE.includes(a.command)) {
     const local = readLocalConfig(localConfigFile(cfg));
@@ -135,7 +137,7 @@ const LOCAL_FREE = ['uninstall', 'labels'];
 
 /** Options that mean something to one command only. */
 const OPTION_COMMANDS: [string, string, (a: Args) => boolean][] = [
-  ['--issue', 'tick', (a) => a.issue !== null],
+  ['--issue', 'tick|wisdom', (a) => a.issue !== null],
   ['--seed-through', 'sweep', (a) => a.seedThrough !== null],
   ['--max-calls', 'sweep', (a) => a.maxCalls !== null],
 ];
@@ -156,13 +158,13 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
     (a.command ? d.print : d.printErr)(USAGE);
     return a.command ? 0 : 2;
   }
-  if (!['tick', 'sweep', 'install', 'uninstall', 'labels'].includes(a.command)) {
+  if (!['tick', 'sweep', 'install', 'uninstall', 'labels', 'wisdom'].includes(a.command)) {
     d.printErr(`agent-runner: unknown command ${JSON.stringify(a.command)}\n${USAGE}`);
     return 2;
   }
-  const misplaced = OPTION_COMMANDS.find(([, command, set]) => set(a) && a.command !== command);
+  const misplaced = OPTION_COMMANDS.find(([, commands, set]) => set(a) && !commands.split('|').includes(a.command));
   if (misplaced) {
-    d.printErr(`agent-runner: ${misplaced[0]} only works with ${misplaced[1]}\n${USAGE}`);
+    d.printErr(`agent-runner: ${misplaced[0]} only works with ${misplaced[1].replace('|', ' or ')}\n${USAGE}`);
     return 2;
   }
   // The same runtime guardrails as a tick (R8); runTick applies its own.
@@ -177,6 +179,13 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
   if (a.command === 'install') return install(cfg, inst, a.interval);
   if (a.command === 'uninstall') return uninstall(cfg, inst);
   if (a.command === 'labels') return setupLabels(cfg, inst);
+  if (a.command === 'wisdom') {
+    if (a.issue === null) {
+      d.printErr(`agent-runner: wisdom needs --issue <N>\n${USAGE}`);
+      return 2;
+    }
+    return wisdomPreview(cfg, a.issue, { exec, clock: d.clock, env: d.env, print: d.print, printErr: d.printErr });
+  }
 
   // One run at a time (R1): re-run this tick or sweep under lockf, which the kernel releases if we crash.
   if (!cfg.dryRun && d.env[LOCKED_ENV] !== '1') {

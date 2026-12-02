@@ -12,7 +12,7 @@ import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type 
 import type { Exec, ExecResult } from './exec.js';
 import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf, type Dispute, type ReviewComment } from './dispute.js';
 import { guarded, GuardError } from './guard.js';
-import { judgeArgs, readJudge } from './judge.js';
+import { judgeArgs, readJudge, type JudgeCall, type JudgeResult } from './judge.js';
 import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
 import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
@@ -25,7 +25,7 @@ import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfil
 import { bindCommand, bindFailure, notesLine, repoRef, resolveArgs, saveArgs, saveCommand, savedNotesId, type NotesResult } from './notes.js';
 import { Shell, type ShOptions } from './shell.js';
 import { acceptanceCriteria, branchStem, decisionsSection, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
-import { parseWisdom, readEvidence, wisdomCall, wisdomComment, wisdomLine, wisdomReads, type WisdomRead, type WisdomResult } from './wisdom.js';
+import { runWisdom, wisdomComment, wisdomLine, type WisdomRead, type WisdomResult } from './wisdom.js';
 
 export interface Deps {
   exec: Exec;
@@ -72,6 +72,17 @@ const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
 function settleRejected(rejected: Finding[]): void {
   const n = rejected.filter(isHigh).length;
   if (n) throw new Stop(`${n} action_required finding(s) the agent rejected need the human's decision`);
+}
+
+/**
+ * The Wisdom judge, like the findings judge (factory/repeats.ts): tool-less, unpersisted, from
+ * HOME, the prompt on stdin, no gh token.
+ */
+export async function wisdomJudge(cfg: Config, call: JudgeCall, sh: (cmd: string, args: string[], opts: ShOptions) => Promise<ExecResult>,
+  env: NodeJS.ProcessEnv): Promise<JudgeResult> {
+  return readJudge(await sh(cfg.claude, judgeArgs(call, cfg.wisdom.budgetUsd), {
+    cwd: cfg.home, timeoutMs: cfg.timeouts.judge, env: { ...env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
+  }));
 }
 
 /** Every gh and git command a tick runs passes the runtime guardrails (R8). */
@@ -517,29 +528,12 @@ class Tick {
 
   private async wisdomCheck(): Promise<{ result: WisdomResult | null; reads: WisdomRead[] }> {
     const { cfg, deps } = this;
-    if (cfg.wisdom.maxReads <= 0) return { result: null, reads: [] };
-    const { reads, skipped } = wisdomReads(this.ticket!, cfg.slug, this.baseSha, cfg.wisdom.maxReads);
-    const unavailable = (reason: string, done: number) => ({ result: { state: 'unavailable' as const, reason, reads: done }, reads });
-    const deadline = deps.clock.now() + cfg.wisdom.budgetMs;
-    const evidence: { read: WisdomRead; text: string }[] = [];
-    for (const read of reads) {
-      if (deps.clock.now() > deadline) return unavailable(`out of time after ${evidence.length} of ${reads.length} reads`, evidence.length);
-      let e = readEvidence(read, await this.qodo(read.args));
-      if (e.ok && e.notFound && read.fallback) e = readEvidence(read.fallback, await this.qodo(read.fallback.args));
-      if (!e.ok) return unavailable(e.why, evidence.length);
-      evidence.push({ read, text: e.text });
-    }
-    const call = wisdomCall(this.ticket!, this.criteria, this.baseSha, evidence, skipped);
-    this.writeRunFile('wisdom-input.md', call.prompt, false);
-    // Like the findings judge (factory/repeats.ts): tool-less, from HOME, the prompt on stdin, no gh token.
-    const res = readJudge(await this.sh(cfg.claude, judgeArgs(call, cfg.wisdom.budgetUsd), {
-      cwd: cfg.home, timeoutMs: cfg.timeouts.judge, env: { ...this.env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
-    }));
-    if (!res.ok) return unavailable(res.reason, evidence.length);
-    const found = parseWisdom(res.answer, reads.map((r) => r.id));
-    if (!found) return unavailable('the judge gave no usable answer', evidence.length);
-    const n = evidence.length;
-    return { result: found.wrong.length || found.missing.length ? { state: 'failed', sha: this.baseSha, reads: n, ...found } : { state: 'passed', sha: this.baseSha, reads: n }, reads };
+    const out = await runWisdom({
+      ticket: this.ticket!, criteria: this.criteria, slug: cfg.slug, sha: this.baseSha, maxReads: cfg.wisdom.maxReads, budgetMs: cfg.wisdom.budgetMs,
+      now: () => deps.clock.now(), qodo: (args) => this.qodo(args), judge: (call) => wisdomJudge(cfg, call, (cmd, args, opts) => this.sh(cmd, args, opts), this.env),
+    });
+    if (out.prompt) this.writeRunFile('wisdom-input.md', out.prompt, false);
+    return out;
   }
 
   /** `agent/<N>-<slug>`, or `-2`, `-3`… if an earlier run left that name locally, on origin or on disk. */

@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { main, type CliDeps } from '../../factory/cli.js';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
 import { realExec } from '../../factory/exec.js';
 import { assertGhAllowed, assertQodoAllowed, GuardError } from '../../factory/guard.js';
@@ -424,8 +425,11 @@ describe('Wisdom reads and answers (pure)', () => {
     expect(reads.map((r) => r.label)).toEqual([
       'read-file src/core/drones.ts from line 85', 'read-file src/attrib/match.ts from line 89',
       'grep "buildSessions"', 'grep "DroneDetail"', 'grep "plain"',
-      'issue #110', 'issue #94', 'issue #120', 'similar merged PRs',
+      'issue #110', 'issue #94', 'issue #120', 'issue #1', 'similar merged PRs',
     ]);
+    // At most 6 referenced issues or PRs.
+    expect(wisdomReads(t('#1 #2 #3 #4 #5 #6 #7'), 'o/r', 'f'.repeat(40), 20).reads.filter((r) => r.label.startsWith('issue')).map((r) => r.label))
+      .toEqual(['issue #1', 'issue #2', 'issue #3', 'issue #4', 'issue #5', 'issue #6']);
     expect(reads[5]!.fallback!.args).toEqual(expect.arrayContaining(['get-pr', '--number', '110']));
     expect(reads[1]!.args).toEqual(expect.arrayContaining(['--start-line', '89', '--limit-lines', '132']));
     expect(reads.every((r) => r.args[0] === 'read')).toBe(true);
@@ -724,5 +728,66 @@ describe('Qodo\'s Merge Risk tier in the run\'s summary', () => {
     expect(qodoMergeRisk('<details>\n<summary>Merge Risk <code>🟡 Medium</code></summary>')).toBe('Medium');
     expect(qodoMergeRisk('<summary>Blast radius <code>🟡 Medium</code></summary>')).toBeNull();
     expect(qodoMergeRisk('')).toBeNull();
+  });
+});
+
+describe('agent-runner wisdom --issue N (read-only preview)', () => {
+  function cli(w: World) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const d: CliDeps = {
+      exec: w.exec, clock: w.clock, env: { PATH: '/usr/bin', HOME: w.home }, cwd: w.repoDir, home: w.home, uid: 501, user: 'me',
+      node: '/n/node', script: join(w.root, 'dist/bin.js'), print: (t) => out.push(t), printErr: (t) => err.push(t),
+    };
+    return { d, out, err };
+  }
+  const BODY = 'Splits `windowCommits` in src/scan/repo.ts:120.\n\n## Acceptance criteria\n1. Keeps every row.\n';
+
+  it('runs the same reads and judge call a tick would and prints the result, with no claim, label, comment, lock or file', async () => {
+    const w = world();
+    w.addIssue(24, { body: BODY });
+    w.wisdom = () => judgeOut({ wrong_assumptions: [{ claim: 'repo.ts splits on U+0001', finding: 'It splits on NUL.', sources: ['r1'] }], missing_criteria: [] });
+    const { d, out } = cli(w);
+    expect(await main(['wisdom', '--issue', '24'], d)).toBe(0);
+    const printed = out.join('');
+    const result = JSON.parse(printed.slice(0, printed.indexOf('\n---'))) as Record<string, unknown>;
+    expect(result).toMatchObject({ issue: 24, sha: w.base, line: 'Codebase Wisdom: failed (1 wrong assumption(s), 0 missing criteria)', result: { state: 'failed', reads: 3 } });
+    expect(printed).toContain('--- the comment a tick would post on #24 ---\n**Codebase Wisdom check');
+    expect(labels(w, 24)).toEqual([LABELS.ready]);
+    expect(w.issues.get(24)!.comments).toEqual([]);
+    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue view']);
+    expect(w.gitCalls('fetch')).toHaveLength(0);
+    expect(w.callsTo('lockf')).toHaveLength(0);
+    expect(existsSync(join(w.commonDir, 'factory'))).toBe(false);
+  });
+
+  it('needs --issue, and an issue with no criteria is not checked', async () => {
+    const w = world();
+    w.addIssue(7, { body: 'No criteria.' });
+    const { d, err } = cli(w);
+    expect(await main(['wisdom'], d)).toBe(2);
+    expect(err.join('')).toContain('wisdom needs --issue <N>');
+    expect(await main(['wisdom', '--issue', '7'], d)).toBe(2);
+    expect(w.callsTo('qodo')).toHaveLength(0);
+  });
+});
+
+describe('Wisdom retries a read that failed once', () => {
+  it('a tool error is tried once more, and a read that then works counts; a timeout is not retried', async () => {
+    const w = world();
+    w.addIssue(24, { body: 'In src/scan/repo.ts.\n\n## Acceptance criteria\n1. Works.\n' });
+    let fails = 1;
+    w.wisdomRead = (args) => (args[2] === 'read-file' && fails-- > 0 ? ok('{"error":{"code":"MT-UPSTREAM-DOWN"}}\n')
+      : ok(JSON.stringify(args[2] === 'read-file' ? { ok: true, content: 'x', total_lines: 1 } : { pull_requests: [] })));
+    w.claude.push(implementDone());
+    await w.tick();
+    expect(w.callsTo('qodo').filter((c) => c.args[2] === 'read-file')).toHaveLength(2);
+    expect(w.prs[0]!.body).toContain('Codebase Wisdom: passed (2 Qodo read(s)');
+    const v = world();
+    v.addIssue(24, { body: 'In src/scan/repo.ts.\n\n## Acceptance criteria\n1. Works.\n' });
+    v.wisdomRead = () => ({ code: null, stdout: '', stderr: '', timedOut: true });
+    v.claude.push(implementDone());
+    await v.tick();
+    expect(v.callsTo('qodo').filter((c) => c.args[2] === 'read-file')).toHaveLength(1);
   });
 });
