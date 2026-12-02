@@ -115,6 +115,8 @@ test.describe('accessibility settings', () => {
     // the pitch's place on the title's pixel layer (demo/title.ts, title-logo W4), its mark's height
     const pitch = () => page.locator('#demo-pitch .title-slot').evaluate((s) => s.getBoundingClientRect().height);
     const pitch100 = await pitch();
+    const slot = () => page.$eval('#demo-pitch .title-slot', (s) => (s as HTMLElement).style.height);
+    const slot100 = await slot();
     await dialog(page).getByRole('radio', { name: '200%' }).check();
     expect(await style(page, '#demo-title .lede', 'font-size')).toBe('24px');
     expect(await pitch(), 'the bitmap pitch, in whole pixels').toBe(2 * pitch100);
@@ -134,6 +136,7 @@ test.describe('accessibility settings', () => {
     await dialog(page).getByRole('radio', { name: '150%' }).check();
     expect(await style(page, '#drones-hud', 'font-size')).toBe('18px');
     await expect.poll(hudText, { message: 'the HUD\'s bitmap text, a whole pixel bigger' }).toBe((hud100 / 2) * 3);
+    expect(await slot(), 'the title card, hidden after Play, is not laid out again (Qodo 3806008e)').toBe(slot100);
     expect(await style(page, '#settings', 'font-size'), 'the dialog too').toBe('18px');
     await dialog(page).getByRole('radio', { name: '100%' }).check();
     await expect.poll(hudText).toBe(hud100);

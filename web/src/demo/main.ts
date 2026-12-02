@@ -63,7 +63,7 @@ async function main(): Promise<void> {
   onFontChange(() => paintAll());
   // any display setting (the font, and the text size the accessibility settings add) can change the card's height:
   // the title's lockup is chosen again after the hosts have redrawn (title-logo W2)
-  subscribePrefs(() => title.paint());
+  const unfollow = subscribePrefs(() => title.paint());
   paintAll();
   title.paint();
   const played = titleScreen(); // listening from the start: a press while the still loads plays once it's in
@@ -121,6 +121,7 @@ async function main(): Promise<void> {
   await played;
 
   title.stop();
+  unfollow(); // hidden for good: a settings change after Play no longer lays the card out again (Qodo 3806008e)
   removeEventListener('resize', onResize);
   await drawing.catch(() => {});
   still = null;
