@@ -203,4 +203,27 @@ test.describe('#203 missions', () => {
     await page.waitForSelector('#mission .win');
     await expect.poll(() => page.$eval('#daily', (d) => d.textContent ?? ''), { timeout: 10_000 }).toBe(`Today's mission done: ${want.path}`);
   });
+
+  test('no "start mission" on a body with nothing left to understand (Qodo e7e4a5a3)', async ({ page }) => {
+    const f = await fixture();
+    const pool = poolFor('bb/three.ts', ['three']);
+    await focusPlanet(page, f.server.url, 'bb');
+    await page.click('#panel button[data-key="mission"]');
+    for (let n = 0; n < 5 && !(await page.$('#mission .win')); n++) {
+      await page.waitForSelector('#mission .prompt');
+      const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
+      const q = pool.find((x) => x.prompt === prompt)!;
+      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${RIGHT_CHOICE}"]`);
+      else {
+        await page.waitForSelector('#mission .line[data-line="1"]');
+        await page.click('#mission .line[data-line="1"]');
+      }
+      await page.click('#mission button[data-key="continue"]');
+    }
+    await expect(page.locator('#mission .win')).toHaveText('Fog cleared over bb/three.ts');
+    await page.click('#mission button[data-key="done"]');
+    // bb's one file is clear: its start list is empty, and so is the button.
+    await expect(page.locator('#panel button[data-key="mission"]')).toHaveCount(0);
+    await expect(page.locator('#panel button[data-key="close"]')).toHaveCount(1);
+  });
 });

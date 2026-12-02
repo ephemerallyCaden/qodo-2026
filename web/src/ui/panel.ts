@@ -591,7 +591,9 @@ export class Panel {
     const kept = pre?.isConnected ? { pre, top: pre.scrollTop, left: pre.scrollLeft } : null;
     const top = document.createElement('div');
     top.className = 'top';
-    top.append(this.heading(this.home.name, 'h2'), ...(this.host.startMission && !this.open ? [this.missionButton(null)] : []), this.button('close', 'close', 'Close the review panel', () => this.close()));
+    // #203: no "start mission" where the start list is empty: nothing there is left to understand (Qodo e7e4a5a3).
+    const mission = this.host.startMission && !this.open && startFiles(fog, this.home.id).length > 0;
+    top.append(this.heading(this.home.name, 'h2'), ...(mission ? [this.missionButton(null)] : []), this.button('close', 'close', 'Close the review panel', () => this.close()));
     const parts: HTMLElement[] = [top];
     const start = this.open ? null : this.startBox(fog); // #210: first under the title
     if (start) parts.push(start);
