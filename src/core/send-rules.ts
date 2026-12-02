@@ -49,11 +49,13 @@ const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').
 
 /**
  * Why a whole file's text (a HEAD blob) can't be sent, or null when it can. `excluded` is the scan's own
- * verdict (`exclusionOf(path, binary)`); the order is the most specific reason first.
+ * verdict (`exclusionOf(path, binary)`); its path by `pathNameRefusal`, as every name sent (Qodo c65f4aa8); the
+ * order is the most specific reason first.
  */
 export function blobRefusal(path: string, text: string, excluded: boolean): NotSendableWhy | null {
-  if (secretPath(path) || secretContent(text)) return 'secret';
-  if (excluded || unsendableText(text)) return 'excluded';
+  const named = pathNameRefusal(path);
+  if (named === 'secret' || secretContent(text)) return 'secret';
+  if (excluded || named === 'excluded' || unsendableText(text)) return 'excluded';
   if (utf8Bytes(text) > SEND_LIMITS.bytes || lineCount(text) > SEND_LIMITS.lines) return 'too-large';
   return null;
 }

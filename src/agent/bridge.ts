@@ -12,7 +12,6 @@ import {
   type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
 import { sha256Hex } from '../core/hash.js';
-import { pathNameRefusal } from '../core/send-rules.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
@@ -251,13 +250,14 @@ export function renderedPaths(rendered: string): string[] {
 
 /**
  * §9's per-file refusal for a rendered diff: the first path it names that may never be sent, or null (Qodo
- * c0fcdf7c). The scan's exclusions, and the renderer's own rule for a path's name (`pathNameRefusal`: a
- * secret's shape, a character that could forge a line; Qodo PR #286 0901c2ab), so the two agree.
+ * c0fcdf7c). `pathRefusal`, the one rule for every name sent: the renderer's own rule for a path's name
+ * (`pathNameRefusal`: a secret's shape, a character that could forge a line; Qodo PR #286 0901c2ab), then the
+ * scan's exclusions, so the two agree.
  */
 function renderedRefusal(rendered: string): NotSendableWhy | null {
   let excluded = false;
   for (const path of renderedPaths(rendered)) {
-    const why = pathRefusal(path) ?? pathNameRefusal(path);
+    const why = pathRefusal(path);
     if (why === 'secret') return 'secret';
     if (why) excluded = true;
   }

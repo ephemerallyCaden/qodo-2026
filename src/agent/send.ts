@@ -7,7 +7,7 @@ import { isSha } from '../core/sha.js';
 import type { FileId, Sha } from '../core/snapshot/types.js';
 import type { AgentContext, AgentNotFound, LineRange, NotSendable, NotSendableWhy, ReadSendableResult, SendableWhy } from '../core/contract/agent.js';
 import { fileId } from '../core/hash.js';
-import { secretContent, secretPath, SEND_LIMITS } from '../core/send-rules.js';
+import { pathNameRefusal, secretContent, SEND_LIMITS } from '../core/send-rules.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { DIFF_OPTS, gitBytes } from '../scan/git.js';
 import { emptyTreeFor } from '../scan/repo.js';
@@ -19,11 +19,14 @@ export const MAX_SEND_TOTAL = 192 * 1024;
 /** A file's share of MAX_SEND_TOTAL, as the bridge counts it: its text's length. */
 export const sendLength = (lines: readonly string[]): number => lines.join('\n').length;
 
-/** Why a path may never be sent, or null: §9's secret names (src/core/send-rules.ts), then the scan's exclusions. */
+/**
+ * Why a path may never be sent, or null: the rule for every name the agent is shown (src/core/send-rules.ts
+ * `pathNameRefusal`: §9's secret names, a key's shape in the name, a character that could forge or spoof a line of
+ * the input), then the scan's exclusions. Every file the bridge sends (a quiz's, a debrief's, a drill's) and every
+ * path a summary's diff names is checked by it, so no send path has its own copy of the rule (Qodo c65f4aa8).
+ */
 export function pathRefusal(path: string): NotSendableWhy | null {
-  if (secretPath(path)) return 'secret';
-  if (exclusionOf(path) !== null) return 'excluded';
-  return null;
+  return pathNameRefusal(path) ?? (exclusionOf(path) !== null ? 'excluded' : null);
 }
 
 /** Whether text holds a secret §9 names. */

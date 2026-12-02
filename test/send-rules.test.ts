@@ -52,6 +52,10 @@ describe('unsendableText and the refusals', () => {
     expect(blobRefusal('src/a.ts', 'a\n'.repeat(SEND_LIMITS.lines + 1), false)).toBe('too-large');
     expect(blobRefusal('src/a.ts', 'a\n'.repeat(SEND_LIMITS.lines), false)).toBeNull(); // a final newline is not a line
     expect(blobRefusal('src/a.ts', 'export const a = 1;\n', false)).toBeNull();
+    // its name by the same rule as every name sent (Qodo c65f4aa8): a key's shape, a character that could forge a line
+    expect(blobRefusal(`src/AKIA${'Q'.repeat(16)}.ts`, 'x', false)).toBe('secret');
+    expect(blobRefusal('src/a\n.ts', 'x', false)).toBe('excluded');
+    expect(blobRefusal('src/\u202Ets.a', 'x', false)).toBe('excluded');
   });
 
   it("refuses a diff for its path, its old path or its lines, and never for its size", () => {
