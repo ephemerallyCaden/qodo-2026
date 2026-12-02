@@ -4,9 +4,11 @@
 // versions are caught and pulled within days, and a package name an agent made up isn't there at all. A lookup
 // that fails or reads oddly fails the check, never passes it (AGENTS.md Rule 1).
 //
-//   node scripts/new-deps-age.mjs --base <git rev> [--lockfile package-lock.json]   (from the repo root)
+//   node scripts/new-deps-age.mjs --base <git rev> [--head <git rev>] [--lockfile package-lock.json]   (from the repo root)
 //   node scripts/new-deps-age.mjs --base-lockfile <file> [--lockfile <file>]
 //
+// With --head, both lockfiles are read from git, so the PR's files are only ever data; without it, the head
+// lockfile is the file on disk.
 // Prints a Markdown report to stdout: every new package version with its age, and the removed ones.
 // Exit 0: every new version is old enough. 1: one is too new or couldn't be checked, or a lockfile couldn't
 // be read. 2: usage. `check` is exported for test/new-deps-age.test.ts (types in new-deps-age.d.mts).
@@ -22,7 +24,7 @@ const REGISTRY = 'https://registry.npmjs.org/';
 // Checked before a name or version reaches npm's argv: the lockfile is the PR's own input.
 const NAME = /^(?:@[a-z0-9][\w.~-]*\/)?[a-z0-9][\w.~-]*$/i;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?(?:\+[0-9a-z.-]+)?$/i;
-const USAGE = 'usage: new-deps-age.mjs (--base <git rev> | --base-lockfile <file>) [--lockfile <file>]';
+const USAGE = 'usage: new-deps-age.mjs (--base <git rev> [--head <git rev>] | --base-lockfile <file>) [--lockfile <file>]';
 
 const byCodepoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -97,10 +99,10 @@ function publishedAt(name, version) {
 const cell = (s) => String(s).replace(/[\r\n\t]+/g, ' ').replace(/[|<>`*_[\]\\]/g, (c) => `\\${c}`).slice(0, 200);
 
 /**
- * The report on a lockfile change at time `now` (ms): {ok, report}. `lookup(name, version)` answers {published, ms}
- * or {error}; the registry by default.
+ * The report on a change to the lockfile named `lockfile` at time `now` (ms): {ok, report}. `lookup(name, version)`
+ * answers {published, ms} or {error}; the registry by default.
  */
-export function check(baseText, headText, now, lookup = publishedAt) {
+export function check(baseText, headText, now, lookup = publishedAt, lockfile = 'package-lock.json') {
   const { added, removed } = changes(baseText, headText);
   const rows = added.map((p) => {
     const at = NAME.test(p.name) && VERSION.test(p.version) ? lookup(p.name, p.version) : { error: 'not a valid package name and version' };
@@ -112,8 +114,8 @@ export function check(baseText, headText, now, lookup = publishedAt) {
     const age = `${(Math.floor(days * 10) / 10).toFixed(1)} days`;
     return { ...p, change, published: at.published, age, ok, result: ok ? 'ok' : `**fail**: under ${MIN_AGE_DAYS} days old` };
   });
-  const lines = ['### New package versions', ''];
-  if (rows.length === 0) lines.push('No new or changed package versions in package-lock.json.');
+  const lines = [`### New package versions: ${cell(lockfile)}`, ''];
+  if (rows.length === 0) lines.push(`No new or changed package versions in ${cell(lockfile)}.`);
   else {
     lines.push(`Each new or changed version needs at least ${MIN_AGE_DAYS} days on ${REGISTRY}.`, '',
       '| Package | Version | Change | Published | Age | Result |', '|---|---|---|---|---|---|',
@@ -121,20 +123,19 @@ export function check(baseText, headText, now, lookup = publishedAt) {
   }
   if (removed.length > 0) lines.push('', `Removed (not checked): ${removed.map((p) => cell(`${p.name}@${p.version}`)).join(', ')}`);
   const failed = rows.filter((r) => !r.ok).length;
-  lines.push('', failed > 0
-    ? `**Failed:** ${failed} of ${rows.length} new package version(s) are under ${MIN_AGE_DAYS} days old or couldn't be checked.`
-    : `Passed: ${rows.length} new package version(s), all at least ${MIN_AGE_DAYS} days old.`);
+  if (failed > 0) lines.push('', `**Failed:** ${failed} of ${rows.length} new package version(s) are under ${MIN_AGE_DAYS} days old or couldn't be checked.`);
+  else if (rows.length > 0) lines.push('', `Passed: ${rows.length} new package version(s), all at least ${MIN_AGE_DAYS} days old.`);
   return { ok: failed === 0, report: lines.join('\n') };
 }
 
 /** The lockfile at a git revision, or null when it has none there. Run from the repo root. */
-function lockAt(rev, path) {
+function lockAt(rev, path, role) {
   if (rev.startsWith('-')) throw new Error(`not a git revision: ${rev}`);
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 });
   try {
     git('rev-parse', '--verify', '--quiet', `${rev}^{commit}`);
   } catch {
-    throw new Error(`can't read the base revision ${rev}`);
+    throw new Error(`can't read the ${role} revision ${rev}`);
   }
   if (git('ls-tree', '--name-only', rev, '--', path) === '') return null;
   return git('show', `${rev}:./${path}`);
@@ -142,13 +143,14 @@ function lockAt(rev, path) {
 
 function parseArgs(argv) {
   const opts = { lockfile: 'package-lock.json' };
-  const names = { '--base': 'base', '--base-lockfile': 'baseLockfile', '--lockfile': 'lockfile' };
+  const names = { '--base': 'base', '--head': 'head', '--base-lockfile': 'baseLockfile', '--lockfile': 'lockfile' };
   for (let i = 0; i < argv.length; i += 2) {
     const key = names[argv[i]];
     if (!key || argv[i + 1] === undefined) return undefined;
     opts[key] = argv[i + 1];
   }
-  return (opts.base === undefined) === (opts.baseLockfile === undefined) ? undefined : opts;
+  if ((opts.base === undefined) === (opts.baseLockfile === undefined)) return undefined;
+  return opts.head !== undefined && opts.base === undefined ? undefined : opts;
 }
 
 function main() {
@@ -160,12 +162,14 @@ function main() {
   const now = Date.now();
   let result;
   try {
-    const baseText = opts.base !== undefined ? lockAt(opts.base, opts.lockfile) : readFileSync(opts.baseLockfile, 'utf8');
-    result = check(baseText, readFileSync(opts.lockfile, 'utf8'), now);
+    const baseText = opts.base !== undefined ? lockAt(opts.base, opts.lockfile, 'base') : readFileSync(opts.baseLockfile, 'utf8');
+    const headText = opts.head !== undefined ? lockAt(opts.head, opts.lockfile, 'head') : readFileSync(opts.lockfile, 'utf8');
+    if (headText === null) throw new Error(`${opts.lockfile} isn't in the head revision ${opts.head}`);
+    result = check(baseText, headText, now, publishedAt, opts.lockfile);
   } catch (e) {
-    result = { ok: false, report: `### New package versions\n\n**Failed:** ${cell(e.message)}` };
+    result = { ok: false, report: `### New package versions: ${cell(opts.lockfile)}\n\n**Failed:** ${cell(e.message)}` };
   }
-  process.stdout.write(`${result.report}\n`);
+  process.stdout.write(`${result.report}\n\n`);
   return result.ok ? 0 : 1;
 }
 

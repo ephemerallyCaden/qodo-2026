@@ -93,7 +93,7 @@ describe('new-deps-age: every package version a PR adds or moves to is at least 
     const r = compare(lockfile({ a: '1.0.0', gone: '0.1.0' }), lockfile({ a: '1.0.0' }), {});
     expect(r.status).toBe(0);
     expect(r.calls).toEqual([]);
-    expect(r.stdout).toContain('No new or changed package versions in package-lock.json.');
+    expect(r.stdout).toMatch(/^No new or changed package versions in \S+after\.json\.$/m);
     expect(r.stdout).toContain('Removed (not checked): gone@0.1.0');
   });
 
@@ -152,8 +152,9 @@ describe('new-deps-age: every package version a PR adds or moves to is at least 
     const bad = compare('{"lockfileVersion": 1, "dependencies": {}}', lockfile({}), {});
     expect(bad.status).toBe(1);
     expect(bad.stdout).toContain('**Failed:** the base lockfile is not an npm v2 or v3 lockfile');
-    const usage = run(() => ['--lockfile', 'x.json'], {});
-    expect(usage.status).toBe(2);
+    for (const args of [['--lockfile', 'x.json'], ['--head', 'HEAD'], ['--base-lockfile', 'a.json', '--head', 'HEAD'], ['--base']]) {
+      expect(run(() => args, {}).status).toBe(2);
+    }
   });
 
   it('reads the base from a git revision, where a missing lockfile makes every package new', () => {
@@ -174,5 +175,29 @@ describe('new-deps-age: every package version a PR adds or moves to is at least 
     expect(bumped.status).toBe(1);
     expect(looked(bumped)).toEqual(['b@1.0.0']);
     expect(run(() => ['--base', 'no-such-rev'], {}, repo).stdout).toContain("**Failed:** can't read the base revision no-such-rev");
+  });
+
+  it('with --head, reads both lockfiles from git, never the work tree, for a project in a subfolder too', () => {
+    const repo = tempDir('commet-deps-age-repo-');
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo, encoding: 'utf8' });
+    const lock = join(repo, 'sub/package-lock.json');
+    git('init', '-q');
+    mkdirSync(join(repo, 'sub'));
+    writeFileSync(lock, lockfile({ a: '1.0.0' }));
+    git('add', 'sub/package-lock.json');
+    git('commit', '-q', '-m', 'base');
+    writeFileSync(lock, lockfile({ a: '1.0.0', b: '1.0.0' }));
+    git('commit', '-q', '-am', 'head');
+    // The work tree says something else again: only the head commit counts.
+    writeFileSync(lock, lockfile({ a: '1.0.0', w: '1.0.0' }));
+    const r = run(() => ['--base', 'HEAD~1', '--head', 'HEAD', '--lockfile', 'sub/package-lock.json'], { 'b@1.0.0': daysAgo(9) }, repo);
+    expect(r.status).toBe(0);
+    expect(looked(r)).toEqual(['b@1.0.0']);
+    expect(r.stdout).toContain('### New package versions: sub/package-lock.json');
+    const gone = run(() => ['--base', 'HEAD', '--head', 'HEAD', '--lockfile', 'other/package-lock.json'], {}, repo);
+    expect(gone.status).toBe(1);
+    expect(gone.stdout).toContain("**Failed:** other/package-lock.json isn't in the head revision HEAD");
+    expect(run(() => ['--base', 'HEAD', '--head', 'nope', '--lockfile', 'sub/package-lock.json'], {}, repo).stdout)
+      .toContain("**Failed:** can't read the head revision nope");
   });
 });
