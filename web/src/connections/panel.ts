@@ -97,6 +97,7 @@ export class ConnectionsPanel {
   close(release: boolean): void {
     if (!this.isOpen) return;
     this.root.hidden = true;
+    this.enterRows = false;
     this.onClose?.();
     // the map gets the keyboard back, unless onClose handed it on (the directory view it stood in for)
     const active = document.activeElement;
@@ -304,6 +305,8 @@ export class ConnectionsPanel {
     if (!this.isOpen) return;
     // Where the keyboard was, to put it back after the rebuild: a row (the active one), the close button or a crumb (Qodo e7e744b2).
     const active = document.activeElement;
+    // opened (or moved) before any row existed: the close button held the keyboard for the rows, which take it once they come
+    if (this.enterRows && active === this.closeButton) focusRow = true;
     const onClose = active === this.closeButton;
     const crumb = active !== null && !onClose && this.root.contains(active) ? this.crumbIndex(active) : -1;
     const hadFocus = focusRow || (active !== null && this.root.contains(active) && !onClose && crumb < 0);
@@ -327,6 +330,7 @@ export class ConnectionsPanel {
     }
     this.root.replaceChildren(...parts);
     this.place(hadFocus);
+    if (hadFocus) this.enterRows = COLUMNS.every((k) => this.items[k].length === 0);
     if (focusRow) return;
     if (onClose) this.closeButton.focus({ preventScroll: true });
     else if (crumb >= 0) (this.crumbEls[crumb] ?? this.closeButton).focus({ preventScroll: true });
@@ -334,6 +338,8 @@ export class ConnectionsPanel {
 
   /** The crumb buttons of the breadcrumb drawn, in order (the current file is a span, not one of them). */
   private crumbEls: HTMLElement[] = [];
+  /** The keyboard waits on the close button for rows still loading (set when a row was wanted and none existed). */
+  private enterRows = false;
 
   private crumbIndex(e: Element): number {
     return this.crumbEls.indexOf(e as HTMLElement);
