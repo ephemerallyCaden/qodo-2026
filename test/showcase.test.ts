@@ -115,7 +115,7 @@ describe('showcase fixture build', () => {
     let sent: DebriefInput | null = null;
     const quiz = quizRoutes(recorderDeps(repoDir, join(repoDir, '.git', 'commet'), {
       quizQuestions: () => { throw new Error('a debrief asks for no file quiz'); },
-      debriefQuestions: async (input) => { sent = input; return { ok: false, reason: 'unavailable' }; },
+      debriefQuestions: async (input) => { sent = input; return { ok: false, reason: 'agent-error' }; },
     }));
     await quiz.start({ mode: 'debrief', at: git(repoDir, 'rev-parse', 'HEAD')[0] as Sha, session: rec.session });
     const files = (sent as DebriefInput | null)?.files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, ranges: f.ranges }));
