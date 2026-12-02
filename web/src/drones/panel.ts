@@ -7,6 +7,7 @@ import { textPx, textSize } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
 import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
+import { DEBRIEF_BUTTON, DEBRIEFED } from './debrief.js';
 import { DOCK_INSET, type Dock } from './dock.js';
 import { droneRows } from './select.js';
 
@@ -97,6 +98,10 @@ export class DronePanel {
   onClose: () => void = () => {};
   /** The detail shown, drawn again at a new text size (its timeline grows with it). */
   private shown: DetailState | null = null;
+  /** #213: told when the user presses "quiz me on what this session changed". */
+  onDebrief: () => void = () => {};
+  /** #213: the debrief row (its button and the debriefed mark), or null for a session that can't be debriefed. */
+  private debriefBox: HTMLElement | null = null;
 
   constructor() {
     textSize.subscribe(() => { if (this.shown && !this.root.hidden) this.showDetail(this.shown); });
@@ -107,7 +112,8 @@ export class DronePanel {
     });
   }
 
-  show(session: DroneSession, homeName: string, takeFocus = true): void {
+  /** `debrief`: whether the session can be debriefed (a real session of yours with files at HEAD), and whether it is. */
+  show(session: DroneSession, homeName: string, takeFocus = true, debrief: { offer: boolean; mark: boolean } = { offer: false, mark: false }): void {
     const title = el('h2', 'agent session');
     const close = el('button', 'close');
     close.type = 'button';
@@ -119,10 +125,27 @@ export class DronePanel {
     // Not a live region: replacing it would make a screen reader re-read the whole list; the controller
     // says each answer in one line instead (Qodo PR #167 ef145633).
     this.section = el('section', undefined, 'detail');
+    this.debriefBox = debrief.offer ? el('div', undefined, 'debrief') : null;
+    if (this.debriefBox) this.fillDebrief(debrief.mark);
     const hadFocus = this.root.contains(document.activeElement); // a refresh rebuilds the panel: the keyboard stays on its button
-    this.root.replaceChildren(top, list, this.section);
+    this.root.replaceChildren(top, list, ...(this.debriefBox ? [this.debriefBox] : []), this.section);
     this.root.hidden = false;
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
+  }
+
+  /** #213: the debrief button, and the mark once the session is debriefed (its files clear, or its debrief passed). */
+  showDebrief(mark: boolean): void {
+    if (this.debriefBox) this.fillDebrief(mark);
+  }
+
+  private fillDebrief(mark: boolean): void {
+    const box = this.debriefBox!;
+    const hadFocus = box.contains(document.activeElement);
+    const button = el('button', DEBRIEF_BUTTON, 'debrief');
+    button.type = 'button';
+    button.addEventListener('click', () => this.onDebrief());
+    box.replaceChildren(button, ...(mark ? [el('p', `${DEBRIEFED}: what it changed has been quizzed and cleared`, 'note mark')] : []));
+    if (hadFocus) button.focus({ preventScroll: true });
   }
 
   /** The session's files and timeline, or why there are none (#148). Text only ever goes in through textContent. */
@@ -167,6 +190,7 @@ export class DronePanel {
     this.root.hidden = true;
     this.root.replaceChildren();
     this.section = null;
+    this.debriefBox = null;
     for (const k of ['left', 'right', 'top', 'bottom', 'maxHeight'] as const) this.root.style[k] = ''; // the next one opens at home again
     this.at = null;
   }

@@ -30,7 +30,7 @@ vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {
 vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
 // The drone panel stub records what its session-detail section is told to show (#148).
 const detailShown = vi.hoisted(() => [] as { kind: string; text?: string; detail?: unknown }[]);
-vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} showDetail(s: { kind: string }) { detailShown.push(s); } } }));
+vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; onDebrief = () => {}; show() {} hide() {} showDetail(s: { kind: string }) { detailShown.push(s); } showDebrief() {} } }));
 // The crew panel (#207) has its own DOM test (crew-panel.test.ts).
 vi.mock('../../../web/src/crew/panel.js', () => ({ CrewPanel: class { onClose = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 // The debris panel (R13) needs a DOM: a no-op here.

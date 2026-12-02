@@ -33,6 +33,8 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #drone-panel button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
 #drone-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* The session's edit timeline, then its files (#148, #190): one session only, in folder-and-name order. */
+#drone-panel .debrief { margin-top: 6px; } /* #213: the debrief button and its mark */
+#drone-panel .debrief .mark { color: var(--accent); }
 #drone-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; flex-shrink: 1; min-height: 0; overflow-y: auto; }
 #drone-panel h3 { margin: 4px 0 2px; font-size: 12px; font-weight: normal; color: var(--dim); }
 #drone-panel .folder { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -247,3 +249,10 @@ html[data-font] :is(#hud, .legend, #tour, #demo-title, #demo-badge) .bitmap-host
 #hud .ui-text, #tree-toggle .ui-text { white-space: nowrap; }
 /* OpenDyslexic's glyph box is 1.82 em tall: a box that clips (a row's name, cut with an ellipsis) is as tall, so no descender is cut. */
 html[data-font=dyslexic] :is(#tree .row .name, #connections .row .name, #connections .this .name, #connections .group) { line-height: 1.85; }
+/* #213: the one-time offer to debrief a new agent session, bottom centre, never over a mission */
+#debrief-notice { position: fixed; z-index: 9; left: 50%; bottom: 40px; transform: translateX(-50%); box-sizing: border-box; width: min(56ch, 90vw); padding: 6px; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#debrief-notice[hidden] { display: none; }
+#debrief-notice p { margin: 0 0 4px; overflow-wrap: anywhere; }
+#debrief-notice .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#debrief-notice button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
+#debrief-notice button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

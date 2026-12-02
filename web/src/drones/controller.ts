@@ -2,7 +2,14 @@
 // (select.ts), say it in the HUD and open the panel of a clicked drone. A failed fetch is announced and
 // never blocks the map, as the fog's is. Everything the view needs from here is a call or two. The open
 // panel asks for its session's files and timeline (#148), once per selection, for the drawn head only.
+// A real session's panel offers its debrief (#213): a mission on what it changed, and a one-time notice
+// offers it when a new session appears after a rescan; a debriefed session's drone and panel say so.
 import type { DroneDetailResult, DroneSession, DroneView } from '../../../src/core/contract/drones.js';
+import type { FogView } from '../../../src/core/contract/fog.js';
+import type { FileId } from '../../../src/core/snapshot/types.js';
+import type { MissionTarget } from '../mission/text.js';
+import { clearByFog, debriefable, debriefTarget, noticeAllowed, noticeFor, noticeText } from './debrief.js';
+import { DebriefNotice } from './notice.js';
 import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import type { Rect } from '../labels/place.js';
@@ -11,7 +18,7 @@ import type { View } from '../view.js';
 import { detailAnnouncement, detailState, INFERRED_NOTE, LOADING, type DetailState } from './detail.js';
 import { chooseDock, discBoxes, DOCK_INSET, dockBox, dockRoom, droneTrack } from './dock.js';
 import { DronePanel } from './panel.js';
-import { droneStatus, entryOf, selectDrones } from './select.js';
+import { droneStatus, entryWith, selectDrones } from './select.js';
 
 export interface DronesHost {
   view: View;
@@ -26,6 +33,12 @@ export interface DronesHost {
   others(): readonly HTMLElement[];
   /** The HUD's bottom edge in the window (its controls and count lines; ui/hud.ts bottom()), CSS px, 0 while hidden: the top-right corner docks under it (#250). */
   hudBottom(): number;
+  /** #213: starts a debrief mission (the mission panel, web/src/mission/panel.ts). */
+  debrief(target: Extract<MissionTarget, { mode: 'debrief' }>): void;
+  /** #213: the fog the map draws, the evidence a session's files are clear; null before one loads. */
+  fog(): FogView | null;
+  /** #213: whether a mission is open (the notice never interrupts one). */
+  missionOpen(): boolean;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -50,9 +63,81 @@ export class Drones {
   private detail: { key: string; head: string; state: DetailState; gen: number } | null = null;
   /** Bumped by every detail request and every close, so a late answer is dropped. */
   private detailGen = 0;
+  /** #213: every session key this visit has drawn, so only a later one is new; null until the first drone view lands. */
+  private seen: Set<string> | null = null;
+  /** #213: sessions whose debrief passed this visit, with the head it passed at. */
+  private readonly passed = new Map<string, string>();
+  /** #213: the new session a held notice offers once no mission is open. */
+  private pending: DroneSession | null = null;
+  private readonly notice: DebriefNotice;
 
-  constructor(private readonly host: DronesHost) {
+  constructor(private readonly host: DronesHost, notice?: DebriefNotice) {
     this.panel.onClose = () => { this.deselect(); host.release(); };
+    this.panel.onDebrief = () => { const s = this.openAgentSession(); if (s) this.startDebrief(s); };
+    this.notice = notice ?? new DebriefNotice();
+  }
+
+  /** The name the panel and the notice give a session's home. */
+  private homeName(s: DroneSession): string {
+    return s.home === 'star' || s.home === null ? 'the star' : this.host.view.model?.planets.find((p) => p.dirId === s.home)?.path ?? 'unknown';
+  }
+
+  /** #213: a debrief of `s`, as the mission panel runs every mission. Only a real session with files at HEAD has one. */
+  private startDebrief(s: DroneSession): void {
+    if (!debriefable(s)) return;
+    this.notice.hide();
+    this.host.debrief(debriefTarget(s, this.homeName(s)));
+  }
+
+  /**
+   * Whether a session is debriefed: its debrief passed this visit at the drawn head, or the fog shows every
+   * file it edited at HEAD clear (its panel's list, once loaded). Never guessed (Rule 1).
+   */
+  private debriefed(s: DroneSession): boolean {
+    const head = this.data?.head;
+    if (head !== undefined && this.passed.get(s.key) === head) return true;
+    const d = this.detail;
+    if (!d || d.key !== s.key || d.head !== head || d.state.kind !== 'ready') return false;
+    return clearByFog(d.state.detail.files.map((f) => f.fileId as FileId), this.host.fog());
+  }
+
+  /** #213: a mission passed. A debrief's session takes its mark at once (its panel row and its drone's label). */
+  missionPassed(target: MissionTarget): void {
+    const head = this.data?.head;
+    if (target.mode !== 'debrief' || head === undefined) return;
+    this.passed.set(target.session, head);
+    void this.relabel();
+  }
+
+  /** #213: the fog changed (a pass, a chart): the open panel's mark follows it. */
+  fogChanged(): void {
+    const s = this.openAgentSession();
+    if (s) this.panel.showDebrief(this.debriefed(s));
+  }
+
+  /** #213: shows a held notice once no mission is open (call it when one closes). */
+  offerHeld(): void {
+    const s = this.pending;
+    if (!s) return;
+    if (this.notice.off) { this.pending = null; return; }
+    if (!noticeAllowed({ missionOpen: this.host.missionOpen(), off: false })) return;
+    this.pending = null;
+    if (!this.data?.sessions.some((x) => x.key === s.key)) return; // gone with a rescan meanwhile
+    const text = noticeText(s, this.homeName(s));
+    this.notice.onDebrief = () => this.startDebrief(s);
+    try {
+      this.notice.show(text);
+    } catch {
+      return; // a page that can't show it (no document): the offer is just not made, and never blocks the drones
+    }
+    this.host.announce(text);
+  }
+
+  /** Redraws the drones' labels (a mark changed): the same view, at the drawn head. */
+  private async relabel(): Promise<void> {
+    const head = this.data?.head;
+    if (head === undefined) return;
+    await this.apply(this.data, head, ++this.gen);
   }
 
   /**
@@ -95,7 +180,7 @@ export class Drones {
     let drawn: boolean;
     try {
       // a refresh begun while this one compiles owns the state, so this fleet isn't drawn either (#229)
-      drawn = await this.host.view.setDrones(sel ? sel.shown.map(entryOf) : [], head, () => gen === this.gen);
+      drawn = await this.host.view.setDrones(sel ? sel.shown.map((s) => entryWith(s, this.passed.get(s.key) === head)) : [], head, () => gen === this.gen);
     } catch (e) {
       if (gen !== this.gen) return;
       this.host.announce(`drones not drawn: ${describe(e)}`);
@@ -106,6 +191,12 @@ export class Drones {
     if (!drawn || gen !== this.gen) return; // stale: a newer refresh or a layout reload owns the state now
     this.data = data;
     this.shown = sel ? sel.shown : [];
+    // #213: a session this visit hasn't drawn before is new: the notice offers its debrief, once
+    if (data) {
+      const fresh = noticeFor(data.sessions, this.seen);
+      this.seen = new Set([...(this.seen ?? []), ...data.sessions.map((s) => s.key)]);
+      if (fresh) { this.pending = fresh; this.offerHeld(); }
+    }
     this.line.textContent = (sel ? droneStatus(sel) : 'drones: none loaded') + (this.note ? ` (${this.note})` : '');
     const open = this.shown.find((s) => s.key === this.host.view.selectedDrone);
     if (open) this.showPanel(open, false); // the refresh may have changed what the open panel says
@@ -115,8 +206,7 @@ export class Drones {
 
   /** `selected`: the user picked it (say its answer); otherwise a refresh rebuilds it (say only a failure). */
   private showPanel(s: DroneSession, takeFocus = true, selected = takeFocus): void {
-    const home = s.home === 'star' || s.home === null ? 'the star' : this.host.view.model?.planets.find((p) => p.dirId === s.home)?.path ?? 'unknown';
-    this.panel.show(s, home, takeFocus);
+    this.panel.show(s, this.homeName(s), takeFocus, { offer: debriefable(s), mark: this.debriefed(s) });
     this.showDetail(s, selected);
   }
 
@@ -162,6 +252,8 @@ export class Drones {
     const state = detailState(got, key, head);
     this.detail = { key, head, state, gen };
     this.panel.showDetail(state);
+    const s = this.openAgentSession();
+    if (s) this.panel.showDebrief(this.debriefed(s)); // its files are known now: the fog can prove the mark
     this.say(state, selected);
   }
 
