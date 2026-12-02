@@ -65,9 +65,9 @@ html[data-click-only] #click-bar { display: flex; flex-direction: column; align-
 html[data-text-size="150"] { --ui-k: 1.5; }
 html[data-text-size="200"] { --ui-k: 2; }
 html[data-text-size] :is(#counts, #counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .cmd, #panel .diff, #panel .log input,
-  .legend :is(dd, .how), #tour #tour-text, .agent-consent, #mission, #daily) { font-size: calc(12px * var(--ui-k)); }
+  .legend :is(dd, .how), #tour #tour-text, .agent-consent, #mission, #drill, #daily) { font-size: calc(12px * var(--ui-k)); }
 html[data-text-size] :is(#drone-panel, #crew-panel, #debris-panel, #tree, #connections) :is(h2, h3, p) { font-size: inherit; }
-html[data-text-size] :is(.agent-consent h2, #mission h2, #mission .prompt, #mission .win) { font-size: calc(13px * var(--ui-k)); }
+html[data-text-size] :is(.agent-consent h2, :is(#mission, #drill) :is(h2, .prompt, .win)) { font-size: calc(13px * var(--ui-k)); }
 html[data-text-size] .legend .cap { font-size: calc(10px * var(--ui-k)); }
 html[data-text-size] #tour h2.plain { font-size: calc(14px * var(--ui-k)); }
 /* The directory view gets more of the window for its bigger text, and a row whose name and counts don't fit on one
@@ -81,10 +81,10 @@ html[data-text-size] #tree .row .tag { white-space: pre-wrap; min-width: 0; }
 html[data-spacing=wide] { --wide-leading: 1.8; --settings-leading: 1.8; }
 html[data-spacing=wide][data-font=dyslexic] { --wide-leading: 2; --settings-leading: 2; }
 html[data-spacing=wide] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input,
-  .legend :is(dd, .how), #tour #tour-text, .agent-consent, #mission, #daily, .ui-text, #settings) {
+  .legend :is(dd, .how), #tour #tour-text, .agent-consent, #mission, #drill, #daily, .ui-text, #settings) {
   letter-spacing: 0.12em; word-spacing: 0.16em; line-height: var(--wide-leading);
 }
-html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff, #mission .file, #mission .cite .lines) { letter-spacing: normal; word-spacing: normal; }
+html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff, :is(#mission, #drill) :is(.file, .cite .lines), #drill :is(.error, .diff)) { letter-spacing: normal; word-spacing: normal; }
 
 /* High contrast (S7): secondary text in the cloud's cream (--dimHigh, 14:1 on space; --dim is 6.9:1), every frame and
    rule in the ink (19:1), solid 2 px borders and bold focus outlines, in the HUD, the panels and the dialog (the demo's
@@ -92,7 +92,7 @@ html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff, #mission .file
 html[data-contrast=high] { --dim: var(--dimHigh); --rule: var(--ink); }
 html[data-contrast=high] :is(#hud button, #panel, #panel button, #panel .cmd, #panel .log input, #drone-panel, #drone-panel button, #crew-panel, #crew-panel button,
   #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #connections, #connections button, #settings, #settings button,
-  #settings fieldset, #settings kbd, .legend, .legend .top button, #tour, #tour button, .agent-consent, .agent-consent button, #mission, #mission button) {
+  #settings fieldset, #settings kbd, .legend, .legend .top button, #tour, #tour button, .agent-consent, .agent-consent button, #mission, #mission button, #drill, #drill button) {
   border-width: 2px; border-style: solid;
 }
 /* !important: every control's own focus rule (an id selector each) gives way to the bold outline. */
