@@ -20,6 +20,12 @@ A project `.mcp.json` would reach every session in every checkout, and none of t
 
 So the server is added per user, in local scope, where only the sessions that set the key use it.
 
+> **Warning: the key is personal, and it unlocks write tools.** Through MCP, a session using your key can
+> dismiss findings, mark them implemented and write review notes, all as you, on any repository your Qodo
+> account can reach. The AGENTS.md rules still apply: dismissing an `action_required` (High) finding needs the
+> human's approval, recorded in JOURNAL, before any agent calls the tool. Give the key the shortest expiry
+> that works, and revoke it when the session is done with it.
+
 ## Setup (once, by the human)
 
 1. **Create a personal API key** in the Qodo portal: open the user menu at the bottom left, choose
