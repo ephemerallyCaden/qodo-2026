@@ -3,7 +3,7 @@
 // question that fails a check is dropped and counted, never repaired. Pure and isomorphic: the bridge,
 // the quiz engine and the demo (client-side) share it.
 import { canonicalJson } from './canonical-json.js';
-import type { AgentCite, AgentQuestion, LineRange } from './contract/agent.js';
+import type { AgentCite, AgentDrill, AgentQuestion, LineRange } from './contract/agent.js';
 import { sha256Hex } from './hash.js';
 
 export const MIN_QUESTIONS = 6;
@@ -62,6 +62,43 @@ export const SUMMARY_SCHEMA = {
     bullets: { type: 'array', items: { type: 'string', maxLength: MAX_BULLET }, minItems: MIN_BULLETS, maxItems: MAX_BULLETS },
   },
   required: ['bullets'],
+  additionalProperties: false,
+} as const;
+
+/** #206: an incident drill's limits. A planted bug is small: it replaces at most MAX_DRILL_SPAN lines with at most as many. */
+export const MAX_DRILL_SPAN = 8;
+export const MAX_DRILL_TEXT = 300;
+export const MAX_DRILL_HINT = 160;
+export const MAX_DRILL_LINE = 400;
+
+/** Incident drill output (§5, #206). The re-check below (`checkDrill`) holds it to the file it was planted in. */
+export const DRILL_SCHEMA = {
+  type: 'object',
+  properties: {
+    symptom: { type: 'string', maxLength: MAX_DRILL_TEXT, description: 'what a user of the program sees go wrong, without naming the file or line' },
+    error: { type: 'string', maxLength: MAX_DRILL_TEXT, description: 'the error message or log line it produces' },
+    patch: {
+      type: 'object',
+      properties: {
+        startLine: { type: 'integer', minimum: 1 },
+        endLine: { type: 'integer', minimum: 1 },
+        lines: { type: 'array', items: { type: 'string', maxLength: MAX_DRILL_LINE }, minItems: 1, maxItems: MAX_DRILL_SPAN },
+      },
+      required: ['startLine', 'endLine', 'lines'],
+      additionalProperties: false,
+      description: 'replaces the original lines startLine..endLine (1-based, inclusive, at most 8) with lines',
+    },
+    bug: {
+      type: 'object',
+      properties: { startLine: { type: 'integer', minimum: 1 }, endLine: { type: 'integer', minimum: 1 } },
+      required: ['startLine', 'endLine'],
+      additionalProperties: false,
+      description: 'the buggy lines in the patched file, inside what the patch put there',
+    },
+    explanation: { type: 'string', maxLength: MAX_EXPLANATION, description: 'why the change causes the symptom, for after the drill' },
+    hints: { type: 'array', items: { type: 'string', maxLength: MAX_DRILL_HINT }, minItems: 3, maxItems: 3, description: 'one hint each for finding the planet (folder), the file, the line; never the answer itself' },
+  },
+  required: ['symptom', 'error', 'patch', 'bug', 'explanation', 'hints'],
   additionalProperties: false,
 } as const;
 
@@ -158,6 +195,37 @@ export function checkQuestions(answer: unknown, files: readonly CheckFile[], opt
   const retry = questions.length < MIN_USABLE || !questions.some((q) => q.difficulty === 3) || !questions.some((q) => q.kind === 'point');
   return { questions, dropped, retry };
 }
+
+/**
+ * #206: §5's re-check of a planted bug in `file` (its lines at HEAD). The patch must replace a real range of
+ * the file (1 to MAX_DRILL_SPAN lines, with 1 to MAX_DRILL_SPAN lines, plain text, no secret) and change it;
+ * the bugged copy then differs from HEAD only there, by construction. `bug` must lie inside what the patch put
+ * there and hold a non-blank line. The texts are plain and bounded; the hints are three. Null: unusable.
+ */
+export function checkDrill(answer: unknown, file: { lines: readonly string[] }, secret: (text: string) => boolean = () => false): AgentDrill | null {
+  if (!isObject(answer) || Object.keys(answer).sort().join() !== 'bug,error,explanation,hints,patch,symptom') return null;
+  const { symptom, error, patch, bug, explanation, hints } = answer;
+  if (!plainText(symptom, MAX_DRILL_TEXT, false) || !plainText(error, MAX_DRILL_TEXT, true) || !plainText(explanation, MAX_EXPLANATION, true)) return null;
+  if (!Array.isArray(hints) || hints.length !== 3 || !hints.every((h) => plainText(h, MAX_DRILL_HINT, false))) return null;
+  if (!isObject(patch) || Object.keys(patch).sort().join() !== 'endLine,lines,startLine' || !isObject(bug) || Object.keys(bug).sort().join() !== 'endLine,startLine') return null;
+  const { startLine: s, endLine: e, lines } = patch;
+  if (!isInt(s) || !isInt(e) || s < 1 || e < s || e > file.lines.length || e - s + 1 > MAX_DRILL_SPAN) return null;
+  if (!Array.isArray(lines) || lines.length < 1 || lines.length > MAX_DRILL_SPAN) return null;
+  // A code line: any text but control characters (a tab is fine), bounded, never a secret.
+  if (!lines.every((l) => typeof l === 'string' && l.length <= MAX_DRILL_LINE && !BIDI.test(l) && ![...l].some((ch) => { const c = ch.codePointAt(0)!; return (c < 0x20 && ch !== '\t') || (c >= 0x7f && c <= 0x9f); }))) return null;
+  if (secret((lines as string[]).join('\n'))) return null;
+  const before = file.lines.slice(s - 1, e);
+  if (before.length === lines.length && before.every((l, i) => l === lines[i])) return null; // no change, no bug
+  const { startLine: bs, endLine: be } = bug;
+  if (!isInt(bs) || !isInt(be) || bs < s || be < bs || be > s + lines.length - 1) return null;
+  if (!(lines as string[]).slice(bs - s, be - s + 1).some((l) => l.trim() !== '')) return null;
+  return { symptom: symptom as string, error: error as string, explanation: explanation as string, hints: [...hints] as [string, string, string],
+    patch: { startLine: s, endLine: e, lines: [...lines as string[]] }, bug: { startLine: bs, endLine: be } };
+}
+
+/** The bugged copy a drill shows: the file's HEAD lines with the patch applied. */
+export const bugged = (lines: readonly string[], d: Pick<AgentDrill, 'patch'>): string[] =>
+  [...lines.slice(0, d.patch.startLine - 1), ...d.patch.lines, ...lines.slice(d.patch.endLine)];
 
 /** A question's identity for `quiz-flags.json`: sha256 of its canonical JSON, first 16 hex. */
 export const questionHash = (q: AgentQuestion): string => sha256Hex(canonicalJson(q)).slice(0, 16);

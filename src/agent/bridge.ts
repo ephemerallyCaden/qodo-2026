@@ -4,11 +4,11 @@
 // answer. One call is in flight per bridge (one per server), and identical keys share one call.
 // Everything the agent returns is untrusted until src/core/agent-check.ts has re-checked it.
 import { homedir } from 'node:os';
-import { checkQuestions, checkSummary, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
+import { checkDrill, checkQuestions, checkSummary, DRILL_SCHEMA, MAX_DRILL_SPAN, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
 import {
   AGENT_TIMEOUT_MS, DEFAULT_DAILY_CAP, DEFAULT_MODEL, PROMPT_VERSIONS,
-  type AgentConsent, type AgentDir, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
-  type DebriefInput, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
+  type AgentConsent, type AgentDir, type AgentDrill, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
+  type DebriefInput, type DrillInput, type DrillResult, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
 import { sha256Hex } from '../core/hash.js';
 import { pathNameRefusal } from '../core/send-rules.js';
@@ -49,6 +49,21 @@ const DEBRIEF_SYSTEM = [
 ].join('\n');
 
 // The summary's system prompt and instructions are #208's (src/core/teammate-summary.ts: the r1x rules).
+
+/** #206: an incident drill. The planted bug is only ever shown in a read-only copy; nothing is written. */
+const DRILL_SYSTEM = [
+  'You plant one small, realistic bug in a file of a developer\'s own repository, for a debugging drill: they will read a symptom and an error, then find the planet (folder), the file and the line.',
+  `- "patch" replaces the original lines startLine..endLine (1-based, as numbered, at most ${MAX_DRILL_SPAN}) with "lines" (1 to ${MAX_DRILL_SPAN} lines): a subtle, plausible mistake (an off-by-one, a wrong operator or condition, a swapped argument, a missing case), never a syntax error or a comment.`,
+  '- "bug" is the line range of the patched file the developer must point at: inside what the patch put there.',
+  '- "symptom": what someone using the program would notice, in one sentence, without naming the file, function or line. "error": the error message or log line it would print.',
+  '- "hints": exactly 3, in order: where in the codebase to look (the area or folder), which file, then what kind of line. Never give the answer itself.',
+  '- "explanation": one or two plain sentences on why the change causes the symptom.',
+  '- Plain text only: no Markdown, no code fences, no HTML.',
+  `- ${DATA_RULE}`,
+  '- Answer only with the JSON the schema asks for.',
+].join('\n');
+const DRILL_RETRY_NOTE = `\n\nYour previous answer could not be used: the patch must replace 1 to ${MAX_DRILL_SPAN} real lines with 1 to ${MAX_DRILL_SPAN} different lines, `
+  + 'the bug range must lie inside what it put there, and there must be exactly 3 plain hints. Follow every rule.';
 
 const RETRY_NOTE = '\n\nYour previous answer could not be used: too few valid questions, none at difficulty 3, none of kind "point", '
   + 'or a cite outside the file or the change. Follow every rule.';
@@ -157,6 +172,8 @@ export interface Bridge {
   quizQuestions(dir: AgentDir, input: QuizInput): Promise<QuestionsResult>;
   debriefQuestions(dir: AgentDir, input: DebriefInput): Promise<QuestionsResult>;
   teammateSummary(dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome>;
+  /** #206: a planted bug for an incident drill. */
+  drillPlan(dir: AgentDir, input: DrillInput): Promise<DrillResult>;
 }
 
 /** The state dir a call works in: all the bridge itself reads and writes. */
@@ -408,6 +425,22 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const intro = `An AI coding session just changed the ${files.length === 1 ? 'file' : `${files.length} files`} below. Write a debrief quiz about what it changed.`;
       return questions(await run(dir, questionsJob('debrief', inputKey, files, true, [], intro)));
     },
+    async drillPlan(d, i) {
+      const dir = stateOf(d);
+      if (!SHA.test(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines) || i.lines.length === 0) {
+        return refused(dir, fail('agent-error', 'bad drill input'));
+      }
+      const file: CheckFile = { path: i.path, lines: i.lines };
+      const body = fenced([file]);
+      const job: Job<AgentDrill> | AgentFailure = typeof body !== 'string' ? body : {
+        kind: 'drill', inputKey: `${i.blobSha}|${i.round}`, system: DRILL_SYSTEM, schema: DRILL_SCHEMA, retryNote: DRILL_RETRY_NOTE,
+        stdin: `Plant one small bug in the file below for an incident drill. Round ${i.round}.\n\n${body}`,
+        check: (answer) => checkDrill(answer, file, hasSecret),
+        toAnswer: (drill) => drill,
+      };
+      const r = await run(dir, job);
+      return r.ok ? { ok: true, drill: r.value, cached: r.cached, model: r.model } : r;
+    },
     async teammateSummary(d, i) {
       const dir = stateOf(d);
       const { range } = i;
@@ -451,3 +484,4 @@ export const setAgentConsent = (dir: AgentDir, consent: AgentConsent): Promise<A
 export const quizQuestions = (dir: AgentDir, input: QuizInput): Promise<QuestionsResult> => bridge().quizQuestions(dir, input);
 export const debriefQuestions = (dir: AgentDir, input: DebriefInput): Promise<QuestionsResult> => bridge().debriefQuestions(dir, input);
 export const teammateSummary = (dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome> => bridge().teammateSummary(dir, input);
+export const drillPlan = (dir: AgentDir, input: DrillInput): Promise<DrillResult> => bridge().drillPlan(dir, input);

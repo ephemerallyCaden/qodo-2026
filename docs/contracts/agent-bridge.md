@@ -76,6 +76,16 @@ Checks:
 
 **The file quiz points at lines only.** Pointing at a planet or file belongs to call chains (#204).
 
+**Drill (#206, kind `drill`, prompt `drill.1`, 90 s; `DRILL_SCHEMA` and `checkDrill` in `src/core/agent-check.ts`):**
+```
+{ symptom:string≤300 (one line), error:string≤300, explanation:string≤400, hints:[string≤160 ×3],   // planet, file, line
+  patch:{ startLine, endLine, lines:string[1..8] },   // replaces HEAD lines startLine..endLine (1-based, inclusive, ≤8)
+  bug:{ startLine, endLine } }                         // the lines to find, in the patched copy, inside what the patch put there
+```
+- `bridge.drillPlan(ctx, {fileId, path, blobSha, lines, round})` → `{ok, drill:AgentDrill, cached, model}` or an AgentFailure: the same consent, cache (`agent-cache/drill/`, inputKey `blobSha|round`), cap and one retry as the other kinds; the file goes through §9's send rules.
+- Checks: the patch's range is in the file and at most 8 lines, its replacement is 1–8 lines of plain code text (no control characters but tab, at most 400 characters each, no secret pattern) and differs from what it replaces, so the bugged copy differs from HEAD only there; `bug` lies inside the replacement and holds a non-blank line; the texts are plain and bounded and the hints are exactly 3. Anything else is unusable (the retry, then `invalid-output`).
+- The bugged copy (`bugged(lines, drill)`) lives only in server memory, never in a file, the index or the work tree.
+
 ## 6. Quiz engine (pure, `src/core/quiz.ts`; the demo runs the same code client-side)
 - Serves **3–5 questions** adaptively from the pool, easy first and getting harder.
 - Grades each answer.

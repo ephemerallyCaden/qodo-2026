@@ -1,0 +1,98 @@
+// #206: the incident drill's bridge kind (docs/contracts/agent-bridge.md §5 "Drill"). `checkDrill` holds a
+// planted bug to its file: a small patch of a real range that changes it, a bug range inside what the patch
+// put there, plain bounded text and three hints. The bridge plants one through the same consent, cache, cap
+// and one-retry path as the other kinds, from recorded responses only (test/fixtures/agent/drill-*.json).
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createBridge, type BridgeDeps } from '../src/agent/bridge.js';
+import { hasSecret } from '../src/agent/send.js';
+import { bugged, checkDrill, DRILL_SCHEMA, MAX_DRILL_SPAN } from '../src/core/agent-check.js';
+import type { AgentDrill, DrillInput } from '../src/core/contract/agent.js';
+import { writeAgentConfig } from '../src/state/agent.js';
+import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH } from './fixtures/agent.js';
+
+const ok = (recording('drill-ok').result as { structured_output: AgentDrill }).structured_output;
+const file = { lines: SAMPLE_LINES };
+const input = (o: Partial<DrillInput> = {}): DrillInput => ({ fileId: 'f_0123456789ab', path: SAMPLE_PATH, blobSha: 'a'.repeat(40), lines: SAMPLE_LINES, round: 0, ...o });
+
+describe('checkDrill', () => {
+  it('takes a small patch that changes a real range, with the bug inside it', () => {
+    const d = checkDrill(ok, file)!;
+    expect(d).toEqual(ok);
+    const copy = bugged(SAMPLE_LINES, d);
+    expect(copy).toHaveLength(SAMPLE_LINES.length);
+    // Differs from HEAD only inside the patched range.
+    copy.forEach((l, i) => { if (i + 1 < d.patch.startLine || i + 1 > d.patch.endLine) expect(l).toBe(SAMPLE_LINES[i]); });
+    expect(copy[7]).not.toBe(SAMPLE_LINES[7]);
+  });
+
+  it('refuses a bug range outside its patch, and a patch past the size limit (the recordings)', () => {
+    expect(checkDrill((recording('drill-outside').result as { structured_output: unknown }).structured_output, file)).toBeNull();
+    expect(checkDrill((recording('drill-too-big').result as { structured_output: unknown }).structured_output, file)).toBeNull();
+  });
+
+  it('refuses every other way a patch can lie about its file', () => {
+    const p = (patch: Partial<AgentDrill['patch']>, bug: Partial<AgentDrill['bug']> = {}) => checkDrill({ ...ok, patch: { ...ok.patch, ...patch }, bug: { ...ok.bug, ...bug } }, file);
+    expect(p({ startLine: 21, endLine: 22 }, { startLine: 21, endLine: 21 })).toBeNull(); // past the end of the file
+    expect(p({ startLine: 0 })).toBeNull();
+    expect(p({ endLine: 7 })).toBeNull(); // ends before it starts
+    expect(p({ lines: [SAMPLE_LINES[7]!] })).toBeNull(); // changes nothing: no bug
+    expect(p({ lines: Array.from({ length: MAX_DRILL_SPAN + 1 }, () => 'x;') }, { endLine: 8 })).toBeNull();
+    expect(p({ lines: ['  return z;\u0007'] })).toBeNull(); // a control character
+    expect(p({ lines: ['   '] })).toBeNull(); // the bug range holds only blank lines
+    expect(p({ lines: ['  const key = "AKIAABCDEFGHIJKLMNOP";'] }) === null).toBe(false); // the shape is fine...
+    expect(checkDrill({ ...ok, patch: { ...ok.patch, lines: ['  const key = "AKIAABCDEFGHIJKLMNOP";'] } }, file, hasSecret)).toBeNull(); // ...but no secret is planted
+    expect(checkDrill({ ...ok, hints: ['a', 'b'] }, file)).toBeNull();
+    expect(checkDrill({ ...ok, symptom: 'line one\nline two' }, file)).toBeNull();
+    expect(checkDrill({ ...ok, extra: 1 }, file)).toBeNull();
+    expect(checkDrill({ ...ok, explanation: 'x'.repeat(401) }, file)).toBeNull();
+  });
+
+  it('sends a schema that asks for exactly these fields', () => {
+    expect([...DRILL_SCHEMA.required].sort()).toEqual(['bug', 'error', 'explanation', 'hints', 'patch', 'symptom']);
+    expect(DRILL_SCHEMA.properties.patch.properties.lines.maxItems).toBe(MAX_DRILL_SPAN);
+  });
+});
+
+describe('the bridge\'s drill kind', () => {
+  async function setup(results: string[]) {
+    const { dir, home, cli } = agentHome();
+    const fake = fakeExec(results);
+    const deps: BridgeDeps = { exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: cli }, home, today: () => '2026-12-02' };
+    await writeAgentConfig(dir, 'granted');
+    return { bridge: createBridge(deps), dir, fake };
+  }
+
+  it('plants a checked bug, cached under drill.1, with the file fenced on stdin and the drill schema', async () => {
+    const { bridge, dir, fake } = await setup(['drill-ok']);
+    const r = await bridge.drillPlan(dir, input());
+    expect(r).toMatchObject({ ok: true, cached: false, drill: ok });
+    expect(fake.calls).toHaveLength(1);
+    expect(fake.calls[0]!.opts.input).toContain(`<file path="${SAMPLE_PATH}"`);
+    expect(fake.calls[0]!.args.join(' ')).toContain('"hints"');
+    expect(readdirSync(join(dir, 'agent-cache', 'drill'))).toHaveLength(1);
+    expect(await bridge.drillPlan(dir, input())).toMatchObject({ ok: true, cached: true });
+    expect(fake.calls).toHaveLength(1);
+    // A new round is a new bug.
+    await bridge.drillPlan(dir, input({ round: 1 }));
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it('a bug outside its patch, or a patch too big, gets the one retry, then invalid-output; nothing cached', async () => {
+    for (const bad of ['drill-outside', 'drill-too-big']) {
+      const { bridge, dir, fake } = await setup([bad]);
+      expect(await bridge.drillPlan(dir, input())).toEqual({ ok: false, reason: 'invalid-output', detail: 'the agent gave no usable answer twice' });
+      expect(fake.calls).toHaveLength(2);
+      expect(() => readdirSync(join(dir, 'agent-cache', 'drill'))).toThrow();
+    }
+  });
+
+  it('never sends a file that may not be sent, and refuses bad input without a call', async () => {
+    const { bridge, dir, fake } = await setup(['drill-ok']);
+    expect(await bridge.drillPlan(dir, input({ lines: ['const k = "AKIAABCDEFGHIJKLMNOP";'] }))).toMatchObject({ ok: false, reason: 'not-sendable' });
+    expect(await bridge.drillPlan(dir, input({ blobSha: 'HEAD' }))).toMatchObject({ ok: false, reason: 'agent-error' });
+    expect(await bridge.drillPlan(dir, input({ lines: [] }))).toMatchObject({ ok: false, reason: 'agent-error' });
+    expect(fake.calls).toHaveLength(0);
+  });
+});

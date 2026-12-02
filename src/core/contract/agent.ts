@@ -102,13 +102,13 @@ export interface AgentUsage { schemaVersion: 'agent-usage.1'; day: string; calls
 /** `quiz-flags.json`: the question hashes flagged "this question is wrong", by blob. */
 export type QuizFlags = Record<Sha, string[]>;
 
-export type AgentKind = 'quiz' | 'debrief' | 'summary';
+export type AgentKind = 'quiz' | 'debrief' | 'summary' | 'drill';
 
 /** Part of every cache key: a prompt change is a new key. */
-export const PROMPT_VERSIONS = { quiz: 'quiz.1', debrief: 'debrief.1', summary: 'summary.1' } as const satisfies Record<AgentKind, string>;
+export const PROMPT_VERSIONS = { quiz: 'quiz.1', debrief: 'debrief.1', summary: 'summary.1', drill: 'drill.1' } as const satisfies Record<AgentKind, string>;
 
 /** How long one call may run before its process group is killed (§2). */
-export const AGENT_TIMEOUT_MS = { quiz: 90_000, debrief: 90_000, summary: 60_000 } as const satisfies Record<AgentKind, number>;
+export const AGENT_TIMEOUT_MS = { quiz: 90_000, debrief: 90_000, summary: 60_000, drill: 90_000 } as const satisfies Record<AgentKind, number>;
 
 // ---- Agent output (§5), after src/core/agent-check.ts re-checked it ----
 
@@ -165,6 +165,26 @@ export interface SummaryInput {
 }
 
 export type QuestionsResult = { ok: true; questions: AgentQuestion[]; cached: boolean; model: string } | AgentFailure;
+
+/**
+ * #206 (U6): an incident drill's planted bug, as checked (src/core/agent-check.ts `checkDrill`). `patch`
+ * replaces the HEAD lines `startLine..endLine` with `lines`: the bugged copy, kept in server memory only and
+ * never written anywhere. `bug` is the range of the bugged copy the user must find, inside what the patch
+ * put there. `hints` are one per step: the planet, the file, the line. Untrusted text: textContent only.
+ */
+export interface AgentDrill {
+  symptom: string;
+  error: string;
+  patch: { startLine: number; endLine: number; lines: string[] };
+  bug: { startLine: number; endLine: number };
+  explanation: string;
+  hints: [string, string, string];
+}
+
+/** What the bridge plants a bug in: one file at HEAD, as sent (§9). A new round asks for a different bug. */
+export interface DrillInput { fileId: FileId; path: string; blobSha: Sha; lines: string[]; round: number }
+
+export type DrillResult = { ok: true; drill: AgentDrill; cached: boolean; model: string } | AgentFailure;
 export type SummaryOutcome = { ok: true; bullets: string[]; range: SummaryInput['range']; cached: boolean; model: string } | AgentFailure;
 
 /**
