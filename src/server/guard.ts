@@ -9,7 +9,7 @@ import type { DebrisDetailQuery } from '../core/contract/debris.js';
 import type { DroneDetailQuery } from '../core/contract/drones.js';
 import type { ChartAction } from '../core/contract/fog.js';
 import type { TourSeenAction } from '../core/contract/tour.js';
-import type { QuizAnswerBody, QuizFlagBody, QuizStart } from '../core/contract/quiz.js';
+import type { QuizAnswerBody, QuizFlagBody, QuizStartBody } from '../core/contract/quiz.js';
 import { isSha } from '../core/sha.js';
 import type { DebrisId, DirId, FileId, PersonId, SessionKey } from '../core/snapshot/types.js';
 
@@ -165,9 +165,12 @@ const bodyKeys = (value: unknown): string | null =>
 /** A quiz id as quizRoutes mints them (16 random bytes, base64url). */
 const QUIZ_ID = /^[A-Za-z0-9_-]{22}$/;
 const smallInt = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+/** A question's id within its quiz: its place, as decimal digits. */
+const QUESTION_ID = /^(?:0|[1-9][0-9]{0,3})$/;
+const questionId = (v: unknown): v is string => typeof v === 'string' && QUESTION_ID.test(v);
 
 /** POST /api/quiz/start (#203): exactly `{mode, at, fileId}` for a file or change quiz, `{mode, at, session}` for a debrief. */
-export function parseQuizStart(value: unknown): QuizStart | null {
+export function parseQuizStart(value: unknown): QuizStartBody | null {
   const keys = bodyKeys(value);
   const o = value as Record<string, unknown>;
   if (typeof o?.['at'] !== 'string' || !isSha(o['at'])) return null;
@@ -185,7 +188,7 @@ export function parseQuizStart(value: unknown): QuizStart | null {
 export function parseQuizAnswer(value: unknown): QuizAnswerBody | null {
   const keys = bodyKeys(value);
   const o = value as Record<string, unknown>;
-  if (typeof o?.['quizId'] !== 'string' || !QUIZ_ID.test(o['quizId']) || !smallInt(o['questionId'], 1000)) return null;
+  if (typeof o?.['quizId'] !== 'string' || !QUIZ_ID.test(o['quizId']) || !questionId(o['questionId'])) return null;
   const head = { quizId: o['quizId'], questionId: o['questionId'] };
   if (keys === 'choice,questionId,quizId' && smallInt(o['choice'], 3)) return { ...head, choice: o['choice'] };
   if (keys === 'line,questionId,quizId' && smallInt(o['line'], 1_000_000) && o['line'] >= 1) return { ...head, line: o['line'] };
@@ -195,6 +198,6 @@ export function parseQuizAnswer(value: unknown): QuizAnswerBody | null {
 /** POST /api/quiz/flag (#203): exactly `{quizId, questionId}`. */
 export function parseQuizFlag(value: unknown): QuizFlagBody | null {
   const o = value as Record<string, unknown>;
-  return bodyKeys(value) === 'questionId,quizId' && typeof o['quizId'] === 'string' && QUIZ_ID.test(o['quizId']) && smallInt(o['questionId'], 1000)
+  return bodyKeys(value) === 'questionId,quizId' && typeof o['quizId'] === 'string' && QUIZ_ID.test(o['quizId']) && questionId(o['questionId'])
     ? { quizId: o['quizId'], questionId: o['questionId'] } : null;
 }

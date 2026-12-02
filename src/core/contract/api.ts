@@ -41,11 +41,6 @@ export const API = {
   diff: '/api/diff',
   tour: '/api/tour',
   tourSeen: '/api/tour-seen',
-  // #203: the quiz (docs/contracts/agent-bridge.md §7)
-  quizStart: '/api/quiz/start',
-  quizAnswer: '/api/quiz/answer',
-  quizFlag: '/api/quiz/flag',
-  quizFile: '/api/quiz/file',
 } as const;
 
 /** The per-launch secret goes in this header. The opened URL carries it in the fragment (`#t=<token>`), which browsers never send to the server. */

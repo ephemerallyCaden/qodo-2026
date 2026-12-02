@@ -3,11 +3,13 @@
 // than QUIZ_MAX answers, never a pass without both halves of the rule, and the same inputs give the same quiz.
 import { describe, expect, it } from 'vitest';
 import { QUIZ_MAX, QUIZ_MIN } from '../src/core/contract/quiz.js';
-import { answer, askedPrompts, current, flag, grade, progress, questionView, startQuiz, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
+import { answer, askedPrompts, current, flag, grade, newSideRanges, progress, questionView, startQuiz, usable, type PoolQuestion, type QuizResponse, type QuizState } from '../src/core/quiz.js';
 import { mulberry32 } from '../web/src/model/prng.js';
 
 const cite = { path: 'src/a.ts', startLine: 10, endLine: 12 };
 const choice = (difficulty: 1 | 2 | 3, n: number): PoolQuestion => ({ kind: 'choice', difficulty, prompt: `c${difficulty}-${n}`, choices: ['a', 'b', 'c', 'd'], answer: 1, cite, explanation: 'e' });
+/** Lines for cite's file: 10–12 non-blank. */
+const LINES = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
 const point = (difficulty: 1 | 2 | 3, n: number): PoolQuestion => ({ kind: 'point', difficulty, prompt: `p${difficulty}-${n}`, cite, explanation: 'e' });
 
 /** The right response to the pending question (or the wrong one). */
@@ -18,6 +20,22 @@ const respond = (s: QuizState, right: boolean): QuizResponse => {
 };
 const step = (s: QuizState, right: boolean) => answer(s, respond(s, right))!.state;
 const pendingQ = (s: QuizState) => s.pool[current(s)!.q]!;
+
+describe('the change rule', () => {
+  it('reads the new side of each hunk, a pure deletion as the line it follows', () => {
+    expect(newSideRanges(['@@ -1,3 +1,4 @@', '@@ -20 +21 @@ fn()', '@@ -30,2 +31,0 @@', '@@ -0,0 +1,2 @@', 'not a hunk'])).toEqual([[1, 4], [21, 21], [31, 31], [1, 2]]);
+  });
+  it('serves a change quiz only questions that cite a changed hunk', () => {
+    const file = { path: cite.path, lines: LINES, ranges: [[11, 11], [15, 18]] as [number, number][] };
+    const at = (startLine: number, endLine: number): PoolQuestion => ({ ...point(2, 0), cite: { path: cite.path, startLine, endLine } });
+    expect(usable(at(10, 12), [file], true)).toBe(true); // meets 11
+    expect(usable(at(12, 14), [file], true)).toBe(false); // between the hunks
+    expect(usable(at(18, 19), [file], true)).toBe(true);
+    expect(usable(at(12, 14), [file], false)).toBe(true); // a file quiz asks about the whole file
+    expect(usable(at(20, 21), [file], false)).toBe(false); // past the end
+    expect(usable({ ...at(1, 1), cite: { path: 'other.ts', startLine: 1, endLine: 1 } }, [file], false)).toBe(false);
+  });
+});
 
 describe('grade', () => {
   it('takes the right choice only', () => {
@@ -122,9 +140,9 @@ describe('the quiz', () => {
     const s = startQuiz(pool);
     const v = questionView(s, (p) => (p === cite.path ? 'f_000000000001' : undefined))!;
     // Of the two easy ones, the point question meets a missing half of the rule, so it comes first.
-    expect(v).toEqual({ questionId: 0, answered: 0, kind: 'point', difficulty: 1, prompt: 'p1-3', fileId: 'f_000000000001' });
+    expect(v).toEqual({ questionId: '0', index: 1, max: QUIZ_MAX, kind: 'point', difficulty: 1, prompt: 'p1-3', fileId: 'f_000000000001' });
     const c = questionView(step(s, true))!;
-    expect(c).toEqual({ questionId: 1, answered: 1, kind: 'choice', difficulty: 2, prompt: 'c2-4', choices: ['a', 'b', 'c', 'd'] });
+    expect(c).toEqual({ questionId: '1', index: 2, max: QUIZ_MAX, kind: 'choice', difficulty: 2, prompt: 'c2-4', choices: ['a', 'b', 'c', 'd'] });
     const p = questionView(step(s, true), () => 'f_000000000001')!;
     expect(p).not.toHaveProperty('cite');
     expect(p).not.toHaveProperty('answer');

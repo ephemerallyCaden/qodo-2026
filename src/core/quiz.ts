@@ -7,20 +7,13 @@
 // right, over at least QUIZ_MIN answers. The quiz stops as soon as that holds, after QUIZ_MAX answers
 // without it, or once it can no longer hold with the questions left. A flagged question is replaced and
 // never counts, either way.
+import { pointHits, questionProblem, type CheckFile } from './agent-check.js';
+import type { AgentQuestion, LineRange } from './contract/agent.js';
 import { QUIZ_MAX, QUIZ_MIN, type QuestionView } from './contract/quiz.js';
-import { sha256Hex } from './hash.js';
 import type { FileId } from './snapshot/types.js';
 
 /** One checked question (the §5 shape; agent-check.ts has dropped any whose cite doesn't hold). */
-export interface PoolQuestion {
-  kind: 'choice' | 'point';
-  difficulty: 1 | 2 | 3;
-  prompt: string;
-  choices?: string[];
-  answer?: number;
-  cite: { path: string; startLine: number; endLine: number };
-  explanation: string;
-}
+export type PoolQuestion = AgentQuestion;
 
 export type Outcome = 'pending' | 'right' | 'wrong' | 'flagged';
 
@@ -37,7 +30,7 @@ export type QuizResponse = { choice: number } | { line: number };
 /** Whether `r` answers `q`: its right choice, or a line inside its cite (1-based, inclusive). */
 export function grade(q: PoolQuestion, r: QuizResponse): boolean {
   if (q.kind === 'choice') return 'choice' in r && r.choice === q.answer;
-  return 'line' in r && Number.isInteger(r.line) && r.line >= q.cite.startLine && r.line <= q.cite.endLine;
+  return 'line' in r && pointHits(q.cite, r.line);
 }
 
 /** Counted answers so far, and which halves of the clear rule hold. */
@@ -132,7 +125,7 @@ export function questionView(s: QuizState, fileOf: (path: string) => FileId | un
   const c = current(s);
   if (!c) return null;
   const q = s.pool[c.q]!;
-  const v: QuestionView = { questionId: c.questionId, answered: progress(s).answered, kind: q.kind, difficulty: q.difficulty, prompt: q.prompt };
+  const v: QuestionView = { questionId: String(c.questionId), kind: q.kind, difficulty: q.difficulty, prompt: q.prompt, index: progress(s).answered + 1, max: QUIZ_MAX };
   if (q.kind === 'choice' && q.choices) v.choices = [...q.choices];
   if (q.kind === 'point') {
     const f = fileOf(q.cite.path);
@@ -162,35 +155,22 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
 /** The prompts this quiz asked, flagged ones too: a retry's `avoid` (§6). */
 export const askedPrompts = (s: QuizState): string[] => s.asked.map((a) => s.pool[a.q]!.prompt);
 
-/** A file a quiz is about, as sent: its path and its lines at the quiz's head. */
-export interface QuizFile { path: string; lines: readonly string[] }
+/** A file a quiz is about, as sent: its path, its lines at the quiz's head, and (change quiz, debrief) its new-side hunks. */
+export type QuizFile = CheckFile;
 
 /**
- * The quiz's own check of a question before it is served, whatever wrote it (the bridge checks the same,
- * §5): its cite names one of `files`, its range is in bounds (1-based, inclusive, at most 40 lines) and
- * holds a non-blank line, a choice question has four distinct choices and an answer among them, and in a
- * change quiz or a debrief (`ranges` given) the cite meets a changed new-side hunk of its file.
+ * The quiz's own check of a question before it is served, whatever wrote it (the bridge, a recording): the
+ * same rule the bridge checks with (§5, src/core/agent-check.ts). In a change quiz or a debrief (`change`),
+ * its cite must meet a changed new-side hunk of its file.
  */
-export function citeHolds(q: PoolQuestion, files: readonly QuizFile[], ranges?: ReadonlyMap<string, readonly (readonly [number, number])[]>): boolean {
-  const f = files.find((x) => x.path === q.cite.path);
-  if (!f) return false;
-  const { startLine: a, endLine: b } = q.cite;
-  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a || b > f.lines.length || b - a + 1 > 40) return false;
-  if (!f.lines.slice(a - 1, b).some((l) => l.trim() !== '')) return false;
-  if (q.kind === 'choice') {
-    const c = q.choices;
-    if (!c || c.length !== 4 || new Set(c).size !== 4 || !Number.isInteger(q.answer) || q.answer! < 0 || q.answer! > 3) return false;
-  }
-  if (!ranges) return true;
-  return (ranges.get(f.path) ?? []).some(([s, e]) => a <= e && s <= b);
-}
+export const usable = (q: AgentQuestion, files: readonly QuizFile[], change: boolean): boolean => questionProblem(q, files, { change }) === null;
 
 /**
  * The new-side line ranges of a diff's hunks (1-based, inclusive), from their `@@ -a,b +c,d @@` headers:
  * what a change quiz's cites must meet. A hunk that only deletes (`+c,0`) is the line it follows.
  */
-export function newSideRanges(hunkHeaders: readonly string[]): [number, number][] {
-  const out: [number, number][] = [];
+export function newSideRanges(hunkHeaders: readonly string[]): LineRange[] {
+  const out: LineRange[] = [];
   for (const h of hunkHeaders) {
     const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(h);
     if (!m) continue;
@@ -202,5 +182,3 @@ export function newSideRanges(hunkHeaders: readonly string[]): [number, number][
   return out;
 }
 
-/** A question's id in quiz-flags.json (§3): the hash of its prompt, so a flag holds no question text. */
-export const questionHash = (q: Pick<PoolQuestion, 'prompt'>): string => sha256Hex(q.prompt);

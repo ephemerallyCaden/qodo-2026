@@ -10,7 +10,8 @@ import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { TourView } from '../../../src/core/contract/tour.js';
-import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStart, QuizStartResult } from '../../../src/core/contract/quiz.js';
+import { AGENT_API } from '../../../src/core/contract/agent.js';
+import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStartBody, QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
@@ -36,7 +37,7 @@ export class ViewError extends Error {
  * a generation takes 10–25 s, and nothing here is ever prefetched (it costs an agent call).
  */
 export interface QuizClient {
-  start(body: QuizStart): Promise<QuizStartResult>;
+  start(body: QuizStartBody): Promise<QuizStartResult>;
   answer(body: QuizAnswerBody): Promise<QuizAnswerResult>;
   flag(body: QuizFlagBody): Promise<QuizFlagResult>;
   /** A file's lines at the head the view shows, for pointing at a line. */
@@ -219,10 +220,10 @@ export function serverClient(token: string): DataClient {
       return r.tour;
     },
     quiz: {
-      start: (body) => answer(API.quizStart, API.quizStart, 'quiz', checkQuizStart, JSON.stringify(body)),
-      answer: (body) => answer(API.quizAnswer, API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),
-      flag: (body) => answer(API.quizFlag, API.quizFlag, 'quiz answer', checkQuizFlag, JSON.stringify(body)),
-      file: (fileId, at) => answer(`${API.quizFile}?${new URLSearchParams({ fileId, at })}`, API.quizFile, 'file', checkQuizFile),
+      start: (body) => answer(AGENT_API.quizStart, AGENT_API.quizStart, 'quiz', checkQuizStart, JSON.stringify(body)),
+      answer: (body) => answer(AGENT_API.quizAnswer, AGENT_API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),
+      flag: (body) => answer(AGENT_API.quizFlag, AGENT_API.quizFlag, 'quiz answer', checkQuizFlag, JSON.stringify(body)),
+      file: (fileId, at) => answer(`${AGENT_API.quizFile}?${new URLSearchParams({ fileId, at })}`, AGENT_API.quizFile, 'file', checkQuizFile),
     },
     follow(onEvent, onStatus) {
       const abort = new AbortController();

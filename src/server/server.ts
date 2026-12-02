@@ -83,8 +83,8 @@ export interface ServerOptions {
   tourSeen?: () => Promise<TourView>;
   /**
    * #203: the quiz (src/server/quiz.ts). Without it, the /api/quiz/* routes answer 501. Bodies and queries are
-   * checked here before it sees them; its answers map to 200, 409 (unknown head), 404 (no such file, session
-   * or quiz) or 400 (any other refusal).
+   * checked here before it sees them; its answers map to 200, 409 (unknown head), 404 (`not-found`: no such file, session,
+   * quiz or pending question) or 400 (any other refusal).
    */
   quiz?: QuizRoutes;
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
@@ -222,10 +222,10 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
       },
     }],
     [API.tourSeen, { method: 'POST', handle: (req, res) => tourSeen(req, res) }],
-    [API.quizStart, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizStart, (q, b) => q.start(b)) }],
-    [API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
-    [API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
-    [API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
+    [AGENT_API.quizStart, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizStart, (q, b) => q.start(b)) }],
+    [AGENT_API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
+    [AGENT_API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
+    [AGENT_API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
   ]);
 
   /** 200, 409 for a head that isn't the current one (refetch the fog), 404 for an id it doesn't have. */
@@ -291,7 +291,7 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
   }
 
   /** #203: a quiz answer's status (see ServerOptions.quiz). */
-  const quizStatus = (r: { ok: boolean; error?: string; head?: string | undefined }) => (r.ok ? 200 : r.head !== undefined ? 409 : r.error?.startsWith('no-such-') ? 404 : 400);
+  const quizStatus = (r: { ok: boolean; error?: string; head?: string | undefined }) => (r.ok ? 200 : r.head !== undefined ? 409 : r.error === 'not-found' ? 404 : 400);
 
   /** #203: one quiz write. The body is checked exactly before the quiz module sees it; refusals are fixed text. */
   async function quizPost<B>(req: IncomingMessage, res: ServerResponse, parse: (v: unknown) => B | null,

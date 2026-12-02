@@ -1,6 +1,7 @@
 // The quiz routes' answers arrive as untrusted JSON (the local server, or the demo's page), and the agent
 // wrote their text, so every field the mission panel reads is checked here and a bad answer is refused with
 // a reason, as every other route's is. Text is bounded and only ever shown through textContent.
+import { AGENT_REASONS } from '../../../src/core/contract/agent.js';
 import { QUIZ_MAX, type QuizAnswerResult, type QuizFileResult, type QuizFlagResult, type QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { Checked } from '../model/validate.js';
 
@@ -16,24 +17,24 @@ const MAX_LINES = 1500;
 const str = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max && (empty || v.length > 0);
 const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 
-const REASONS = ['unasked', 'declined', 'not-installed', 'not-logged-in', 'too-old', 'cap-reached', 'timeout', 'invalid-output', 'agent-error', 'not-sendable'];
+const REASONS: readonly string[] = AGENT_REASONS;
 const WHY = ['secret', 'excluded', 'too-large'];
 
 function questionProblems(v: unknown): string[] {
   if (!isObj(v)) return ['the question must be an object'];
   const e: string[] = [];
   const keys = Object.keys(v).sort().join(',');
-  if (!int(v['questionId'], 0, 1000)) e.push('questionId must be a small integer');
-  if (!int(v['answered'], 0, QUIZ_MAX)) e.push(`answered must be 0–${QUIZ_MAX}`);
+  if (typeof v['questionId'] !== 'string' || !/^\d{1,4}$/.test(v['questionId'])) e.push('questionId must be a question id');
+  if (v['max'] !== QUIZ_MAX || !int(v['index'], 1, QUIZ_MAX)) e.push(`index must be 1–${QUIZ_MAX}, of max ${QUIZ_MAX}`);
   if (!int(v['difficulty'], 1, 3)) e.push('difficulty must be 1, 2 or 3');
   if (!str(v['prompt'], 300)) e.push('prompt must be text of at most 300 characters');
   if (v['kind'] === 'choice') {
     const c = v['choices'];
     if (!Array.isArray(c) || c.length !== 4 || !c.every((x) => str(x, 120)) || new Set(c).size !== 4) e.push('a choice question has four distinct choices');
-    if (keys !== 'answered,choices,difficulty,kind,prompt,questionId') e.push('a choice question carries no other fields');
+    if (keys !== 'choices,difficulty,index,kind,max,prompt,questionId') e.push('a choice question carries no other fields');
   } else if (v['kind'] === 'point') {
     if (typeof v['fileId'] !== 'string' || !FILE_ID.test(v['fileId'])) e.push('a point question names its file');
-    if (keys !== 'answered,difficulty,fileId,kind,prompt,questionId') e.push('a point question carries no other fields');
+    if (keys !== 'difficulty,fileId,index,kind,max,prompt,questionId') e.push('a point question carries no other fields');
   } else e.push('kind must be choice or point');
   return e;
 }
@@ -61,12 +62,13 @@ export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
     const fine = unknownHead(v)
       || (e === 'unavailable' && typeof v['reason'] === 'string' && REASONS.includes(v['reason']) && (v['detail'] === undefined || str(v['detail'], 300, true)))
       || (e === 'not-sendable' && typeof v['why'] === 'string' && WHY.includes(v['why']))
-      || ['no-such-file', 'no-such-session', 'no-change', 'no-questions'].includes(e as string);
+      || ['not-found', 'no-change', 'no-questions'].includes(e as string);
     return done(fine ? [] : ['an unknown refusal'], v);
   }
   const e: string[] = [];
   if (typeof v['quizId'] !== 'string' || !QUIZ_ID.test(v['quizId'])) e.push('quizId must be an id');
   if (!['file', 'change', 'debrief'].includes(v['mode'] as string)) e.push('mode must be file, change or debrief');
+  if (v['recorded'] !== undefined && v['recorded'] !== true) e.push('recorded is true or absent');
   const files = v['files'];
   if (!Array.isArray(files) || files.length === 0 || files.length > 16 || !files.every((f) => isObj(f) && typeof f['fileId'] === 'string' && FILE_ID.test(f['fileId']) && str(f['path'], MAX_PATH))) {
     e.push('files must list the quiz\'s files');
@@ -74,13 +76,12 @@ export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
   e.push(...questionProblems(v['question']));
   const q = v['question'] as Obj | undefined;
   if (q?.['kind'] === 'point' && Array.isArray(files) && !files.some((f) => isObj(f) && f['fileId'] === q['fileId'])) e.push('a point question names one of the quiz\'s files');
-  if (v['recorded'] !== undefined && typeof v['recorded'] !== 'boolean') e.push('recorded must be a boolean');
   return done(e, v);
 }
 
 export function checkQuizAnswer(v: unknown): Checked<QuizAnswerResult> {
   if (!isObj(v)) return { ok: false, errors: ['the quiz answer must be an object'] };
-  if (v['ok'] !== true) return done(unknownHead(v) || ['no-such-quiz', 'not-this-question', 'bad-answer'].includes(v['error'] as string) ? [] : ['an unknown refusal'], v);
+  if (v['ok'] !== true) return done(unknownHead(v) || v['error'] === 'not-found' ? [] : ['an unknown refusal'], v);
   const e: string[] = [];
   if (typeof v['correct'] !== 'boolean') e.push('correct must be a boolean');
   if (!str(v['explanation'], 400, true)) e.push('explanation must be text of at most 400 characters');
@@ -94,7 +95,7 @@ export function checkQuizAnswer(v: unknown): Checked<QuizAnswerResult> {
 
 export function checkQuizFlag(v: unknown): Checked<QuizFlagResult> {
   if (!isObj(v)) return { ok: false, errors: ['the quiz answer must be an object'] };
-  if (v['ok'] !== true) return done(['no-such-quiz', 'not-this-question'].includes(v['error'] as string) ? [] : ['an unknown refusal'], v);
+  if (v['ok'] !== true) return done(v['error'] === 'not-found' ? [] : ['an unknown refusal'], v);
   if ((v['next'] === undefined) === (v['done'] === undefined)) return { ok: false, errors: ['a flag has a next question or an end, never both'] };
   return done(v['next'] !== undefined ? questionProblems(v['next']) : doneProblems(v['done']), v);
 }
@@ -102,11 +103,11 @@ export function checkQuizFlag(v: unknown): Checked<QuizFlagResult> {
 export function checkQuizFile(v: unknown): Checked<QuizFileResult> {
   if (!isObj(v)) return { ok: false, errors: ['the file must be an object'] };
   if (v['ok'] !== true) {
-    const fine = unknownHead(v) || (v['error'] === 'not-sendable' && WHY.includes(v['why'] as string)) || v['error'] === 'no-such-file';
+    const fine = unknownHead(v) || (v['error'] === 'not-sendable' && WHY.includes(v['why'] as string)) || v['error'] === 'not-found';
     return done(fine ? [] : ['an unknown refusal'], v);
   }
-  const ok = typeof v['fileId'] === 'string' && FILE_ID.test(v['fileId']) && typeof v['at'] === 'string' && SHA.test(v['at']) && str(v['path'], MAX_PATH)
+  const ok = typeof v['fileId'] === 'string' && FILE_ID.test(v['fileId']) && str(v['path'], MAX_PATH)
     && Array.isArray(v['lines']) && v['lines'].length <= MAX_LINES && v['lines'].every((l) => str(l, MAX_LINE, true));
-  return done(ok ? [] : ['a file is its id, head, path and at most 1,500 lines'], v);
+  return done(ok ? [] : ['a file is its id, path and at most 1,500 lines'], v);
 }
 

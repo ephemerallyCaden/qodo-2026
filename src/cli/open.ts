@@ -2,13 +2,15 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentStatus, setAgentConsent } from '../agent/bridge.js';
+import { agentStatus, debriefQuestions, quizQuestions, setAgentConsent } from '../agent/bridge.js';
+import { headBlob } from '../agent/send.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
 import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { NO_SNAPSHOT, packageWebRoot, STATE_FILES } from '../server/files.js';
 import { newToken } from '../server/guard.js';
 import { watchRefs } from '../server/refs.js';
+import { quizRoutes } from '../server/quiz.js';
 import { startServer, type CommetServer, type ServerOptions } from '../server/server.js';
 import { applyBeacon, readBeacons } from '../state/beacons.js';
 import { readCoChange } from '../state/cochange.js';
@@ -86,7 +88,10 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       // #202 (U11): the agent bridge's status and the one-time opt-in, in .git/commet/agent.json.
       agent: { status: () => agentStatus(dir), consent: (c) => setAgentConsent(dir, c) },
       // Onboarding O5: the first-run tour's "seen" flag, in the state dir (src/state/tour.ts).
-      tour: () => readTour(dir), tourSeen: () => markTourSeen(dir) };
+      tour: () => readTour(dir), tourSeen: () => markTourSeen(dir),
+      // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
+      quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path) => headBlob(io.cwd, path),
+        bridge: { quizQuestions: (input) => quizQuestions(dir, input), debriefQuestions: (input) => debriefQuestions(dir, input) } }) };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
