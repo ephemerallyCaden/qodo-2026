@@ -265,6 +265,32 @@ const backticked = (s: string): string[] => [...s.matchAll(/`([^`]+)`/g)].map((m
 const PATHISH = /(?<![\w./-])((?:[\w.-]+\/)+[\w.-]*|[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{1,7})(?![\w/-])/g;
 const pathish = (s: string): string[] => [...s.replace(/`[^`]*`/g, ' ').matchAll(PATHISH)].map((m) => m[1]!.replace(/\.+$/, '')).filter((p) => p !== '');
 
+/** A name that reads as a path: it has a `/`, or ends in a file extension (`zoom.ts`). */
+const PATH_LIKE = /\/|\.[A-Za-z][A-Za-z0-9]{1,7}$/;
+
+/**
+ * Whether `input` names `name` whole, never as a part of a longer name (#338, Qodo c4ff00c8; the one check
+ * for the bridge and the view's bullets). A path may start at a folder boundary (`zoom.ts` in `src/zoom.ts`)
+ * and end at one (`src/core` in `src/core/x.ts`), but never inside a name: `src/foo.ts` isn't in
+ * `src/foo.ts.bak`, nor `a/x.ts` in `data/x.ts`. Any other name stands apart from a longer identifier:
+ * `MAX` isn't in `MAX_ZOOM`, while `config` is in `config.timeout`.
+ */
+export function namedIn(name: string, input: string): boolean {
+  if (name === '') return false;
+  const path = PATH_LIKE.test(name);
+  const word = /\w/;
+  for (let at = input.indexOf(name); at !== -1; at = input.indexOf(name, at + 1)) {
+    const before = input[at - 1] ?? '';
+    const after = input[at + name.length] ?? '';
+    const starts = path ? !/[\w.-]/.test(before) : !(word.test(name[0]!) && word.test(before));
+    const ends = path
+      ? name.endsWith('/') || (!/[\w-]/.test(after) && !(after === '.' && word.test(input[at + name.length + 1] ?? '')))
+      : !(word.test(name.at(-1)!) && word.test(after));
+    if (starts && ends) return true;
+  }
+  return false;
+}
+
 /**
  * §5's re-check of a summary: 2..5 plain one-line bullets of at most 160 characters. A bullet naming
  * anything the input never mentions, backticked or a bare path or file name, is dropped and counted (it
@@ -278,7 +304,7 @@ export function checkSummary(answer: unknown, input: string): { ok: true; bullet
   for (const b of bullets) {
     if (!plainText(b, MAX_BULLET, false)) return { ok: false, why: 'bullet text' };
     if (b.split('`').length % 2 === 0) return { ok: false, why: 'unbalanced backticks' };
-    if ([...backticked(b), ...pathish(b)].every((name) => input.includes(name))) kept.push(b);
+    if ([...backticked(b), ...pathish(b)].every((name) => namedIn(name, input))) kept.push(b);
   }
   if (kept.length < MIN_BULLETS) return { ok: false, why: 'names something not in the input' };
   return { ok: true, bullets: kept, dropped: bullets.length - kept.length };

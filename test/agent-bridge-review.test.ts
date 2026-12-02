@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createBridge } from '../src/agent/bridge.js';
 import { MAX_SEND_TOTAL, readSendable } from '../src/agent/send.js';
 import { checkSummary } from '../src/core/agent-check.js';
+import { checkedBullets } from '../src/core/teammate-summary.js';
 import type { AgentExecResult, QuizInput } from '../src/core/contract/agent.js';
 import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
 import { agentHome, fakeExec, recording, replay, SAMPLE_LINES, SAMPLE_PATH } from './fixtures/agent.js';
@@ -253,6 +254,24 @@ describe('54792e46: a bullet naming a path the input never mentions is dropped',
     const r = checkSummary({ bullets: ['Changed src/zoom.ts to clamp NaN, e.g. a bad pinch.', 'Added src/missing.ts with a helper.', 'Touched notes.md too.', 'Read config.yaml for limits.'] }, input);
     expect(r).toEqual({ ok: true, bullets: ['Changed src/zoom.ts to clamp NaN, e.g. a bad pinch.', 'Read config.yaml for limits.'], dropped: 2 });
     expect(checkSummary({ bullets: ['Added src/missing.ts.', 'Added lib/other.ts.', 'Changed `clampZoom`.'] }, input)).toMatchObject({ ok: false });
+  });
+});
+
+describe('c4ff00c8 (#338): a bullet\'s names must be whole names in the input, never a part of a longer one', () => {
+  const input = '=== src/foo.ts.bak\n- src/foo.ts.bak (modified, +2 -1)\n=== src/core/zoom.ts\n+export const MAX_ZOOM = 8;\n+const config = { timeout: 1 };\n+use(config.timeout);\n';
+  const near = ['Changed src/foo.ts to log.', 'Renamed `MAX` to a constant.', 'Changed `src/foo` handling.', 'Moved ore/zoom.ts aside.'];
+  const whole = ['Changed src/foo.ts.bak to log.', 'Raised `MAX_ZOOM` in zoom.ts.', 'Tidied `src/core/` and `config`.', 'Read `config.timeout` in src/core/zoom.ts.'];
+
+  it('drops a near-miss path or name (checkSummary, the bridge\'s check)', () => {
+    for (const b of near) expect(checkSummary({ bullets: [b, whole[0]!, whole[1]!] }, input), b).toMatchObject({ ok: true, dropped: 1 });
+  });
+
+  it('keeps a whole name: a file name of a path, a folder of one, an identifier before its member', () => {
+    expect(checkSummary({ bullets: whole }, input)).toEqual({ ok: true, bullets: whole, dropped: 0 });
+  });
+
+  it('the view\'s bullets agree (checkedBullets, the same check)', () => {
+    expect(checkedBullets([...near, ...whole], input)).toEqual({ bullets: whole.slice(0, 5), dropped: near.length });
   });
 });
 

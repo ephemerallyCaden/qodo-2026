@@ -7,6 +7,7 @@
 // notation instead, and nothing in the prompt can pull Commet's vocabulary into a summary of another repo.
 // A change here needs a new `PROMPT_VERSIONS.summary` (contract/agent.ts), so no cached summary of the old
 // prompt is served.
+import { namedIn } from './agent-check.js';
 import { MAX_BULLET, MAX_BULLETS } from './summary-limits.js';
 
 const GLOSSARY = [
@@ -68,8 +69,8 @@ export function namesIn(bullet: string): string[] {
   return [...new Set([...spans, ...paths].map((n) => n.replace(/\(\)$/, '').trim()).filter((n) => n !== ''))];
 }
 
-/** The names in `bullet` that `input` never mentions: any one means the bullet invented it. */
-export const absentNames = (bullet: string, input: string): string[] => namesIn(bullet).filter((n) => !input.includes(n));
+/** The names in `bullet` that `input` never names whole (`namedIn`, #338): any one means the bullet invented it. */
+export const absentNames = (bullet: string, input: string): string[] => namesIn(bullet).filter((n) => !namedIn(n, input));
 
 /**
  * The bullets the view may show, after the bridge's `checkSummary` (which refuses a whole answer whose
