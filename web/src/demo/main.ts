@@ -8,8 +8,6 @@ import './demo.css';
 import '../agent/consent.css';
 import '../mission/mission.css';
 import type { RenderInput } from '../../../src/core/contract/api.js';
-import { recordedAgentClient } from '../agent/client.js';
-import { setAgentClient } from '../agent/consent.js';
 import { ViewError } from '../data/client.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
@@ -54,8 +52,6 @@ async function main(): Promise<void> {
   let client: DemoClient;
   try {
     client = demoClient(await staticSource(`${import.meta.env.BASE_URL}data/`, location.origin));
-    // #202, #208: the demo's AI answers are recorded, so there is no opt-in to ask for (and nothing is sent)
-    setAgentClient(recordedAgentClient());
   } catch (e) {
     byId('demo-title').hidden = true;
     hud.error('The demo data could not load.', [e instanceof Error ? e.message : String(e)]);
