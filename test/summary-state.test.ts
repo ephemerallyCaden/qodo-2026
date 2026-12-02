@@ -273,4 +273,17 @@ describe('PR #286 round 2 (Qodo)', () => {
     const lines = input.rendered.split('\n');
     for (const h of lines.filter((l) => l.startsWith('=== '))) expect(lines.some((l) => l.startsWith(`- ${h.slice(4)} (`)), h).toBe(true);
   });
+  it('stops reading and waiting once the request is dropped (67cb7dcb)', async () => {
+    // the agent never answers; the route's signal aborts: the summary gives up at once
+    const abort = new AbortController();
+    const hung = readTeammateSummary(dir, { person: ADA_ID, at: head }, () => new Promise(() => {}), abort.signal);
+    setTimeout(() => abort.abort(new Error('client went away')), 50);
+    await expect(hung).rejects.toThrow('client went away');
+    // dropped before it started: no read is taken for an unreadable commit, and the agent is never asked
+    const already = new AbortController();
+    already.abort(new Error('gone'));
+    const bridge = fakeBridge();
+    await expect(readTeammateSummary(dir, { person: ADA_ID, at: head }, bridge.ask, already.signal)).rejects.toThrow('gone');
+    expect(bridge.asked).toEqual([]);
+  });
 });

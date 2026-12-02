@@ -3,6 +3,7 @@
 // the reader's answer passed through: 200 for a summary or a refusal the view explains, 409 for another
 // head, 404 for someone who isn't a teammate, 501 when nothing is wired, 503 past two at once.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AGENT_API, type SummaryBody, type SummaryResult } from '../../src/core/contract/agent.js';
@@ -18,13 +19,13 @@ const MATE = 'p_000000000002' as PersonId;
 const RANGE = { from: 'a'.repeat(40), to: 'b'.repeat(40), commits: 3 };
 const DONE: SummaryResult = { ok: true, bullets: ['Added a retry helper in the network layer for failed calls.', 'Changed the menu copy.'], range: RANGE, cached: false };
 
-async function serve(summary?: (b: SummaryBody) => Promise<SummaryResult>) {
+async function serve(summary?: (b: SummaryBody, signal: AbortSignal) => Promise<SummaryResult>, extra: { summaryTimeoutMs?: number } = {}) {
   const root = realTempDir('commet-summary-route-');
   const state = join(root, 'state');
   mkdirSync(state, { mode: 0o700 });
   writeFileSync(join(state, 'snapshot.json'), JSON.stringify({ schemaVersion: '0.2', repo: { repoId: 'r', head: HEAD } }));
   const token = newToken();
-  const server = await startServer({ stateDir: state, webRoot: join(root, 'web'), port: 0, token, pollMs: 100, ...(summary ? { summary } : {}) });
+  const server = await startServer({ stateDir: state, webRoot: join(root, 'web'), port: 0, token, pollMs: 100, ...(summary ? { summary } : {}), ...extra });
   const auth = { [TOKEN_HEADER]: token, 'content-type': 'application/json' };
   const post = (body: unknown, headers: Record<string, string> = auth) =>
     req(server.port, { method: 'POST', path: AGENT_API.summary, headers, body: typeof body === 'string' ? body : JSON.stringify(body) });
@@ -139,5 +140,46 @@ describe('POST /api/summary', () => {
     release[2]!();
     expect((await again).status).toBe(200);
     await s.close();
+  });
+  it('gives each summary a time limit, and frees its slot when that passes or the client goes away (67cb7dcb)', async () => {
+    const signals: AbortSignal[] = [];
+    let stall = true;
+    const s = await serve((_b, signal) => {
+      signals.push(signal);
+      if (!stall) return Promise.resolve(DONE);
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }, { summaryTimeoutMs: 100 });
+    // Two stalled summaries hold both slots only until their time passes: each is dropped with a 503.
+    const stalled = await Promise.all([s.post({ person: MATE, at: HEAD }), s.post({ person: MATE, at: HEAD })]);
+    expect(stalled.map((r) => [r.status, JSON.parse(r.body)])).toEqual([
+      [503, { ok: false, error: 'the summary took too long; try again' }], [503, { ok: false, error: 'the summary took too long; try again' }],
+    ]);
+    expect(signals.map((x) => x.aborted)).toEqual([true, true]);
+    stall = false;
+    expect((await s.post({ person: MATE, at: HEAD })).status).toBe(200);
+    await s.close();
+
+    // The client goes away mid-summary: its signal aborts (git stops, the wait on the agent ends) and the slot is freed.
+    signals.length = 0;
+    stall = true;
+    const hang = await serve((_b, signal) => {
+      signals.push(signal);
+      if (!stall) return Promise.resolve(DONE);
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+    }, { summaryTimeoutMs: 60_000 });
+    const body = JSON.stringify({ person: MATE, at: HEAD });
+    const clients = [0, 1].map(() => {
+      const c = request({ host: '127.0.0.1', port: hang.server.port, method: 'POST', path: AGENT_API.summary,
+        headers: { host: `127.0.0.1:${hang.server.port}`, ...hang.auth, 'content-length': String(Buffer.byteLength(body)) } });
+      c.on('error', () => {});
+      c.end(body);
+      return c;
+    });
+    await expect.poll(() => signals.length).toBe(2);
+    for (const c of clients) c.destroy();
+    await expect.poll(() => signals.every((x) => x.aborted)).toBe(true);
+    stall = false;
+    await expect.poll(async () => (await hang.post({ person: MATE, at: HEAD })).status).toBe(200);
+    await hang.close();
   });
 });

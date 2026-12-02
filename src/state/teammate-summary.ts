@@ -73,15 +73,17 @@ function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 
 /**
  * Every commit's sections. A commit whose diff can't be read (too large a listing, a patch that disagrees
  * with it, a git failure) is shown with no files and its changed files counted as left out (Rule 1),
- * never failing the whole summary.
+ * never failing the whole summary. `signal` aborting stops git and rejects with its reason.
  */
-async function readCommits(git: Git, commits: readonly Commit[]): Promise<ReadCommit[]> {
+async function readCommits(git: Git, commits: readonly Commit[], signal?: AbortSignal): Promise<ReadCommit[]> {
   const out: ReadCommit[] = new Array(commits.length);
   for (let i = 0; i < commits.length; i += PARALLEL) {
+    signal?.throwIfAborted();
     await Promise.all(commits.slice(i, i + PARALLEL).map(async (c, j) => {
       try {
-        out[i + j] = readSections(c, await commitDiff(git, c.sha));
+        out[i + j] = readSections(c, await commitDiff(git, c.sha, signal));
       } catch {
+        signal?.throwIfAborted(); // dropped, not unreadable
         out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false };
       }
     }));
@@ -98,7 +100,7 @@ function teammateCommits(s: SnapshotV02, person: string): Commit[] | null {
 }
 
 /** The input a summary sends for `person` at the current head, or why there's none. Exported for the demo recorder. */
-export async function summaryInput(repoDir: string, q: SummaryBody): Promise<SummaryInput | Exclude<SummaryResult, { ok: true }>> {
+export async function summaryInput(repoDir: string, q: SummaryBody, signal?: AbortSignal): Promise<SummaryInput | Exclude<SummaryResult, { ok: true }>> {
   const src = await openFogSource(repoDir);
   const s = src.base.snapshot;
   if (q.at !== s.repo.head) return { ok: false, error: 'unknown-head', head: s.repo.head };
@@ -106,7 +108,7 @@ export async function summaryInput(repoDir: string, q: SummaryBody): Promise<Sum
   const mine = teammateCommits(s, q.person);
   if (mine === null) return { ok: false, error: 'not-found' };
   const shown = mine.slice(-SUMMARY_COMMITS);
-  const got = await readCommits(gitRunner(repoDir), shown);
+  const got = await readCommits(gitRunner(repoDir), shown, signal);
   const merges = new Set(await mergeShas(gitRunner(repoDir), shown));
   const commits = got.map((r, i) => ({ ...r.commit, merge: merges.has(shown[i]!.sha) }));
   const leftOut = got.reduce((n, r) => n + r.leftOut, 0);
@@ -122,11 +124,28 @@ async function mergeShas(git: Git, commits: readonly Commit[]): Promise<string[]
   return out.split('\n').filter((l) => l !== '');
 }
 
-/** POST /api/summary: the brief, or a refusal the view explains. State errors throw CommetError. */
-export async function readTeammateSummary(repoDir: string, q: SummaryBody, ask: AskSummary): Promise<SummaryResult> {
-  const input = await summaryInput(repoDir, q);
+/** `p`, or a rejection with `signal`'s reason once it aborts, whichever comes first. */
+function untilAborted<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  let stop = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([p, aborted]).finally(() => signal.removeEventListener('abort', stop));
+}
+
+/**
+ * POST /api/summary: the brief, or a refusal the view explains. State errors throw CommetError. `signal`
+ * aborting (the client went away, or the route's time ran out) stops git and the wait on the bridge with
+ * its reason. The bridge's own call (bounded by its timeout) is left to finish and cache, so the next press
+ * for the same commits joins it or reads its answer instead of paying for another.
+ */
+export async function readTeammateSummary(repoDir: string, q: SummaryBody, ask: AskSummary, signal?: AbortSignal): Promise<SummaryResult> {
+  const input = await summaryInput(repoDir, q, signal);
   if ('ok' in input) return input;
-  const got = await ask(input);
+  const got = await untilAborted(ask(input), signal);
   if (!got.ok) return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail !== undefined ? { detail: got.detail } : {}) };
   const { bullets } = checkedBullets(got.bullets, input.rendered);
   if (bullets.length === 0) return { ok: false, error: 'unavailable', reason: 'invalid-output' };

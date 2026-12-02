@@ -97,7 +97,7 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       // #205: today's mission, for the server's local date (the view never reads a clock).
       daily: () => readDaily(io.cwd, localDay()),
       // #208 (U9): a teammate's summary, on demand: their window diffs, rendered, through the bridge.
-      summary: (b) => readTeammateSummary(io.cwd, b, (input) => teammateSummary(dir, input)) };
+      summary: (b, signal) => readTeammateSummary(io.cwd, b, (input) => teammateSummary(dir, input), signal) };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.

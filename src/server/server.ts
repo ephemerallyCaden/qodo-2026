@@ -4,7 +4,7 @@ import { isUtf8 } from 'node:buffer';
 import { createServer, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http';
 import { API, TOKEN_HEADER, type ChartResult, type DiffQuery, type DiffResult, type LiveEvent, type ResourceEvent, type UnseenQuery, type UnseenResult } from '../core/contract/api.js';
 import { beaconTextProblem } from '../core/beacons.js';
-import { AGENT_API, type AgentConsent, type AgentStatus, type SummaryBody, type SummaryResult } from '../core/contract/agent.js';
+import { AGENT_API, AGENT_TIMEOUT_MS, type AgentConsent, type AgentStatus, type SummaryBody, type SummaryResult } from '../core/contract/agent.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../core/contract/beacons.js';
 import type { CoChangeView } from '../core/contract/cochange.js';
 import { DAILY_API, type DailyView } from '../core/contract/daily.js';
@@ -65,9 +65,12 @@ export interface ServerOptions {
   /**
    * #208: one teammate's AI summary, written by the user's own agent (agent bridge §7). Without it,
    * `POST /api/summary` answers 501. Its result maps to 200 (a summary, or a refusal the view explains:
-   * the agent unavailable, nothing sendable), 409 (another head) or 404 (not a teammate).
+   * the agent unavailable, nothing sendable), 409 (another head) or 404 (not a teammate). `signal` aborts
+   * when the client goes away or SUMMARY_TIMEOUT_MS passes, and must stop git and stop waiting on the agent.
    */
-  summary?: (body: SummaryBody) => Promise<SummaryResult>;
+  summary?: (body: SummaryBody, signal: AbortSignal) => Promise<SummaryResult>;
+  /** Test seam: how long one summary may take (default SUMMARY_TIMEOUT_MS). */
+  summaryTimeoutMs?: number;
   /** R13: the debris, from the same pair as the fog. Without it, `GET /api/debris` answers 501. */
   debris?: () => Promise<DebrisView>;
   /** R13: one piece's panel, from the same pair. Without it, `GET /api/debris-detail` answers 501. */
@@ -125,6 +128,11 @@ const MAX_STREAMS = 32;
 const MAX_DIFFS = 4;
 /** At most this many summaries are read and written at once (#208); past it, 503. The bridge runs one agent call at a time anyway. */
 const MAX_SUMMARIES = 2;
+/**
+ * One summary gets this long (its git reads, and the bridge's call and one retry) before it's dropped with a
+ * 503, so stalled ones can't hold every slot (Qodo PR #286 67cb7dcb).
+ */
+export const SUMMARY_TIMEOUT_MS = 2 * AGENT_TIMEOUT_MS.summary + 30_000;
 /** One diff gets this long before git is stopped and the answer is 503. */
 export const DIFF_TIMEOUT_MS = 10_000;
 
@@ -282,11 +290,21 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     if (!o.summary) return sendJson(res, 501, { ok: false, error: 'not available' });
     if (summaries >= MAX_SUMMARIES) return sendJson(res, 503, { ok: false, error: 'a summary is already being written; try again' });
     summaries++;
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error('summary timed out')), o.summaryTimeoutMs ?? SUMMARY_TIMEOUT_MS);
+    // The client went away before the answer: stop git, stop waiting, and free the slot.
+    const gone = () => abort.abort(new Error('client went away'));
+    res.on('close', gone);
     try {
-      const r = await o.summary(body);
+      const r = await o.summary(body, abort.signal);
       sendJson(res, r.ok ? 200 : r.error === 'unknown-head' ? 409 : r.error === 'not-found' ? 404 : 200, r);
+    } catch (e) {
+      if (!abort.signal.aborted) throw e;
+      if (!res.destroyed) sendJson(res, 503, { ok: false, error: 'the summary took too long; try again' });
     } finally {
       summaries--;
+      clearTimeout(timer);
+      res.off('close', gone);
     }
   }
 
