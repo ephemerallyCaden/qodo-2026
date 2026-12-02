@@ -32,8 +32,12 @@ export interface QuizDeps {
   /** Its `.git/commet`, for quiz-flags.json. */
   stateDir: string;
   bridge: QuizBridge;
-  /** A file at HEAD under §9's rules (src/agent/send.ts headBlob): HEAD blobs only, no symlinks, secrets and exclusions refused. */
-  readFile(path: string): Promise<HeadBlob>;
+  /**
+   * A file at commit `at` under §9's rules (src/agent/send.ts headBlob): committed blobs only, no symlinks,
+   * secrets and exclusions refused. Always the quiz's own `at`, never the moving HEAD (Qodo ab1a9bc7), so the
+   * questions and the pass describe the same version.
+   */
+  readFile(path: string, at: Sha): Promise<HeadBlob>;
   /** Test seam: a new quiz id. */
   newId?: () => string;
 }
@@ -111,7 +115,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     // U2: a file cleared before and changed since is asked about the change only; `mode: 'file'` turns into it.
     const since = changeSinceClear(src.base, await readChart(src.dir), fileId);
     if (mode === 'change' && !since) return { ok: false, error: 'no-change' };
-    const sent = await deps.readFile(entry.path);
+    const sent = await deps.readFile(entry.path, head);
     if (!sent.ok) return sent;
     let ranges: LineRange[] = [];
     if (since) {
@@ -148,7 +152,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       const hunks = diff.sections.find((x) => x.path === f.path)?.hunks ?? [];
       const ranges = newSideRanges(hunks.map((h) => h.header));
       if (ranges.length === 0) continue;
-      const sent = await deps.readFile(f.path);
+      const sent = await deps.readFile(f.path, head);
       if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent.why; continue; } // refused whole, never redacted (§9)
       files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha, ranges });
     }
@@ -220,7 +224,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       if (q.at !== head) return { ok: false, error: 'unknown-head', head };
       const entry = src.base.files.find((f) => f.id === q.fileId);
       if (!entry) return { ok: false, error: 'not-found' };
-      const sent = await deps.readFile(entry.path);
+      const sent = await deps.readFile(entry.path, head);
       if (!sent.ok) return sent;
       return { ok: true, fileId: q.fileId, path: entry.path, lines: sent.lines };
     },

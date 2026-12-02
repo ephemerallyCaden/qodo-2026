@@ -3,6 +3,7 @@
 // scan excludes, secret paths and secret content, NUL bytes, non-UTF-8, over 64 KiB or 1,500 lines.
 // The bridge re-checks everything it is handed here too, so no caller can send around it.
 import { isUtf8 } from 'node:buffer';
+import { isSha } from '../core/sha.js';
 import type { FileId, Sha } from '../core/snapshot/types.js';
 import type { AgentContext, AgentNotFound, LineRange, NotSendable, NotSendableWhy, ReadSendableResult, SendableWhy } from '../core/contract/agent.js';
 import { fileId } from '../core/hash.js';
@@ -66,13 +67,15 @@ export type HeadBlob = { ok: true; blobSha: Sha; lines: string[] } | NotSendable
  * it's read), then `git cat-file blob` for its bytes. Paths are literal (no pathspec magic). The quiz
  * routes and `GET /api/quiz/file` read files through this.
  */
-export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: string): Promise<ReadSendableResult> {
+export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: string, rev = 'HEAD'): Promise<ReadSendableResult> {
   const no = (why: SendableWhy): ReadSendableResult => ({ ok: false, why });
+  // Only HEAD or a full commit id reaches git (#203 ab1a9bc7: a quiz reads the version it was asked at).
+  if (rev !== 'HEAD' && !isSha(rev)) return no('not-found');
   const byPath = pathRefusal(path);
   if (byPath) return no(byPath);
   let listing: Buffer;
   try {
-    listing = await gitBytes(ctx.repoDir, ['--literal-pathspecs', 'ls-tree', '-z', '-l', '--full-tree', 'HEAD', '--', path], 1 << 20);
+    listing = await gitBytes(ctx.repoDir, ['--literal-pathspecs', 'ls-tree', '-z', '-l', '--full-tree', rev, '--', path], 1 << 20);
   } catch {
     return no('not-found');
   }
@@ -86,7 +89,7 @@ export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: str
   if (Number(size) > MAX_SEND_BYTES) return no('too-large');
   // The scan's binary verdict (exclusions.ts `numstat:-`, as headFiles reads it): a file git treats as
   // binary, by an attribute (`binary`, `-diff`) as well as by content, is excluded (Qodo 8c6784ec).
-  if (await gitBinary(ctx.repoDir, sha!, path)) return no('excluded');
+  if (await gitBinary(ctx.repoDir, sha!, path, rev)) return no('excluded');
   let bytes: Buffer;
   try {
     bytes = await gitBytes(ctx.repoDir, ['cat-file', 'blob', sha!], MAX_SEND_BYTES + 1);
@@ -97,19 +100,19 @@ export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: str
   return s.ok ? { ok: true, fileId: fileId(path), path, blobSha: sha!, lines: s.lines } : no(s.why);
 }
 
-/** Whether git's numstat of the file at HEAD against the empty tree says binary (`-`), or can't be read (refused too). */
-async function gitBinary(repoDir: string, blobSha: string, path: string): Promise<boolean> {
+/** Whether git's numstat of the file at `rev` against the empty tree says binary (`-`), or can't be read (refused too). */
+async function gitBinary(repoDir: string, blobSha: string, path: string, rev: string): Promise<boolean> {
   try {
-    const out = await gitBytes(repoDir, ['--literal-pathspecs', 'diff', '--numstat', '-z', ...DIFF_OPTS, emptyTreeFor(blobSha), 'HEAD', '--', path], 1 << 20);
+    const out = await gitBytes(repoDir, ['--literal-pathspecs', 'diff', '--numstat', '-z', ...DIFF_OPTS, emptyTreeFor(blobSha), rev, '--', path], 1 << 20);
     return out.toString('utf8').startsWith('-\t');
   } catch {
     return true;
   }
 }
 
-/** readSendable in the route answers' shapes: a symlink is `excluded`, no file `not-found` (404). */
-export async function headBlob(repoDir: string, path: string): Promise<HeadBlob> {
-  const r = await readSendable({ repoDir }, path);
+/** readSendable in the route answers' shapes: a symlink is `excluded`, no file `not-found` (404). `rev`: the commit to read it at (default HEAD). */
+export async function headBlob(repoDir: string, path: string, rev = 'HEAD'): Promise<HeadBlob> {
+  const r = await readSendable({ repoDir }, path, rev);
   if (r.ok) return { ok: true, blobSha: r.blobSha, lines: r.lines };
   if (r.why === 'not-found') return { ok: false, error: 'not-found' };
   return refuse(r.why === 'symlink' ? 'excluded' : r.why);

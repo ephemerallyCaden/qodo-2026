@@ -11,7 +11,7 @@ import { TOKEN_HEADER } from '../../src/core/contract/api.js';
 import type { QuestionView, QuizAnswerResult, QuizFileResult, QuizFlagResult, QuizStartResult } from '../../src/core/contract/quiz.js';
 import { fileIdOf } from '../../src/core/fog/index.js';
 import { newToken } from '../../src/server/guard.js';
-import type { HeadBlob } from '../../src/agent/send.js';
+import { headBlob, type HeadBlob } from '../../src/agent/send.js';
 import { AGENT_API, QUIZ_FLAGS_FILE } from '../../src/core/contract/agent.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
@@ -426,5 +426,24 @@ describe('#203 the debrief (U15): a quiz on what one agent session changed', () 
     const fog = await chart.readFog(dir);
     for (const id of cleared) expect(fog.files.find((f) => f.fileId === id)?.state).toBe('clear');
     expect(await quiz.start({ mode: 'debrief', at: head, session: 's_00000000000000' })).toEqual({ ok: false, error: 'not-found' });
+  });
+});
+
+describe('#203 Qodo ab1a9bc7: questions and the pass describe the same version', () => {
+  it('reads the file at the quiz\'s own head, not at a HEAD that moved before the scan caught up', async () => {
+    const r = repo();
+    r.write('src/a.ts', `${LINES.join('\n')}\n`);
+    const at = r.commit();
+    await scan(r.dir);
+    // A commit lands, the rescan hasn't run: the snapshot (and the quiz) are still at `at`.
+    r.write('src/a.ts', 'export const moved = true;\n');
+    r.commit();
+    const bridge = fakeBridge();
+    const quiz = quizRoutes({ repoDir: r.dir, stateDir: join(r.dir, '.git', 'commet'), bridge, readFile: (path, rev) => headBlob(r.dir, path, rev) });
+    const s = await quiz.start({ mode: 'file', at, fileId: fileIdOf('src/a.ts') });
+    expect(s.ok).toBe(true);
+    expect(bridge.quiz[0]!.lines).toEqual(LINES);
+    expect(bridge.quiz[0]!.blobSha).toBe(r.git('rev-parse', `${at}:src/a.ts`));
+    expect(await quiz.file({ fileId: fileIdOf('src/a.ts'), at })).toEqual({ ok: true, fileId: fileIdOf('src/a.ts'), path: 'src/a.ts', lines: LINES });
   });
 });
