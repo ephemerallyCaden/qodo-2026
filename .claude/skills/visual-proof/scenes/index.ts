@@ -7,6 +7,7 @@ import { dronePanel } from './drone-panel.js';
 import { fogLevels } from './fog-levels.js';
 import { fonts } from './fonts.js';
 import { panelLabels } from './panel-labels.js';
+import { settings } from './settings.js';
 import { startFocus } from './start-focus.js';
 
-export const SCENES: Readonly<Record<string, Scene>> = Object.fromEntries([panelLabels, dronePanel, startFocus, fogLevels, crew, debris, fonts].map((s) => [s.name, s]));
+export const SCENES: Readonly<Record<string, Scene>> = Object.fromEntries([panelLabels, dronePanel, startFocus, fogLevels, crew, debris, fonts, settings].map((s) => [s.name, s]));
