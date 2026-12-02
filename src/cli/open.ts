@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentStatus, debriefQuestions, quizQuestions, setAgentConsent } from '../agent/bridge.js';
+import { agentStatus, debriefQuestions, localDay, quizQuestions, setAgentConsent } from '../agent/bridge.js';
 import { headBlob } from '../agent/send.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
@@ -18,6 +18,7 @@ import { readImportView } from '../state/imports.js';
 import { applyChart, readDroneDetail, readDrones, readFog } from '../state/chart.js';
 import { readCrew, readCrewDetail } from '../state/crew.js';
 import { readDebrisDetail, readDebrisView } from '../state/debris.js';
+import { readDaily } from '../state/daily.js';
 import { readDiff, readUnseen } from '../state/diff.js';
 import { readStateBytes } from '../state/io.js';
 import { markTourSeen, readTour } from '../state/tour.js';
@@ -91,7 +92,9 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       tour: () => readTour(dir), tourSeen: () => markTourSeen(dir),
       // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
       quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path) => headBlob(io.cwd, path),
-        bridge: { quizQuestions: (input) => quizQuestions(dir, input), debriefQuestions: (input) => debriefQuestions(dir, input) } }) };
+        bridge: { quizQuestions: (input) => quizQuestions(dir, input), debriefQuestions: (input) => debriefQuestions(dir, input) } }),
+      // #205: today's mission, for the server's local date (the view never reads a clock).
+      daily: () => readDaily(io.cwd, localDay()) };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.

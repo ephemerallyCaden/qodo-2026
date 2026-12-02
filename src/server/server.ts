@@ -7,6 +7,7 @@ import { beaconTextProblem } from '../core/beacons.js';
 import { AGENT_API, type AgentConsent, type AgentStatus } from '../core/contract/agent.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../core/contract/beacons.js';
 import type { CoChangeView } from '../core/contract/cochange.js';
+import { DAILY_API, type DailyView } from '../core/contract/daily.js';
 import type { CrewDetailQuery, CrewDetailResult, CrewView } from '../core/contract/crew.js';
 import type { DebrisDetailQuery, DebrisDetailResult, DebrisView } from '../core/contract/debris.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
@@ -87,6 +88,8 @@ export interface ServerOptions {
    * quiz or pending question) or 400 (any other refusal).
    */
   quiz?: QuizRoutes;
+  /** #205: today's mission (src/state/daily.ts). Without it, `GET /api/daily` answers 501. */
+  daily?: () => Promise<DailyView>;
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
   diffTimeoutMs?: number;
   /** Fallback poll for state changes, in ms (fs.watch is the fast path). */
@@ -226,6 +229,13 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     [AGENT_API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
     [AGENT_API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
     [AGENT_API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
+    [DAILY_API, {
+      method: 'GET',
+      handle: async (req, res) => {
+        if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' });
+        return o.daily ? sendJson(res, 200, await o.daily()) : sendJson(res, 501, { error: 'daily mission not available' });
+      },
+    }],
   ]);
 
   /** 200, 409 for a head that isn't the current one (refetch the fog), 404 for an id it doesn't have. */
