@@ -4,7 +4,7 @@
 // nothing. Vitest has no DOM, so the page is EventTargets with just what click-bar.ts touches.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clickBar, NUDGE_MS } from '../../../web/src/settings/click-bar.js';
-import { FLY_KEYS } from '../../../web/src/ui/input.js';
+import { FLY_KEYS, Input } from '../../../web/src/ui/input.js';
 
 class El extends EventTarget {
   children: El[] = [];
@@ -17,6 +17,7 @@ class El extends EventTarget {
   append(...c: El[]): void { this.children.push(...c); }
   replaceChildren(...c: El[]): void { this.children = c; }
   setPointerCapture(): void {}
+  focus(): void {}
 }
 class KeyboardEventStub extends Event {
   readonly key: string;
@@ -51,8 +52,24 @@ const key = (target: El, type: 'keydown' | 'keyup', k: string, repeat = false) =
   return e.defaultPrevented;
 };
 const click = (target: El, detail: number) => target.dispatchEvent(Object.assign(new Event('click'), { detail }));
+/**
+ * A pointer pressed on a fly button, as the browser runs it: a mouse moves focus off the map in its mousedown's
+ * default; a touch or a pen in its pointerdown's (the press and the mouse events it sends after, with no mousedown
+ * the button sees in time), so the map blurs unless that default was prevented.
+ */
+function pointerDown(b: El, pointerType: 'mouse' | 'touch' | 'pen'): void {
+  const down = Object.assign(new Event('pointerdown', { cancelable: true }), { button: 0, pointerId: 1, pointerType });
+  b.dispatchEvent(down);
+  let moves = !down.defaultPrevented;
+  if (pointerType === 'mouse') {
+    const mouse = new Event('mousedown', { cancelable: true });
+    b.dispatchEvent(mouse);
+    moves = !mouse.defaultPrevented;
+  }
+  if (moves) map.dispatchEvent(new Event('blur'));
+}
 
-describe('a fly button by keyboard (T3)', () => {
+describe('a fly button by pointer, keyboard or switch (T3)', () => {
   it('holds its key on the map while Space is held, once, and lets go on the release', () => {
     const b = button(rise.does);
     expect(key(b, 'keydown', ' '), 'no click of its own, no scroll').toBe(true);
@@ -87,6 +104,16 @@ describe('a fly button by keyboard (T3)', () => {
     expect(log).toEqual([`keydown ${rise.codes[0]}`]);
     vi.advanceTimersByTime(NUDGE_MS);
     expect(log).toEqual([`keydown ${rise.codes[0]}`, `keyup ${rise.codes[0]}`]);
+  });
+
+  it('keeps the map focused under a held mouse, touch or pen, so the map\'s held key survives the press (Qodo d3274c0f)', () => {
+    const input = new Input(map as unknown as HTMLElement, { wake: () => {}, click: () => {}, cycle: () => {}, release: () => {}, home: () => {} });
+    for (const type of ['mouse', 'touch', 'pen'] as const) {
+      pointerDown(button(rise.does), type);
+      expect(input.take().keys.has('up'), `${type}: rise is still held`).toBe(true);
+      button(rise.does).dispatchEvent(Object.assign(new Event('pointerup'), { pointerId: 1 }));
+      expect(input.take().keys.has('up'), `${type}: let go`).toBe(false);
+    }
   });
 
   it('gives every fly key a button that does this', () => {

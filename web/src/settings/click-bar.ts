@@ -61,10 +61,14 @@ export function clickBar(map: HTMLElement): void {
     const b = button(FLY_TEXT[f], k.does);
     const code = k.codes[0]!;
     let held = false;
-    b.addEventListener('mousedown', (e) => e.preventDefault()); // the map keeps focus: its blur would let go of the key
+    // The map keeps focus while a pointer holds the button, as its blur would let go of the key: a mouse moves focus in
+    // its mousedown, a touch or a pen in the mouse events that follow its pointerdown, which preventing the pointerdown
+    // holds back (Qodo d3274c0f). Neither touches the keyboard hold or the nudge below, which have no pointer.
+    b.addEventListener('mousedown', (e) => e.preventDefault());
     const up = () => { if (!held) return; held = false; press(map, 'keyup', '', code); };
     b.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      e.preventDefault();
       held = true;
       b.setPointerCapture(e.pointerId);
       press(map, 'keydown', '', code);
