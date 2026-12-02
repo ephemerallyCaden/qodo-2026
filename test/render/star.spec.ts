@@ -20,7 +20,7 @@ import { coronaEdge } from '../../web/src/render/corona.js';
 import { droneView, session } from '../fixtures/drones.js';
 import { assertRendered, diffPixels, hex, LOW_RES, rgbaAt, statsProblems, type Frame } from './frame.js';
 import type { Rendered } from './harness.js';
-import { fogFor, MINI, MINI_FOG, openView, render, systemView } from './harness.js';
+import { checkPixels, fogFor, MINI, MINI_FOG, openView, render, systemView } from './harness.js';
 import { paletteProblems } from './twin.js';
 
 /** The star alone: mini without planets or moonlets (the dev `empty` fixture). */
@@ -155,24 +155,17 @@ test.describe('the star (#81)', () => {
       const middle = Array.from({ length: grid.width * grid.height }, (_, i) => i).filter((i) => radiusOf(grid, i) <= disc * MIDDLE);
       expect(middle.length, 'the middle of the disc spans some pixels').toBeGreaterThan(30);
       expect(middle).toContain(centre);
-      /** Frame → how many of the middle's pixels aren't the core, for every frame that has any. */
-      const cooled: [string, number][] = [];
-      let centreCore = 0, frames = 0;
-      const check = (r: Rendered, tag: string) => {
-        const px = middle.map((i) => hex(rgbaAt(r.pixels.rgba, i * 4)));
-        const off = px.filter((h) => h !== DISC[4]).length;
-        if (off > 0) cooled.push([`${tag}${r.frame}`, off]);
-        if (px[middle.indexOf(centre)] === DISC[4]) centreCore++;
-        frames++;
-      };
-      // Every frame of the loop, in chunks so only one chunk's frames are held at once.
-      for (let from = 0; from < LOOP_FRAMES; from += 120) {
-        for (const r of await render(view, input, Array.from({ length: 120 }, (_, i) => from + i))) check(r, '');
-      }
+      // Every frame of the loop, checked in the page: reading each one back to Node cost more than drawing it (#232).
+      const at = { ...LOW_RES, indices: middle, centre, colour: DISC[4]! };
+      const loop = await checkPixels(view, input, Array.from({ length: LOOP_FRAMES }, (_, i) => i), at);
       // Reduced motion holds frame 0, including on frames whose centre cooled before the fix (75, 289 and 510 of the
       // 24 s loop in the close view; the same moments of the star's turn are twice those frames on #174's 48 s loop).
       const ofOldLoop = (f: number) => (f * LOOP_FRAMES) / 720;
-      for (const r of await render(view, { ...input, reducedMotion: true }, [0, 75, 180, 289, 360, 510].map(ofOldLoop))) check(r, 'reduced ');
+      const still = await checkPixels(view, { ...input, reducedMotion: true }, [0, 75, 180, 289, 360, 510].map(ofOldLoop), at);
+      /** Frame → how many of the middle's pixels aren't the core, for every frame that has any. */
+      const cooled: [string, number][] = [...loop.off.map(([f, n]): [string, number] => [`${f}`, n]), ...still.off.map(([f, n]): [string, number] => [`reduced ${f}`, n])];
+      const frames = loop.frames + still.frames, centreCore = loop.centre + still.centre;
+      expect(frames, 'every frame of the loop and the six held ones were checked').toBe(LOOP_FRAMES + 6);
       console.log(`star middle, ${name} (${middle.length} px within ${MIDDLE} of the ${disc.toFixed(1)} px disc radius): all core in ${frames - cooled.length} of ${frames} frames; the centre pixel core in ${centreCore}`);
       expect.soft(cooled, `${name}: frames whose middle is not all core: [frame, px]`).toEqual([]);
     }

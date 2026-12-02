@@ -1,6 +1,7 @@
-// Debugger probe for #232 (star.spec.ts S1 near its 2-minute limit on CI): where S1's time goes, per frame, and what
-// the same check costs when the frames are checked inside the page instead of shipped to Node one by one. Opt-in,
-// never in CI: `npx playwright test -c test/render/probe.config.ts test/render/star-s1.probe.ts` (PROBE_CPU=<rate>
+// Probe for #232 (star.spec.ts S1 near its 2-minute limit on CI): where S1's time goes, per frame, and what the same
+// check costs when the frames are checked inside the page instead of shipped to Node one by one; then S1 as it was
+// (every frame read back) and as star.spec.ts runs it now (checkPixels), each within the suite's 120 s. Opt-in, never
+// in CI: `npx playwright test -c test/render/probe.config.ts test/render/star-s1.probe.ts` (PROBE_CPU=<rate>
 // throttles the page's main thread, PROBE_FRAMES=<n> the frames timed per variant, default 240).
 import { expect, test, type Page } from '@playwright/test';
 import { palette } from '../../src/core/palette.js';
@@ -10,7 +11,7 @@ import { framingDistance, projectedRadius, toCameraPose, type OrbitPose } from '
 import { LOOP_FRAMES } from '../../web/src/model/motion.js';
 import { systemModel } from '../../web/src/model/system.js';
 import { hex, LOW_RES, rgbaAt } from './frame.js';
-import { MINI, openView, render, systemView } from './harness.js';
+import { checkPixels, MINI, openView, render, systemView } from './harness.js';
 import { context } from '../../playwright.config.js';
 
 const ALONE: LayoutV1 = { ...MINI, planets: [], star: { ...MINI.star, moonlets: [] } };
@@ -117,9 +118,9 @@ test('#232 profile: S1 per-frame phases, and the same check in the page', async 
   expect(view.errors).toEqual([]);
 });
 
-// S1 exactly as star.spec.ts:145 runs it (same poses, frames, chunks and checks), under PROBE_CPU, with the suite's
-// own 2-minute limit: the reproduction of #232's timeout on a slow runner.
-test('#232 reproduction: star.spec.ts S1 as written, within the suite\'s 120 s', async ({ page }) => {
+// S1 as star.spec.ts ran it before #232's fix (same poses, frames, chunks and checks, every frame read back to Node),
+// under PROBE_CPU, with the suite's own 2-minute limit: the reproduction of #232's timeout on a slow runner.
+test('#232 before: star.spec.ts S1 as it was, every frame read back, within the suite\'s 120 s', async ({ page }) => {
   test.setTimeout(120_000);
   await throttle(page);
   const t0 = performance.now();
@@ -146,7 +147,39 @@ test('#232 reproduction: star.spec.ts S1 as written, within the suite\'s 120 s',
     }
     const ofOldLoop = (f: number) => (f * LOOP_FRAMES) / 720;
     for (const r of await render(view, { ...inp, reducedMotion: true }, [0, 75, 180, 289, 360, 510].map(ofOldLoop))) check(r, 'reduced ');
-    console.log(`[probe] S1 as written, cpu x${CPU_RATE}: ${name} done at ${((performance.now() - t0) / 1000).toFixed(1)} s (${frames} frames, ${cooled.length} cooled, centre core ${centreCore})`);
+    console.log(`[probe] S1 before, cpu x${CPU_RATE}: ${name} done at ${((performance.now() - t0) / 1000).toFixed(1)} s (${frames} frames, ${cooled.length} cooled, centre core ${centreCore})`);
     expect.soft(cooled).toEqual([]);
   }
+});
+
+// S1 as star.spec.ts runs it now (checkPixels: each frame checked in the page, only counts back), under PROBE_CPU, with
+// the suite's 2-minute limit; first, checkPixels against every frame read back, on the same frames: the same counts
+// for the core, and every middle pixel off for a colour the middle never has, so the check can fail.
+test('#232 after: star.spec.ts S1 as it is now, checked in the page, within the suite\'s 120 s', async ({ page }) => {
+  test.setTimeout(120_000);
+  await throttle(page);
+  const view = await openView(page, systemView());
+  const centre = (H / 2) * W + W / 2;
+  const frames = Array.from({ length: Math.min(N, 240) }, (_, i) => i * 6);
+  const read = await render(view, input, frames);
+  for (const colour of [CORE, palette.world.starDisc[3]!]) {
+    const byRead = read.flatMap((r): [number, number][] => { const n = middle.filter((i) => hex(rgbaAt(r.pixels.rgba, i * 4)) !== colour).length; return n > 0 ? [[r.frame, n]] : []; });
+    const inPage = await checkPixels(view, input, frames, { ...LOW_RES, indices: middle, centre, colour });
+    expect(inPage.off, `checkPixels finds what reading every frame back finds, for ${colour}`).toEqual(byRead);
+    if (colour !== CORE) expect(inPage.off, 'a colour the middle never has: every frame, every middle pixel').toEqual(frames.map((f) => [f, middle.length]));
+  }
+  const t0 = performance.now();
+  const poses: [string, OrbitPose][] = [['close', pose], ['below', { ...pose, yaw: -1.25, pitch: -0.8 }]];
+  for (const [name, p] of poses) {
+    const inp: RenderInput = { layout: ALONE, camera: toCameraPose(p), depthFade: false };
+    const d = projectedRadius(starRadius(ALONE), p.dist) * (LOW_RES.height / 2);
+    const mid = Array.from({ length: W * H }, (_, i) => i).filter((i) => Math.hypot((i % W) + 0.5 - W / 2, Math.floor(i / W) + 0.5 - H / 2) <= d * 0.1);
+    const at = { ...LOW_RES, indices: mid, centre, colour: CORE };
+    const loop = await checkPixels(view, inp, Array.from({ length: LOOP_FRAMES }, (_, i) => i), at);
+    const ofOldLoop = (f: number) => (f * LOOP_FRAMES) / 720;
+    const still = await checkPixels(view, { ...inp, reducedMotion: true }, [0, 75, 180, 289, 360, 510].map(ofOldLoop), at);
+    console.log(`[probe] S1 after, cpu x${CPU_RATE}: ${name} done at ${((performance.now() - t0) / 1000).toFixed(1)} s (${loop.frames + still.frames} frames, ${loop.off.length + still.off.length} cooled, centre core ${loop.centre + still.centre})`);
+    expect.soft([...loop.off, ...still.off]).toEqual([]);
+  }
+  expect(view.errors).toEqual([]);
 });
