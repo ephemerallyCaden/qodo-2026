@@ -6,7 +6,9 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleHits, privacyHits, servedTexts, tokenRuns, type Hit } from '../../.claude/skills/visual-proof/scripts/privacy.js';
 import { createHash } from 'node:crypto';
-import { questionProblem } from '../../src/core/agent-check.js';
+import { checkDrill, questionProblem } from '../../src/core/agent-check.js';
+import { hasSecret } from '../../src/agent/send.js';
+import { DRILL_API } from '../../src/core/contract/drill.js';
 import { startQuiz } from '../../src/core/quiz.js';
 import { AGENT_API } from '../../src/core/contract/agent.js';
 import { API } from '../../src/core/contract/api.js';
@@ -15,6 +17,7 @@ import { palette } from '../../src/core/palette.js';
 import { checkCrewDetail, checkSummaryResult } from '../src/crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource } from '../src/data/client.js';
 import { checkDebrisDetail } from '../src/debris/check.js';
+import { checkDemoDrill } from '../src/demo/drill.js';
 import { checkDemoQuiz } from '../src/demo/quiz.js';
 import { checkManifest, MANIFEST_SCHEMA, RECORDING_PLACEHOLDER, routeKey, type DemoManifest } from '../src/demo/source.js';
 import { checkDroneDetail } from '../src/drones/check.js';
@@ -36,6 +39,8 @@ export interface Dataset { name: string; dir: string; manifest: DemoManifest; ex
  */
 export const SHOWCASE_QUIZ_DIR = 'test/fixtures/showcase/quiz';
 const QUIZ_FILE = /^showcase\.quiz\.(f_[0-9a-f]{12,64})\.json$/;
+/** #206: the one recorded incident drill (DemoDrill), beside the quiz pools. */
+const DRILL_FILE = /^showcase\.drill\.(f_[0-9a-f]{12,64})\.json$/;
 
 /** `d` with the recorded quizzes in `dir` (none when it doesn't exist) added to its manifest. */
 function withQuizzes(d: Dataset, dir: string): Dataset {
@@ -44,8 +49,9 @@ function withQuizzes(d: Dataset, dir: string): Dataset {
   const extra: Record<string, string> = { ...d.extra };
   for (const name of readdirSync(dir).sort()) {
     const m = QUIZ_FILE.exec(name);
-    if (!m) continue;
-    routes[routeKey(AGENT_API.quizStart, m[1])] = name;
+    const dm = DRILL_FILE.exec(name);
+    if (!m && !dm) continue;
+    routes[m ? routeKey(AGENT_API.quizStart, m[1]) : routeKey(DRILL_API.start, dm![1])] = name;
     extra[name] = join(dir, name);
   }
   return { ...d, manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }), extra };
@@ -183,6 +189,13 @@ export function datasetProblems(d: Dataset): string[] {
       // Every question holds on the recorded lines by the server's own rule (§5), and together they can make a quiz that passes.
       v?.questions.forEach((q, i) => { if (questionProblem(q, [{ path: v.path, lines: v.lines }], { change: false })) problems.push(`${route}: question ${i + 1} doesn't hold on the recorded lines`); });
       if (v && startQuiz(v.questions).done) problems.push(`${route}: the questions can't make a quiz that passes (a hard one and a point one, at least 3)`);
+    } else if (path === DRILL_API.start) {
+      // #206: the recorded bug must hold on its own lines (checkDrill: a small patch of a real range, the bug inside it), and its lines be its blob.
+      const v = read(route, (t) => parseChecked(t, 'recorded drill', SOURCE, checkDemoDrill));
+      const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
+      if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId)) problems.push(`${route}: the recorded drill is of ${v.path}, not this file`);
+      if (v && blobId(v.lines) !== v.blobSha) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
+      if (v && checkDrill(v.drill, { lines: v.lines }, hasSecret) === null) problems.push(`${route}: its planted bug doesn't hold on the recorded lines`);
     } else if (path === API.debrisDetail) {
       const v = read(route, (t) => parseChecked(t, 'debris detail', SOURCE, checkDebrisDetail));
       success(route, 'debris detail', v);

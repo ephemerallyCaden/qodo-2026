@@ -20,7 +20,9 @@ import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, pars
 import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
+import { checkDemoDrill, demoDrill } from './drill.js';
 import { checkDemoQuiz, demoQuiz } from './quiz.js';
+import { DRILL_API } from '../../../src/core/contract/drill.js';
 import { routeKey, unseenKey, type DemoSource } from './source.js';
 
 /** How the demo names its data in errors: it has no server to blame. */
@@ -262,9 +264,23 @@ export function demoClient(source: DemoSource): DemoClient {
       raise({ type: 'fog', head: await headNow() });
     });
 
+  // #206: the recorded incident drill, run in the page; a find clears its file as a quiz pass does.
+  const drillRoutes = source.routes.filter((r) => r.startsWith(`${DRILL_API.start}?`));
+  const clearFile = async (fileId: FileId) => {
+    const home = await homeOf(fileId);
+    if (home === null) return;
+    cleared.set(fileId, home);
+    writes++;
+    raise({ type: 'fog', head: await headNow() });
+  };
+  const drill = drillRoutes.length === 0 ? undefined : demoDrill(
+    async () => baked(drillRoutes[0]!, (t) => parseChecked(t, 'recorded drill', SOURCE, checkDemoDrill)),
+    homeOf, headNow, clearFile);
+
   return {
     wrote: () => writes > 0,
     ...(quiz ? { quiz } : {}),
+    ...(drill ? { drill } : {}),
     layout: layoutOf,
     fog: fogNow,
     drones: async () => {

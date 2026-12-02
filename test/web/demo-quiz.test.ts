@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AGENT_API } from '../../src/core/contract/agent.js';
 import type { LiveEvent } from '../../src/core/contract/api.js';
+import type { DemoDrill } from '../../src/core/contract/drill.js';
 import type { DemoQuiz, QuestionView } from '../../src/core/contract/quiz.js';
 import { dataFile, dataset, datasetProblems } from '../../web/demo/site.js';
 import { demoClient } from '../../web/src/demo/client.js';
@@ -117,5 +118,46 @@ describe('the showcase\'s recorded quizzes', () => {
       const text = readFileSync(join(d.extra![d.manifest.routes[r]!]!), 'utf8');
       expect(text).not.toMatch(/\/Users\/|\/home\/|[A-Z]:\\\\|AKIA[0-9A-Z]{16}|sk-ant-/);
     }
+  });
+});
+
+describe('the showcase\'s recorded incident drill (#206)', () => {
+  const drillRoute = Object.keys(d.manifest.routes).find((r) => r.startsWith('/api/drill/start?'));
+
+  it('is baked, its bug checked on its own lines, and a tampered one is refused', () => {
+    expect(drillRoute).toBeDefined();
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[drillRoute!]!)) as DemoDrill;
+    const dir = tempDir('commet-demo-drill-');
+    const problemsWith = (v: unknown) => {
+      writeFileSync(join(dir, 'x.json'), JSON.stringify(v));
+      return datasetProblems({ ...d, extra: { ...d.extra, 'x.json': join(dir, 'x.json') }, manifest: { ...d.manifest, routes: { ...d.manifest.routes, [drillRoute!]: 'x.json' } } }).join(' ');
+    };
+    expect(problemsWith(rec)).toBe('');
+    const p = rec.drill.patch;
+    expect(problemsWith({ ...rec, drill: { ...rec.drill, bug: { startLine: p.startLine + p.lines.length + 1, endLine: p.startLine + p.lines.length + 1 } } })).toMatch(/doesn't hold/);
+    expect(problemsWith({ ...rec, drill: { ...rec.drill, patch: { ...p, lines: rec.lines.slice(p.startLine - 1, p.endLine) } } })).toMatch(/doesn't hold/); // no change
+    expect(problemsWith({ ...rec, lines: rec.lines.map((l, i) => (i === 0 ? `${l} //` : l)) })).toMatch(/not the blob/);
+  });
+
+  it('runs in the page: recorded, planet then file then line, and a find clears the file for this visit', async () => {
+    const client = demoClient(source());
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[drillRoute!]!)) as DemoDrill;
+    const fog = await client.fog();
+    const s = await client.drill!.start({ at: fog.head });
+    if (!s.ok) throw new Error(JSON.stringify(s));
+    expect(s).toMatchObject({ recorded: true, step: 'planet', symptom: rec.drill.symptom });
+    expect(JSON.stringify(s)).not.toContain(rec.path);
+    const layout = await client.layout();
+    const planet = layout.planets.find((p) => rec.path.startsWith(`${p.path}/`));
+    const home = planet ? planet.dirId : 'star';
+    expect((await client.drill!.file(s.drillId)).ok).toBe(false); // not before the file step
+    expect(await client.drill!.answer({ drillId: s.drillId, step: 'planet', home })).toEqual({ ok: true, correct: true, step: 'file' });
+    expect(await client.drill!.answer({ drillId: s.drillId, step: 'file', fileId: rec.fileId })).toEqual({ ok: true, correct: true, step: 'line' });
+    const f = await client.drill!.file(s.drillId);
+    if (!f.ok) throw new Error('no copy');
+    expect(f.lines.slice(rec.drill.patch.startLine - 1, rec.drill.patch.startLine - 1 + rec.drill.patch.lines.length)).toEqual(rec.drill.patch.lines);
+    const done = await client.drill!.answer({ drillId: s.drillId, step: 'line', line: rec.drill.bug.startLine });
+    expect(done).toMatchObject({ ok: true, correct: true, done: { found: true, cleared: [rec.fileId] } });
+    expect((await client.fog()).files.find((x) => x.fileId === rec.fileId)?.state).toBe('clear');
   });
 });

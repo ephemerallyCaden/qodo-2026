@@ -4,7 +4,7 @@
 // optional hint; "hints used" is shown during the drill and never stored, and nothing is timed or scored
 // (CONSTITUTION principle 2: no per-person scores). Finding the line clears the file's fog through the
 // quiz module's pass (src/server/quiz.ts, the one writer of quiz passes).
-import type { AgentNotFound, AgentUnavailable, NotSendable } from './agent.js';
+import type { AgentDrill, AgentNotFound, AgentUnavailable, NotSendable } from './agent.js';
 import type { ChartUnknownHead } from './fog.js';
 import type { DirId, FileId, Sha } from '../snapshot/types.js';
 
@@ -70,3 +70,10 @@ export type DrillHintResult = { ok: true; step: DrillStep; hint: string; hintsUs
 
 /** `GET /api/drill/file?drillId=`: the bugged copy, read-only, once the file step is answered (it would give the file away before). */
 export type DrillFileResult = { ok: true; fileId: FileId; path: string; lines: string[] } | AgentNotFound;
+
+/**
+ * A recorded drill for the public demo (bridge §10): one showcase file at its head and the bug the real
+ * bridge planted in it, as checked (`npm run demo:record-quiz`). The demo runs the drill in the page,
+ * labelled "recorded"; the bugged copy is derived there, never stored.
+ */
+export interface DemoDrill { schemaVersion: 'demo-drill.1'; fileId: FileId; path: string; blobSha: string; lines: string[]; model: string; drill: AgentDrill }
