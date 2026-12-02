@@ -4,7 +4,7 @@
 // every file §9 refuses is left out and counted, and the rest go through the r1x renderer. Only the rendered
 // diffs, the person's id and SHAs reach the bridge: never a commit message, name, email or absolute path.
 // The bridge caches by the person's newest window commit, so a summary holds until they commit again.
-import type { NotSendableWhy, SummaryBody, SummaryInput, SummaryOutcome, SummaryResult } from '../core/contract/agent.js';
+import { NOT_SENDABLE_WHYS, type NotSendableWhy, type SummaryBody, type SummaryInput, type SummaryOutcome, type SummaryResult } from '../core/contract/agent.js';
 import type { DiffSection } from '../core/contract/api.js';
 import { crewProblem } from '../core/crew.js';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -19,6 +19,7 @@ import { gitRunner, type Git } from '../scan/git.js';
 import { openFogSource } from './chart.js';
 
 const DAMAGED = 'state error: .git/commet/snapshot.json is damaged or from another commet version; run `commet scan`';
+const UNREADABLE = "git couldn't read this teammate's commits; try again, or run `commet scan`";
 
 /** git reads at most this many commits at once. */
 const PARALLEL = 4;
@@ -31,8 +32,8 @@ const GENERATED_DIRS = ['test/golden/'];
 
 const STATUS: Record<DiffSection['status'], R1xStatus> = { added: 'new', modified: 'modified', mode: 'modified', deleted: 'deleted', renamed: 'renamed' };
 
-/** One commit's sendable files, and how many it left out (and whether any of those were secrets). */
-interface ReadCommit { commit: R1xCommit; leftOut: number; secret: boolean }
+/** One commit's sendable files, how many it left out (whether any were secrets), and whether git couldn't read it at all. */
+interface ReadCommit { commit: R1xCommit; leftOut: number; secret: boolean; failed: boolean }
 
 /** git file modes whose "content" isn't a file's text: a symlink's is its target (maybe an absolute path), a submodule's a commit id. */
 const NOT_TEXT: ReadonlySet<string> = new Set(['120000', '160000']);
@@ -67,7 +68,7 @@ function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 
     const partial = d.truncated && i === d.read - 1;
     files.push({ path: s.path, oldPath: s.oldPath, status: STATUS[s.status], ...(row ?? counted), body: lines, ...(partial ? { partial: true } : {}) });
   });
-  return { commit: { merge: d.merge, files }, leftOut, secret };
+  return { commit: { merge: d.merge, files }, leftOut, secret, failed: false };
 }
 
 /**
@@ -84,7 +85,7 @@ async function readCommits(git: Git, commits: readonly Commit[], signal?: AbortS
         out[i + j] = readSections(c, await commitDiff(git, c.sha, signal));
       } catch {
         signal?.throwIfAborted(); // dropped, not unreadable
-        out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false };
+        out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false, failed: true };
       }
     }));
   }
@@ -110,6 +111,8 @@ export async function summaryInput(repoDir: string, q: SummaryBody, signal?: Abo
   const shown = mine.slice(-SUMMARY_COMMITS);
   // Each commit's own read says whether it's a merge, so a commit git can't read is only that commit left out (Qodo 11a4767f).
   const got = await readCommits(gitRunner(repoDir), shown, signal);
+  // Nothing read at all is git failing, not their files being refused: said as what it is (Qodo 7ec2ff90).
+  if (got.every((r) => r.failed)) throw new CommetError(UNREADABLE, EXIT.internal);
   const commits = got.map((r) => r.commit);
   const leftOut = got.reduce((n, r) => n + r.leftOut, 0);
   if (commits.every((c) => c.files.length === 0)) return { ok: false, error: 'not-sendable', why: got.some((r) => r.secret) ? 'secret' : 'excluded' };
@@ -140,6 +143,8 @@ export async function readTeammateSummary(repoDir: string, q: SummaryBody, ask: 
   const input = await summaryInput(repoDir, q, signal);
   if ('ok' in input) return input;
   const got = await untilAborted(ask(input), signal);
+  // The bridge's own refusal of the input (too large, a secret it found) keeps its reason (Qodo 7de38808).
+  if (!got.ok && got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: NOT_SENDABLE_WHYS.find((w) => w === got.detail) ?? 'excluded' };
   if (!got.ok) return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail !== undefined ? { detail: got.detail } : {}) };
   const { bullets } = checkedBullets(got.bullets, input.rendered);
   if (bullets.length === 0) return { ok: false, error: 'unavailable', reason: 'invalid-output' };

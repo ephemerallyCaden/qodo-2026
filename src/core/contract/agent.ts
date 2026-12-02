@@ -210,6 +210,7 @@ export interface AgentRecording {
 
 /** `empty`: nothing but blank lines, so nothing to ask about (no call is spent on it). */
 export type NotSendableWhy = 'secret' | 'excluded' | 'too-large' | 'empty';
+export const NOT_SENDABLE_WHYS: readonly NotSendableWhy[] = ['secret', 'excluded', 'too-large', 'empty'];
 
 /** Why `readSendable` (src/agent/send.ts, §9) gives no file: a send refusal, no such file at HEAD, or a symlink there. */
 export type SendableWhy = NotSendableWhy | 'not-found' | 'symlink';

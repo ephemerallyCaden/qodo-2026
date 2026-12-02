@@ -273,6 +273,15 @@ describe('PR #286 round 2 (Qodo)', () => {
     const lines = input.rendered.split('\n');
     for (const h of lines.filter((l) => l.startsWith('=== '))) expect(lines.some((l) => l.startsWith(`- ${h.slice(4)} (`)), h).toBe(true);
   });
+  it("passes the bridge's own refusal through with its reason (7de38808)", async () => {
+    for (const why of ['too-large', 'secret', 'excluded'] as const) {
+      const bridge = fakeBridge(() => ({ ok: false, reason: 'not-sendable', detail: why }));
+      expect(await readTeammateSummary(dir, { person: ADA_ID, at: head }, bridge.ask), why).toEqual({ ok: false, error: 'not-sendable', why });
+    }
+    const odd = fakeBridge(() => ({ ok: false, reason: 'not-sendable', detail: 'something new' }));
+    expect(await readTeammateSummary(dir, { person: ADA_ID, at: head }, odd.ask)).toEqual({ ok: false, error: 'not-sendable', why: 'excluded' });
+  });
+
   it('stops reading and waiting once the request is dropped (67cb7dcb)', async () => {
     // the agent never answers; the route's signal aborts: the summary gives up at once
     const abort = new AbortController();

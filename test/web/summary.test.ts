@@ -2,7 +2,7 @@
 // refusal reads plainly with its next step, and the footer gives the range covered, never a count of the
 // person's commits (Rule 6).
 import { describe, expect, it } from 'vitest';
-import { AGENT_REASONS, type SummaryResult } from '../../src/core/contract/agent.js';
+import { AGENT_REASONS, type NotSendableWhy, type SummaryResult } from '../../src/core/contract/agent.js';
 import { checkSummaryResult } from '../../web/src/crew/check.js';
 import { SUMMARY_IDLE, SUMMARY_LOADING, summaryAnnouncement, summaryFooter, summaryState } from '../../web/src/crew/summary.js';
 import { reasonText } from '../../web/src/agent/reasons.js';
@@ -58,7 +58,7 @@ describe('summaryState', () => {
     expect(failed({ ok: false, error: 'unavailable', reason: 'not-logged-in' }).text).toContain('Run `claude` in a terminal');
     expect(failed({ ok: false, error: 'unavailable', reason: 'timeout' }).retry).toBe(true);
     expect(failed({ ok: false, error: 'unavailable', reason: 'cap-reached' }).retry).toBe(false);
-    expect(failed({ ok: false, error: 'not-sendable', why: 'secret' })).toMatchObject({ retry: false, text: expect.stringContaining('Nothing of theirs can be sent') });
+    expect(failed({ ok: false, error: 'not-sendable', why: 'excluded' })).toMatchObject({ retry: false, text: expect.stringContaining('Nothing of theirs can be sent') });
     expect(failed({ ok: false, error: 'unavailable', reason: 'not-sendable' })).toEqual(failed({ ok: false, error: 'not-sendable', why: 'excluded' }));
     expect(failed({ ok: false, error: 'unknown-head', head: A })).toMatchObject({ retry: true, text: expect.stringContaining('rescanned') });
     expect(failed({ ok: false, error: 'not-found' }).retry).toBe(false);
@@ -66,6 +66,20 @@ describe('summaryState', () => {
       const s = failed({ ok: false, error: 'unavailable', reason });
       expect(s.text.length, reason).toBeGreaterThan(10);
       expect(s.text, reason).not.toMatch(/undefined|\[object/);
+    }
+  });
+
+  it('says why their changes were refused, each for its own cause, never one for another (7ec2ff90, 7de38808)', () => {
+    const said: Record<NotSendableWhy, string> = {
+      secret: 'Their changes hold a secret, so nothing of them is sent.',
+      excluded: 'Nothing of theirs can be sent: only excluded, binary or unreadable files changed.',
+      'too-large': 'Their changes are too large to send in one summary.',
+      empty: 'Their changes have no text to summarise.',
+    };
+    for (const [why, text] of Object.entries(said) as [NotSendableWhy, string][]) {
+      const r: SummaryResult = { ok: false, error: 'not-sendable', why };
+      expect(checkSummaryResult(r), why).toEqual({ ok: true, value: r });
+      expect(summaryState(r), why).toEqual({ kind: 'failed', text, retry: false });
     }
   });
 

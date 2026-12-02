@@ -3,7 +3,7 @@
 // "summarise", never on open, a rescan or a prefetch. The bullets are the agent's text, shown as plain text
 // (textContent) and never parsed. Rule 6: the panel shows the commit range a summary covers, never a count of
 // the person's commits, and nothing scores, ranks or compares them.
-import type { AgentReason, SummaryResult } from '../../../src/core/contract/agent.js';
+import type { AgentReason, NotSendableWhy, SummaryResult } from '../../../src/core/contract/agent.js';
 import { SUMMARY_FOOTER } from '../../../src/core/summary-limits.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError } from '../data/client.js';
@@ -27,15 +27,20 @@ export const SUMMARY_NOTE = 'sends their recent diffs to your own coding agent, 
 
 /** Pressing the button again can't help these: the day's cap, or nothing of theirs that may be sent. */
 const FINAL: ReadonlySet<AgentReason> = new Set(['cap-reached', 'not-sendable']);
-/** Their diffs, not a file, were refused: the shared words (agent/reasons.ts) speak of a file. */
-const NOTHING_SENDABLE = 'Nothing of theirs can be sent: only secret, excluded or binary files changed.';
+/** Their diffs, not a file, were refused, each for its own reason (the shared words, agent/reasons.ts, speak of a file). */
+const NOT_SENDABLE: Readonly<Record<NotSendableWhy, string>> = {
+  excluded: 'Nothing of theirs can be sent: only excluded, binary or unreadable files changed.',
+  secret: 'Their changes hold a secret, so nothing of them is sent.',
+  'too-large': 'Their changes are too large to send in one summary.',
+  empty: 'Their changes have no text to summarise.',
+};
 
 /**
  * Each reason the agent can't help, in the plain words every AI feature shares (agent/reasons.ts), with the
  * next step. Pressing again re-asks the opt-in, so AI turned off ("unasked", "declined") can be turned on there.
  */
 function reasonState(reason: AgentReason): Extract<SummaryState, { kind: 'failed' }> {
-  if (reason === 'not-sendable') return { kind: 'failed', text: NOTHING_SENDABLE, retry: false };
+  if (reason === 'not-sendable') return { kind: 'failed', text: NOT_SENDABLE.excluded, retry: false };
   const r = reasonText(reason);
   return { kind: 'failed', text: `${r.text} ${r.next}`, retry: !FINAL.has(reason) };
 }
@@ -57,7 +62,7 @@ export function summaryState(got: SummaryResult | Error): SummaryState {
   switch (got.error) {
     case 'unknown-head': return { kind: 'failed', text: 'the repository was rescanned; summarise again after the update', retry: true };
     case 'not-found': return { kind: 'failed', text: 'no summary for this crew member', retry: false };
-    case 'not-sendable': return reasonState('not-sendable');
+    case 'not-sendable': return { kind: 'failed', text: NOT_SENDABLE[got.why], retry: false };
     case 'unavailable': return reasonState(got.reason);
   }
 }

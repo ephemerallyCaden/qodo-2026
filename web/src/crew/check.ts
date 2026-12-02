@@ -5,7 +5,7 @@
 // order, no per-person count in the list.
 import { MAX_BULLET, MAX_BULLETS } from '../../../src/core/summary-limits.js';
 import { isSha } from '../../../src/core/sha.js';
-import { AGENT_REASONS, type AgentReason, type SummaryResult } from '../../../src/core/contract/agent.js';
+import { AGENT_REASONS, NOT_SENDABLE_WHYS, type AgentReason, type NotSendableWhy, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
 import { byCodepoint } from '../../../src/core/canonical-json.js';
 import { byFolderThenName } from '../../../src/core/drones.js';
@@ -133,7 +133,7 @@ export function checkSummaryResult(v: unknown): Checked<SummaryResult> {
   const k = keys(v);
   if (v['error'] === 'unknown-head' && k === 'error,head,ok' && isSha(v['head'])) return ok(v);
   if (v['error'] === 'not-found' && k === 'error,ok') return ok(v);
-  if (v['error'] === 'not-sendable' && k === 'error,ok,why' && ['secret', 'excluded', 'too-large'].includes(v['why'] as string)) return ok(v);
+  if (v['error'] === 'not-sendable' && k === 'error,ok,why' && NOT_SENDABLE_WHYS.includes(v['why'] as NotSendableWhy)) return ok(v);
   const detail = v['detail'];
   if (v['error'] === 'unavailable' && (k === 'error,ok,reason' || k === 'detail,error,ok,reason') && AGENT_REASONS.includes(v['reason'] as AgentReason)
     && (detail === undefined || (typeof detail === 'string' && detail.length <= MAX_DETAIL && !CONTROL.test(detail)))) return ok(v);
