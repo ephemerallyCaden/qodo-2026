@@ -4,7 +4,7 @@
 // call a CLI too old only when the CLI itself says so.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createBridge } from '../src/agent/bridge.js';
 import { readSendable } from '../src/agent/send.js';
 import { checkSummary } from '../src/core/agent-check.js';
@@ -13,6 +13,25 @@ import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
 import { agentHome, fakeExec, recording, replay, SAMPLE_LINES, SAMPLE_PATH } from './fixtures/agent.js';
 import { gitIn } from './fixtures/build/basic.js';
 import { realTempDir } from './fixtures/tmp.js';
+
+/** Every agent.json read through the module (the bridge's), counted as each completes, with waiters. */
+const reads = vi.hoisted(() => ({ done: 0, waiters: [] as { n: number; resolve: () => void }[] }));
+vi.mock('../src/state/agent.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/state/agent.js')>();
+  return {
+    ...real,
+    readAgentConfig: async (dir: string) => {
+      try {
+        return await real.readAgentConfig(dir);
+      } finally {
+        reads.done++;
+        for (const w of reads.waiters.filter((x) => reads.done >= x.n)) w.resolve();
+        reads.waiters = reads.waiters.filter((x) => reads.done < x.n);
+      }
+    },
+  };
+});
+const readsDone = (n: number) => new Promise<void>((resolve) => (reads.done >= n ? resolve() : reads.waiters.push({ n, resolve })));
 
 const BLOB = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -26,61 +45,86 @@ async function setup(results: (AgentExecResult | string)[], help?: string) {
   return { bridge: createBridge(deps), deps, dir, fake };
 }
 
-/** An exec that holds every agent call until `release()`, recording how many started. */
+/**
+ * An exec that holds every agent call until `release()`. `entered` resolves once the first call is
+ * inside it (held), so a test knows which call the bridge runs first: no timers.
+ */
 function gated(inner: ReturnType<typeof fakeExec>) {
   let release = () => {};
   const gate = new Promise<void>((r) => (release = r));
-  let started = 0;
+  let entered = () => {};
+  const inside = new Promise<void>((r) => (entered = r));
   const exec: typeof inner.exec = async (cmd, args, opts) => {
     if (args[0] !== '--help') {
-      started++;
+      entered();
       await gate;
     }
     return inner.exec(cmd, args, opts);
   };
-  return { exec, release: () => release(), started: () => started };
+  return { exec, release: () => release(), entered: inside };
 }
-const settle = () => new Promise((r) => setTimeout(r, 30));
+
+/**
+ * Two calls in a fixed order: `first` is held inside the exec, then `queued` starts and has passed its
+ * own first check of agent.json (its read completed) before `change` runs. Which one the bridge runs
+ * first was the CI flake (2026-12-02): both were started at once, and either could reach the queue first.
+ */
+async function queuedBehind(dir: string, bridge: ReturnType<typeof createBridge>, g: ReturnType<typeof gated>, change: () => Promise<unknown>) {
+  const base = reads.done;
+  const first = bridge.quizQuestions(dir, quizInput({ round: 0 }));
+  await g.entered;
+  // `first` read agent.json twice (its own check, then again right before its call); `queued`'s is the third.
+  expect(reads.done - base).toBe(2);
+  const queued = bridge.quizQuestions(dir, quizInput({ round: 1 }));
+  await readsDone(base + 3);
+  await change();
+  g.release();
+  return { first: await first, queued: await queued };
+}
 
 describe('2d3c74e5: settings are re-read right before each call', () => {
   it('a call queued behind another sends nothing once the user turned AI off', async () => {
     const s = await setup(['quiz-ok']);
     const g = gated(s.fake);
-    const bridge = createBridge({ ...s.deps, exec: g.exec });
-    const first = bridge.quizQuestions(s.dir, quizInput({ round: 0 }));
-    const queued = bridge.quizQuestions(s.dir, quizInput({ round: 1 }));
-    await settle();
-    expect(g.started()).toBe(1);
-    await writeAgentConfig(s.dir, 'declined');
-    g.release();
-    expect(await first).toMatchObject({ ok: true });
-    expect(await queued).toEqual({ ok: false, reason: 'declined' });
+    const r = await queuedBehind(s.dir, createBridge({ ...s.deps, exec: g.exec }), g, () => writeAgentConfig(s.dir, 'declined'));
+    expect(r.first).toMatchObject({ ok: true });
+    expect(r.queued).toEqual({ ok: false, reason: 'declined' });
     expect(s.fake.calls).toHaveLength(1);
   });
 
-  it('a queued call honours a cap lowered meanwhile, and the model changed meanwhile', async () => {
+  it('a queued call honours a cap lowered meanwhile', async () => {
+    const s = await setup(['quiz-ok']);
+    const g = gated(s.fake);
+    const r = await queuedBehind(s.dir, createBridge({ ...s.deps, exec: g.exec }), g, () => writeAgentConfig(s.dir, 'granted', { dailyCap: 1 }));
+    expect(r.first).toMatchObject({ ok: true });
+    expect(r.queued).toMatchObject({ ok: false, reason: 'cap-reached' });
+    expect(s.fake.calls).toHaveLength(1);
+  });
+
+  it('a queued call sends the model changed meanwhile', async () => {
+    const s = await setup(['quiz-ok']);
+    const g = gated(s.fake);
+    const r = await queuedBehind(s.dir, createBridge({ ...s.deps, exec: g.exec }), g, () => writeAgentConfig(s.dir, 'granted', { model: 'sonnet' }));
+    expect([r.first.ok, r.queued.ok]).toEqual([true, true]);
+    const model = (i: number) => s.fake.calls[i]!.args[s.fake.calls[i]!.args.indexOf('--model') + 1];
+    expect([model(0), model(1)]).toEqual(['haiku', 'sonnet']);
+  });
+
+  it('identical keys coalesce into one call: the second waits on the first, held in the exec', async () => {
     const s = await setup(['quiz-ok']);
     const g = gated(s.fake);
     const bridge = createBridge({ ...s.deps, exec: g.exec });
-    const first = bridge.quizQuestions(s.dir, quizInput({ round: 0 }));
-    const queued = bridge.quizQuestions(s.dir, quizInput({ round: 1 }));
-    await settle();
-    await writeAgentConfig(s.dir, 'granted', { dailyCap: 1 });
+    const base = reads.done;
+    const a = bridge.quizQuestions(s.dir, quizInput());
+    await g.entered;
+    const b = bridge.quizQuestions(s.dir, quizInput());
+    // b's own check is done, so it has found a's call in flight before a is let go.
+    await readsDone(base + 3);
     g.release();
-    await first;
-    expect(await queued).toMatchObject({ ok: false, reason: 'cap-reached' });
+    const [ra, rb] = [await a, await b];
+    expect(ra).toEqual(rb);
+    expect(ra).toMatchObject({ ok: true, cached: false });
     expect(s.fake.calls).toHaveLength(1);
-    const t = await setup(['quiz-ok']);
-    const h = gated(t.fake);
-    const b2 = createBridge({ ...t.deps, exec: h.exec });
-    const a = b2.quizQuestions(t.dir, quizInput({ round: 0 }));
-    const b = b2.quizQuestions(t.dir, quizInput({ round: 1 }));
-    await settle();
-    await writeAgentConfig(t.dir, 'granted', { model: 'sonnet' });
-    h.release();
-    await a;
-    await b;
-    expect(t.fake.calls[1]!.args[t.fake.calls[1]!.args.indexOf('--model') + 1]).toBe('sonnet');
   });
 
   it('the retry is not sent after the user turned AI off during the first attempt', async () => {

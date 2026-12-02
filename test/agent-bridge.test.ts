@@ -274,25 +274,15 @@ describe('cache, coalescing and consent', () => {
     expect(statSync(join(dir, 'agent-cache', 'quiz', cacheFiles(dir)[0]!)).mode & 0o777).toBe(0o600);
   });
 
-  it('identical keys coalesce into one call; different keys run one at a time', async () => {
-    const { deps, dir, fake } = await setup(['quiz-ok']);
-    let release = () => {};
-    const gate = new Promise<void>((r) => (release = r));
-    const gated = createBridge({ ...deps, exec: async (cmd, args, opts) => (await gate, fake.exec(cmd, args, opts)) });
-    const both = Promise.all([gated.quizQuestions(dir, quizInput()), gated.quizQuestions(dir, quizInput())]);
-    await new Promise((r) => setTimeout(r, 50));
-    release();
-    const [a, b] = await both;
-    expect(a).toEqual(b);
-    expect(a).toMatchObject({ ok: true, cached: false });
-    expect(fake.calls).toHaveLength(1);
+  it('different keys run one at a time (identical keys coalesce: agent-bridge-review.test.ts)', async () => {
     let running = 0;
     let most = 0;
     const slow = fakeExec(['quiz-ok']);
     const exec: typeof slow.exec = async (cmd, args, opts) => {
       running++;
       most = Math.max(most, running);
-      await new Promise((r) => setTimeout(r, 10));
+      // One turn of the event loop: any other call the bridge let through would start meanwhile.
+      await new Promise((r) => setImmediate(r));
       running--;
       return slow.exec(cmd, args, opts);
     };
@@ -300,6 +290,7 @@ describe('cache, coalescing and consent', () => {
     const serial = createBridge({ ...s.deps, exec });
     await Promise.all([0, 1, 2].map((round) => serial.quizQuestions(s.dir, quizInput({ round }))));
     expect(most).toBe(1);
+    expect(slow.calls).toHaveLength(3);
   });
 
   it('consent: unasked and declined never spawn; setAgentConsent records it with the defaults', async () => {
