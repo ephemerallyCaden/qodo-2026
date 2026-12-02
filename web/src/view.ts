@@ -176,7 +176,7 @@ export class View {
   /** Turning reduced motion or no flashes on ends any front or sweep in progress. */
   private settleOneShots(on: boolean): void {
     if (on && this.fogs.settle()) this.pushFog();
-    if (on) this.debris.settle(this.system, this.layoutHead); // a sweep cuts to its end
+    if (on && this.debris.settle(this.system, this.layoutHead)) this.onHomeMoved?.(); // a sweep cuts to its end; a body's last piece took its shell (#372)
   }
 
   /** Take one before sending any request whose answer carries a FogView (GET /api/fog, POST /api/chart's ChartResult.fog). */

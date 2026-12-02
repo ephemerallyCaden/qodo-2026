@@ -95,11 +95,14 @@ export class DebrisState {
     return scene.model !== before;
   }
 
-  /** Reduced motion came on: sweeps cut to their end. */
-  settle(scene: SystemScene | null, layoutHead: string | null): void {
-    if (this.sweeps.length === 0) return;
+  /** Reduced motion came on: sweeps cut to their end. True when that took a body's last piece, as for prepare (#372). */
+  settle(scene: SystemScene | null, layoutHead: string | null): boolean {
+    if (this.sweeps.length === 0) return false;
     this.sweeps = [];
-    if (scene && layoutHead !== null) this.attach(scene, layoutHead);
+    if (!scene || layoutHead === null) return false;
+    const before = scene.model;
+    this.attach(scene, layoutHead);
+    return scene.model !== before;
   }
 
   deselect(): void { this.selected = null; this.selectedName = ''; }
