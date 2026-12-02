@@ -10,6 +10,8 @@ Rebuild it (byte-identical on any machine):
 
 Files: `repo.ts` scripts the repo, its branches and worktree and its agent logs, `build.ts` scans it, writes chart state and reads every route, `make.ts` is the npm script, `manifest.ts` the index's type and file names.
 
+Teammate summaries (#208): `recorded-summaries.json` holds one recorded summary per teammate (never the captain), validated output of a real agent run over this repo's diffs, with the model and the sha256 of the rendered input it answered. `build.ts` serves them through the real summary reader in the agent's place (`recorded.ts`) as `showcase.summary.<person>.json`, labelled `recorded: true`. `npm run demo:record-summaries` (`record-summaries.ts`) re-records them, one call to your own agent per teammate; do it whenever the repo's commits change, since a recording of other diffs stops the build. A placeholder recording (no input hash, bullets starting `[placeholder]`) builds here but `npm run build:demo` refuses to publish it.
+
 ## The system (`--root src`)
 
 | Planet | Look (band) | Why | Fog: fogged / misted / clear (mastery) |
