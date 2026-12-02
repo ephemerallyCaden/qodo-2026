@@ -235,9 +235,9 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 :root { --plain-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif; }
 html[data-font=dyslexic] { --ui-font: 'OpenDyslexic', var(--plain-font); --ui-leading: 1.5; }
 html[data-font=plain] { --ui-font: var(--plain-font); --ui-leading: 1.35; }
-html[data-font] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input, #tour #tour-text, .agent-consent, #mission, #drill, #daily, .ui-text) { font-family: var(--ui-font); line-height: var(--ui-leading); }
-/* the mission's and the drill's file, cited lines, error and diff are code: monospace in every font, so their columns hold (R2) */
-html[data-font] :is(#mission .file, #mission .cite .lines, #drill .file, #drill .cite .lines, #drill .error, #drill .diff) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.4; }
+html[data-font] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input, #tour #tour-text, .agent-consent, #mission, #drill, #chain, #daily, .ui-text) { font-family: var(--ui-font); line-height: var(--ui-leading); }
+/* the mission's and the drill's file, cited lines, error and diff, and a chain's lines, are code: monospace in every font, so their columns hold (R2) */
+html[data-font] :is(#mission .file, #mission .cite .lines, #drill .file, #drill .cite .lines, #drill .error, #drill .diff, #chain .lines) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.4; }
 html[data-font] :is(.legend dd, .legend .how, .legend .cap, #tour h2.plain) { font-family: var(--ui-font); } /* their own sizes and leading */
 /* A bitmap host (ui/bitmap.ts paintBitmap: the help control, the legend, the tour card, the demo's title card and badge) is
    its own text in a reading font, the bitmap's height (set there), in ink or the accent; the .logo stays bitmap. */
