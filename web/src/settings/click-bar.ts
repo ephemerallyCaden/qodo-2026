@@ -2,7 +2,9 @@
 // section of the settings dialog (sections.ts). On, the HUD gets an on-screen button for every key the map answers,
 // built from the view's own key tables (ui/input.ts), so a reader who can't use a keyboard can still focus the next
 // or previous planet, go home, leave a focus, and fly; and live mode hides the key-only help line. A button presses its
-// key on the map itself: a one-press key once on a click, a fly key held while the pointer is down. The bar is in the
+// key on the map itself: a one-press key once on a click; a fly key held while the pointer is down, or while Space or
+// Enter is held on the focused button (a keyboard or a switch), and let go on its release or when focus leaves it,
+// and a short nudge for a click with no press before it (assistive tech's "press"). The bar is in the
 // HUD's column, so the review and docked panels already stay under it (--hud-bottom). Text only ever goes in through
 // textContent.
 import type { FlyKey } from '../camera/rig.js';
@@ -19,6 +21,10 @@ const ACTION_TEXT: Readonly<Record<Action, string>> = { previous: '‹ planet', 
 const FLY_TEXT: Readonly<Record<FlyKey, string>> = { up: 'rise', forward: 'forward', down: 'fall', left: 'left', back: 'back', right: 'right' };
 /** The fly buttons' grid, three a row, as the keys sit: rise, forward, fall over left, back, right. */
 const FLY_ORDER: readonly FlyKey[] = ['up', 'forward', 'down', 'left', 'back', 'right'];
+/** The keys that press a focused button, held to fly. */
+const HOLD_KEYS: ReadonlySet<string> = new Set([' ', 'Enter']);
+/** How long a lone click (no pointer or key press before it) holds a fly key: a short step, not a held flight. */
+export const NUDGE_MS = 250;
 
 /** A key event on the map, as the keyboard would send it (Input reads `key` for one-press keys, `code` for fly keys). */
 const press = (target: HTMLElement, type: 'keydown' | 'keyup', key: string, code: string) =>
@@ -66,6 +72,24 @@ export function clickBar(map: HTMLElement): void {
     b.addEventListener('pointerup', up);
     b.addEventListener('pointercancel', up);
     b.addEventListener('lostpointercapture', up);
+    // the keyboard or a switch (Qodo c5f9d870): Space or Enter held on the focused button holds the key; its default
+    // (a click) is kept back on both, so a key press is never also taken for a lone click below
+    b.addEventListener('keydown', (e) => {
+      if (!HOLD_KEYS.has(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      if (held) return; // a repeat, or already held by the pointer
+      held = true;
+      press(map, 'keydown', '', code);
+    });
+    b.addEventListener('keyup', (e) => { if (HOLD_KEYS.has(e.key)) { e.preventDefault(); up(); } });
+    b.addEventListener('blur', up); // focus moved on while the key was down: let go
+    // a click that came with no press (detail 0: a screen reader's or a switch's "press"): a short nudge
+    b.addEventListener('click', (e) => {
+      if (e.detail !== 0 || held) return;
+      held = true;
+      press(map, 'keydown', '', code);
+      setTimeout(up, NUDGE_MS);
+    });
     fly.append(b);
   }
   root.replaceChildren(actions, fly);

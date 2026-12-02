@@ -41,6 +41,32 @@ test('click-only mode gives every key of the map a button and hides the key hint
   await page.waitForTimeout(600);
   await page.mouse.up();
   expect((await page.locator('#view').screenshot({ animations: 'disabled' })).equals(still), 'holding rise flies the camera').toBe(false);
+  // By keyboard, as a switch drives it too (Qodo c5f9d870): Space held on the focused fly button flies until it is let
+  // go, and Enter held flies until focus moves on. Animation is paused, so only the camera changes the frame.
+  const shot = () => page.locator('#view').screenshot({ animations: 'disabled' });
+  const stopped = async (why: string) => {
+    await page.waitForTimeout(400);
+    const a = await shot();
+    await page.waitForTimeout(400);
+    expect((await shot()).equals(a), why).toBe(true);
+  };
+  const forward = bar.getByRole('button', { name: 'fly forward', exact: true });
+  await forward.focus();
+  await stopped('the camera is still before the key');
+  let frame = await shot();
+  await page.keyboard.down('Space');
+  await page.waitForTimeout(600);
+  await page.keyboard.up('Space');
+  expect((await shot()).equals(frame), 'holding Space on fly forward flies the camera').toBe(false);
+  await stopped('letting go of Space stops it');
+  frame = await shot();
+  await page.keyboard.down('Enter');
+  await page.waitForTimeout(600);
+  expect((await shot()).equals(frame), 'holding Enter on fly forward flies the camera').toBe(false);
+  await page.keyboard.press('Tab'); // focus moves on while Enter is still down: the key is let go
+  await expect(forward).not.toBeFocused();
+  await stopped('moving focus off the button stops it');
+  await page.keyboard.up('Enter');
   await expect.poll(async () => (await box(page, '#panel')).y - (await box(page, '#hud')).bottom, { message: 'the review panel stays under the taller HUD' }).toBeGreaterThanOrEqual(0);
   await openSettings(page);
   await dialog(page).getByRole('checkbox', { name: 'Click-only mode' }).uncheck();
