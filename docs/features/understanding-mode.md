@@ -21,7 +21,7 @@ Missions (in the 3D view: click a planet → "Start mission")
 - [ ] U7. **Daily mission.** One suggested mission a day, aimed at your foggiest or most recently changed area.
 
 Crew
-- [ ] U8. **Teammate spaceship.** Astronauts are every human author in the local git history within the scan window, merged by aliases, with no network. Click an astronaut to see the planets and files they've touched. Agent "armies" are your own drones only; teammates get no drones (their agent logs never reach your machine, R6).
+- [x] U8. **Teammate spaceship.** Astronauts are every human author in the local git history within the scan window, merged by aliases, with no network. Click an astronaut to see the planets and files they've touched. Agent "armies" are your own drones only; teammates get no drones (their agent logs never reach your machine, R6).
 - [ ] U9. **AI summary on demand.** Click an astronaut → "Summarise": your agent reads their recent commits and diffs locally and writes a short brief. It's cached until they commit again.
 
 Views
@@ -30,7 +30,7 @@ Views
 Understanding quality and connections (the human, 2026-11-23, after the loop review)
 - [ ] U4a. **Trustworthy answers** (in #203): every answer cites a real file and line that Commet checks. A "this question is wrong" button discards and replaces a question. Clearing needs at least one point-at-it answer.
 - [ ] U12. **Weighted mastery and a "start here" order**, from git-only weights (size, churn, connections).
-- [ ] U13. **Co-change constellations** (R9): files that usually change together, as lines on the focused item, with a "usually changes with X" flag.
+- [x] U13. **Co-change constellations** (R9): files that usually change together, as lines on the focused item, with a "usually changes with X" flag.
 - [ ] U14. **Connections panel**: in / file / out columns with arrows (imports in, imports out), plus a dashed "changes together" group. Click a row to walk the chain, with a breadcrumb.
 - [ ] U15. **Agent debrief**: from a drone's panel, a quiz on what that session just changed. A notice offers it after a new session appears.
 
@@ -41,7 +41,7 @@ Agent bridge (shared by U4–U7, U9 and U15)
   - Quiz content stays out of `snapshot.json` and `layout.json`, so determinism (R1, R8) holds. Tests use recorded agent responses.
 
 ## Assumptions
-- [ ] **(Needs the human) CONSTITUTION:** "No remote servers, telemetry or uploads". U11 sends code to the user's own agent provider after an explicit opt-in. The human chose this; the constitution may need a one-line amendment, which only the human can make.
+- [x] **RESOLVED 2026-12-02 (human: own agent, opt-in, amendment text approved; see JOURNAL). Was: (Needs the human) CONSTITUTION:** "No remote servers, telemetry or uploads". U11 sends code to the user's own agent provider after an explicit opt-in. The human chose this; the constitution may need a one-line amendment, which only the human can make.
 - [ ] Planted bugs (U6) and call chains (U5) depend on the agent reading code. Commet itself has no language parsers, and that stays true.
 
 ## Priority (the human, 2026-11-23; about 8 days left)
@@ -67,3 +67,8 @@ Side quests (small; ship off a challenge day and note them in a post):
 - #205 Daily mission (U7)
 - #209 Directory view (U10)
 - #211 Co-change constellations (U13, R9)
+
+## Decisions (2026-12-02, the human)
+- AI source: the user's own coding agent (`claude -p`, no tools), after a one-time per-repo opt-in (U11). The amendment text to CONSTITUTION principle 1 is approved; see JOURNAL.
+- Connections (U14, #212): the "no language parsers" rule gets an exception for line-level import matching (text patterns for import/require/from/use lines). It stays deterministic and offline, and is not a parser.
+- Must ship today: #202, #203, #205, #208, #213, #210, #212 and onboarding (docs/features/onboarding.md). #204 and #206 if time allows.
