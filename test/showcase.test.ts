@@ -28,6 +28,8 @@ import { serverClient } from '../web/src/data/client.js';
 import { HEALTHY_LOOKS, lookOf, type Look } from '../web/src/model/system.js';
 import { BEACONS, buildShowcase, CHARTED, CLEARED } from './fixtures/showcase/build.js';
 import { recorderDeps } from './fixtures/showcase/debrief-deps.js';
+import { quizRoutes } from '../src/server/quiz.js';
+import type { DebriefInput } from '../src/core/contract/agent.js';
 import { SHOWCASE_DATA_DIR, SHOWCASE_MANIFEST, type ShowcaseManifest } from './fixtures/showcase/manifest.js';
 import { BOT, CREW_NAMES, IDENTITIES, MARA, THEO, THEO_ALIAS } from './fixtures/showcase/repo.js';
 import { realTempDir } from './fixtures/tmp.js';
@@ -103,10 +105,21 @@ describe('showcase fixture build', () => {
     const recs = readdirSync(dir).filter((f) => f.startsWith('showcase.quiz.')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoQuiz);
     expect(recs.length).toBeGreaterThanOrEqual(2);
     for (const r of recs) expect(git(repoDir, 'rev-parse', `HEAD:${r.path}`), `${r.path}: run \`npm run demo:record-quiz\``).toEqual([r.blobSha]);
-    // #213: the recorded debrief's files too (`npm run demo:record-debrief`)
+  });
+
+  it("the demo's recorded debrief is of the files the server's debrief sends now, at its session's newest commit, so a change records it again (#213, Qodo 6a0596bc)", async () => {
+    const dir = join(import.meta.dirname, 'fixtures/showcase/quiz');
     const debriefs = readdirSync(dir).filter((f) => f.startsWith('showcase.debrief.')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoDebrief);
     expect(debriefs).toHaveLength(1);
-    for (const f of debriefs.flatMap((x) => x.files)) expect(git(repoDir, 'rev-parse', `HEAD:${f.path}`), `${f.path}: run \`npm run demo:record-debrief\``).toEqual([f.blobSha]);
+    const rec = debriefs[0]!;
+    let sent: DebriefInput | null = null;
+    const quiz = quizRoutes(recorderDeps(repoDir, join(repoDir, '.git', 'commet'), {
+      quizQuestions: () => { throw new Error('a debrief asks for no file quiz'); },
+      debriefQuestions: async (input) => { sent = input; return { ok: false, reason: 'unavailable' }; },
+    }));
+    await quiz.start({ mode: 'debrief', at: git(repoDir, 'rev-parse', 'HEAD')[0] as Sha, session: rec.session });
+    const files = (sent as DebriefInput | null)?.files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, ranges: f.ranges }));
+    expect(files, 'run `npm run demo:record-debrief`').toEqual(rec.files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, ranges: f.ranges })));
   });
 
   it('the demo\'s recorded call chain is of the files at its HEAD, in their bodies, so a code change records it again (#204)', () => {

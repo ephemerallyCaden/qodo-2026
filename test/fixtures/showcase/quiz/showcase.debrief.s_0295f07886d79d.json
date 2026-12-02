@@ -6,41 +6,12 @@
     {
       "kind": "choice",
       "difficulty": 1,
-      "prompt": "What does the new AppActive block in src/index.ts do?",
+      "prompt": "What does saveAppActive do?",
       "choices": [
-        "It stores AppActive items in an in-memory Map keyed by id, with a load function and a save function.",
-        "It writes AppActive items to a file on disk so they survive restarts.",
-        "It sends AppActive items to the API server and waits for a confirmation.",
-        "It replaces the AppDraft store, so draft items are no longer kept."
-      ],
-      "answer": 0,
-      "cite": {
-        "path": "src/index.ts",
-        "startLine": 14,
-        "endLine": 17
-      },
-      "explanation": "The block declares an AppActive interface, a private Map named appActiveStore, and two exported functions that read from and write to that Map. Nothing in it touches disk, the network, or the draft store."
-    },
-    {
-      "kind": "point",
-      "difficulty": 1,
-      "prompt": "Click the line that declares the in-memory store holding the active items.",
-      "cite": {
-        "path": "src/index.ts",
-        "startLine": 15,
-        "endLine": 15
-      },
-      "explanation": "Line 15 creates the Map that every AppActive load and save goes through. The other lines only read from or write to it."
-    },
-    {
-      "kind": "choice",
-      "difficulty": 2,
-      "prompt": "What happens when saveAppActive is called with an item whose id is already in the store?",
-      "choices": [
-        "The existing entry is overwritten with the new item.",
-        "The call throws an error about a duplicate id.",
-        "The new item is appended, so the store holds two entries for that id.",
-        "The new item is ignored and the old entry is kept."
+        "Stores the item in the active map under its id, replacing any existing entry with that id",
+        "Appends the item to a list so duplicate ids are kept",
+        "Writes the item to the pending store and then copies it to the active store",
+        "Checks appActiveLimit and rejects items past 24"
       ],
       "answer": 0,
       "cite": {
@@ -48,35 +19,57 @@
         "startLine": 17,
         "endLine": 17
       },
-      "explanation": "saveAppActive calls Map.set with the item's id as the key. Map.set replaces any existing value for that key, so the old entry is overwritten without error."
+      "explanation": "saveAppActive calls Map.set with the item's id as key, so a second save with the same id overwrites the first rather than adding a duplicate."
+    },
+    {
+      "kind": "point",
+      "difficulty": 1,
+      "prompt": "Click the line that declares the in-memory Map holding the active items.",
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 15,
+        "endLine": 15
+      },
+      "explanation": "appActiveStore is the Map that every active read and write goes through; the other lines only call into it."
     },
     {
       "kind": "choice",
       "difficulty": 2,
-      "prompt": "What does loadAppActive return when no active item has the requested id?",
+      "prompt": "What does loadAppActive return for an id that was never saved?",
       "choices": [
-        "undefined",
-        "null",
         "An empty AppActive object with an empty id and label",
-        "It throws a not-found error"
+        "undefined",
+        "null, after throwing an error",
+        "The value from the draft store with the same id"
       ],
-      "answer": 0,
+      "answer": 1,
       "cite": {
         "path": "src/index.ts",
         "startLine": 16,
         "endLine": 16
       },
-      "explanation": "loadAppActive returns the result of Map.get, which is undefined for a missing key. Callers must handle that case rather than expecting an error or a placeholder object."
+      "explanation": "loadAppActive returns the result of Map.get, which is undefined for a missing key; it does not throw or build a default object."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that actually writes an item into the active store.",
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 17
+      },
+      "explanation": "saveAppActive is the only writer to appActiveStore; loadAppActive only reads from it."
     },
     {
       "kind": "choice",
       "difficulty": 3,
-      "prompt": "appActiveLimit is exported as 24, but nothing in the changed code reads it. What happens if 30 active items are saved?",
+      "prompt": "A caller saves 30 AppActive items. What do these lines do?",
       "choices": [
-        "All 30 are stored, because saveAppActive never checks the limit.",
-        "The 25th save is rejected once the limit is reached.",
-        "The oldest entries are evicted so the store never holds more than 24.",
-        "saveAppActive throws on the first save that exceeds the limit."
+        "Stores all 30, because appActiveLimit is exported but never checked in this code",
+        "Stores the first 24 and silently drops the rest",
+        "Throws an error on the 25th save",
+        "Evicts the oldest item each time the limit is passed"
       ],
       "answer": 0,
       "cite": {
@@ -84,47 +77,54 @@
         "startLine": 17,
         "endLine": 18
       },
-      "explanation": "The limit is only a constant. saveAppActive writes unconditionally, so anything that relies on appActiveLimit to cap the store is wrong until the save path checks it."
-    },
-    {
-      "kind": "point",
-      "difficulty": 2,
-      "prompt": "Click the line in the README that says when offline changes get synced.",
-      "cite": {
-        "path": "README.md",
-        "startLine": 16,
-        "endLine": 16
-      },
-      "explanation": "Line 16 is the only sentence in the changed offline section that describes sync timing. It says offline changes wait in the outbox and sync when the app reconnects."
+      "explanation": "The limit is only a constant. saveAppActive has no size check, so nothing here enforces 24; any enforcement would have to be added to this code or its callers."
     },
     {
       "kind": "choice",
       "difficulty": 3,
-      "prompt": "If the offline outbox were removed and offline edits were dropped instead of queued, which promise in the README would break?",
+      "prompt": "If an AppPending and an AppActive are both saved with the id 'x', what happens?",
       "choices": [
-        "Offline changes wait in the outbox and sync when the app reconnects.",
-        "npm ci installs the locked dependencies before tests run.",
-        "The src folder holds one folder per area.",
-        "The app is an invented demo for the Commet live demo."
+        "The active save overwrites the pending one, since ids must be unique across stores",
+        "Both are kept, because each interface has its own Map",
+        "The second save throws a duplicate id error",
+        "Only the first save is kept"
       ],
-      "answer": 0,
+      "answer": 1,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 15,
+        "endLine": 17
+      },
+      "explanation": "Each type has its own Map, so keys do not collide across stores. loadAppActive only looks in appActiveStore, so the pending entry is unaffected."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "According to the README, what happens to changes made while the app is offline?",
+      "choices": [
+        "They are sent to the server immediately and retried on failure",
+        "They are discarded when the app goes offline",
+        "They wait in the outbox and sync when the app reconnects",
+        "They are saved locally and never synced"
+      ],
+      "answer": 2,
       "cite": {
         "path": "README.md",
-        "startLine": 13,
+        "startLine": 14,
         "endLine": 16
       },
-      "explanation": "The offline section promises that queued changes are synced after reconnect. Dropping edits would break that promise, while the other README lines are unrelated to offline behaviour."
+      "explanation": "The offline mode section says offline changes wait in the outbox and are synced when the app reconnects."
     }
   ],
   "files": [
     {
       "fileId": "f_7ae45ad102ea",
       "path": "package.json",
-      "blobSha": "2821fe26c19a20b98d83b7dc7b93de775e14deb7",
+      "blobSha": "34e5bc5811a5106d7b884b5460fa89577d43f5ce",
       "lines": [
         "{",
         "  \"name\": \"harbor\",",
-        "  \"version\": \"0.2.0\",",
+        "  \"version\": \"0.1.0\",",
         "  \"private\": true,",
         "  \"type\": \"module\",",
         "  \"scripts\": {",
