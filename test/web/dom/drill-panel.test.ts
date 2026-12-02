@@ -1,0 +1,155 @@
+// #206: the incident drill panel's DOM states against a small fake document, with a fake drill client:
+// the symptom and error, the planet step answered with the body in the map's focus (a redraw for the
+// map never takes the keyboard), a wrong answer and a hint ("hints used" counted in the panel only), the
+// file step, the read-only copy's keyboard, the diff after, giving up, and text only through textContent.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DrillAnswerBody, DrillDone } from '../../../src/core/contract/drill.js';
+import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
+import type { DrillClient } from '../../../web/src/data/client.js';
+import { DrillPanel, type DrillHost } from '../../../web/src/drill/panel.js';
+
+type Listener = (e: { key: string; preventDefault(): void }) => void;
+
+/** Just enough of an element. */
+class FakeEl {
+  children: FakeEl[] = [];
+  parent: FakeEl | null = null;
+  textContent = '';
+  className = '';
+  id = '';
+  hidden = false;
+  type = '';
+  tabIndex = -1;
+  focused = 0;
+  readonly dataset: Record<string, string> = {};
+  readonly attrs = new Map<string, string>();
+  readonly on = new Map<string, Listener[]>();
+  readonly classList = { add: (c: string) => { if (!this.className.split(' ').includes(c)) this.className = `${this.className} ${c}`.trim(); },
+    remove: (c: string) => { this.className = this.className.split(' ').filter((x) => x !== c).join(' '); } };
+  constructor(readonly tag: string) {}
+  get isConnected(): boolean { return true; }
+  append(...c: FakeEl[]) { for (const x of c) { x.parent = this; this.children.push(x); } }
+  replaceChildren(...c: FakeEl[]) { this.children = []; this.append(...c); }
+  setAttribute(k: string, v: string) { this.attrs.set(k, v); }
+  getAttribute(k: string) { return this.attrs.get(k) ?? null; }
+  addEventListener(type: string, fn: Listener) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
+  fire(type: string, key = '') { for (const fn of this.on.get(type) ?? []) fn({ key, preventDefault() {} }); }
+  contains(x: unknown): boolean { return x === this || this.children.some((c) => c.contains(x)); }
+  focus() { this.focused++; doc.activeElement = this; }
+  scrollIntoView() {}
+  all(): FakeEl[] { return this.children.flatMap((c) => [c, ...c.all()]); }
+  querySelector(sel: string): FakeEl | null {
+    const m = /^\[data-key="(.+)"\]$/.exec(sel);
+    return m ? this.all().find((e) => e.dataset['key'] === m[1]) ?? null : null;
+  }
+  text(): string { return [this.textContent, ...this.children.map((c) => c.text())].filter(Boolean).join(' '); }
+  byClass(c: string) { return this.all().filter((e) => e.className.split(' ').includes(c)); }
+}
+
+const doc = { activeElement: null as FakeEl | null, body: new FakeEl('body'), getElementById: (): FakeEl | null => null, createElement: (tag: string) => new FakeEl(tag) };
+let root: FakeEl;
+beforeEach(() => {
+  root = new FakeEl('aside');
+  root.hidden = true;
+  doc.activeElement = null;
+  vi.stubGlobal('document', doc);
+  vi.stubGlobal('HTMLElement', FakeEl);
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const FILE = 'f_00000000000a' as FileId;
+const HOME = 'd_00000000000b' as DirId;
+const LINES = ['export function sum(xs) {', '  return xs.reduce((a, b) => a + b, 1);', '}'];
+const DONE: DrillDone = { found: true, fileId: FILE, path: 'aa/sum.ts', bug: { startLine: 2, endLine: 2 }, explanation: 'It starts at 1.', cleared: [FILE],
+  change: { startLine: 2, before: ['  return xs.reduce((a, b) => a + b, 0);'], after: [LINES[1]!] } };
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const button = (key: string) => root.querySelector(`[data-key="${key}"]`);
+
+function setup(focused: { home: DirId | null; name: string } = { home: null, name: 'the star' }) {
+  const sent: DrillAnswerBody[] = [];
+  let step: 'planet' | 'file' | 'line' = 'planet';
+  const drill: DrillClient = {
+    start: async () => ({ ok: true, drillId: 'd1', symptom: 'Totals are off by one.', error: 'Error: <b>sum</b>', step: 'planet', hintsUsed: 0 }),
+    answer: async (b) => {
+      sent.push(b);
+      if (b.step === 'reveal') return { ok: true, correct: false, step, done: { ...DONE, found: false, cleared: [] } };
+      const right = b.step === 'planet' ? b.home === HOME : b.step === 'file' ? b.fileId === FILE : b.line === 2;
+      if (!right) return { ok: true, correct: false, step };
+      if (b.step === 'line') return { ok: true, correct: true, step, done: DONE };
+      step = b.step === 'planet' ? 'file' : 'line';
+      return { ok: true, correct: true, step };
+    },
+    hint: async () => ({ ok: true, step, hint: `about the ${step}`, hintsUsed: 1 }),
+    file: async () => ({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: LINES }),
+  };
+  const host: DrillHost & { at: typeof focused; refreshed: number } = {
+    drill, at: focused, refreshed: 0, head: () => 'a'.repeat(40), ensureConsent: async () => true,
+    refreshFog: async () => { host.refreshed++; }, announce: () => {}, release: () => {},
+    focused: () => host.at, filesOn: async () => [{ fileId: 'f_00000000000c' as FileId, path: 'aa/other.ts' }, { fileId: FILE, path: 'aa/sum.ts' }],
+  };
+  return { host, sent, panel: new DrillPanel(host, root as unknown as HTMLElement) };
+}
+
+describe('the incident drill panel (#206)', () => {
+  it('runs planet, file and line, with a hint and a miss, then shows the diff and refetches the fog', async () => {
+    const { host, sent, panel } = setup();
+    await panel.start();
+    expect(root.byClass('prompt')[0]!.textContent).toBe('Incident: Totals are off by one.');
+    expect(root.byClass('error')[0]!.textContent).toBe('Error: <b>sum</b>'); // text, never parsed
+    expect(button('here')!.textContent).toBe("it's in the root files (the star)");
+    button('here')!.fire('click');
+    await flush();
+    expect(sent.at(-1)).toEqual({ drillId: 'd1', step: 'planet', home: 'star' });
+    expect(root.text()).toContain('Not on that planet.');
+    button('hint')!.fire('click');
+    await flush();
+    expect(root.text()).toContain('Hint: about the planet');
+    expect(root.text()).toContain('hints used: 1');
+    // The map's focus moves: the button follows, and the keyboard stays where it was.
+    const outside = new FakeEl('canvas');
+    outside.focus();
+    host.at = { home: HOME, name: 'aa' };
+    panel.focusChanged();
+    expect(button('here')!.textContent).toBe("it's on aa");
+    expect(doc.activeElement).toBe(outside);
+    button('here')!.fire('click');
+    await flush();
+    expect(button(`file:${FILE}`)).not.toBeNull();
+    button(`file:${FILE}`)!.fire('click');
+    await flush();
+    const list = button('file')!;
+    expect(list.getAttribute('role')).toBe('listbox');
+    expect(root.text()).toContain('read-only copy with the planted bug');
+    list.fire('keydown', 'ArrowDown');
+    expect(list.getAttribute('aria-activedescendant')).toBe('drill-line-2');
+    list.fire('keydown', 'Enter');
+    await flush();
+    expect(sent.at(-1)).toEqual({ drillId: 'd1', step: 'line', line: 2 });
+    expect(root.byClass('win')[0]!.textContent).toBe('Bug found in aa/sum.ts. Fog cleared over it.');
+    expect(root.byClass('del')[0]!.textContent).toContain('a + b, 0);');
+    expect(root.byClass('add')[0]!.textContent).toContain('a + b, 1);');
+    expect(host.refreshed).toBe(1);
+    expect(root.text()).not.toMatch(/score|seconds|time/i);
+  });
+
+  it('giving up shows where it was and clears nothing', async () => {
+    const { host, panel } = setup();
+    await panel.start();
+    button('reveal')!.fire('click');
+    await flush();
+    expect(root.text()).toContain('The bug was in aa/sum.ts, lines 2–2.');
+    expect(host.refreshed).toBe(0);
+  });
+
+  it('says why it can\'t start, plainly', async () => {
+    const { host, panel } = setup();
+    host.drill = { ...host.drill!, start: async () => ({ ok: false, error: 'unavailable', reason: 'not-logged-in' }) };
+    await panel.start();
+    expect(root.text()).toContain("isn't logged in");
+    host.drill = undefined;
+    await panel.start();
+    expect(root.text()).toContain('Drills need `commet open`');
+    root.fire('keydown', 'Escape');
+    expect(root.hidden).toBe(true);
+  });
+});
