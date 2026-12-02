@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrillAnswerBody, DrillDone } from '../../../src/core/contract/drill.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import type { DrillClient } from '../../../web/src/data/client.js';
+import { checkDrillFile } from '../../../web/src/drill/check.js';
 import { DrillPanel, type DrillHost } from '../../../web/src/drill/panel.js';
 
 type Listener = (e: { key: string; preventDefault(): void }) => void;
@@ -151,5 +152,46 @@ describe('the incident drill panel (#206)', () => {
     expect(root.text()).toContain('Drills need `commet open`');
     root.fire('keydown', 'Escape');
     expect(root.hidden).toBe(true);
+  });
+
+  it('a refusal\'s fog refetch never lands over a drill restarted meanwhile, and a hung answer never blocks it (as the mission panel)', async () => {
+    const { host, panel } = setup();
+    let open = () => {};
+    const real = host.drill!;
+    let first = true;
+    host.drill = { ...real, start: async (b) => { if (first) { first = false; return { ok: false, error: 'unknown-head', head: 'b'.repeat(40) }; } return real.start(b); } };
+    host.refreshFog = () => new Promise<void>((resolve) => { open = resolve; });
+    const stale = panel.start();
+    await flush();
+    await panel.start();
+    open();
+    await stale;
+    expect(root.byClass('prompt')[0]?.textContent).toBe('Incident: Totals are off by one.');
+    // An answer that never comes back, then a restart: the new drill still answers.
+    let hung = true;
+    host.drill = { ...real, answer: async (b) => { if (hung) { hung = false; return new Promise(() => {}); } return real.answer(b); } };
+    button('here')!.fire('click');
+    await flush();
+    await panel.start();
+    host.at = { home: HOME, name: 'aa' };
+    panel.focusChanged();
+    button('here')!.fire('click');
+    await flush();
+    expect(button(`file:${FILE}`)).not.toBeNull();
+  });
+
+  it('loads a copy with a very long line and shortens it on screen only', async () => {
+    const { host, panel } = setup({ home: HOME, name: 'aa' });
+    const long = `x${'y'.repeat(5000)}`;
+    host.drill = { ...host.drill!, file: async () => ({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: [long, ...LINES.slice(1)] }) };
+    await panel.start();
+    button('here')!.fire('click');
+    await flush();
+    button(`file:${FILE}`)!.fire('click');
+    await flush();
+    const text = root.byClass('line')[0]!.children[1]!.textContent;
+    expect(text.endsWith('…')).toBe(true);
+    expect(text.length).toBeLessThan(long.length);
+    expect(checkDrillFile({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: [long] }).ok).toBe(true);
   });
 });

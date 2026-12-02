@@ -9,6 +9,7 @@ import { DRILL_STEPS, type DrillAnswerResult, type DrillDone, type DrillStep, ty
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError, type DrillClient } from '../data/client.js';
+import { SHOWN_LINE } from '../mission/panel.js';
 
 export interface DrillHost {
   drill: DrillClient | undefined;
@@ -48,7 +49,9 @@ export class DrillPanel {
   private lines: string[] | null = null;
   private active = 1;
   private gen = 0;
-  private busy = false;
+  /** The generation of the request out (-1: none): an old drill's pending request never blocks a new one (as the mission panel, Qodo fe7fd4bf). */
+  private busyGen = -1;
+  private get busy(): boolean { return this.busyGen === this.gen; }
   private opener: { el: HTMLElement; panel: string | null; key: string | null } | null = null;
 
   constructor(private readonly host: DrillHost, root?: HTMLElement) {
@@ -100,7 +103,11 @@ export class DrillPanel {
       const r = await drill.start({ at });
       if (gen !== this.gen) return;
       if (!r.ok) {
-        if (r.error === 'unknown-head') { await this.host.refreshFog(); return this.show({ kind: 'problem', text: 'The repository changed before the drill started.', next: 'Start it again.', retry: true }); }
+        if (r.error === 'unknown-head') {
+          await this.host.refreshFog();
+          if (gen !== this.gen) return; // restarted or closed meanwhile (as the mission panel, Qodo 63e2cfd1)
+          return this.show({ kind: 'problem', text: 'The repository changed before the drill started.', next: 'Start it again.', retry: true });
+        }
         if (r.error === 'unavailable') { const t = reasonText(r.reason); return this.show({ kind: 'problem', text: t.text, next: t.next, retry: true }); }
         if (r.error === 'not-sendable') return this.show({ kind: 'problem', text: 'None of the files to drill on may be sent to an agent.', next: '', retry: false });
         return this.show({ kind: 'problem', text: 'There is nothing left to drill on: every file is understood or trivial.', next: '', retry: false });
@@ -136,12 +143,16 @@ export class DrillPanel {
     const v = this.view;
     if (!drill || !v || this.busy) return;
     const gen = this.gen;
-    this.busy = true;
+    this.busyGen = gen;
     try {
       const r: DrillAnswerResult = await drill.answer(body);
       if (gen !== this.gen) return;
       if (!r.ok) {
-        if (r.error === 'unknown-head') { await this.host.refreshFog(); return this.show({ kind: 'problem', text: 'The repo changed during the drill, so nothing was cleared.', next: 'Start a new drill.', retry: true }); }
+        if (r.error === 'unknown-head') {
+          await this.host.refreshFog();
+          if (gen !== this.gen) return;
+          return this.show({ kind: 'problem', text: 'The repo changed during the drill, so nothing was cleared.', next: 'Start a new drill.', retry: true });
+        }
         return this.show({ kind: 'problem', text: 'This drill has ended on the server (it may have restarted).', next: 'Start a new drill.', retry: true });
       }
       if (r.done) {
@@ -168,7 +179,7 @@ export class DrillPanel {
     } catch (e) {
       if (gen === this.gen) this.show({ kind: 'problem', text: `The answer wasn't sent: ${say(e)}`, next: 'Start a new drill.', retry: true });
     } finally {
-      this.busy = false;
+      if (this.busyGen === gen) this.busyGen = -1;
     }
   }
 
@@ -245,7 +256,7 @@ export class DrillPanel {
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(i + 1 === this.active));
       if (i + 1 === this.active) row.classList.add('active');
-      row.append(el('span', String(i + 1).padStart(width), 'no'), el('span', text === '' ? ' ' : text, 'text'));
+      row.append(el('span', String(i + 1).padStart(width), 'no'), el('span', text === '' ? ' ' : text.length > SHOWN_LINE ? `${text.slice(0, SHOWN_LINE)}…` : text, 'text'));
       row.addEventListener('click', () => void this.send({ drillId: v.drillId, step: 'line', line: i + 1 }));
       return row;
     });

@@ -3,6 +3,7 @@
 // through textContent.
 import { AGENT_REASONS } from '../../../src/core/contract/agent.js';
 import { DRILL_STEPS, type DrillAnswerResult, type DrillFileResult, type DrillHintResult, type DrillStartResult } from '../../../src/core/contract/drill.js';
+import { SEND_LIMITS } from '../../../src/core/send-rules.js';
 import type { Checked } from '../model/validate.js';
 
 type Obj = Record<string, unknown>;
@@ -11,7 +12,8 @@ const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const str = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max && (empty || v.length > 0);
 const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
-const lines = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((l) => str(l, 4096, true));
+/** Lines as the server sends them: any length within the file's 64 KiB cap (§9), shortened on screen only. */
+const lines = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((l) => str(l, SEND_LIMITS.bytes, true));
 const step = (v: unknown) => DRILL_STEPS.includes(v as never);
 const done = <T>(e: string[], v: unknown): Checked<T> => (e.length === 0 ? { ok: true, value: v as T } : { ok: false, errors: e.slice(0, 8) });
 const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && typeof v['head'] === 'string' && SHA.test(v['head']);
