@@ -81,10 +81,10 @@ const isWhy = (v: unknown): v is NotSendableWhy => typeof v === 'string' && WHYS
 const sorted = <T>(xs: Iterable<T>, by: (x: T) => string) => [...xs].sort((a, b) => byCodepoint(by(a), by(b)));
 
 /**
- * Records a passed quiz or a found drill (#206): each pass a file id at the head it was asked at. The one
- * place a quiz pass is written (AGENTS.md Rule 6). All or nothing (Qodo 3f60a407): one write for every
- * file, and when a head (or a file) left the window meanwhile, `unknown-head` with the current head, so
- * nothing is cleared that wasn't asked about at that version.
+ * Records a passed quiz, a found drill (#206) or a whole chain (#204): each pass a file id at the head it
+ * was asked at. The one place a quiz pass is written (AGENTS.md Rule 6). All or nothing (Qodo 3f60a407):
+ * one write for every file, and when a head (or a file) left the window meanwhile, `unknown-head` with the
+ * current head, so nothing is cleared that wasn't asked about at that version.
  */
 export async function recordPasses(repoDir: string, passes: readonly QuizPass[]): Promise<{ ok: true } | { ok: false; error: 'unknown-head'; head: Sha }> {
   const w = await writeQuizPass(await openFogSource(repoDir), passes);
@@ -315,9 +315,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const done = chainResult(chain.state);
     // A partial chain writes nothing (lead, 2026-12-02). A whole one clears its files in one write, all or nothing.
     if (!done.passed) return { ...out, done };
-    const w = await writeQuizPass(await openFogSource(deps.repoDir), done.cleared.map((fileId) => ({ fileId, at: chain.at })));
-    if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
-    return { ...out, done };
+    const w = await recordPasses(deps.repoDir, done.cleared.map((fileId) => ({ fileId, at: chain.at })));
+    return w.ok ? { ...out, done } : w;
   }
 
   return {
