@@ -282,6 +282,38 @@ test.describe('#166 a draft captain\'s log note survives a rebuild of the same f
     expect(kept).toBe(DRAFT);
   });
 
+  test('a note typed on while the chart\'s beacon write is out is kept: only the text written is dropped (Qodo 09654b78)', async ({ page }) => {
+    const f = await fixture();
+    await tooLong(f);
+    await open(page, f, 'aa');
+    await openFile(page, 'aa/one.ts');
+    // The chart is accepted but leaves the file fogged (newer work, as "anything newer stays fogged"), so it stays listed.
+    f.hooks.chart = async () => ({ ok: true, fog: await readFog(f.dir) });
+    let release = () => {};
+    const out = new Promise<void>((r) => { release = r; });
+    let held = false;
+    await page.route('**/api/beacon', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      held = true;
+      await out;
+      await route.continue();
+    });
+    await page.fill('#panel input[data-key="note"]', 'first');
+    await page.click('#panel button[data-key="chart"]');
+    await expect.poll(() => held, { timeout: 10_000 }).toBe(true);
+    await page.waitForSelector(`#panel button[data-key="file:${fileIdOf('aa/one.ts')}"]`);
+    await openFile(page, 'aa/one.ts');
+    expect(await note(page), 'not vacuous: the draft is still there while its beacon is out').toBe('first');
+    await page.fill('#panel input[data-key="note"]', 'first, then more');
+    release();
+    await expect.poll(() => page.$eval('#status', (s) => s.textContent ?? ''), { timeout: 10_000 }).toContain('left a beacon: first');
+    await page.click('#panel button[data-key="back"]');
+    await openFile(page, 'aa/one.ts');
+    const kept = await note(page);
+    console.log(`09654b78: after the beacon of "first" was left, the rebuilt field holds ${JSON.stringify(kept)}`);
+    expect(kept).toBe('first, then more');
+  });
+
   test('guard (passes today): another file\'s diff never gets the draft', async ({ page }) => {
     const f = await fixture();
     await open(page, f, 'aa');

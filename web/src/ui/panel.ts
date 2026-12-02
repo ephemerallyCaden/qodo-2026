@@ -294,7 +294,8 @@ export class Panel {
     if (this.seenWrite) await this.seenWrite;
     if (!this.fog || diffFreshness(o.view, this.fog, o.seen) === 'stale') return;
     // #79: an invalid note stops the chart before anything is written, so the user can fix it.
-    const note = cleanBeaconText(o.log.value);
+    const typed = o.log.value;
+    const note = cleanBeaconText(typed);
     const problem = note === '' ? null : beaconTextProblem(note);
     if (problem) {
       this.note = `Nothing was charted: ${problem}.`;
@@ -316,8 +317,9 @@ export class Panel {
     // the note is sent, so its round trip never moves focus after the user has moved on (Qodo 9a76b01a).
     this.render(closed ? 'list' : undefined);
     // The note is left on the file just charted, at the head the chart was recorded at. Its draft goes once
-    // that is done; a note that wasn't left stays a draft for this file (#166).
-    if (r === 'ok' && (note === '' || (await this.leaveBeacon(o, note)))) this.drafts.delete(o.file.fileId);
+    // that is done, unless it was typed on meanwhile (Qodo 09654b78); a note that wasn't left stays a draft for this file (#166).
+    const id = o.file.fileId;
+    if (r === 'ok' && (note === '' || (await this.leaveBeacon(o, note))) && (this.drafts.get(id) ?? '') === typed) this.drafts.delete(id);
   }
 
   /**
