@@ -132,7 +132,7 @@
 - **TS/JS resolution:**
   - **Clean the specifier.** A `?query` or `#hash` suffix is dropped (Vite's `?raw`).
   - **Relative specifiers.** Only these resolve: `./…` or `../…`, or exactly `.` or `..`. They're joined to the importing file's folder and normalised. One that leaves the repo is external.
-  - **Candidates, in order:** the path itself; for `.js`, `.jsx`, `.mjs` and `.cjs` its TypeScript twins (`.ts` then `.tsx`, `.tsx`, `.mts`, `.cts`: the ESM `./a.js` → `a.ts` convention); the path plus `.ts`, `.tsx`, `.d.ts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` or `.json`; then `<path>/index` plus each of those. The first that's a file in the snapshot wins (the compiler's own order, not a guess).
+  - **Candidates, in order:** the path itself; for `.js`, `.jsx`, `.mjs` and `.cjs` its TypeScript twins (`.ts`, `.tsx`, `.d.ts`; `.tsx`; `.mts`, `.d.mts`; `.cts`, `.d.cts`: the ESM `./a.js` → `a.ts` convention); the path plus `.ts`, `.tsx`, `.d.ts`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts` or `.json`; then `<path>/index` plus each of those. The first that's a file in the snapshot wins (the compiler's own order, not a guess).
   - **External:** bare specifiers (packages, `node:`, `@scope/x`, `virtual:`), absolute paths, URLs and tsconfig `paths` aliases (`@/x`, `~/x`).
 - **Python:**
   - **Forms.** `import a.b [as x], c` gives one specifier per module. `from <dots><module> import <names>` reads its names across lines inside `( … )` or after a trailing `\`; `*` means the module itself.

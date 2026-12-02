@@ -11,6 +11,7 @@ import type { CrewDetailQuery, CrewDetailResult, CrewView } from '../core/contra
 import type { DebrisDetailQuery, DebrisDetailResult, DebrisView } from '../core/contract/debris.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
 import type { ChartAction, FogView } from '../core/contract/fog.js';
+import type { ImportView } from '../core/contract/imports.js';
 import { CommetError } from '../core/errors.js';
 import { isSha } from '../core/sha.js';
 import { BEACONS_FILE } from '../state/beacons.js';
@@ -55,6 +56,8 @@ export interface ServerOptions {
   crew?: () => Promise<CrewView>;
   /** #207: one crew member's panel, from the same pair. Without it, `GET /api/crew-detail` answers 501. */
   crewDetail?: (q: CrewDetailQuery) => Promise<CrewDetailResult>;
+  /** #212 (U14): the import view, from the same pair as the fog. Without it, `GET /api/imports` answers 501. */
+  imports?: () => Promise<ImportView>;
   /** R13: the debris, from the same pair as the fog. Without it, `GET /api/debris` answers 501. */
   debris?: () => Promise<DebrisView>;
   /** R13: one piece's panel, from the same pair. Without it, `GET /api/debris-detail` answers 501. */
@@ -165,6 +168,12 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
       handle: async (_req, res) => o.cochange
         ? sendJson(res, 200, await o.cochange())
         : sendJson(res, 501, { error: 'co-change view not available' }),
+    }],
+    [API.imports, {
+      method: 'GET',
+      handle: async (_req, res) => o.imports
+        ? sendJson(res, 200, await o.imports())
+        : sendJson(res, 501, { error: 'import view not available' }),
     }],
     [API.crew, {
       method: 'GET',
