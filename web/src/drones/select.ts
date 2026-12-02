@@ -43,17 +43,22 @@ export function plain(text: string, max = 60): string {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
-/** A drone's label next to it: the generic drone names its tool, an inferred session says so (AC 6, 10). */
-export function droneLabels(s: DroneSession): { label: string | null; selectedLabel: string } {
+/**
+ * A drone's label next to it: the generic drone names its tool, an inferred session says so (AC 6, 10), and a
+ * debriefed one says that (#213 AC 3).
+ */
+export function droneLabels(s: DroneSession, debriefed = false): { label: string | null; selectedLabel: string } {
   const name = plain(s.tool, 24);
   const parts: string[] = [];
   if (s.tool !== 'claude-code') parts.push(name);
   if (s.inferred) parts.push('inferred');
-  return { label: parts.length > 0 ? parts.join(' ') : null, selectedLabel: [name, ...(s.inferred ? ['inferred'] : [])].join(' ') };
+  if (debriefed) parts.push('debriefed');
+  return { label: parts.length > 0 ? parts.join(' ') : null, selectedLabel: [name, ...(s.inferred ? ['inferred'] : []), ...(debriefed ? ['debriefed'] : [])].join(' ') };
 }
 
-/** What the scene draws for a placed session. */
-export const entryOf = (s: DroneSession): FleetEntry => ({ key: s.key, seed: s.seed, tool: s.tool, home: s.home!, ...droneLabels(s) });
+/** What the scene draws for a placed session; `debriefed` marks its label (#213). Unary on purpose: `.map(entryOf)` stays safe. */
+export const entryWith = (s: DroneSession, debriefed: boolean): FleetEntry => ({ key: s.key, seed: s.seed, tool: s.tool, home: s.home!, ...droneLabels(s, debriefed) });
+export const entryOf = (s: DroneSession): FleetEntry => entryWith(s, false);
 
 /** At most `max` of the placed labels (nearest first), the selected drone's always among them when it has one. */
 export function capLabels<T>(placed: readonly T[], isSelected: (p: T) => boolean, max: number): T[] {
