@@ -255,6 +255,21 @@ describe('the debrief through the drone controller', () => {
     expect(detailAsked).toEqual([s.key]);
   });
 
+  it("asks again for the files a mark rests on after a rescan, even at the same head, since a rescan can change a session's edits", async () => {
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' });
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    open(s);
+    await settle();
+    ctl.deselect(); // its panel closed: only its label shows the mark
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBe('debriefed');
+    const [F3] = miniFog.files.map((f) => f.fileId).slice(2) as [FileId];
+    detailFiles = [F1, F2, F3]; // the rescan found one more file it edited, not understood yet
+    await refresh(miniDrones);
+    await vi.waitFor(() => expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull());
+    expect(detailAsked.filter((k) => k === s.key)).toHaveLength(2);
+  });
+
   it('redraws a mark without dropping a drone refresh on its way (Qodo 9c85ccbd)', async () => {
     await refresh(miniDrones);
     const s = miniDrones.sessions[0]!;

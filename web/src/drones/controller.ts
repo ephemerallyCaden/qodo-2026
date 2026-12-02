@@ -206,6 +206,7 @@ export class Drones {
   async refresh(head: string | null): Promise<void> {
     if (head === null) return;
     const gen = ++this.gen;
+    const known = [...this.filesOf.keys()]; // #213: the sessions whose marks rest on files known
     // A refresh means a new scan (a snapshot or layout event), maybe of the same head: the open panel asks
     // for its detail again however the drone view fetch goes, and an answer still out is dropped (Qodo PR #167 09393e2b).
     // The list on show is of the old scan, so it goes at once too, not only from the cache (34ee1e52).
@@ -214,7 +215,6 @@ export class Drones {
     if (this.data && this.data.head !== head) { // a layout of another scan: its sessions are gone from the scene, so are their details
       this.data = null;
       this.shown = [];
-      this.filesOf.clear(); // each session's files at HEAD are of the old one
       this.deselect();
     }
     let got: DroneView | Error;
@@ -229,7 +229,16 @@ export class Drones {
       this.note = `update of ${short(got.head)} not applied: other scan`;
       this.host.announce(`drones not applied: they are of ${short(got.head)} but the layout of ${short(head)} (different scans); waiting for the next update`);
       await this.apply(had, head, gen);
-    } else { this.note = ''; await this.apply(got, head, gen); }
+    } else {
+      this.note = '';
+      // #213: a new scan can change what a session edited at HEAD, even at the same head (Qodo 32bf0631): the files
+      // its mark rests on are asked for again, the open panel's by its own reload, so no mark outlives its evidence
+      this.filesOf.clear();
+      await this.apply(got, head, gen);
+      if (gen !== this.gen) return;
+      const open = this.openAgentSession()?.key;
+      for (const key of known) if (key !== open && got.sessions.some((s) => s.key === key)) void this.learnFiles(key, head);
+    }
   }
 
   /** Draws `data` (null: no drones) over the layout of `head`. Does nothing if a newer refresh began or the layout changed meanwhile. */
