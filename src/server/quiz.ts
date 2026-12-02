@@ -17,6 +17,7 @@ import { changeSinceClear, fileIdOf } from '../core/fog/index.js';
 import { answer, askedPrompts, current, flag, flagAnswered, newSideRanges, questionView, startQuiz, type QuizState } from '../core/quiz.js';
 import type { FileId, SessionKey, Sha } from '../core/snapshot/types.js';
 import { MAX_SEND_TOTAL, sendLength, type HeadBlob } from '../agent/send.js';
+import { pathNameRefusal } from '../core/send-rules.js';
 import { emptyTreeFor } from '../scan/repo.js';
 import { fileDiff, firstParent } from '../scan/diff.js';
 import { gitRunner } from '../scan/git.js';
@@ -247,6 +248,9 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     const entry = byId.get(body.fileId);
     if (!entry) return { ok: false, error: 'not-found' };
     if (!deps.bridge.chainHops) return { ok: false, error: 'unavailable', reason: 'agent-error', detail: 'chains are not available' };
+    // The bridge names every path raw: one that could forge a line of its prompt is never sent (Qodo PR #286 0901c2ab).
+    const unnamed = pathNameRefusal(entry.path);
+    if (unnamed) return { ok: false, error: 'not-sendable', why: unnamed };
     const start = await deps.readFile(entry.path, head);
     if (!start.ok) return start;
     const edges = src.base.snapshot.imports?.edges ?? [];
@@ -257,8 +261,9 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     for (const id of chainNeighbourhood(edges, entry.id)) {
       if (files.length > CHAIN.maxFiles) break;
       const f = byId.get(id);
-      const sent = f && await deps.readFile(f.path, head);
-      if (!f || !sent?.ok || total + sendLength(sent.lines) > MAX_SEND_TOTAL) continue;
+      if (!f || pathNameRefusal(f.path) !== null) continue;
+      const sent = await deps.readFile(f.path, head);
+      if (!sent.ok || total + sendLength(sent.lines) > MAX_SEND_TOTAL) continue;
       total += sendLength(sent.lines);
       files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha });
     }

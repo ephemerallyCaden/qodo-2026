@@ -32,7 +32,9 @@ const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claud
 const FILES: Record<string, string> = {
   'api/app.ts': "import { route } from '../core/router.js';\nexport function handle(url: string) {\n  return route(url);\n}\n",
   'core/router.ts': "import { find } from '../db/store.js';\nexport function route(url: string) {\n  return find(url);\n}\n",
-  'db/store.ts': 'export function find(id: string) {\n  return { id };\n}\n',
+  'db/store.ts': "import { odd } from './odd\u202e.js';\nexport function find(id: string) {\n  return { id, odd };\n}\n",
+  // a name with a bidi override: it could forge a line of the prompt, so it is never sent (Qodo PR #286 0901c2ab)
+  'db/odd\u202e.ts': 'export const odd = 1;\n',
   'db/alone.ts': 'export const lonely = 1;\n',
   'README.md': '# chain\n',
 };
@@ -98,6 +100,9 @@ describe('#204 the call-chain routes', () => {
     const r = await start();
     expect(r.status).toBe(200);
     expect(sent[0]!.files.map((f) => f.path)).toEqual(['api/app.ts', 'core/router.ts', 'db/store.ts']); // db/alone.ts imports and is imported by nothing
+    // db/store.ts imports db/odd\u202e.ts, whose name can't be shown to the agent: left out, the chain still goes
+    const snap = JSON.parse(execFileSync('cat', [join(dir, '.git', 'commet', 'snapshot.json')], { encoding: 'utf8' })) as { imports: { edges: { from: string; to: string }[] } };
+    expect(snap.imports.edges).toContainEqual(expect.objectContaining({ from: fileIdOf('db/store.ts'), to: fileIdOf('db/odd\u202e.ts') }));
     expect(sent[0]!.edges).toEqual([[0, 1], [1, 2]]);
     const s = r.body as Extract<ChainStartResult, { ok: true }>;
     expect(s).toMatchObject({ ok: true, at: head, start: { path: 'api/app.ts', symbol: 'handle', imported: false, cite: { startLine: 2, endLine: 2, lines: ['export function handle(url: string) {'] } },
@@ -175,5 +180,8 @@ describe('#204 the call-chain routes', () => {
     // the bridge's own not-sendable reason is passed on, never flattened to excluded (as the quiz's, Qodo dad521d7)
     answer = () => ({ ok: false, reason: 'not-sendable', detail: 'too-large' });
     expect((await start()).body).toEqual({ ok: false, error: 'not-sendable', why: 'too-large' });
+    // a start whose name can't be shown to the agent is refused before anything is read (Qodo PR #286 0901c2ab)
+    answer = (i) => ({ ok: true, chain: chainOver(i), cached: false, model: 'm' });
+    expect((await start(fileIdOf('db/odd\u202e.ts'))).body).toEqual({ ok: false, error: 'not-sendable', why: 'excluded' });
   });
 });

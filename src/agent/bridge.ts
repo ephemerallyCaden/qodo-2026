@@ -469,6 +469,10 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const ok = Array.isArray(i.files) && i.files.length >= 2 && i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines))
         && Array.isArray(i.edges) && i.edges.every((e) => Array.isArray(e) && e.length === 2 && e.every((x) => Number.isSafeInteger(x) && x >= 0 && x < i.files.length));
       if (!ok) return refused(dir, fail('agent-error', 'bad chain input'));
+      // Every path is named raw in the prompt (its intro and <imports>): one that could forge a line of it, or
+      // is a secret by its name, refuses the call, as a rendered diff's do (Qodo PR #286 0901c2ab).
+      const named = i.files.map((f) => pathNameRefusal(f.path));
+      if (named.some((w) => w !== null)) return refused(dir, fail('not-sendable', named.includes('secret') ? 'secret' : 'excluded'));
       const files: CheckFile[] = i.files.map((f) => ({ path: f.path, lines: f.lines }));
       const body = fenced(files);
       if (typeof body !== 'string') return refused(dir, body);
