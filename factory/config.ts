@@ -1,4 +1,5 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const LABELS = {
@@ -106,14 +107,20 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
   };
 }
 
+/** The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox self-test works. */
+const TEMP_DIRS = [...new Set([tmpdir(), realpathSync(tmpdir())])];
+
 /**
  * Machine paths that logs, CLI output and GitHub posts show as `.` and `~` instead, plus the agent
- * CLI's dir as `<agent-cli-dir>` when the local config puts it outside both (Qodo PR #235 87229e71).
+ * CLI's dir as `<agent-cli-dir>` when the local config puts it outside both (Qodo PR #235 87229e71),
+ * and the OS temp dir as `<tmp>` (the sandbox self-test's scratch dirs, #121).
  */
 export function machinePaths(c: Config): [string, string][] {
   const paths: [string, string][] = [[c.repoDir, '.'], [c.home, '~']];
+  const inside = (dir: string) => paths.some(([p]) => dir === p || dir.startsWith(`${p}/`));
   const cliDir = dirname(c.claude);
-  if (!paths.some(([p]) => cliDir === p || cliDir.startsWith(`${p}/`))) paths.push([cliDir, '<agent-cli-dir>']);
+  if (!inside(cliDir)) paths.push([cliDir, '<agent-cli-dir>']);
+  for (const dir of TEMP_DIRS) if (!inside(dir)) paths.push([dir, '<tmp>']);
   return paths;
 }
 

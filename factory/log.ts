@@ -38,13 +38,19 @@ const SECRETS: [RegExp, string][] = [
   [/\b([A-Za-z0-9_-]*?(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|client[_-]?secret|token|secret|password|cookie))(\\?["']?\s*[:=]\s*\\?["']?)(?:\\[^\s"']|[^\s"'\\,}]){8,}/gi, '$1$2<redacted>'],
 ];
 
-/** Removes secrets and replaces machine paths, so text is safe to log or post. */
+/**
+ * Removes secrets and replaces machine paths, so text is safe to log or post. A path is replaced only
+ * where no word character runs on from it, before or after (#121): `/tmp` stays in `fix/tmp-cleanup`
+ * and `/tmpx`. A JSON escape's letter (the `n` of `\n/Users/…` in a log line) doesn't count.
+ */
 export function redact(text: string, paths: readonly [string, string][] = []): string {
   let out = text;
   for (const [re, sub] of SECRETS) out = out.replace(re, sub);
   // Longest path first, so the repo path wins over the HOME that contains it.
   for (const [path, sub] of [...paths].sort((a, b) => b[0].length - a[0].length)) {
-    if (path.length > 1) out = out.split(path).join(sub);
+    if (path.length < 2) continue;
+    const whole = String.raw`(?<!(?<!\\)\w)` + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + String.raw`(?!\w)`;
+    out = out.replace(new RegExp(whole, 'g'), () => sub);
   }
   return out;
 }
@@ -83,12 +89,12 @@ export class RunLog {
     const line = redact(JSON.stringify({ ts, event: name, ...data }), this.paths);
     this.lines?.push(line);
     if (this.file) appendFileSync(this.file, line + '\n', PRIVATE_FILE);
-    const detail = redact(Object.entries(data).map(([k, v]) => `${k}=${short(v)}`).join(' '), this.paths);
+    // Each value is redacted before it is cut short, so a cut never leaves half a machine path behind (#121).
+    const detail = redact(Object.entries(data).map(([k, v]) => `${k}=${short(redact(text(v), this.paths))}`).join(' '), this.paths);
     this.print(`${ts} ${name}${detail ? ' ' + detail : ''}\n`);
   }
 }
 
-function short(v: unknown): string {
-  const s = typeof v === 'string' ? v : JSON.stringify(v);
-  return s === undefined ? 'undefined' : s.length > 300 ? s.slice(0, 300) + '…' : s;
-}
+const text = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v) ?? 'undefined');
+
+const short = (s: string): string => (s.length > 300 ? s.slice(0, 300) + '…' : s);
