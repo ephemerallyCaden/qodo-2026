@@ -21,8 +21,9 @@ import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
   BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery,
-  parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
+  parseQuizAnswer, parseQuizFlag, parseQuizStart, parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
 } from './guard.js';
+import type { QuizRoutes } from './quiz.js';
 import { watchState, type StateWatcher } from './watch.js';
 
 export interface ServerOptions {
@@ -80,6 +81,12 @@ export interface ServerOptions {
   tour?: () => Promise<TourView>;
   /** Onboarding O5: records the tour as seen. Without it, `POST /api/tour-seen` answers 501 (after its body is checked). */
   tourSeen?: () => Promise<TourView>;
+  /**
+   * #203: the quiz (src/server/quiz.ts). Without it, the /api/quiz/* routes answer 501. Bodies and queries are
+   * checked here before it sees them; its answers map to 200, 409 (unknown head), 404 (no such file, session
+   * or quiz) or 400 (any other refusal).
+   */
+  quiz?: QuizRoutes;
   /** Test seam: how long one diff may take (default DIFF_TIMEOUT_MS). */
   diffTimeoutMs?: number;
   /** Fallback poll for state changes, in ms (fs.watch is the fast path). */
@@ -215,6 +222,10 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
       },
     }],
     [API.tourSeen, { method: 'POST', handle: (req, res) => tourSeen(req, res) }],
+    [API.quizStart, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizStart, (q, b) => q.start(b)) }],
+    [API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
+    [API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
+    [API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
   ]);
 
   /** 200, 409 for a head that isn't the current one (refetch the fog), 404 for an id it doesn't have. */
@@ -277,6 +288,30 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
       clearTimeout(timer);
       res.off('close', gone);
     }
+  }
+
+  /** #203: a quiz answer's status (see ServerOptions.quiz). */
+  const quizStatus = (r: { ok: boolean; error?: string; head?: string | undefined }) => (r.ok ? 200 : r.head !== undefined ? 409 : r.error?.startsWith('no-such-') ? 404 : 400);
+
+  /** #203: one quiz write. The body is checked exactly before the quiz module sees it; refusals are fixed text. */
+  async function quizPost<B>(req: IncomingMessage, res: ServerResponse, parse: (v: unknown) => B | null,
+    run: (q: QuizRoutes, body: B) => Promise<{ ok: boolean; error?: string; head?: string | undefined }>): Promise<void> {
+    const parsed = await jsonBody(req, res, 'quiz requests');
+    if (parsed === undefined) return;
+    const body = parse(parsed);
+    if (!body) return sendJson(res, 400, { ok: false, error: 'not a quiz request' });
+    if (!o.quiz) return sendJson(res, 501, { ok: false, error: 'the quiz is not available' });
+    const r = await run(o.quiz, body);
+    sendJson(res, quizStatus(r), r);
+  }
+
+  /** #203: a file's lines at HEAD for pointing at a line, under what may be sent to the agent. */
+  async function quizFile(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const q = parseDiffQuery(req.url ?? '');
+    if (!q) return sendJson(res, 400, { ok: false, error: 'expected exactly fileId=<file id> and at=<full commit id>' });
+    if (!o.quiz) return sendJson(res, 501, { ok: false, error: 'the quiz is not available' });
+    const r = await o.quiz.file(q);
+    sendJson(res, quizStatus(r), r);
   }
 
   async function sendState(res: ServerResponse, name: string, missing: string): Promise<void> {

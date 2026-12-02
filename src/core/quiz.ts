@@ -8,6 +8,7 @@
 // without it, or once it can no longer hold with the questions left. A flagged question is replaced and
 // never counts, either way.
 import { QUIZ_MAX, QUIZ_MIN, type QuestionView } from './contract/quiz.js';
+import { sha256Hex } from './hash.js';
 import type { FileId } from './snapshot/types.js';
 
 /** One checked question (the §5 shape; agent-check.ts has dropped any whose cite doesn't hold). */
@@ -160,3 +161,46 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
 
 /** The prompts this quiz asked, flagged ones too: a retry's `avoid` (§6). */
 export const askedPrompts = (s: QuizState): string[] => s.asked.map((a) => s.pool[a.q]!.prompt);
+
+/** A file a quiz is about, as sent: its path and its lines at the quiz's head. */
+export interface QuizFile { path: string; lines: readonly string[] }
+
+/**
+ * The quiz's own check of a question before it is served, whatever wrote it (the bridge checks the same,
+ * §5): its cite names one of `files`, its range is in bounds (1-based, inclusive, at most 40 lines) and
+ * holds a non-blank line, a choice question has four distinct choices and an answer among them, and in a
+ * change quiz or a debrief (`ranges` given) the cite meets a changed new-side hunk of its file.
+ */
+export function citeHolds(q: PoolQuestion, files: readonly QuizFile[], ranges?: ReadonlyMap<string, readonly (readonly [number, number])[]>): boolean {
+  const f = files.find((x) => x.path === q.cite.path);
+  if (!f) return false;
+  const { startLine: a, endLine: b } = q.cite;
+  if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a || b > f.lines.length || b - a + 1 > 40) return false;
+  if (!f.lines.slice(a - 1, b).some((l) => l.trim() !== '')) return false;
+  if (q.kind === 'choice') {
+    const c = q.choices;
+    if (!c || c.length !== 4 || new Set(c).size !== 4 || !Number.isInteger(q.answer) || q.answer! < 0 || q.answer! > 3) return false;
+  }
+  if (!ranges) return true;
+  return (ranges.get(f.path) ?? []).some(([s, e]) => a <= e && s <= b);
+}
+
+/**
+ * The new-side line ranges of a diff's hunks (1-based, inclusive), from their `@@ -a,b +c,d @@` headers:
+ * what a change quiz's cites must meet. A hunk that only deletes (`+c,0`) is the line it follows.
+ */
+export function newSideRanges(hunkHeaders: readonly string[]): [number, number][] {
+  const out: [number, number][] = [];
+  for (const h of hunkHeaders) {
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(h);
+    if (!m) continue;
+    const start = Number(m[1]);
+    const count = m[2] === undefined ? 1 : Number(m[2]);
+    const from = Math.max(1, start);
+    out.push([from, Math.max(from, start + count - 1)]);
+  }
+  return out;
+}
+
+/** A question's id in quiz-flags.json (§3): the hash of its prompt, so a flag holds no question text. */
+export const questionHash = (q: Pick<PoolQuestion, 'prompt'>): string => sha256Hex(q.prompt);

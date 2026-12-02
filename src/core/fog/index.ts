@@ -480,3 +480,24 @@ export function applyQuizPass(base: FogBase, chart: ChartState, pass: QuizPass):
   const clears = withEntry(base, chart.clears, { fileId: pass.fileId, at: pass.at });
   return clears ? { ok: true, chart: { ...chart, clears } } : { ok: false, error: 'no such file at that head' };
 }
+
+/** What changed in a file since its latest quiz pass (#203, U2): diff `base..head` over `path`, plus `oldPath` as in UnseenRange. */
+export interface ChangeSinceClear { path: string; oldPath: string | null; base: Sha }
+
+/**
+ * The change quiz's range (#203, U2): for a file that was cleared and has since dropped back to haze, the
+ * commit of its latest quiz pass and its path there. Null when no file at HEAD has that id, it was never
+ * cleared in the window, it is still clear (nothing changed), or it is fogged (a change nobody reviewed
+ * comes first: review, then a quiz on the whole file).
+ */
+export function changeSinceClear(base: FogBase, chart: ChartState, fileId: FileId): ChangeSinceClear | null {
+  const i = base.files.findIndex((f) => f.id === fileId);
+  if (i < 0) return null;
+  const r = reviewedThrough(base, chart);
+  const cleared = r.cleared[i]!;
+  if (cleared < 0 || fileFog(base, i, r.reviewed[i]!, cleared).state !== 'haze') return null;
+  const path = base.files[i]!.path;
+  const n = [...base.names.values()].flat().find((x) => x.file === i && x.from <= cleared && cleared <= x.to);
+  const taken = n !== undefined && base.files.some((f) => f.path === n.path);
+  return { path, oldPath: n && n.path !== path && !taken ? n.path : null, base: base.shaAt.get(cleared)! };
+}
