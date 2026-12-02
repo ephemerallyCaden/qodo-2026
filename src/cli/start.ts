@@ -104,7 +104,7 @@ export async function runStart(argv: string[], io: Io, ctl: StartControl = {}): 
     say(scanLine(scanned));
     const hooks = await offerHooks(io, ask, answers.hooks, ctl.hookPaths);
     if (hooks !== null && hooks !== answers.hooks) saveStartAnswers(dir, { ...answers, hooks });
-    await offerAi({ commonDir: repo.commonDir, ask, say });
+    await offerAi({ dir, ask, say });
     say('Your repo is a star system now: opening the map…');
   } catch (e) {
     return failure(e, io);
