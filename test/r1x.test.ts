@@ -133,6 +133,20 @@ describe('PR #286 round 1 (Qodo)', () => {
   });
 });
 
+describe('PR #286 round 2 (Qodo)', () => {
+  const footerLen = (t: string) => t.split('\n').filter((l) => /^\[\d+ (more changed files?|older commits?)/.test(l)).reduce((n, l) => n + l.length + 1, 0);
+
+  it('charges the per-file listing\'s "N more files" line, so the budget holds (cb31b072)', () => {
+    // Long paths, so the list keeps few files and leaves out the rest; every kept diff cut, by a 6-digit count.
+    const body = ['@@ -0,0 +1,150000 @@', ...Array.from({ length: 150_000 }, () => '+')];
+    const big = Array.from({ length: 16 }, (_, i): R1xFile => ({ path: `${String(i).padStart(2, '0')}/${'p'.repeat(200)}.ts`, oldPath: null, status: 'new', added: 150_000, removed: 0, body }));
+    const r = renderR1x(input([commit([...big, ...Array.from({ length: 9_999 }, (_, i) => added(`zz/s${i}.ts`, 1, 1))])]));
+    expect(r.text.startsWith('### All 1 commits, shown per file')).toBe(true);
+    expect(r.text).toMatch(/^- \[\.\.\. \d+ more files with smaller changes not shown\]$/m);
+    expect(r.text.length - footerLen(r.text)).toBeLessThanOrEqual(R1X_BUDGET);
+  });
+});
+
 describe('fairCap', () => {
   it('is the largest cap whose cut bodies fit the room together', () => {
     const bodies = [['a'.repeat(9)], ['b'.repeat(99)], null];

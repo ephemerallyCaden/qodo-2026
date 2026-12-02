@@ -200,10 +200,12 @@ export function renderR1x(input: R1xInput): R1xText {
     omitted = files.length - keep.length;
     files = keep.sort((x, y) => byCodepoint(x.path, y.path));
   }
-  const cap = fairCap(files.map((f) => f.body), R1X_BUDGET - overhead(files) - markerCost(files, true));
+  // The "N more files" line is charged too (Qodo PR #286 cb31b072).
+  const more = omitted > 0 ? `- [... ${plural(omitted, 'more file')} with smaller changes not shown]` : null;
+  const cap = fairCap(files.map((f) => f.body), R1X_BUDGET - overhead(files) - markerCost(files, true) - (more === null ? 0 : more.length + 1));
   const parts = [`### All ${commits.length} commits, shown per file (hunks in commit order)`, 'Files changed:'];
   for (const f of files) parts.push(mergedLine(f));
-  if (omitted > 0) parts.push(`- [... ${plural(omitted, 'more file')} with smaller changes not shown]`);
+  if (more !== null) parts.push(more);
   parts.push('');
   for (const f of files) parts.push(section(f, cap));
   parts.push('', ...footer(input));
