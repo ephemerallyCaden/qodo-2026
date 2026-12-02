@@ -269,7 +269,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     const got = await deps.bridge.chainHops({ files: files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, lines: [...f.lines] })), edges: pairs });
     if (!got.ok) {
-      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: 'excluded' };
+      // The bridge's own reason, as the quiz passes it on (Qodo dad521d7): a too-large call never reads "excluded".
+      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: isWhy(got.detail) ? got.detail : 'excluded' };
       return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
     }
     // Checked again by the bridge's own rule: every step a file that was sent, a real range in it, no file twice.

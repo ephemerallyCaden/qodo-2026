@@ -172,5 +172,8 @@ describe('#204 the call-chain routes', () => {
     expect((await post(AGENT_API.chainStart, { at: head, fileId: fileIdOf('api/app.ts') }, {})).status).toBe(401); // the R14 gates hold
     answer = () => ({ ok: false, reason: 'cap-reached' });
     expect((await start()).body).toEqual({ ok: false, error: 'unavailable', reason: 'cap-reached' });
+    // the bridge's own not-sendable reason is passed on, never flattened to excluded (as the quiz's, Qodo dad521d7)
+    answer = () => ({ ok: false, reason: 'not-sendable', detail: 'too-large' });
+    expect((await start()).body).toEqual({ ok: false, error: 'not-sendable', why: 'too-large' });
   });
 });
