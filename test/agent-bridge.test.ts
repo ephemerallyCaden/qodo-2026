@@ -256,7 +256,7 @@ describe('cache, coalescing and consent', () => {
   it('a hit costs nothing; the key changes with the blob, the model and the round, and holds the prompt version', async () => {
     const { bridge, dir, fake } = await setup(['quiz-ok']);
     await bridge.quizQuestions(dir, quizInput());
-    expect(cacheFiles(dir)).toEqual([`${sha256Hex(`quiz|quiz.1|haiku|${BLOB}||0`)}.json`]);
+    expect(cacheFiles(dir)).toEqual([`${sha256Hex(`quiz|quiz.1|haiku|${SAMPLE_PATH}|${BLOB}||0`)}.json`]); // the path is in the key (Qodo 839869cc)
     const hit = await bridge.quizQuestions(dir, quizInput());
     expect(hit).toMatchObject({ ok: true, cached: true, model: 'claude-haiku-4-5-20251001' });
     expect(fake.calls).toHaveLength(1);
