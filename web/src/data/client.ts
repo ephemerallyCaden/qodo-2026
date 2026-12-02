@@ -10,12 +10,14 @@ import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { TourView } from '../../../src/core/contract/tour.js';
+import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStart, QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
 import { checkCrew, checkCrewDetail } from '../crew/check.js';
 import { checkDebris, checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail, checkDrones } from '../drones/check.js';
+import { checkQuizAnswer, checkQuizFile, checkQuizFlag, checkQuizStart } from '../mission/check.js';
 import { checkBeaconResult, checkBeacons } from '../model/beacons.js';
 import { checkChartResult, checkDiff, checkFog, checkLayout, checkTreeSource, checkUnseen, type Checked } from '../model/validate.js';
 import { checkTour, checkTourResult } from '../tour/check.js';
@@ -27,6 +29,18 @@ export class ViewError extends Error {
   constructor(readonly title: string, readonly detail: readonly string[] = []) {
     super([title, ...detail].join('\n'));
   }
+}
+
+/**
+ * #203: the quiz routes (docs/contracts/agent-bridge.md §7). Refusals come back as answers, never thrown;
+ * a generation takes 10–25 s, and nothing here is ever prefetched (it costs an agent call).
+ */
+export interface QuizClient {
+  start(body: QuizStart): Promise<QuizStartResult>;
+  answer(body: QuizAnswerBody): Promise<QuizAnswerResult>;
+  flag(body: QuizFlagBody): Promise<QuizFlagResult>;
+  /** A file's lines at the head the view shows, for pointing at a line. */
+  file(fileId: FileId, at: Sha): Promise<QuizFileResult>;
 }
 
 export interface DataClient {
@@ -73,6 +87,8 @@ export interface DataClient {
   tour?(): Promise<TourView | null>;
   /** Onboarding O5: records that the tour was seen (it ended, finished or skipped); null as for `tour`, a refusal thrown. */
   tourSeen?(): Promise<TourView | null>;
+  /** #203: missions. Absent where there is no quiz (the dev fixtures): the view says missions need `commet open`. */
+  quiz?: QuizClient;
 }
 
 const HINTS: Record<number, string> = {
@@ -201,6 +217,12 @@ export function serverClient(token: string): DataClient {
       const r = parseChecked(got.text, 'tour answer', API.tourSeen, checkTourResult);
       if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
       return r.tour;
+    },
+    quiz: {
+      start: (body) => answer(API.quizStart, API.quizStart, 'quiz', checkQuizStart, JSON.stringify(body)),
+      answer: (body) => answer(API.quizAnswer, API.quizAnswer, 'quiz answer', checkQuizAnswer, JSON.stringify(body)),
+      flag: (body) => answer(API.quizFlag, API.quizFlag, 'quiz answer', checkQuizFlag, JSON.stringify(body)),
+      file: (fileId, at) => answer(`${API.quizFile}?${new URLSearchParams({ fileId, at })}`, API.quizFile, 'file', checkQuizFile),
     },
     follow(onEvent, onStatus) {
       const abort = new AbortController();
