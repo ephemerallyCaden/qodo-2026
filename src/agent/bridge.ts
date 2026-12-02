@@ -11,9 +11,10 @@ import {
   type ChainInput, type ChainResult, type DebriefInput, type DrillInput, type DrillResult, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput,
   type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
+import { CommetError } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
-import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache } from '../state/agent.js';
+import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache, type CacheEntry } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
 import { findAgentCli, refusesRequiredFlag, tooOldMemo } from './find.js';
 import { fenceFile, hasSecret, MAX_SEND_TOTAL, pathRefusal, sendableLines } from './send.js';
@@ -178,7 +179,22 @@ export interface BridgeDeps {
   home: string;
   /** The server's local date, YYYY-MM-DD (§3). */
   today: () => string;
+  /** One line for the terminal `commet open` runs in (a cache write that failed, #334); never a path. Default: stderr. */
+  warn?: (line: string) => void;
 }
+
+/** At most this many checked answers are kept in memory after their cache write failed (#334). */
+export const MAX_UNSAVED = 64;
+
+/**
+ * Why a cache write failed, for the terminal: a state error's own message (relative by construction), else
+ * the errno code. Never another error's message: Node's names the absolute path (Rule 2).
+ */
+const writeFailure = (e: unknown): string => {
+  if (e instanceof CommetError) return e.message;
+  const code = (e as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && /^E[A-Z0-9]{1,20}$/.test(code) ? code : 'an unknown error';
+};
 
 /** Each takes the call's AgentContext, or just its state dir (`<git-common-dir>/commet`). */
 export interface Bridge {
@@ -269,6 +285,13 @@ export function createBridge(deps: BridgeDeps): Bridge {
   const tooOld = tooOldMemo();
   const warnings = new Map<string, string>();
   const inflight = new Map<string, Promise<unknown>>();
+  const warn = deps.warn ?? ((line: string) => { process.stderr.write(`${line}\n`); });
+  /**
+   * Checked answers whose cache write failed (#334, Qodo 0d838c83), by state dir and cache key: the paid
+   * answer is still used, and asking again while this process runs is served from here, never paid twice.
+   * A drill plan is never cached, so it is never kept here either.
+   */
+  const unsaved = new Map<string, Omit<CacheEntry, 'schemaVersion'>>();
   let queue: Promise<unknown> = Promise.resolve();
   /** One agent call at a time per bridge. */
   const serial = <T>(fn: () => Promise<T>): Promise<T> => {
@@ -307,7 +330,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
 
   /** A cached answer for this job and model that still passes the checks (an older, laxer one is a miss and is replaced). */
   async function cached<T>(dir: string, job: Job<T>, model: string): Promise<Ran<T> | null> {
-    const hit = await readCache(dir, job.kind, keyFor(job as Job<unknown>, model));
+    const key = keyFor(job as Job<unknown>, model);
+    const hit = unsaved.get(`${dir}\0${key}`) ?? await readCache(dir, job.kind, key);
     const value = hit ? job.check(hit.output) : null;
     return hit && value !== null ? { ok: true, value, cached: true, model: hit.model } : null;
   }
@@ -374,10 +398,27 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if (warning) warnings.set(dir, warning);
       else warnings.delete(dir);
       // Only the checked value is kept (§3, Qodo e05888cf): a dropped question never reaches the cache.
-      if (!job.uncached) writeCache(dir, job.kind, keyFor(job as Job<unknown>, model), { output: job.toAnswer(value), model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
+      if (!job.uncached) keep(dir, job.kind, keyFor(job as Job<unknown>, model), { output: job.toAnswer(value), model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
       return { ok: true, value, cached: false, model: ran };
     }
     return fail('invalid-output', 'the agent gave no usable answer twice');
+  }
+
+  /**
+   * Caches a checked, paid answer. The cache is a nice-to-have (AGENTS.md Rule 8: optional never blocks
+   * required): a write that throws (a full disk, a read-only or symlinked folder) never loses the answer or
+   * fails the call. It is kept in memory instead, and the terminal is told why, by its code only.
+   */
+  function keep(dir: string, kind: AgentKind, key: string, entry: Omit<CacheEntry, 'schemaVersion'>): void {
+    const at = `${dir}\0${key}`;
+    unsaved.delete(at);
+    try {
+      writeCache(dir, kind, key, entry);
+    } catch (e) {
+      unsaved.set(at, entry);
+      while (unsaved.size > MAX_UNSAVED) unsaved.delete(unsaved.keys().next().value!);
+      warn(`commet: an agent answer was used, but it couldn't be saved to .git/commet/agent-cache (${writeFailure(e)}); it is kept in memory until commet open stops`);
+    }
   }
 
   /** The files as §9 allows them, fenced; or the refusal. */

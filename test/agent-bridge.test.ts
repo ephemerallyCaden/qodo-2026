@@ -24,10 +24,11 @@ const quizInput = (o: Partial<QuizInput> = {}): QuizInput => ({ fileId: 'f_01234
 async function setup(results: (AgentExecResult | string)[], o: { consent?: 'granted' | 'declined' | false; cap?: number; model?: string; env?: Record<string, string>; help?: string; today?: () => string } = {}) {
   const { dir, home, cli } = agentHome();
   const fake = fakeExec(results, o.help);
-  const deps: BridgeDeps = { exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: cli, ...o.env }, home, today: o.today ?? (() => DAY) };
+  const warned: string[] = [];
+  const deps: BridgeDeps = { exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: cli, ...o.env }, home, today: o.today ?? (() => DAY), warn: (l) => { warned.push(l); } };
   const bridge = createBridge(deps);
   if (o.consent !== false) await writeAgentConfig(dir, o.consent ?? 'granted', { ...(o.cap ? { dailyCap: o.cap } : {}), ...(o.model ? { model: o.model } : {}) });
-  return { bridge, dir, home, cli, fake, deps };
+  return { bridge, dir, home, cli, fake, deps, warned };
 }
 
 const usage = (dir: string) => {
@@ -352,12 +353,14 @@ describe('state files (§3)', () => {
     writeFileSync(target, JSON.stringify({ schemaVersion: 'agent.1', consent: 'granted', dailyCap: 40, model: 'haiku' }));
     symlinkSync(target, join(t.dir, 'agent.json'));
     await expect(t.bridge.agentStatus(t.dir)).rejects.toMatchObject({ exitCode: 5 });
-    // A symlinked cache folder is never written through.
+    // A symlinked cache folder is never written through. The answer it was to hold was paid for, so it is still
+    // used, and the refusal reported (#334, Qodo 0d838c83): the cache never fails the call.
     const u = await setup(['quiz-ok']);
     mkdirSync(join(u.home, 'away'));
     symlinkSync(join(u.home, 'away'), join(u.dir, 'agent-cache'));
-    await expect(u.bridge.quizQuestions(u.dir, quizInput())).rejects.toMatchObject({ exitCode: 5 });
+    expect(await u.bridge.quizQuestions(u.dir, quizInput())).toMatchObject({ ok: true, cached: false });
     expect(readdirSync(join(u.home, 'away'))).toEqual([]);
+    expect(u.warned).toEqual([expect.stringContaining('state error: .git/commet/agent-cache is not a folder')]);
   });
 });
 
