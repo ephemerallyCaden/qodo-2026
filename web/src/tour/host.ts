@@ -83,6 +83,8 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
     ...(client.tour ? { seen: async () => (await client.tour!())?.seen ?? null } : {}),
     ...(client.tourSeen ? { markSeen: async () => { await client.tourSeen!(); } } : {}),
     ready: () => d.ready(),
-    idle: () => d.still() && d.view.selectedDrone === null && d.view.selectedPerson === null && d.view.debris.selected === null,
+    // the user is exploring once the camera moved, something is selected, or the legend or the directory view is open
+    idle: () => d.still() && d.view.selectedDrone === null && d.view.selectedPerson === null && d.view.debris.selected === null
+      && !shownBox(document.getElementById('help-panel')) && !shownBox(document.getElementById('tree')),
   };
 }
