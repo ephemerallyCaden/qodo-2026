@@ -1,0 +1,161 @@
+name: Mutation
+
+# Stryker mutation testing over the Rule 1–3 code (src/core, src/scan, src/attrib): it plants small bugs
+# (mutants) and counts how many the tests catch, a truer measure of agent-written tests than coverage.
+# Report-only (human, 2026-12-02): the score and the surviving mutants go to the job summary, and the score
+# never fails the job (stryker.config.mjs `thresholds.break: null`). Stryker itself failing does, and so
+# does a run that writes no report, so a broken setup can't pass as a report.
+on:
+  pull_request:
+    # Only PRs that touch the Rule 1–3 code, or this check's own files (so a PR changing them runs it).
+    paths:
+      - 'src/core/**'
+      - 'src/scan/**'
+      - 'src/attrib/**'
+      - '.github/workflows/mutation.yml'
+      - 'stryker.config.mjs'
+  # workflow_dispatch and schedule run only from the default branch's copy of this file: neither fires
+  # until this workflow is on main.
+  workflow_dispatch:
+    inputs:
+      mutate:
+        description: 'Files or globs to mutate, comma-separated, under src/core, src/scan or src/attrib (empty: all of them)'
+        required: false
+        default: 'src/core/classify.ts'
+  schedule:
+    - cron: '23 3 * * 1' # Mondays 03:23 UTC: all of the Rule 1–3 code
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stryker:
+    runs-on: ubuntu-latest
+    # A PR's run mutates only the files it changed; the weekly run, all ~10k lines of the three folders.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 120 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22 # Stryker 10 needs Node 22 or later
+          cache: npm
+      - run: npm ci
+
+      - name: Pick the files to mutate
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          INPUT: ${{ inputs.mutate }}
+        run: |
+          set -euo pipefail
+          default=src/core/classify.ts
+          all='src/core/**/*.ts,src/scan/**/*.ts,src/attrib/**/*.ts'
+          # --mutate takes comma-separated globs: a path holding anything else is refused, never dropped.
+          safe='^src/(core|scan|attrib)/[A-Za-z0-9._/-]+$'
+          files=()
+          case "$EVENT" in
+            pull_request)
+              git diff -z --name-only --diff-filter=d "$BASE...$HEAD" -- src/core src/scan src/attrib > "$RUNNER_TEMP/changed"
+              while IFS= read -r -d '' f; do
+                if [[ ! "$f" =~ $safe ]]; then echo "::error::can't pass this changed path to Stryker's --mutate: $f"; exit 1; fi
+                if [[ "$f" == *.ts ]]; then files+=("$f"); fi
+              done < "$RUNNER_TEMP/changed"
+              if [ ${#files[@]} -gt 0 ]; then
+                mutate=$(IFS=,; echo "${files[*]}"); why="the TypeScript this PR changes under src/core, src/scan and src/attrib"
+              else
+                mutate=$default; why="the default target: this PR changes no TypeScript under src/core, src/scan or src/attrib"
+              fi
+              ;;
+            workflow_dispatch)
+              mutate=${INPUT:-$all}; why=${INPUT:+as dispatched}; why=${why:-dispatched with no files: all of src/core, src/scan and src/attrib}
+              IFS=, read -r -a files <<< "$mutate"
+              for f in "${files[@]}"; do
+                if [[ ! "$f" =~ ^src/(core|scan|attrib)/[A-Za-z0-9._/*-]+$ || "$f" == *..* ]]; then
+                  echo "::error::not a file or glob under src/core, src/scan or src/attrib: $f"; exit 1
+                fi
+              done
+              ;;
+            *) mutate=$all; why="the weekly run: all of src/core, src/scan and src/attrib" ;;
+          esac
+          echo "mutate=$mutate" >> "$GITHUB_OUTPUT"
+          echo "why=$why" >> "$GITHUB_OUTPUT"
+          echo "Mutating $mutate ($why)"
+
+      - name: Run Stryker
+        id: stryker
+        env:
+          MUTATE: ${{ steps.pick.outputs.mutate }}
+        run: |
+          set -euo pipefail
+          # The vitest runner drives the repo's own Vitest, and imports one of its own too: npx installs that
+          # one at the repo's version, never a newer major. npx runs from an empty dir, so it installs all three
+          # packages (from the repo it would skip vitest, which the repo already has) and reads no repo .npmrc.
+          vitest=$(node -p "require('./node_modules/vitest/package.json').version")
+          cd "$(mktemp -d)"
+          npx --yes --ignore-scripts \
+            -p @stryker-mutator/core@10.1.1 -p @stryker-mutator/vitest-runner@10.1.1 -p "vitest@$vitest" \
+            -c 'cd "$GITHUB_WORKSPACE" && stryker run --mutate "$MUTATE"'
+
+      - name: Report the score and the surviving mutants
+        if: ${{ !cancelled() && steps.pick.outcome == 'success' }}
+        env:
+          MUTATE: ${{ steps.pick.outputs.mutate }}
+          WHY: ${{ steps.pick.outputs.why }}
+          STRYKER: ${{ steps.stryker.outcome }}
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const { MUTATE, WHY, STRYKER, GITHUB_STEP_SUMMARY } = process.env;
+          const out = ['### Mutation testing (report-only)', '', `Mutated ${MUTATE.split(',').map((f) => `\`${f}\``).join(', ')} (${WHY}).`, ''];
+          const done = (code) => { fs.appendFileSync(GITHUB_STEP_SUMMARY, `${out.join('\n')}\n`); process.exit(code); };
+          let report;
+          try {
+            report = JSON.parse(fs.readFileSync('reports/mutation/mutation.json', 'utf8'));
+          } catch {
+            out.push(`**No report:** Stryker ${STRYKER === 'success' ? 'passed but wrote no reports/mutation/mutation.json' : 'failed before writing one'}; see the Run Stryker step.`);
+            done(1);
+          }
+          const count = {};
+          const left = [];
+          for (const [file, { mutants }] of Object.entries(report.files)) {
+            for (const m of mutants) {
+              count[m.status] = (count[m.status] ?? 0) + 1;
+              if (m.status === 'Survived' || m.status === 'NoCoverage') left.push({ file, ...m });
+            }
+          }
+          const n = (s) => count[s] ?? 0;
+          const caught = n('Killed') + n('Timeout');
+          const pct = (a, b) => (b === 0 ? 'n/a' : `${(Math.floor((a * 1000) / b) / 10).toFixed(1)}%`);
+          out.push(`**Mutation score: ${pct(caught, caught + n('Survived') + n('NoCoverage'))}** (${caught} of ${caught + n('Survived') + n('NoCoverage')} mutants caught); of the mutants a test ran: ${pct(caught, caught + n('Survived'))}. It never fails this check.`, '',
+            '| Killed | Timeout | Survived | No coverage | Ignored (static) | Errors |', '|---|---|---|---|---|---|',
+            `| ${n('Killed')} | ${n('Timeout')} | ${n('Survived')} | ${n('NoCoverage')} | ${n('Ignored')} | ${n('CompileError') + n('RuntimeError')} |`, '');
+          const code = (s) => `<code>${String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\|/g, '&#124;').replace(/\s+/g, ' ').slice(0, 120)}</code>`;
+          const at = (m) => `${m.file}:${m.location.start.line}`;
+          left.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.location.start.line - b.location.start.line));
+          const SHOWN = 150;
+          if (left.length === 0) out.push('No surviving mutants.');
+          else {
+            out.push(`#### Surviving mutants (${left.length})`, '', '| Where | Mutator | Status | Replacement |', '|---|---|---|---|',
+              ...left.slice(0, SHOWN).map((m) => `| ${code(at(m))} | ${m.mutatorName} | ${m.status} | ${code(m.replacement ?? '')} |`));
+            if (left.length > SHOWN) out.push('', `…and ${left.length - SHOWN} more in the mutation-report artifact.`);
+          }
+          done(0);
+          EOF
+
+      - name: Upload the HTML report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-report
+          path: reports/mutation/
+          if-no-files-found: ignore
+          retention-days: 14
