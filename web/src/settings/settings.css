@@ -9,6 +9,16 @@
 #settings-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #settings-open canvas.icon { display: block; image-rendering: pixelated; }
 
+/* Click-only mode's buttons (T3, click-bar.ts): in the HUD's column, under the directory toggle, only when it's on. */
+#click-bar { display: none; }
+html[data-click-only] #click-bar { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+#click-bar .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: min(40ch, 40vw); }
+#click-bar .fly { display: grid; grid-template-columns: repeat(3, max-content); gap: 4px; }
+#click-bar button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 6px; cursor: pointer; touch-action: none;
+  font: calc(12px * var(--ui-k, 1))/1.35 var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+#click-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#click-bar button:active { border-color: var(--accent); }
+
 /* The dialog (S1): opaque, docked to the right under the HUD (--hud-bottom, ui/hud.ts; 0 before the HUD shows), so
    the map stays in view beside it and no HUD control is covered; it scrolls inside when it's taller than the room. */
 #settings { position: fixed; inset: calc(var(--hud-bottom, 0px) + 8px) 8px auto auto; margin: 0; box-sizing: border-box;

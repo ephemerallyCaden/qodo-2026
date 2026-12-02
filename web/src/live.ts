@@ -30,6 +30,7 @@ import { byId } from './ui/dom.js';
 import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
+import { clickOnly } from './settings/click-bar.js';
 import { Panel } from './ui/panel.js';
 import { DrillPanel } from './drill/panel.js';
 import { DailyChip, refreshOnWake } from './mission/daily.js';
@@ -429,6 +430,10 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     redraw();
   };
   hud.onPixelHeight = (h) => { pixelHeight = h; fit(); }; // the pixel pass clamps it
+  // T3: click-only mode hides the key hints (the help line), where the page shows one
+  const helpLine = view.showHelp;
+  view.showHelp = helpLine && !clickOnly.get();
+  clickOnly.subscribe((on) => { view.showHelp = helpLine && !on; redraw(); });
   view.reducedMotion = frozen();
   view.noFlashes = noFlashes.get();
   // S8: the accessibility settings' motion controls apply at once.

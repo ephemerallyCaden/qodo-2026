@@ -15,6 +15,7 @@ import { setAgentClient } from '../agent/consent.js';
 import { ViewError } from '../data/client.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
+import { clickBar } from '../settings/click-bar.js';
 import { SettingsDialog } from '../settings/dialog.js';
 import { byId } from '../ui/dom.js';
 import { onFontChange } from '../ui/font-pref.js';
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   const played = titleScreen(); // listening from the start: a press while the still loads plays once it's in
   const hud = new Hud();
   new SettingsDialog(); // the accessibility settings: the title card's link opens it before Play, the HUD's gear and the O key after
+  clickBar(byId('view')); // T3: click-only mode's buttons, in the HUD after Play
   let view: View;
   try {
     view = new DemoView(byId<HTMLCanvasElement>('view'), byId<HTMLCanvasElement>('labels'));

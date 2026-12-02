@@ -14,6 +14,7 @@ import { tokenFromHash } from './data/token.js';
 import { brokenHook, renderHook } from './hook.js';
 import { runLive } from './live.js';
 import { paintAll } from './ui/bitmap.js';
+import { clickBar } from './settings/click-bar.js';
 import { SettingsDialog } from './settings/dialog.js';
 import { byId } from './ui/dom.js';
 import { onFontChange } from './ui/font-pref.js';
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
   }
   const hud = new Hud();
   new SettingsDialog(); // the accessibility settings: the HUD's gear and the O key on the map open it
+  clickBar(byId('view')); // T3: click-only mode's buttons, shown when it's on
   if (typeof view === 'string') { hud.error('The view could not start.', [view]); return; }
   hud.show();
   const client = await chooseClient(params);

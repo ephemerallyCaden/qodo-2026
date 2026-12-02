@@ -55,6 +55,11 @@ const announceChanges: Spec<boolean> = { initial: true, valid: (v): v is boolean
 const reduceMotion: Spec<boolean | null> = { initial: null, valid: (v): v is boolean | null => v === null || isBool(v), apply: none };
 const pauseAnimation: Spec<boolean> = { initial: false, valid: isBool, apply: none };
 const noFlashes: Spec<boolean> = { initial: false, valid: isBool, apply: none };
+/** Tier 2 (T3, settings/click-bar.ts): click-only mode, shown as `html[data-click-only]`. */
+const clickOnly: Spec<boolean> = {
+  initial: false, valid: isBool,
+  apply: (v) => { if (v) document.documentElement.dataset['clickOnly'] = ''; else delete document.documentElement.dataset['clickOnly']; },
+};
 
 /** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
 const SPECS = {
@@ -63,6 +68,7 @@ const SPECS = {
   textSize, spacing, contrast,
   summaryDetail, announceChanges,
   reduceMotion, pauseAnimation, noFlashes,
+  clickOnly,
 };
 
 export type Prefs = { [K in keyof typeof SPECS]: (typeof SPECS)[K] extends Spec<infer T> ? T : never };

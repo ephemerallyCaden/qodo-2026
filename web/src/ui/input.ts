@@ -7,7 +7,7 @@ import type { FlyKey, RigInput } from '../camera/rig.js';
 export interface KeyBinding { keys: readonly string[]; does: string }
 
 /** The held fly keys, by physical key (`code`), with their names and what they do. */
-const FLY_KEYS: readonly (KeyBinding & { codes: readonly string[]; fly: FlyKey })[] = [
+export const FLY_KEYS: readonly (KeyBinding & { codes: readonly string[]; fly: FlyKey })[] = [
   { codes: ['KeyW', 'ArrowUp'], keys: ['W', '↑'], fly: 'forward', does: 'fly forward' },
   { codes: ['KeyS', 'ArrowDown'], keys: ['S', '↓'], fly: 'back', does: 'fly back' },
   { codes: ['KeyA', 'ArrowLeft'], keys: ['A', '←'], fly: 'left', does: 'fly left' },
@@ -15,9 +15,9 @@ const FLY_KEYS: readonly (KeyBinding & { codes: readonly string[]; fly: FlyKey }
   { codes: ['KeyR'], keys: ['R'], fly: 'up', does: 'rise' },
   { codes: ['KeyF'], keys: ['F'], fly: 'down', does: 'fall' },
 ];
-type Action = 'next' | 'previous' | 'release' | 'home';
+export type Action = 'next' | 'previous' | 'release' | 'home';
 /** The one-press keys, by the character they type (`key`), with their names and what they do. */
-const ACTION_KEYS: readonly (KeyBinding & { values: readonly string[]; action: Action })[] = [
+export const ACTION_KEYS: readonly (KeyBinding & { values: readonly string[]; action: Action })[] = [
   { values: [']', 'n'], keys: [']', 'N'], action: 'next', does: 'focus the next planet' },
   { values: ['[', 'p'], keys: ['[', 'P'], action: 'previous', does: 'focus the previous planet' },
   { values: ['Escape'], keys: ['Esc'], action: 'release', does: 'back to free flight' },
