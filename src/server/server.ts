@@ -274,6 +274,7 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
    * so nothing generates it on a GET or a prefetch. The body is checked before anything is read.
    */
   async function summary(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (!exactPath(req)) return sendJson(res, 400, { ok: false, error: 'takes no query' }); // as the agent consent route (Qodo PR #286 e8740aea)
     const parsed = await jsonBody(req, res, 'summary requests');
     if (parsed === undefined) return;
     const body = parseSummaryBody(parsed);

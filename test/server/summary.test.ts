@@ -90,6 +90,16 @@ describe('POST /api/summary', () => {
     expect(asked).toEqual([]);
   });
 
+  it('takes no query, as the agent consent route, before reading the body (e8740aea)', async () => {
+    asked.length = 0;
+    const body = JSON.stringify({ person: MATE, at: HEAD });
+    for (const path of [`${AGENT_API.summary}?person=${MATE}`, `${AGENT_API.summary}?`, `${AGENT_API.summary}#x`]) {
+      const r = await req(on.server.port, { method: 'POST', path, headers: on.auth, body });
+      expect([r.status, JSON.parse(r.body)], path).toEqual([400, { ok: false, error: 'takes no query' }]);
+    }
+    expect(asked).toEqual([]);
+  });
+
   it('takes JSON only, at most 4096 bytes, and only POST', async () => {
     const port = on.server.port;
     expect((await on.post({ person: MATE, at: HEAD }, { [TOKEN_HEADER]: on.token, 'content-type': 'text/plain' })).status).toBe(415);
