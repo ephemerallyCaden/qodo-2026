@@ -20,7 +20,6 @@ import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, pars
 import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
-import { AGENT_API } from '../../../src/core/contract/agent.js';
 import { checkDemoQuiz, demoQuiz } from './quiz.js';
 import { routeKey, unseenKey, type DemoSource } from './source.js';
 

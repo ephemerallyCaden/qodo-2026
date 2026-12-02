@@ -12,7 +12,6 @@ import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { TourView } from '../../../src/core/contract/tour.js';
-import { AGENT_API } from '../../../src/core/contract/agent.js';
 import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStartBody, QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';

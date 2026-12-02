@@ -28,7 +28,6 @@ import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
 import { helpParts, Legend } from './ui/legend.js';
 import { Panel } from './ui/panel.js';
-import { ensureAgentConsent } from './agent/consent.js';
 import { DailyChip, refreshOnWake } from './mission/daily.js';
 import { MissionPanel } from './mission/panel.js';
 import { missionFile } from './mission/target.js';
