@@ -31,6 +31,8 @@ export interface R1xFile {
    * to read this far (the file is listed, its diff said to be unread).
    */
   body: readonly string[] | null;
+  /** The commit's diff was cut inside this file: `body` is its start only, and the text says so. */
+  partial?: boolean;
 }
 
 export interface R1xCommit {
@@ -89,6 +91,7 @@ const headLine = (f: Pick<R1xFile, 'path' | 'oldPath'>) => `=== ${f.path}${f.old
 const fileLine = (f: R1xFile) => `- ${f.path} (${f.status}, +${f.added} -${f.removed})`;
 
 const UNREAD = "[this file's diff was not read: the commit's diff is too large]";
+const PARTIAL = "[... the rest of this file's diff was not read: the commit's diff is too large]";
 /** Room for one cut marker, newline included (a 6-digit count at most: DIFF_LIMITS.lines is 20,000). */
 const CUT_MARK = "[... 999999 more lines of this file's diff cut]".length + 1;
 
@@ -97,16 +100,30 @@ const CUT_MARK = "[... 999999 more lines of this file's diff cut]".length + 1;
  * marker per diff) come out of the budget before the cap is set, so the whole text stays within it, never
  * the ~50% over it a few hundred cut files could take it (the bridge refuses a summary input past 24,000).
  */
-function markerCost(bodies: readonly (readonly string[] | null)[], cut: boolean): number {
-  const unread = bodies.filter((b) => b === null).length * (UNREAD.length + 1);
-  return unread + (cut ? bodies.filter((b) => b !== null && b.length > 0).length * CUT_MARK : 0);
+function markerCost(files: readonly Pick<R1xFile, 'body' | 'partial'>[], cut: boolean): number {
+  const unread = files.filter((f) => f.body === null).length * (UNREAD.length + 1);
+  const partial = files.filter((f) => f.body !== null && f.partial).length * (PARTIAL.length + 1);
+  return unread + partial + (cut ? files.filter((f) => f.body !== null && f.body.length > 0).length * CUT_MARK : 0);
 }
 
-function section(f: Pick<R1xFile, 'path' | 'oldPath' | 'body'>, cap: number): string {
+function section(f: Pick<R1xFile, 'path' | 'oldPath' | 'body' | 'partial'>, cap: number): string {
   if (f.body === null) return [headLine(f), UNREAD].join('\n');
   const { lines, cut } = capBody(f.body, cap);
-  return [headLine(f), ...lines, ...(cut > 0 ? [`[... ${cut} more lines of this file's diff cut]`] : [])].join('\n');
+  // A partial diff never reads as a whole one (Qodo PR #286 c5f717db): what was read, then that the rest wasn't.
+  return [headLine(f), ...lines, ...(cut > 0 ? [`[... ${cut} more lines of this file's diff cut]`] : []), ...(f.partial ? [PARTIAL] : [])].join('\n');
 }
+
+/** A commit's own header line. */
+const commitHead = (c: R1xCommit, i: number, n: number) => `### Commit ${i + 1} of ${n}${c.merge ? ' (a merge: its diff against its first parent)' : ''}`;
+const NONE = '- (none after filtering)';
+
+/**
+ * What a commit's listing costs before any diff body, as it is written (Qodo PR #286 1b270cfd): its header
+ * (a merge's longer), "Files changed:", each file's list line and diff header, "(none after filtering)" for
+ * an empty one, and its two blank lines.
+ */
+const commitCost = (c: R1xCommit, i: number, n: number): number => commitHead(c, i, n).length + 1 + 'Files changed:'.length + 1
+  + (c.files.length === 0 ? NONE.length + 1 : 0) + 2 + c.files.reduce((m, f) => m + fileLine(f).length + headLine(f).length + 2, 0);
 
 /** The closing lines that count what isn't shown (Rule 1: counted, never silently dropped). */
 function footer(input: R1xInput): string[] {
@@ -117,7 +134,7 @@ function footer(input: R1xInput): string[] {
 }
 
 /** One file's changes across every commit, for the per-file listing. */
-interface Merged extends R1xFile { commits: number; statuses: R1xStatus[]; parts: (readonly string[] | null)[] }
+interface Merged extends R1xFile { commits: number; statuses: R1xStatus[]; parts: (readonly string[] | null)[]; partials: boolean[] }
 
 function mergeByPath(commits: readonly R1xCommit[]): Merged[] {
   const byPath = new Map<string, Merged>();
@@ -129,15 +146,17 @@ function mergeByPath(commits: readonly R1xCommit[]): Merged[] {
         m.removed += f.removed;
         m.statuses.push(f.status);
         m.parts.push(f.body);
+        m.partials.push(f.partial === true);
         m.commits += 1;
-      } else byPath.set(f.path, { ...f, commits: 1, statuses: [f.status], parts: [f.body] });
+      } else byPath.set(f.path, { ...f, commits: 1, statuses: [f.status], parts: [f.body], partials: [f.partial === true] });
     }
   }
   return [...byPath.values()].map((m) => {
-    const status: R1xStatus = m.statuses[0] === 'new' ? 'new' : m.statuses.at(-1) === 'deleted' ? 'deleted' : m.statuses[0]!;
+    // Gone by the end is "deleted", even when it was new first (Qodo PR #286 5500d99c); else new first is "new".
+    const status: R1xStatus = m.statuses.at(-1) === 'deleted' ? 'deleted' : m.statuses[0] === 'new' ? 'new' : m.statuses[0]!;
     // A part never read leaves the merged diff unread too: half a history reads as the whole one.
     const body = m.parts.some((p) => p === null) ? null : m.parts.flatMap((p) => p ?? []);
-    return { ...m, status, body };
+    return { ...m, status, body, partial: m.partials.some(Boolean) };
   }).sort((x, y) => byCodepoint(x.path, y.path));
 }
 
@@ -145,17 +164,18 @@ function mergeByPath(commits: readonly R1xCommit[]): Merged[] {
 export function renderR1x(input: R1xInput): R1xText {
   const { commits } = input;
   if (commits.length === 0) return { text: '', truncated: false, cap: null };
-  const listCost = commits.reduce((n, c) => n + 40 + c.files.reduce((m, f) => m + fileLine(f).length + headLine(f).length + 2, 0), 0);
+  const listCost = commits.reduce((n, c, i) => n + commitCost(c, i, commits.length), 0);
   if (listCost <= R1X_BUDGET * LIST_SHARE) {
-    const all = commits.flatMap((c) => c.files.map((f) => f.body));
+    const all = commits.flatMap((c) => c.files);
+    const bodies = all.map((f) => f.body);
     const room = R1X_BUDGET - listCost - markerCost(all, false);
-    const truncated = all.reduce((n, b) => n + lineLen(b), 0) > room;
-    const cap = truncated ? fairCap(all, R1X_BUDGET - listCost - markerCost(all, true)) : Infinity;
+    const truncated = bodies.reduce((n, b) => n + lineLen(b), 0) > room;
+    const cap = truncated ? fairCap(bodies, R1X_BUDGET - listCost - markerCost(all, true)) : Infinity;
     const parts: string[] = [];
     commits.forEach((c, i) => {
-      parts.push(`### Commit ${i + 1} of ${commits.length}${c.merge ? ' (a merge: its diff against its first parent)' : ''}`, 'Files changed:');
+      parts.push(commitHead(c, i, commits.length), 'Files changed:');
       for (const f of c.files) parts.push(fileLine(f));
-      if (c.files.length === 0) parts.push('- (none after filtering)');
+      if (c.files.length === 0) parts.push(NONE);
       parts.push('');
       for (const f of c.files) parts.push(section(f, cap));
       parts.push('');
@@ -180,8 +200,7 @@ export function renderR1x(input: R1xInput): R1xText {
     omitted = files.length - keep.length;
     files = keep.sort((x, y) => byCodepoint(x.path, y.path));
   }
-  const bodies = files.map((f) => f.body);
-  const cap = fairCap(bodies, R1X_BUDGET - overhead(files) - markerCost(bodies, true));
+  const cap = fairCap(files.map((f) => f.body), R1X_BUDGET - overhead(files) - markerCost(files, true));
   const parts = [`### All ${commits.length} commits, shown per file (hunks in commit order)`, 'Files changed:'];
   for (const f of files) parts.push(mergedLine(f));
   if (omitted > 0) parts.push(`- [... ${plural(omitted, 'more file')} with smaller changes not shown]`);

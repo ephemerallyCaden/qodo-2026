@@ -203,3 +203,51 @@ describe('a teammate with nothing sendable, or many commits', () => {
     expect(input.rendered).toContain('=== ui/nav.ts');
   });
 });
+
+describe('PR #286 round 1 (Qodo): what a commit\'s diff may never send', () => {
+  const TARGET = '/Users/someone/private/target-file';
+  let dir: string;
+  let head: string;
+  let shas: string[];
+  beforeAll(async () => {
+    dir = (await buildCrewRepo(realTempDir('commet-summary-'))).dir;
+    shas = [];
+    // a symlink to an absolute path, and a submodule (a gitlink), beside a plain file
+    await git(dir, ['update-index', '--add', '--cacheinfo', `160000,${'d'.repeat(40)},vendor-sub`]);
+    const { symlinkSync } = await import('node:fs');
+    symlinkSync(TARGET, join(dir, 'engine/link'));
+    shas.push(await commitAs(dir, ADA, 'links', { 'engine/plain.ts': 'export const plain = 1;\n' }));
+    // a rename out of test/golden/, edited a little
+    const golden = (last: number) => [...Array.from({ length: 20 }, (_, i) => `"secret-golden-${i}": ${i},`), `"last": ${last}`].join('\n') + '\n';
+    await commitAs(dir, ADA, 'golden in', { 'test/golden/snap.json': golden(1) });
+    await git(dir, ['mv', 'test/golden/snap.json', 'docs/snap.json']);
+    shas.push(await commitAs(dir, ADA, 'golden out', { 'docs/snap.json': golden(2) })); // a rename git pairs (20 of 21 lines the same)
+    // a commit past DIFF_LIMITS (20,000 lines): its big file is cut, and a binary after it is never read
+    const big = Array.from({ length: 25_000 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n';
+    shas.push(await commitAs(dir, ADA, 'huge', { 'engine/aa-big.ts': big, 'engine/zz-late.png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 0, 0xff]) }));
+    head = await scan(dir);
+  });
+
+  it('refuses a symlink and a submodule by git file mode: no target path, counted (aa70d506)', async () => {
+    const input = await summaryInput(dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error('refused');
+    expect(input.rendered).toContain('=== engine/plain.ts');
+    for (const never of [TARGET, 'engine/link', 'vendor-sub', 'd'.repeat(40)]) expect(input.rendered, never).not.toContain(never);
+  });
+
+  it("applies the exclusions to a rename's old path: nothing that came out of test/golden/ is sent (22e2b1d6)", async () => {
+    const input = await summaryInput(dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error('refused');
+    expect(input.rendered).not.toContain('secret-golden');
+    expect(input.rendered).not.toContain('docs/snap.json');
+    expect(input.rendered).not.toContain('test/golden');
+  });
+
+  it('marks the last file read before a cut partial, and never names a file past it (c5f717db, f010ea05)', async () => {
+    const input = await summaryInput(dir, { person: ADA_ID, at: head });
+    if ('ok' in input) throw new Error('refused');
+    expect(input.rendered).toContain('=== engine/aa-big.ts');
+    expect(input.rendered).toContain("[... the rest of this file's diff was not read: the commit's diff is too large]");
+    expect(input.rendered).not.toContain('zz-late');
+  });
+});

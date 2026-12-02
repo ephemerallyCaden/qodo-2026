@@ -104,6 +104,35 @@ describe('the whole text stays within the budget', () => {
   });
 });
 
+describe('PR #286 round 1 (Qodo)', () => {
+  const footerLen = (t: string) => t.split('\n').filter((l) => /^\[\d+ (more changed files?|older commits?)/.test(l)).reduce((n, l) => n + l.length + 1, 0);
+
+  it('says a partial diff is partial, inside the budget (c5f717db)', () => {
+    const r = renderR1x(input([commit([{ ...added('src/huge.ts', 400), partial: true }, added('src/small.ts', 2)])]));
+    expect(r.text).toContain("=== src/huge.ts\n");
+    expect(r.text).toContain("[... the rest of this file's diff was not read: the commit's diff is too large]");
+    expect(r.text.split('\n').filter((l) => l.startsWith("[... the rest of")).length).toBe(1); // only the partial one
+    expect(r.text.length - footerLen(r.text)).toBeLessThanOrEqual(R1X_BUDGET);
+  });
+
+  it("charges each commit's real header, a merge's and an empty one's included, so the budget holds (1b270cfd)", () => {
+    const merges = input(Array.from({ length: 60 }, (_, c) => commit(c % 3 === 0 ? [] : [added(`p/m${c}.ts`, 60)], true)));
+    const r = renderR1x(merges);
+    expect(r.text.startsWith('### Commit 1 of 60 (a merge: its diff against its first parent)')).toBe(true);
+    expect(r.text).toContain('- (none after filtering)');
+    expect(r.text.length - footerLen(r.text)).toBeLessThanOrEqual(R1X_BUDGET);
+  });
+
+  it('lists a file added and then deleted in the window as deleted (5500d99c)', () => {
+    // high churn, so the per-file listing keeps it
+    const gone = { path: 'gone/temp.ts', oldPath: null, status: 'deleted' as const, added: 0, removed: 400, body: ['@@ -1,400 +0,0 @@', ...Array.from({ length: 400 }, (_, i) => `-${i}`)] };
+    const commits = [commit([added('gone/temp.ts', 400)]), commit([gone]), ...MANY.commits];
+    const r = renderR1x(input(commits));
+    expect(r.text.startsWith('### All 42 commits, shown per file')).toBe(true);
+    expect(r.text).toMatch(/- gone\/temp\.ts \(deleted, \+400 -400, in 2 commits\)/);
+  });
+});
+
 describe('fairCap', () => {
   it('is the largest cap whose cut bodies fit the room together', () => {
     const bodies = [['a'.repeat(9)], ['b'.repeat(99)], null];

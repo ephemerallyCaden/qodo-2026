@@ -13,7 +13,7 @@ import { diffRefusal } from '../core/send-rules.js';
 import type { Commit, SnapshotV02 } from '../core/snapshot/types.js';
 import { SUMMARY_COMMITS } from '../core/summary-limits.js';
 import { checkedBullets } from '../core/teammate-summary.js';
-import { commitDiff } from '../scan/diff.js';
+import { commitDiff, type CommitDiff } from '../scan/diff.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { gitRunner, type Git } from '../scan/git.js';
 import { openFogSource } from './chart.js';
@@ -34,21 +34,27 @@ const STATUS: Record<DiffSection['status'], R1xStatus> = { added: 'new', modifie
 /** One commit's sendable files, and how many it left out (and whether any of those were secrets). */
 interface ReadCommit { commit: R1xCommit; leftOut: number; secret: boolean }
 
+/** git file modes whose "content" isn't a file's text: a symlink's is its target (maybe an absolute path), a submodule's a commit id. */
+const NOT_TEXT: ReadonlySet<string> = new Set(['120000', '160000']);
+const excludedPath = (p: string, binary: boolean) => exclusionOf(p, binary) !== null || GENERATED_DIRS.some((d) => p.startsWith(d));
+
 /**
  * One commit's sections as the renderer takes them. Counts come from the snapshot's numstat rows (exact
- * even past a cut); a file the scan excludes has no row and is left out with every §9 refusal. A file past
- * DIFF_LIMITS is listed with its diff unread.
+ * even past a cut). Left out and counted, never named or sent: a file the scan excludes, under
+ * test/golden/ or binary, by its path or (a rename) its old path; a symlink or a submodule (by git file
+ * mode); every §9 refusal; and every section past a cut, which was never read. The last section read
+ * before a cut is sent marked partial.
  */
-function readSections(c: Commit, sections: readonly DiffSection[], truncated: boolean): ReadCommit {
+function readSections(c: Commit, d: Pick<CommitDiff, 'sections' | 'truncated' | 'modes' | 'read'>): ReadCommit {
   const rows = new Map(c.files.map(([path, added, removed]) => [path, { added, removed }]));
   const files: R1xFile[] = [];
   let leftOut = 0;
   let secret = false;
-  // Past a cut, only the sections before the last one with hunks were read whole.
-  const lastRead = truncated ? sections.findLastIndex((s) => s.hunks.length > 0) : sections.length - 1;
-  sections.forEach((s, i) => {
+  d.sections.forEach((s, i) => {
+    if (i >= d.read) { leftOut++; return; } // past the cut: its name, kind and size were never read
+    const [from, to] = d.modes[i] ?? ['', ''];
     const lines = s.hunks.flatMap((h) => [h.header, ...h.lines]);
-    const excluded = exclusionOf(s.path, s.binary) !== null || GENERATED_DIRS.some((d) => s.path.startsWith(d));
+    const excluded = NOT_TEXT.has(from) || NOT_TEXT.has(to) || excludedPath(s.path, s.binary) || (s.oldPath !== null && excludedPath(s.oldPath, s.binary));
     const why: NotSendableWhy | null = diffRefusal(s.path, s.oldPath, lines, excluded);
     if (why !== null) {
       leftOut++;
@@ -57,17 +63,26 @@ function readSections(c: Commit, sections: readonly DiffSection[], truncated: bo
     }
     const row = rows.get(s.path);
     const counted = { added: lines.filter((l) => l.startsWith('+')).length, removed: lines.filter((l) => l.startsWith('-')).length };
-    files.push({ path: s.path, oldPath: s.oldPath, status: STATUS[s.status], ...(row ?? counted), body: i > lastRead ? null : lines });
+    const partial = d.truncated && i === d.read - 1;
+    files.push({ path: s.path, oldPath: s.oldPath, status: STATUS[s.status], ...(row ?? counted), body: lines, ...(partial ? { partial: true } : {}) });
   });
   return { commit: { merge: false, files }, leftOut, secret };
 }
 
+/**
+ * Every commit's sections. A commit whose diff can't be read (too large a listing, a patch that disagrees
+ * with it, a git failure) is shown with no files and its changed files counted as left out (Rule 1),
+ * never failing the whole summary.
+ */
 async function readCommits(git: Git, commits: readonly Commit[]): Promise<ReadCommit[]> {
   const out: ReadCommit[] = new Array(commits.length);
   for (let i = 0; i < commits.length; i += PARALLEL) {
     await Promise.all(commits.slice(i, i + PARALLEL).map(async (c, j) => {
-      const d = await commitDiff(git, c.sha);
-      out[i + j] = readSections(c, d.sections, d.truncated);
+      try {
+        out[i + j] = readSections(c, await commitDiff(git, c.sha));
+      } catch {
+        out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false };
+      }
     }));
   }
   return out;
@@ -90,11 +105,11 @@ export async function summaryInput(repoDir: string, q: SummaryBody): Promise<Sum
   const mine = teammateCommits(s, q.person);
   if (mine === null) return { ok: false, error: 'not-found' };
   const shown = mine.slice(-SUMMARY_COMMITS);
-  const read = await readCommits(gitRunner(repoDir), shown);
+  const got = await readCommits(gitRunner(repoDir), shown);
   const merges = new Set(await mergeShas(gitRunner(repoDir), shown));
-  const commits = read.map((r, i) => ({ ...r.commit, merge: merges.has(shown[i]!.sha) }));
-  const leftOut = read.reduce((n, r) => n + r.leftOut, 0);
-  if (commits.every((c) => c.files.length === 0)) return { ok: false, error: 'not-sendable', why: read.some((r) => r.secret) ? 'secret' : 'excluded' };
+  const commits = got.map((r, i) => ({ ...r.commit, merge: merges.has(shown[i]!.sha) }));
+  const leftOut = got.reduce((n, r) => n + r.leftOut, 0);
+  if (commits.every((c) => c.files.length === 0)) return { ok: false, error: 'not-sendable', why: got.some((r) => r.secret) ? 'secret' : 'excluded' };
   const rendered = renderR1x({ commits, leftOut, older: mine.length - shown.length }).text;
   const newest = shown.at(-1)!.sha;
   return { person: q.person, newestSha: newest, rendered, range: { from: shown[0]!.sha, to: newest, commits: shown.length } };

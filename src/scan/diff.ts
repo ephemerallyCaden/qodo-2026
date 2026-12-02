@@ -29,14 +29,15 @@ const CUT = Symbol('cut');
  * path, or two (source, destination) for a rename or copy. Every token ends with NUL; anything else
  * (an unknown status, a missing path, a cut-off record) is refused, never half-read (Rule 7).
  */
-export function parseRaw(out: string): RawPair[] {
+export function parseRaw(out: string, modes?: [from: string, to: string][]): RawPair[] {
   const tokens = out.split('\0');
   if (tokens.pop() !== '') throw new Error('raw diff listing is cut off');
   const pairs: RawPair[] = [];
   for (let i = 0; i < tokens.length;) {
-    const m = /^:[0-7]{6} [0-7]{6} ([0-9a-f]+) ([0-9a-f]+) ([AMDRT])\d*$/.exec(tokens[i++]!);
+    const m = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) ([AMDRT])\d*$/.exec(tokens[i++]!);
     if (!m) throw new Error('unexpected raw diff record');
-    const [, from, to, letter] = m as unknown as [string, string, string, string];
+    const [, fromMode, toMode, from, to, letter] = m as unknown as [string, string, string, string, string, string];
+    modes?.push([fromMode, toMode]); // #208: each pair's git file modes, in order (a symlink is 120000, a submodule 160000)
     const take = () => {
       const p = tokens[i++];
       if (p === undefined || p === '') throw new Error('raw diff record without its path');
@@ -141,7 +142,8 @@ export interface FileDiff { sections: DiffSection[]; truncated: boolean; shownLi
 export async function fileDiff(git: Git, base: Sha, at: Sha, paths: readonly string[], signal?: AbortSignal): Promise<FileDiff> {
   if (!isSha(base) || !isSha(at)) throw new Error('not a full object id');
   if (paths.length === 0 || paths.some((p) => p === '')) throw new Error('no path to diff');
-  return treeDiff(git, base, at, paths, MAX_RAW, signal);
+  const { sections, truncated, shownLines } = await treeDiff(git, base, at, paths, MAX_RAW, signal);
+  return { sections, truncated, shownLines };
 }
 
 /** A whole commit's listing larger than this is refused (about 40,000 files). */
@@ -152,13 +154,23 @@ const MAX_COMMIT_RAW = 4 * 1024 * 1024;
  * the scan reads the window (`--first-parent -m`), cut at DIFF_LIMITS like a file's diff. Every pair is
  * listed; past the cut a pair has no hunks and `truncated` is set.
  */
-export async function commitDiff(git: Git, at: Sha, signal?: AbortSignal): Promise<FileDiff> {
+/**
+ * A commit's diff for the summary: each section's git file modes (`modes[i]`, old then new; `000000` for a
+ * side that doesn't exist), and how many sections the patch reached (`read`): past a cut, the rest have no
+ * hunks because they weren't read, and the last one read may be partial.
+ */
+export interface CommitDiff extends FileDiff { modes: [from: string, to: string][]; read: number }
+
+export async function commitDiff(git: Git, at: Sha, signal?: AbortSignal): Promise<CommitDiff> {
   const base = (await firstParent(git, at, signal)) ?? emptyTreeFor(at);
-  return treeDiff(git, base, at, null, MAX_COMMIT_RAW, signal);
+  const modes: [string, string][] = [];
+  const d = await treeDiff(git, base, at, null, MAX_COMMIT_RAW, signal, modes);
+  return { ...d, modes, read: d.read };
 }
 
 /** The diff from `base` to `at`, over `paths` or (null) the whole tree. */
-async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] | null, maxRaw: number, signal?: AbortSignal): Promise<FileDiff> {
+async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] | null, maxRaw: number, signal?: AbortSignal,
+  modes?: [string, string][]): Promise<FileDiff & { read: number }> {
   if (!isSha(base) || !isSha(at)) throw new Error('not a full object id');
   const spec = ['--', ...(paths ?? [])];
   let raw = '';
@@ -166,8 +178,8 @@ async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] |
     raw += c;
     if (raw.length > maxRaw) throw new Error('raw diff listing too large');
   }, signal);
-  const pairs = parseRaw(raw);
-  if (pairs.length === 0) return { sections: [], truncated: false, shownLines: 0 };
+  const pairs = parseRaw(raw, modes);
+  if (pairs.length === 0) return { sections: [], truncated: false, shownLines: 0, read: 0 };
 
   let text = '';
   let newlines = 0;
@@ -193,5 +205,5 @@ async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] |
     for (const h of s.hunks) shownLines += h.lines.length;
     return { ...p, binary: s.binary, hunks: s.hunks };
   });
-  return { sections, truncated, shownLines };
+  return { sections, truncated, shownLines, read: patch.length };
 }
