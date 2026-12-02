@@ -33,6 +33,14 @@ These are the project's costliest mistakes, the most expensive first.
    allowlist. All 25 guard findings on #93, #150 and #237 hit denylist code, and none hit an allowlist
    (AGENTS.md, "Working efficiently").
 
+## Requirements
+
+The spec for a PR is the linked issue's `## Acceptance criteria` section, the issue it names with `Closes #N`.
+Treat each criterion there as a requirement. In the review, cite each one as met or missing, with the file and
+line that meets it or the gap. A criterion the PR description reports as met but the code doesn't meet is a
+Requirement gap. If no issue is linked, or the issue has no `## Acceptance criteria` section, say so once
+instead of guessing at requirements.
+
 ## Evidence bar
 
 - **Formulas.** Before you call a numeric or shader formula inverted, shifted or out of range, work out its
