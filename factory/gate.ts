@@ -33,6 +33,17 @@ export interface GateInput {
   head: string;
   /** The PR's label names. */
   labels: readonly string[];
+  /**
+   * The PR's issue events in GitHub's order (`event`, `label.name`, `actor.login`): who last applied each
+   * label. Qodo's labels count only when Qodo's bot applied them (Qodo PR #393 c63983a7).
+   */
+  events: readonly unknown[];
+  /**
+   * The head commit's statuses (`context`, `state`). `human-read` counts only with a `qodo-gate/human-read`
+   * success on the head: the workflow posts that receipt when the owner adds the label, so a later push
+   * needs a new read (Qodo PR #393 7a6d441c).
+   */
+  receipts: readonly unknown[];
   /** The PR's issue comments as GitHub's API returns them (`user.login`, `user.type`, `body`). */
   comments: readonly unknown[];
   /** `owner/repo` and the PR number: the export must be this PR's. */
@@ -41,8 +52,13 @@ export interface GateInput {
 }
 
 export const QODO_BOT = 'qodo-code-review[bot]';
-/** Only the human adds it, after reading the PR; it lets a High (or unknown) Merge Risk pass. */
+/**
+ * Only the human adds it, after reading the PR. With its receipt on the head it lets a High (or unknown)
+ * Merge Risk pass, and stands for the human's approval of a dismissed High finding.
+ */
 export const HUMAN_READ = 'human-read';
+/** The status context of the receipt the workflow posts on the head when the owner adds human-read. */
+export const READ_RECEIPT = 'qodo-gate/human-read';
 /**
  * Qodo adds it when a PR matches its approval policy (no Medium-or-higher finding, a src/server/** guard,
  * never on a skip). Supporting evidence only: it counts a Medium Merge Risk as Low, never replaces the review check.
@@ -86,16 +102,34 @@ export interface Risk {
  * the label carries no commit and may be a push behind. A `Risk:` label that isn't one readable level,
  * or two that disagree, is unknown.
  */
-export function mergeRisk(comments: readonly unknown[], labels: readonly string[], head: string, slug: string): Risk {
+export function mergeRisk(comments: readonly unknown[], labels: readonly string[], events: readonly unknown[], head: string, slug: string): Risk {
   const fromComment = commentRisk(comments, head, slug);
   const tagged = labels.filter((l) => /^risk:/i.test(l));
   if (!tagged.length) return fromComment;
+  const unverified = tagged.filter((l) => appliedBy(events, l) !== QODO_BOT);
+  if (unverified.length) return { level: null, why: `Merge Risk label ${unverified.map(quoted).join(', ')} not applied by Qodo` };
   const levels = new Set(tagged.map((l) => RISK_LABEL.exec(l)?.[1] ?? 'unreadable'));
   const [label] = levels as Set<RiskLevel | 'unreadable'>;
   if (levels.size > 1 || label === 'unreadable') return { level: null, why: `unreadable Merge Risk label ${tagged.map(quoted).join(', ')}` };
   if (!fromComment.level || fromComment.level === label) return { level: label!, why: `Merge Risk ${label!}` };
   const higher = RANK[fromComment.level] > RANK[label!] ? fromComment.level : label!;
   return { level: higher, why: `Merge Risk ${higher} (the label says ${label!}, Qodo's comment on ${short(head)} ${fromComment.level}; the higher counts)` };
+}
+
+/** Who applied label `name` last, if it is still on: the actor of its last `labeled` event with no `unlabeled` after it. */
+export function appliedBy(events: readonly unknown[], name: string): string | null {
+  let who: string | null = null;
+  for (const e of events) {
+    if (!isObject(e) || !isObject(e['label']) || e['label']['name'] !== name) continue;
+    if (e['event'] === 'labeled') who = isObject(e['actor']) && typeof e['actor']['login'] === 'string' ? e['actor']['login'] : null;
+    else if (e['event'] === 'unlabeled') who = null;
+  }
+  return who;
+}
+
+/** The human read this head: the label is on and the head carries the workflow's read receipt. */
+export function humanRead(g: Pick<GateInput, 'labels' | 'receipts'>): boolean {
+  return g.labels.includes(HUMAN_READ) && g.receipts.some((r) => isObject(r) && r['context'] === READ_RECEIPT && r['state'] === 'success');
 }
 
 /**
@@ -175,9 +209,11 @@ interface Finding { id: string; title?: unknown; action_level: string; attributi
  * the head is pending. Everything else fails, each reason listed.
  */
 export function evaluateGate(g: GateInput): GateResult {
-  const risk = mergeRisk(g.comments, g.labels, g.head, g.slug);
-  const labels = new Set(g.labels);
-  const tier: Tier = risk.level === 'Low' ? 'low' : risk.level === 'Medium' ? (labels.has(QODO_APPROVED) ? 'low' : 'medium') : 'high';
+  const risk = mergeRisk(g.comments, g.labels, g.events, g.head, g.slug);
+  // Supporting evidence only, and only as Qodo's own label.
+  const approved = g.labels.includes(QODO_APPROVED) && appliedBy(g.events, QODO_APPROVED) === QODO_BOT;
+  const read = humanRead(g);
+  const tier: Tier = risk.level === 'Low' ? 'low' : risk.level === 'Medium' ? (approved ? 'low' : 'medium') : 'high';
   let o: unknown;
   try {
     o = JSON.parse(g.findings);
@@ -205,14 +241,20 @@ export function evaluateGate(g: GateInput): GateResult {
     const title = typeof f.title === 'string' ? `: ${f.title.replace(/\p{Cc}+/gu, ' ').slice(0, 120)}` : '';
     fails.push(`${SEVERITY.get(f.action_level)!} finding ${f.id.slice(0, 8)} is unsettled (${f.attribution_status})${title}`);
   }
-  if (tier === 'high' && !labels.has(HUMAN_READ)) {
-    fails.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}: the human reads this PR first and adds the ${HUMAN_READ} label`);
+  // AGENTS.md: dismissing an action_required finding needs the human's approval (Qodo PR #393 988ae540).
+  const dismissedHighs = q.findings.filter((f) => f.action_level === 'action_required' && f.attribution_status === 'dismissed');
+  if (!read) {
+    for (const f of dismissedHighs) fails.push(`High finding ${f.id.slice(0, 8)} was dismissed: the human approves that by reading this head and adding the ${HUMAN_READ} label`);
+  }
+  if (tier === 'high' && !read) {
+    fails.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}: the human reads this head first and adds the ${HUMAN_READ} label`);
   }
   if (fails.length) return { verdict: 'fail', reasons: fails, tier, waiting: !reviewed && !skipped };
 
   const low = q.findings.filter((f) => SEVERITY.get(f.action_level) === 'Low' && OPEN.has(f.attribution_status)).length;
   const reasons = [`Qodo review run ${String(reviewed!.run_id)} (${String(reviewed!.review_effort)}) completed on ${short(g.head)}`, 'no unsettled High or Medium finding'];
   if (low) reasons.push(`${low} Low finding${low === 1 ? '' : 's'} open, listed for the human (never blocks)`);
+  if (dismissedHighs.length) reasons.push(`${dismissedHighs.length} dismissed High finding${dismissedHighs.length === 1 ? '' : 's'}, approved by the human's read (${HUMAN_READ})`);
   if (tier === 'low') reasons.push(risk.level === 'Low' ? risk.why : `${risk.why}, counted Low by the "${QODO_APPROVED}" label`);
   else if (tier === 'medium') reasons.push(`${risk.why}: a pass, flagged for the lead`);
   else reasons.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}, read by the human (${HUMAN_READ})`);
@@ -226,8 +268,12 @@ export const GATE_USAGE = `usage: agent-runner gate --pr <N> [--json] [--github 
 The qodo gate's verdict for PR N's current head: Qodo's review of that commit, its findings and its
 Merge Risk, and the PR's labels (AGENTS.md "Definition of done"). Reads Qodo and GitHub only.
 Merge Risk comes from Qodo's "Risk: <Level>" label, else its summary comment (the higher if they disagree).
-A High or unknown Merge Risk fails until the PR has the ${HUMAN_READ} label, which only the human adds,
-after reading the PR; "${QODO_APPROVED}" (Qodo's own label) counts a Medium Merge Risk as Low.
+Qodo's labels count only when Qodo's bot applied them. A High or unknown Merge Risk, or a dismissed High
+finding, fails until the human has read the head: the ${HUMAN_READ} label (only the human adds it) and its
+${READ_RECEIPT} receipt on that commit, which the workflow posts when the owner adds the label (re-add
+it after a push). Until the workflow runs from main, the human posts that receipt themselves:
+  gh api --method POST repos/<owner/repo>/statuses/<head> -f state=success -f context=${READ_RECEIPT}
+"${QODO_APPROVED}" (Qodo's own label) counts a Medium Merge Risk as Low.
 exit 0 pass, 1 fail, 2 pending or bad usage
 `;
 
@@ -260,20 +306,26 @@ function parseArgs(argv: readonly string[]): { pr: number; json: boolean; github
   return a;
 }
 
-/** The PR's current head and labels, or a reason it couldn't be read. */
-function readPr(stdout: string): { head: string; labels: string[] } | null {
+/**
+ * The PR's current head, labels and the head's commit statuses (`statusCheckRollup`'s StatusContext
+ * entries, as `{context, state}` with GitHub's REST casing), or null if it couldn't be read.
+ */
+function readPr(stdout: string): { head: string; labels: string[]; receipts: { context: unknown; state: unknown }[] } | null {
   try {
-    const p = JSON.parse(stdout) as { headRefOid?: unknown; labels?: unknown };
-    if (typeof p.headRefOid !== 'string' || !SHA.test(p.headRefOid) || !Array.isArray(p.labels)) return null;
+    const p = JSON.parse(stdout) as { headRefOid?: unknown; labels?: unknown; statusCheckRollup?: unknown };
+    if (typeof p.headRefOid !== 'string' || !SHA.test(p.headRefOid) || !Array.isArray(p.labels) || !Array.isArray(p.statusCheckRollup)) return null;
     const labels = p.labels.map((l) => (isObject(l) ? l['name'] : undefined));
-    return labels.every((l) => typeof l === 'string') ? { head: p.headRefOid, labels: labels as string[] } : null;
+    const receipts = p.statusCheckRollup.filter((c) => isObject(c) && c['__typename'] === 'StatusContext')
+      .map((c) => ({ context: (c as Json)['context'], state: typeof (c as Json)['state'] === 'string' ? ((c as Json)['state'] as string).toLowerCase() : null }));
+    return labels.every((l) => typeof l === 'string') ? { head: p.headRefOid, labels: labels as string[], receipts } : null;
   } catch {
     return null;
   }
 }
+type Json = Record<string, unknown>;
 
-/** `gh api --paginate --slurp` pages of comments, flattened; null if unreadable. */
-function readComments(stdout: string): unknown[] | null {
+/** `gh api --paginate --slurp` pages (comments, events), flattened; null if unreadable. */
+function readPages(stdout: string): unknown[] | null {
   try {
     const pages = JSON.parse(stdout) as unknown;
     return Array.isArray(pages) && pages.every(Array.isArray) ? (pages as unknown[][]).flat() : null;
@@ -306,7 +358,7 @@ export async function gateCommand(argv: readonly string[], d: GateDeps): Promise
   }
   const cfg = defaults(d.home, cwd, cwd, slug);
   const gh = (args: string[]) => exec(cfg.gh, args, { cwd, env, timeoutMs: cfg.timeouts.gh });
-  const prArgs = ['pr', 'view', String(a.pr), '--repo', slug, '--json', 'headRefOid,labels'];
+  const prArgs = ['pr', 'view', String(a.pr), '--repo', slug, '--json', 'headRefOid,labels,statusCheckRollup'];
 
   const report = (head: string | null, r: GateResult): number => {
     if (a.json) d.print(`${JSON.stringify({ pr: a.pr, head, ...r })}\n`);
@@ -318,18 +370,23 @@ export async function gateCommand(argv: readonly string[], d: GateDeps): Promise
   const first = await gh(prArgs);
   const pr = first.code === 0 ? readPr(first.stdout) : null;
   if (!pr) return unread(null, `could not read PR #${a.pr} from GitHub${first.timedOut ? ' (timed out)' : ''}`);
-  const [qodo, comments] = await Promise.all([
+  const [qodo, comments, events] = await Promise.all([
     exec(cfg.qodo, ['read', 'pr-review-session', 'findings', '--pr-url', `https://github.com/${slug}/pull/${a.pr}`, '--extended', '--json'],
       { cwd, env, timeoutMs: cfg.timeouts.qodo }),
     gh(['api', '--paginate', '--slurp', `repos/${slug}/issues/${a.pr}/comments`]),
+    gh(['api', '--paginate', '--slurp', `repos/${slug}/issues/${a.pr}/events`]),
   ]);
   if (qodo.code !== 0) return unread(pr.head, `qodo read failed (${qodo.timedOut ? 'timed out' : qodo.error ? 'did not start' : `exit ${String(qodo.code)}`})`);
-  const thread = comments.code === 0 ? readComments(comments.stdout) : null;
+  const thread = comments.code === 0 ? readPages(comments.stdout) : null;
   if (!thread) return unread(pr.head, 'could not read the PR comments from GitHub');
+  const history = events.code === 0 ? readPages(events.stdout) : null;
+  if (!history) return unread(pr.head, 'could not read the PR events from GitHub');
   // The verdict is for the head both reads saw: a push in between makes it pending, never another commit's pass.
   const again = await gh(prArgs);
   const now = again.code === 0 ? readPr(again.stdout) : null;
   if (!now) return unread(pr.head, `could not re-read PR #${a.pr} from GitHub`);
   if (now.head !== pr.head) return report(now.head, { verdict: 'pending', reasons: [`the head moved from ${short(pr.head)} during the read`], tier: 'high', waiting: true });
-  return report(now.head, evaluateGate({ findings: qodo.stdout, head: now.head, labels: now.labels, comments: thread, slug, pr: a.pr }));
+  return report(now.head, evaluateGate({
+    findings: qodo.stdout, head: now.head, labels: now.labels, events: history, receipts: now.receipts, comments: thread, slug, pr: a.pr,
+  }));
 }

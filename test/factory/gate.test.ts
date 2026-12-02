@@ -20,10 +20,22 @@ const fixture = (name: string): unknown => JSON.parse(readFileSync(join(DIR, nam
 type Json = Record<string, unknown>;
 type Comment = { user: { login: string; type: string }; body: string };
 
-/** PR #230's last review: three findings, all settled (one High dismissed as a false positive). */
 const H230 = '5448eb71a336212da917b2067f7bac886380cf78';
-const clean = () => fixture('pr230-r4.findings.json') as Json & { findings: Json[]; review_runs: Json[] };
+type Export = Json & { findings: Json[]; review_runs: Json[] };
+/** PR #230's last review as exported: three findings, all settled, the High 9761c8da dismissed as a false positive. */
+const real230 = () => fixture('pr230-r4.findings.json') as Export;
+/** The same review with that High fixed (implemented) instead: settled, with no human approval needed. */
+function clean(): Export {
+  const o = real230();
+  o.findings[0]!['attribution_status'] = 'implemented';
+  return o;
+}
 const findingsOf = (o: { findings: Json[] }) => o.findings;
+const OWNER = 'ephemerallyCaden';
+const QODO_LABEL = /^(?:risk:|qodo approved$)/i;
+/** A `labeled` issue event, by Qodo's bot for Qodo's labels and by the owner otherwise, unless `by` says. */
+const labeled = (name: string, by = QODO_LABEL.test(name) ? 'qodo-code-review[bot]' : OWNER) => ({ event: 'labeled', label: { name }, actor: { login: by } });
+const RECEIPT = { context: 'qodo-gate/human-read', state: 'success' };
 
 /** A real Merge Risk comment moved onto `head` (its assessed-commit marker and link rewritten). */
 function riskOn(name: string, head: string): Comment[] {
@@ -37,9 +49,17 @@ const LOW = riskOn('pr230.comments.json', H230);
 const MEDIUM = riskOn('pr288.comments.json', H230);
 const HIGH = riskOn('pr245.comments.json', H230);
 
+/**
+ * The gate's input on PR #230's head. By default each label has its `labeled` event (see `labeled`), and
+ * `human-read` its receipt on the head; tests of those checks pass `events` or `receipts` themselves.
+ */
 function input(over: Partial<GateInput> & { export?: unknown } = {}): GateInput {
   const { export: o = clean(), ...rest } = over;
-  return { findings: typeof o === 'string' ? o : JSON.stringify(o), head: H230, labels: [], comments: LOW, slug: SLUG, pr: 230, ...rest };
+  const labels = rest.labels ?? [];
+  return {
+    findings: typeof o === 'string' ? o : JSON.stringify(o), head: H230, labels, comments: LOW, slug: SLUG, pr: 230,
+    events: labels.map((l) => labeled(l)), receipts: labels.includes('human-read') ? [RECEIPT] : [], ...rest,
+  };
 }
 
 // ----- the jq twin -----
@@ -70,6 +90,7 @@ const PROGRAM = HAS_JQ ? gateJq() : '';
 /** The workflow's own call (`--rawfile q`, `--slurpfile c`), with the same values passed directly. */
 function viaJq(g: GateInput): GateResult {
   const r = spawnSync('jq', ['-n', '--arg', 'q', g.findings, '--argjson', 'c', JSON.stringify(g.comments), '--argjson', 'labels', JSON.stringify(g.labels),
+    '--argjson', 'e', JSON.stringify(g.events), '--argjson', 'r', JSON.stringify(g.receipts),
     '--arg', 'head', g.head, '--arg', 'slug', g.slug, '--argjson', 'pr', String(g.pr), PROGRAM], { encoding: 'utf8' });
   expect(r.status, r.stderr).toBe(0);
   return JSON.parse(r.stdout) as GateResult;
@@ -98,10 +119,13 @@ describe('the review of the head (AGENTS.md "Working with Qodo")', () => {
     expect(reasonsOf(r)).toMatch(/Merge Risk Low/);
   });
 
-  it('counts dismissed and implemented findings as settled, and lists open Lows without blocking', () => {
+  it('counts implemented and dismissed findings as settled, and lists open Lows without blocking', () => {
     const o = clean();
     expect(findingsOf(o).map((f) => `${String(f['action_level'])} ${String(f['attribution_status'])}`))
-      .toEqual(['action_required dismissed', 'action_required implemented', 'remediation_recommended implemented']);
+      .toEqual(['action_required implemented', 'action_required implemented', 'remediation_recommended implemented']);
+    // An agent may dismiss a Medium itself (AGENTS.md).
+    findingsOf(o)[2]!['attribution_status'] = 'dismissed';
+    expect(gate(input({ export: o })).verdict).toBe('pass');
     for (const status of ['full_implementation', 'outdated', 'detected_after_merge']) {
       findingsOf(o)[1]!['attribution_status'] = status;
       expect(gate(input({ export: o })).verdict).toBe('pass');
@@ -218,7 +242,7 @@ describe('risk tiers (Qodo Merge Risk)', () => {
     ['Low', LOW, [], 'pass', 'low', /^Merge Risk Low$/],
     ['Medium: a pass, flagged', MEDIUM, [], 'pass', 'medium', /flagged for the lead/],
     ['Medium with "Qodo approved" counts Low', MEDIUM, ['Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label/],
-    ['High fails until the human reads it', HIGH, [], 'fail', 'high', /Merge Risk High: the human reads this PR first and adds the human-read label/],
+    ['High fails until the human reads it', HIGH, [], 'fail', 'high', /Merge Risk High: the human reads this head first and adds the human-read label/],
     ['High with human-read', HIGH, ['human-read'], 'pass', 'high', /Merge Risk High, read by the human \(human-read\)/],
     ['"Qodo approved" never lowers High', HIGH, ['Qodo approved'], 'fail', 'high', /Merge Risk High: the human reads/],
     ['unknown (no risk comment) is High', [], [], 'fail', 'high', /no Merge Risk assessed on 5448eb7, treated as High/],
@@ -238,8 +262,8 @@ describe('risk tiers (Qodo Merge Risk)', () => {
   it('reads the real comments: #288 is Medium overall though its blast radius part says High', () => {
     const real = fixture('pr288.comments.json') as Comment[];
     expect(real[0]!.body).toMatch(/<summary>Blast radius <code>🔴 High<\/code>/);
-    expect(mergeRisk(real, [], '39f59cb1f8651dbd81ef48c0a24734c958e0c529', SLUG)).toEqual({ level: 'Medium', why: 'Merge Risk Medium' });
-    expect(mergeRisk(fixture('pr245.comments.json') as Comment[], [], '82d5e88c0174e09e7d686c1b2afe433ca5736a89', SLUG).level).toBe('High');
+    expect(mergeRisk(real, [], [], '39f59cb1f8651dbd81ef48c0a24734c958e0c529', SLUG)).toEqual({ level: 'Medium', why: 'Merge Risk Medium' });
+    expect(mergeRisk(fixture('pr245.comments.json') as Comment[], [], [], '82d5e88c0174e09e7d686c1b2afe433ca5736a89', SLUG).level).toBe('High');
   });
 
   it.each<[string, Comment[], RegExp]>([
@@ -253,7 +277,7 @@ describe('risk tiers (Qodo Merge Risk)', () => {
     ['two levels in one block', LOW.map((c) => ({ ...c, body: c.body.replace('</summary>', '</summary><summary>Merge Risk <code>🔴 High</code></summary>') })), /unreadable Merge Risk/],
     ['a block without its end marker', LOW.map((c) => ({ ...c, body: c.body.replace('<!-- /qodo-describe-risk -->', '') })), /no Merge Risk assessed/],
   ])('treats %s as unknown, so High', (_, comments, why) => {
-    expect(mergeRisk(comments, [], H230, SLUG).why).toMatch(why);
+    expect(mergeRisk(comments, [], [], H230, SLUG).why).toMatch(why);
     const r = gate(input({ comments }));
     expect(r).toMatchObject({ verdict: 'fail', tier: 'high' });
   });
@@ -279,18 +303,57 @@ describe('risk tiers (Qodo Merge Risk)', () => {
   });
 });
 
+describe('who stands behind a label (Qodo PR #393 r1)', () => {
+  const HUMAN = 'ephemerallyCaden';
+  it.each<[string, Partial<GateInput>, GateResult['verdict'], GateResult['tier'], RegExp]>([
+    // c63983a7: Qodo's labels count only when Qodo's bot applied them.
+    ['a Risk: Low a person applied', { comments: [], labels: ['Risk: Low'], events: [labeled('Risk: Low', HUMAN)] }, 'fail', 'high',
+      /Merge Risk label "Risk: Low" not applied by Qodo, treated as High/],
+    ['a Risk label Qodo applied, then a person removed and re-added', { comments: [], labels: ['Risk: Low'],
+      events: [labeled('Risk: Low'), { event: 'unlabeled', label: { name: 'Risk: Low' }, actor: { login: HUMAN } }, labeled('Risk: Low', HUMAN)] },
+    'fail', 'high', /not applied by Qodo/],
+    ['a Risk label with no labeled event at all', { comments: [], labels: ['Risk: Low'], events: [] }, 'fail', 'high', /not applied by Qodo/],
+    ['"Qodo approved" a person applied counts for nothing', { comments: MEDIUM, labels: ['Qodo approved'], events: [labeled('Qodo approved', HUMAN)] },
+      'pass', 'medium', /^Merge Risk Medium: a pass/m],
+    // 7a6d441c: human-read stands for a read of this head only.
+    ['human-read with no receipt on the head (a push since)', { comments: HIGH, labels: ['human-read'], receipts: [] }, 'fail', 'high',
+      /Merge Risk High: the human reads this head first/],
+    ['a receipt that failed', { comments: HIGH, labels: ['human-read'], receipts: [{ ...RECEIPT, state: 'failure' }] }, 'fail', 'high', /reads this head first/],
+    ['a success under another context', { comments: HIGH, labels: ['human-read'], receipts: [{ context: 'qodo-gate', state: 'success' }] }, 'fail', 'high', /reads this head first/],
+    ['a receipt with the label removed since', { comments: HIGH, labels: [], receipts: [RECEIPT] }, 'fail', 'high', /reads this head first/],
+    ['the label and its receipt on the head', { comments: HIGH, labels: ['human-read'], receipts: [RECEIPT] }, 'pass', 'high', /read by the human \(human-read\)/],
+  ])('%s', (_, over, verdict, tier, reason) => {
+    const r = gate(input(over));
+    expect(r).toMatchObject({ verdict, tier });
+    expect(reasonsOf(r)).toMatch(reason);
+  });
+
+  it('a dismissed High needs the human\'s read of the head (988ae540): the real #230 export', () => {
+    const r = gate(input({ export: real230() }));
+    expect(r).toMatchObject({ verdict: 'fail', tier: 'low' });
+    expect(r.reasons).toEqual(['High finding 9761c8da was dismissed: the human approves that by reading this head and adding the human-read label']);
+    const read = gate(input({ export: real230(), labels: ['human-read'] }));
+    expect(read.verdict).toBe('pass');
+    expect(reasonsOf(read)).toMatch(/1 dismissed High finding, approved by the human's read/);
+    expect(gate(input({ export: real230(), labels: ['human-read'], receipts: [] })).verdict).toBe('fail');
+  });
+});
+
 describe('GATE_JQ', () => {
   // Every gate() call above also runs the workflow's jq; CI must not skip that silently.
   it.runIf(process.env['CI'])('has jq to check against in CI', () => expect(HAS_JQ).toBe(true));
   it('the workflow runs only read commands on the PR, never its code (AGENTS.md security, the lead\'s 2026-12-02 brief)', () => {
     const yml = readFileSync(WORKFLOW, 'utf8');
     const code = yml.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
-    expect(code).toMatch(/^ {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, labeled, unlabeled\]\n {4}branches: \[session\/week1, main\]$/m);
+    expect(code).toMatch(/^ {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]\n {4}branches: \[session\/week1, main\]$/m);
     expect(code).not.toMatch(/^ {2}pull_request:|actions\/checkout|^\s*-?\s*uses:|\bref:/m);
     // Same repository only: a fork's PR never spends the key.
     expect(code).toMatch(/github\.event_name == 'pull_request_target' &&\s+github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
-    // The job's own limit covers the wait.
+    // A retarget runs again (1967fe4a); other edits (title, body) don't.
+    expect(code).toMatch(/\(github\.event\.action != 'edited' \|\| github\.event\.changes\.base\.ref\.from\)/);
+    // The job's own limit covers the wait; a cancel never strands a pending head (d4219877).
     expect(Number(/timeout-minutes: (\d+)/.exec(code)![1])).toBeGreaterThanOrEqual(Number(/POLL_MINUTES: '(\d+)'/.exec(code)![1]) + 5);
+    expect(code).toMatch(/if: \(failure\(\) \|\| cancelled\(\)\) && steps\.pr\.outputs\.head != ''/);
     expect(code).toMatch(/^permissions: \{\}$/m);
     expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n/);
     expect(code).toMatch(/vars\.QODO_GATE == 'on'/);
@@ -301,8 +364,15 @@ describe('GATE_JQ', () => {
     expect(new Set(qodoCalls)).toEqual(new Set(['read', '--version)"']));
   });
 
+  it('says it runs only from the default branch (d3cceeb2)', () => {
+    const header = readFileSync(WORKFLOW, 'utf8').split('\non:')[0]!;
+    expect(header).toMatch(/Runs only once this file is on the default branch \(main\)/);
+    expect(header).not.toMatch(/runs this file as the base branch has it/);
+  });
+
   it.runIf(HAS_JQ)('is the program the workflow passes to jq', () => {
     const yml = readFileSync(WORKFLOW, 'utf8');
+    expect(yml).toMatch(/--slurpfile e "\$work\/events\.ndjson" --slurpfile r "\$work\/receipts\.ndjson"/);
     expect(yml).toMatch(/--arg head "\$HEAD_SHA" --arg slug "\$REPO" --argjson pr "\$PR" "\$GATE_JQ"/);
     expect(PROGRAM).toMatch(/^# The jq twin of factory\/gate\.ts evaluateGate/);
   });
@@ -315,6 +385,8 @@ const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: '', timed
 interface Scene {
   heads: string[];
   labels?: string[];
+  /** The head's commit statuses as `statusCheckRollup` gives them. */
+  rollup?: unknown[];
   findings?: string | ExecResult;
   comments?: unknown[];
 }
@@ -328,7 +400,10 @@ function fakeExec(s: Scene) {
     const name = cmd.split('/').at(-1);
     if (name === 'git') return ok('git@github.com:ephemerallyCaden/qodo-2026.git\n');
     if (name === 'qodo') return typeof s.findings === 'object' ? s.findings : ok(s.findings ?? JSON.stringify(clean()));
-    if (name === 'gh' && args[0] === 'pr') return ok(JSON.stringify({ headRefOid: heads.length > 1 ? heads.shift() : heads[0], labels: (s.labels ?? []).map((n) => ({ name: n })) }));
+    if (name === 'gh' && args[0] === 'pr') {
+      return ok(JSON.stringify({ headRefOid: heads.length > 1 ? heads.shift() : heads[0], labels: (s.labels ?? []).map((n) => ({ name: n })), statusCheckRollup: s.rollup ?? [] }));
+    }
+    if (name === 'gh' && args[0] === 'api' && args.at(-1)!.endsWith('/events')) return ok(JSON.stringify([(s.labels ?? []).map((l) => labeled(l)), []]));
     if (name === 'gh' && args[0] === 'api') return ok(JSON.stringify([s.comments ?? LOW, []]));
     return { code: 127, stdout: '', stderr: 'unexpected', timedOut: false };
   };
@@ -343,16 +418,20 @@ async function cli(argv: string[], s: Scene) {
   return { code, out: out.join(''), err: err.join(''), calls: f.calls };
 }
 
+const ROLLUP_RECEIPT = { __typename: 'StatusContext', context: 'qodo-gate/human-read', state: 'SUCCESS' };
+
 describe('npm run factory -- gate', () => {
   it('prints the verdict and exits 0 on a pass, reading only Qodo and GitHub', async () => {
     const r = await cli(['--pr', '230'], { heads: [H230] });
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/^qodo-gate #230 5448eb7: pass \(tier low\)\n {2}- Qodo review run 2167808/);
     expect(r.calls.map((c) => [c.cmd.split('/').at(-1), ...c.args.slice(0, 2)].join(' '))).toEqual([
-      'git remote get-url', 'gh pr view', 'qodo read pr-review-session', 'gh api --paginate', 'gh pr view',
+      'git remote get-url', 'gh pr view', 'qodo read pr-review-session', 'gh api --paginate', 'gh api --paginate', 'gh pr view',
     ]);
     expect(r.calls.find((c) => c.cmd.endsWith('qodo'))!.args).toEqual(
       ['read', 'pr-review-session', 'findings', '--pr-url', `https://github.com/${SLUG}/pull/230`, '--extended', '--json']);
+    expect(r.calls.filter((c) => c.args[0] === 'api').map((c) => c.args.at(-1))).toEqual([`repos/${SLUG}/issues/230/comments`, `repos/${SLUG}/issues/230/events`]);
+    expect(r.calls.find((c) => c.args[0] === 'pr')!.args).toContain('headRefOid,labels,statusCheckRollup');
     expect(r.calls.every((c) => !c.args.some((a) => /^(?:-X|--method|-f|--field)/.test(a)))).toBe(true);
   });
 
@@ -363,8 +442,10 @@ describe('npm run factory -- gate', () => {
     expect(r.calls.some((c) => c.cmd === 'git')).toBe(false);
   });
 
-  it('labels come from the PR: human-read lets a High pass', async () => {
-    expect((await cli(['--pr', '230'], { heads: [H230], comments: HIGH, labels: ['human-read'] })).code).toBe(0);
+  it('human-read lets a High pass only with its receipt on the head (statusCheckRollup)', async () => {
+    expect((await cli(['--pr', '230'], { heads: [H230], comments: HIGH, labels: ['human-read'], rollup: [ROLLUP_RECEIPT] })).code).toBe(0);
+    expect((await cli(['--pr', '230'], { heads: [H230], comments: HIGH, labels: ['human-read'] })).code).toBe(1);
+    expect((await cli(['--pr', '230'], { heads: [H230], comments: HIGH, labels: ['human-read'], rollup: [{ ...ROLLUP_RECEIPT, state: 'PENDING' }] })).code).toBe(1);
   });
 
   it('exits 2 while a review is running, and when the head moves during the read', async () => {
@@ -420,12 +501,17 @@ interface Step {
   /** The PR as `gh api repos/…/pulls/N` returns it on read 1, 2, …; the last one repeats. */
   prs?: Json[];
   comments?: unknown[];
+  /** The PR's issue events; by default one `labeled` event per label of the last PR read. */
+  events?: unknown[];
+  /** The head's commit statuses before the step runs, newest first; the stub adds each POST in front. */
+  statuses?: Json[];
   env?: Record<string, string>;
 }
 
 const prJson = (over: Json = {}): Json => ({
   head: { sha: H230, repo: { full_name: SLUG } }, base: { ref: 'session/week1' }, state: 'open', labels: [], ...over,
 });
+const named = (...names: string[]) => names.map((name) => ({ name }));
 const withRun = (run: Json) => {
   const o = clean();
   o.review_runs = [{ run_id: 9, commit_sha: H230, started_at: '2026-12-02T23:00:00Z', ...run }, ...o.review_runs.slice(1)];
@@ -433,6 +519,38 @@ const withRun = (run: Json) => {
 };
 const RUNNING = withRun({ status: 'started', review_effort: null });
 const DONE = clean();
+
+/** gh as the workflow calls it: GETs answered from the scene's files (through `--jq` with real jq), POSTs recorded. */
+const STUB_GH = `#!/bin/bash
+nth() { local n=$(( $(cat "$SIM/$1.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/$1.n"
+  while [ "$n" -gt 0 ] && [ ! -f "$SIM/$1.$n.json" ]; do n=$((n - 1)); done; [ "$n" -gt 0 ] && echo "$SIM/$1.$n.json"; }
+method=GET; jqx=""; ep=""; fields=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    api | --paginate | --slurp) ;;
+    --method) shift; method="$1" ;;
+    --jq) shift; jqx="$1" ;;
+    -f) shift; fields+=("$1") ;;
+    *) ep="$1" ;;
+  esac
+  shift
+done
+if [ "$method" = POST ]; then
+  for f in "\${fields[@]}"; do case "$f" in context=*) c="\${f#context=}" ;; state=*) s="\${f#state=}" ;; description=*) d="\${f#description=}" ;; target_url=*) u="\${f#target_url=}" ;; esac; done
+  printf '%s\\t%s\\t%s\\n' "$c" "$s" "$d" >> "$SIM/posts.tsv"
+  jq --arg c "$c" --arg s "$s" --arg u "$u" '[{context: $c, state: $s, target_url: $u}] + .' "$SIM/statuses.json" > "$SIM/statuses.new"
+  mv "$SIM/statuses.new" "$SIM/statuses.json"
+  exit 0
+fi
+case "$ep" in
+  */comments*) f="$SIM/comments.json" ;;
+  */events*) f="$SIM/events.json" ;;
+  */statuses*) f="$SIM/statuses.json" ;;
+  */pulls/*) f=$(nth pr) ;;
+  *) exit 9 ;;
+esac
+if [ -n "$jqx" ]; then jq -rc "$jqx" "$f"; else cat "$f"; fi
+`;
 
 /** Runs one step's `run:` script as the job would, and returns its exit code, statuses posted, output and reads. */
 function runStep(stepId: string, s: Step) {
@@ -445,25 +563,21 @@ function runStep(stepId: string, s: Step) {
     writeFileSync(path, text);
     if (exec) chmodSync(path, 0o755);
   };
+  const prs = s.prs ?? [prJson()];
   s.reads.forEach((r, i) => write(join(dir, `read.${i + 1}.json`), JSON.stringify(r)));
-  (s.prs ?? [prJson()]).forEach((p, i) => write(join(dir, `pr.${i + 1}.json`), JSON.stringify(p)));
-  write(join(dir, 'comments.ndjson'), (s.comments ?? LOW).map((c) => `${JSON.stringify(c)}\n`).join(''));
-  // Picks file <name>.<n>.json for call n of <counter>, else the highest one there is.
-  const nth = `nth() { local n=$(( $(cat "$SIM/$1.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/$1.n"
-  while [ "$n" -gt 0 ] && [ ! -f "$SIM/$2.$n.json" ]; do n=$((n - 1)); done; [ "$n" -gt 0 ] && echo "$SIM/$2.$n.json"; }\n`;
+  prs.forEach((p, i) => write(join(dir, `pr.${i + 1}.json`), JSON.stringify(p)));
+  write(join(dir, 'comments.json'), JSON.stringify(s.comments ?? LOW));
+  write(join(dir, 'events.json'), JSON.stringify(s.events ?? (prs.at(-1)!['labels'] as { name: string }[]).map((l) => labeled(l.name))));
+  write(join(dir, 'statuses.json'), JSON.stringify(s.statuses ?? []));
   write(join(bin, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n', true);
   write(join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', true);
-  write(join(bin, 'gh'), `#!/bin/bash\n${nth}case "$*" in
-  *"--method POST"*)
-    while [ $# -gt 0 ]; do case "$1" in state=*) st="\${1#state=}" ;; description=*) de="\${1#description=}" ;; esac; shift; done
-    printf '%s\\t%s\\n' "$st" "$de" >> "$SIM/posts.tsv" ;;
-  *"/comments"*) cat "$SIM/comments.ndjson" ;;
-  *"/pulls/"*) f=$(nth pr pr); if [[ "$*" == *--jq* ]]; then jq -r .head.sha "$f"; else cat "$f"; fi ;;
-  *) exit 9 ;;
-esac\n`, true);
-  write(join(home, '.qodo/bin/qodo'), `#!/bin/bash\n${nth}[ -n "$QODO_API_KEY" ] || exit 3
-f=$(nth qodo read) || exit 7
-cat "$f"\n`, true);
+  write(join(bin, 'gh'), STUB_GH, true);
+  write(join(home, '.qodo/bin/qodo'), `#!/bin/bash
+n=$(( $(cat "$SIM/read.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/read.n"
+[ -n "$QODO_API_KEY" ] || exit 3
+while [ "$n" -gt 0 ] && [ ! -f "$SIM/read.$n.json" ]; do n=$((n - 1)); done
+[ "$n" -gt 0 ] || exit 7
+cat "$SIM/read.$n.json"\n`, true);
   const script = join(dir, 'step.sh');
   write(script, block('run', `id: ${stepId}`));
   const out = join(dir, 'output');
@@ -473,14 +587,21 @@ cat "$f"\n`, true);
     encoding: 'utf8', timeout: 20_000, killSignal: 'SIGKILL',
     env: {
       PATH: `${bin}:${process.env['PATH'] ?? '/usr/bin:/bin'}`, HOME: home, SIM: dir, RUNNER_TEMP: dir,
-      REPO: SLUG, PR: '230', HEAD_SHA: H230, PREFIX: '', ACTION: 'synchronize', QODO_API_KEY: 'stub-key', QODO_BASE_URL: 'https://sdk.qodo.ai',
-      GATE_JQ: PROGRAM, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), RUN_URL: 'https://example.test/run',
-      POLL_SECONDS: '0', POLL_MINUTES: '25', ...s.env,
+      REPO: SLUG, PR: '230', HEAD_SHA: H230, BASE: 'session/week1', CONTEXT: 'qodo-gate', EVENT: 'pull_request_target', ACTION: 'synchronize',
+      LABEL: '', SENDER: OWNER, OWNER, EVENT_HEAD: H230, QODO_API_KEY: 'stub-key', QODO_BASE_URL: 'https://sdk.qodo.ai',
+      GATE_JQ: PROGRAM, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), RUN_ID: '100', RUN_URL: `https://github.com/${SLUG}/actions/runs/100`,
+      POLL_SECONDS: '0', CONFIRM_SECONDS: '0', POLL_MINUTES: '25', ...s.env,
     },
   });
   const read = (name: string) => { try { return readFileSync(join(dir, name), 'utf8'); } catch { return ''; } };
-  const posts = read('posts.tsv').split('\n').filter(Boolean).map((l) => l.split('\t') as [string, string]);
-  return { code: r.status, posts, log: r.stdout + r.stderr, output: read('output'), reads: Number(read('qodo.n') || 0) };
+  const all = read('posts.tsv').split('\n').filter(Boolean).map((l) => l.split('\t') as [string, string, string]);
+  const context = s.env?.['CONTEXT'] ?? 'qodo-gate';
+  return {
+    code: r.status, log: r.stdout + r.stderr, output: read('output'), reads: Number(read('read.n') || 0),
+    /** This run's `qodo-gate` (or report-only) statuses, as [state, description]. */
+    posts: all.filter(([c]) => c === context).map(([, st, d]) => [st, d]),
+    receipts: all.filter(([c]) => c === 'qodo-gate/human-read').map(([, st, d]) => [st, d]),
+  };
 }
 
 describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
@@ -505,6 +626,14 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     expect(r.reads).toBe(3);
   });
 
+  it('a label confirms with a second read too, so late findings count there as well (ba17cc28)', () => {
+    const late = clean();
+    findingsOf(late)[0]!['attribution_status'] = 'pending';
+    const r = runStep('gate', { reads: [DONE, late], env: { ACTION: 'labeled' } });
+    expect(r.posts.some(([state]) => state === 'success')).toBe(false);
+    expect(r.posts.at(-1)).toEqual(['failure', expect.stringMatching(/High finding 9761c8da is unsettled/)]);
+  });
+
   it('times out to failure "review incomplete", never success and never pending', () => {
     const r = runStep('gate', { reads: [RUNNING], env: { POLL_MINUTES: '0' } });
     expect(r.code).toBe(0);
@@ -514,12 +643,24 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     ]);
   });
 
-  it('a label posts at once when Qodo is done, so human-read takes effect straight away', () => {
-    const r = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: [{ name: 'human-read' }] })], env: { ACTION: 'labeled' } });
-    expect(r.reads).toBe(1);
-    expect(r.posts).toEqual([['success', expect.stringMatching(/^pass, tier high: /)]]);
-    const off = runStep('gate', { reads: [DONE], comments: HIGH, env: { ACTION: 'unlabeled' } });
-    expect(off.posts).toEqual([['failure', expect.stringMatching(/^fail, tier high: Merge Risk High: the human reads/)]]);
+  it('the owner\'s human-read posts a receipt on the head it read, and lets a High pass (7a6d441c)', () => {
+    const env = { ACTION: 'labeled', LABEL: 'human-read' };
+    const r = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: named('human-read') })], env });
+    expect(r.receipts).toEqual([['success', `read by ${OWNER} on 5448eb7`]]);
+    expect(r.reads).toBe(2);
+    expect(r.posts).toEqual([['pending', 'Qodo finished on 5448eb7; confirming its findings'], ['success', expect.stringMatching(/^pass, tier high: /)]]);
+    // Anyone else's label, or a label on a head pushed over since, leaves no receipt.
+    for (const over of [{ SENDER: 'someone-else' }, { EVENT_HEAD: 'f'.repeat(40) }]) {
+      const o = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: named('human-read') })], env: { ...env, ...over } });
+      expect(o.receipts).toEqual([]);
+      expect(o.posts.at(-1)).toEqual(['failure', expect.stringMatching(/^fail, tier high: Merge Risk High: the human reads this head first/)]);
+    }
+  });
+
+  it('a push after the human read leaves human-read without a receipt on the new head, so a High fails again', () => {
+    const r = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: named('human-read') })] });
+    expect(r.receipts).toEqual([]);
+    expect(r.posts.at(-1)).toEqual(['failure', expect.stringMatching(/the human reads this head first/)]);
   });
 
   it('a label while Qodo is still going waits like a push (it cancelled the push\'s wait)', () => {
@@ -527,11 +668,15 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     expect(r.posts.map(([state]) => state)).toEqual(['pending', 'pending', 'success']);
   });
 
-  it('a newer push: the head moved, so nothing marks the old one', () => {
-    const r = runStep('gate', { reads: [RUNNING], prs: [prJson(), prJson({ head: { sha: 'e'.repeat(40), repo: { full_name: SLUG } } })] });
+  it.each<[string, Json]>([
+    ['a newer push moved the head', prJson({ head: { sha: 'e'.repeat(40), repo: { full_name: SLUG } } })],
+    ['the PR was retargeted (1967fe4a)', prJson({ base: { ref: 'main' } })],
+    ['the PR was closed', prJson({ state: 'closed' })],
+  ])('marks nothing once %s', (_, later) => {
+    const r = runStep('gate', { reads: [RUNNING], prs: [prJson(), later] });
     expect(r.code).toBe(0);
     expect(r.posts).toEqual([['pending', 'waiting for Qodo on 5448eb7']]);
-    expect(r.log).toMatch(/the head moved to eeeeeee; not marking 5448eb7/);
+    expect(r.log).toMatch(/not marking 5448eb7 for session\/week1/);
   });
 
   it('fails after three failed qodo reads in a row, and on a missing key', () => {
@@ -544,16 +689,16 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     expect(k.reads).toBe(0);
   });
 
-  it('prefixes "report only: " on PRs into main', () => {
-    const r = runStep('gate', { reads: [DONE], env: { PREFIX: 'report only: ', ACTION: 'labeled' } });
-    expect(r.posts).toEqual([['success', expect.stringMatching(/^report only: pass, tier low/)]]);
+  it('PRs into main report under their own context, never `qodo-gate` (1967fe4a)', () => {
+    const r = runStep('gate', { reads: [DONE], prs: [prJson({ base: { ref: 'main' } })], env: { BASE: 'main', CONTEXT: 'qodo-gate (report only)', ACTION: 'labeled' } });
+    expect(r.posts.at(-1)).toEqual(['success', expect.stringMatching(/^pass, tier low/)]);
   });
 });
 
 describe.runIf(HAS_JQ)('the workflow\'s Read the PR step', () => {
   it.each<[string, Json, string]>([
-    ['an open same-repo PR into session/week1', prJson(), `head=${H230}\n`],
-    ['one into main reports only', prJson({ base: { ref: 'main' } }), `head=${H230}\nprefix=report only: \n`],
+    ['an open same-repo PR into session/week1', prJson(), `head=${H230}\nbase=session/week1\ncontext=qodo-gate\n`],
+    ['one into main reports under its own context', prJson({ base: { ref: 'main' } }), `head=${H230}\nbase=main\ncontext=qodo-gate (report only)\n`],
     ['a fork\'s PR: never spends the key', prJson({ head: { sha: H230, repo: { full_name: 'someone/qodo-2026' } } }), ''],
     ['a PR whose fork is gone', prJson({ head: { sha: H230, repo: null } }), ''],
     ['a closed PR', prJson({ state: 'closed' }), ''],
@@ -562,6 +707,25 @@ describe.runIf(HAS_JQ)('the workflow\'s Read the PR step', () => {
     const r = runStep('pr', { reads: [], prs: [pr] });
     expect(r.code).toBe(0);
     expect(r.output).toBe(output);
+    expect(r.posts).toEqual([]);
+  });
+});
+
+describe.runIf(HAS_JQ)('the workflow\'s failure mark (d4219877)', () => {
+  const status = (run: number) => ({ context: 'qodo-gate', state: 'pending', target_url: `https://github.com/${SLUG}/actions/runs/${run}` });
+  it.each<[string, Json[], boolean]>([
+    ['this run left the head pending', [status(100)], true],
+    ['an older run posted last', [status(90)], true],
+    ['nothing posted yet', [], true],
+    ['a newer run (the one that cancelled this) posted', [status(120)], false],
+  ])('%s', (_, statuses, marks) => {
+    const r = runStep('mark', { reads: [], statuses });
+    expect(r.code).toBe(0);
+    expect(r.posts).toEqual(marks ? [['failure', 'the gate run stopped before a verdict (cancelled, failed or timed out); see the run']] : []);
+  });
+
+  it('never marks a head that moved on', () => {
+    const r = runStep('mark', { reads: [], prs: [prJson({ head: { sha: 'e'.repeat(40), repo: { full_name: SLUG } } })] });
     expect(r.posts).toEqual([]);
   });
 });
