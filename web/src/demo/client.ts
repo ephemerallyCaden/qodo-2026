@@ -265,7 +265,9 @@ export function demoClient(source: DemoSource): DemoClient {
     const route = routeKey(DEMO_DEBRIEF, session);
     return has(route) ? baked(route, (t) => parseChecked(t, 'recorded debrief', SOURCE, checkDemoDebrief)) : null;
   };
-  const quiz = quizRoutes.length === 0 ? undefined : demoQuiz(recorded,
+  // missions exist with a recorded file quiz or a recorded debrief, either alone (Qodo 037a630d)
+  const debriefed = source.routes.some((r) => r.startsWith(`${DEMO_DEBRIEF}?`));
+  const quiz = quizRoutes.length === 0 && !debriefed ? undefined : demoQuiz(recorded,
     async () => (await Promise.all(quizRoutes.map((r) => baked(r, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz))))).map((q) => q.path).sort(),
     headNow,
     async (fileId) => {

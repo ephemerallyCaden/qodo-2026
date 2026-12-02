@@ -73,6 +73,17 @@ describe("the showcase's recorded debrief", () => {
     expect(cleared.every((id) => rec.files.some((f) => f.fileId === id))).toBe(true);
   });
 
+  it('has missions with only a recorded debrief, no recorded file quiz (Qodo 037a630d)', async () => {
+    const quizRoutes = Object.keys(d.manifest.routes).filter((r) => r.startsWith('/api/quiz/start?'));
+    expect(quizRoutes.length).toBeGreaterThan(0);
+    const files = Object.fromEntries([...new Set(Object.values(d.manifest.routes))].map((f) => [f, dataFile(d, f)]));
+    const only = memorySource({ ...d.manifest, routes: Object.fromEntries(Object.entries(d.manifest.routes).filter(([r]) => !quizRoutes.includes(r))) }, files);
+    const client = demoClient(only);
+    expect(client.quiz).toBeDefined();
+    const fog = await client.fog();
+    expect(await client.quiz!.start({ mode: 'debrief', at: fog.head, session: recording().session })).toMatchObject({ ok: true, mode: 'debrief', recorded: true });
+  });
+
   it('says which files have recordings for a session without one, and refuses another head', async () => {
     const client = demoClient(source());
     const quiz = client.quiz!;
