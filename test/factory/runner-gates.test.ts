@@ -929,3 +929,28 @@ describe('a timed-out npm test is retried once under the full-suite lock (#261)'
     expect(locked(w)).toHaveLength(0);
   });
 });
+
+describe('agent-runner wisdom --body-file --at (lead use: an earlier revision at an earlier commit)', () => {
+  it('checks the file as the issue\'s body, reads the code at --at, and prints the judge\'s cost; nothing is written', async () => {
+    const w = world();
+    w.addIssue(148, { body: 'The revised body.\n\n## Acceptance criteria\n1. New.\n' });
+    const file = join(w.root, 'original.md');
+    writeFileSync(file, 'Reads src/attrib/match.ts:109.\n\n## Acceptance criteria\n1. Old criterion.\n');
+    const old = 'a'.repeat(40);
+    w.wisdom = () => judgeOut({ wrong_assumptions: [], missing_criteria: [] }, { cost: 0.42 });
+    const out: string[] = [];
+    const d: CliDeps = {
+      exec: w.exec, clock: w.clock, env: { PATH: '/usr/bin', HOME: w.home }, cwd: w.repoDir, home: w.home, uid: 501, user: 'me',
+      node: '/n/node', script: join(w.root, 'dist/bin.js'), print: (t) => out.push(t), printErr: () => {},
+    };
+    expect(await main(['wisdom', '--issue', '148', '--body-file', file, '--at', old], d)).toBe(0);
+    const printed = JSON.parse(out.join('')) as Record<string, unknown>;
+    expect(printed).toMatchObject({ issue: 148, body: 'the --body-file', sha: old, judgeCostUsd: 0.42, result: { state: 'passed', reads: 2 } });
+    expect(w.callsTo('qodo').find((c) => c.args[2] === 'read-file')!.args).toEqual(expect.arrayContaining(['--ref', old, '--path', 'src/attrib/match.ts']));
+    expect(w.callsTo('claude').find((c) => c.args.includes('--json-schema'))!.input).toContain('1. Old criterion.');
+    expect(w.gitCalls('ls-remote')).toHaveLength(0);
+    expect(existsSync(join(w.commonDir, 'factory'))).toBe(false);
+    expect(await main(['tick', '--at', old], d)).toBe(2);
+    expect(await main(['wisdom', '--issue', '148', '--at', 'abc'], d)).toBe(2);
+  });
+});

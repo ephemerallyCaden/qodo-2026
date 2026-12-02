@@ -30,6 +30,8 @@ options:
   --base <branch>   session branch the PR targets (default: session/week1; never main)
   --github <o/r>    GitHub repo (default: from the origin remote)
   --interval <s>    install: seconds between ticks (default: 300)
+  --body-file <f>   with wisdom: check this text as the issue's body (e.g. a draft or an earlier revision)
+  --at <sha>        with wisdom: read the code at this commit (default: origin/<base>'s head)
 `;
 
 /** lockf's "lock is held" exit code (EX_TEMPFAIL with -t 0). */
@@ -70,10 +72,14 @@ interface Args {
   interval: number;
   seedThrough: number | null;
   maxCalls: number | null;
+  bodyFile: string | null;
+  at: string | null;
 }
 
 function parse(argv: readonly string[]): Args | string {
-  const a: Args = { command: '', dryRun: false, issue: null, repo: null, base: null, github: null, interval: 300, seedThrough: null, maxCalls: null };
+  const a: Args = {
+    command: '', dryRun: false, issue: null, repo: null, base: null, github: null, interval: 300, seedThrough: null, maxCalls: null, bodyFile: null, at: null,
+  };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
     const value = () => {
@@ -93,6 +99,10 @@ function parse(argv: readonly string[]): Args | string {
       } else if (x === '--max-calls') {
         a.maxCalls = Number(value());
         if (!Number.isInteger(a.maxCalls) || a.maxCalls < 0) return '--max-calls takes a whole number';
+      } else if (x === '--body-file') a.bodyFile = value();
+      else if (x === '--at') {
+        a.at = value();
+        if (!/^[0-9a-f]{40}$/.test(a.at)) return '--at takes a full commit SHA';
       } else if (x === '--repo') a.repo = value();
       else if (x === '--base') a.base = value();
       else if (x === '--github') a.github = value();
@@ -142,6 +152,8 @@ const OPTION_COMMANDS: [string, string, (a: Args) => boolean][] = [
   ['--issue', 'tick|wisdom', (a) => a.issue !== null],
   ['--seed-through', 'sweep', (a) => a.seedThrough !== null],
   ['--max-calls', 'sweep', (a) => a.maxCalls !== null],
+  ['--body-file', 'wisdom', (a) => a.bodyFile !== null],
+  ['--at', 'wisdom', (a) => a.at !== null],
 ];
 
 const exitCode = (o: Outcome) => (o.state === 'error' || o.state === 'preflight-failed' ? 1 : 0);
@@ -186,7 +198,8 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
       d.printErr(`agent-runner: wisdom needs --issue <N>\n${USAGE}`);
       return 2;
     }
-    return wisdomPreview(cfg, a.issue, { exec, clock: d.clock, env: d.env, print: d.print, printErr: d.printErr });
+    return wisdomPreview(cfg, { issue: a.issue, bodyFile: a.bodyFile === null ? null : resolve(d.cwd, a.bodyFile), at: a.at },
+      { exec, clock: d.clock, env: d.env, print: d.print, printErr: d.printErr });
   }
 
   // One run at a time (R1): re-run this tick or sweep under lockf, which the kernel releases if we crash.
