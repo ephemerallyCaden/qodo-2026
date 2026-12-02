@@ -123,11 +123,13 @@ So the server is added per user, in local scope.
    only once. (https://docs.qodo.ai/account-management/manage-api-keys)
 3. **Store the key in `~/.qodo`, mode 600.** The runner's sandboxes already deny reads of `~/.qodo`
    (`factory/sandbox.ts`), so the key gets the same OS-level protection as the CLI's login with no extra
-   config. `umask` sets the mode only for a new file, so `chmod` it every time, then check the mode:
+   config. Never write the key into an existing file: `umask` doesn't change its mode, and the key is
+   readable until a later `chmod` runs. Write it into a new file that `mktemp` creates at mode 600, then
+   rename that file over the old one. The old file and its mode go away whole:
    ```sh
-   (umask 077 && pbpaste > ~/.qodo/commet-mcp-key)   # after copying the key
-   chmod 600 ~/.qodo/commet-mcp-key
-   stat -f '%Lp' ~/.qodo/commet-mcp-key              # must print 600; if not, stop
+   tmp=$(mktemp ~/.qodo/commet-mcp-key.XXXXXX)        # a new, empty file, created at mode 600
+   pbpaste > "$tmp" && mv -f "$tmp" ~/.qodo/commet-mcp-key   # after copying the key
+   stat -f '%Lp' ~/.qodo/commet-mcp-key                # must print 600; if not, stop
    ```
    `qodo logout` or `qodo uninstall` may remove the file. The server then fails with a 401, so it fails
    closed; repeat this step.
@@ -192,7 +194,7 @@ Start `claude` from the main checkout as usual; there is nothing to export. Then
 - **The runner never gets the key.** Its sandboxes deny `~/.qodo`, its agent environment is an allowlist, and
   it ignores MCP config. Don't add the key to `local.json` or to the allowlist.
 - **Treat any change to `~/.claude/settings.json` or the helper script as a security change.**
-- **To rotate or revoke:** API Keys, find the key, revoke it. Then make a new key and redo step 3, `chmod` and
-  `stat` included.
+- **To rotate or revoke:** API Keys, find the key, revoke it. Then make a new key and redo step 3 as written,
+  never writing into the old file.
 - **To remove the server:** `claude mcp remove qodo-managed-tools --scope local`, then delete
   `~/.qodo/commet-mcp-key` and `~/.qodo/commet-mcp-headers.sh`.
