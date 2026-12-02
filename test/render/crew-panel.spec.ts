@@ -21,11 +21,13 @@ import { belowShip, placeShip, portholes, shipCorners } from '../../web/src/crew
 import { rasterText } from '../../web/src/labels/font.js';
 import { fontScale, labelBox } from '../../web/src/labels/overlay.js';
 import { systemModel } from '../../web/src/model/system.js';
+import { shipGlsl } from '../../web/src/render/ship-glsl.js';
 import { buildShip, MAX_ABOARD } from '../../web/src/render/ship-spec.js';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
 import { cli } from '../fixtures/cli.js';
 import { buildCrewRepo } from '../fixtures/crew/repo.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { overlaySeam, raceReload, sinceReady } from './reload-race.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const W = 1280, H = 720;
@@ -118,6 +120,40 @@ test('from the start view, clicking a porthole opens that crew member\'s own pan
   expect(bram).toContain('teammate');
   expect(bram).toContain('nav.ts2 touches');
   expect(bram).not.toContain('you, the captain');
+  expect(errors).toEqual([]);
+});
+
+/** In the ship's shaders only (hull and cap: ship-glsl.ts): how the draw seam knows a ship program. */
+const SHIP_MARK = 'uFlameL';
+/** The HUD line once the fixture's crew is aboard. */
+const ABOARD = 'crew: 6 aboard, 2 bot or agent authors left out';
+
+test('the draw seam is still keyed to the ship shader', () => {
+  expect(shipGlsl(buildShip(6)), `the seam finds ship programs by ${SHIP_MARK}; pick another of the ship shader's own names`).toContain(SHIP_MARK);
+});
+
+// #231: live.ts reloads the same scan on every event-stream connect, while the first load's crew refresh is still out
+// (reload-race.ts). Once the HUD says the crew is aboard, every frame draws the ship and a porthole click opens that
+// crew member's panel, through the reload's swap and while its own crew refresh is held 3 s (under the 10 s poll).
+test('#231: once the HUD says the crew is aboard, the ship stays drawn and a porthole click opens its panel, through the event stream\'s same-scan reload', async ({ page }) => {
+  const { server, layout } = await serve();
+  await page.setViewportSize({ width: W, height: H });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(overlaySeam, { mark: SHIP_MARK, hud: 'crew-hud' });
+  const race = await raceReload(page, '/api/crew', 3_000);
+  await page.goto(server.url);
+  await expect.poll(() => page.$eval('#crew-hud', (e) => e.textContent ?? ''), { timeout: 15_000 }).toBe(ABOARD);
+  await race.refreshed; // the reload's scene is swapped in, and its own crew refresh held
+  const inGap = !race.released();
+  const top = seatAt(layout, 6, 0);
+  await page.mouse.click(top.x, top.y);
+  await expect.poll(() => panelText(page), { timeout: 10_000 }).toContain('planets touched');
+  const got = await sinceReady(page, ABOARD, '/api/crew');
+  console.log(`#231 race: the click ${inGap ? 'landed while the reload\'s crew refresh was held' : 'came after the reload\'s crew refresh'}; frames since the HUD line ${JSON.stringify(got)}`);
+  expect(got?.afterSwap, 'frames drawn after the reload swapped its scene in').toBeGreaterThan(0);
+  expect(got?.without, 'frames drawn since the HUD said the crew is aboard without the ship').toBe(0);
   expect(errors).toEqual([]);
 });
 
