@@ -44,7 +44,8 @@ addSection({
     set.append(el('legend', undefined, 'Screen reader'));
     details = radios(set, 'Map description', 'settings-detail', SUMMARY_DETAILS, (v) => v,
       'What the map says it shows: full is the info lines, every planet\'s name, beacon notes and co-change links; brief is the info lines alone.');
-    announce = checkbox(set, 'Announce changes', 'Says each change as it happens: a focus, a chart, a live update. Off, the status line is still there to read.');
+    announce = checkbox(set, 'Announce changes',
+      'Says each change as it happens: a focus, a chart, a live update. Off stops spoken updates, including which planet is focused; the map description still describes it, and the status line is still there to read.');
     for (const i of details) i.addEventListener('change', () => { if (i.checked) report(summaryDetail.set(i.value as SummaryDetail), `the ${i.value} map description`); });
     announce.addEventListener('change', () => report(announceChanges.set(announce!.checked), 'announce changes'));
     show();
