@@ -4,6 +4,7 @@
 // the quiz engine and the demo (client-side) share it.
 import { canonicalJson } from './canonical-json.js';
 import type { AgentChain, AgentCite, AgentDrill, AgentHop, AgentQuestion, LineRange } from './contract/agent.js';
+import { CHAIN } from './contract/chain.js';
 import { sha256Hex } from './hash.js';
 
 export const MIN_QUESTIONS = 6;
@@ -287,9 +288,9 @@ export function checkSummary(answer: unknown, input: string): { ok: true; bullet
 
 export const MAX_SYMBOL = 80;
 export const MAX_WHY = 300;
-/** A chain's hops after its start (CHAIN in src/core/contract/chain.ts holds the same numbers). */
-export const MIN_HOPS = 2;
-export const MAX_HOPS = 6;
+/** A chain's hops after its start: CHAIN's (src/core/contract/chain.ts), the one source the view checks by too. */
+export const MIN_HOPS = CHAIN.minHops;
+export const MAX_HOPS = CHAIN.maxHops;
 
 const HOP_SCHEMA = {
   type: 'object',

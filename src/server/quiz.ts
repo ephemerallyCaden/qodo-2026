@@ -6,7 +6,7 @@
 // the pass with writeQuizPass once per cleared file at the quiz's own head (AGENTS.md Rule 6: fog clears
 // only when a question is answered). No route takes a file to clear.
 import { randomBytes } from 'node:crypto';
-import { chainProblem, questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
+import { chainProblem, MIN_HOPS, questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
 import { answerHop, chainDone, chainResult, hopView, startChain, type ChainState, type Step } from '../core/chain.js';
 import { CHAIN, type ChainAnswerBody, type ChainAnswerResult, type ChainStartBody, type ChainStartResult, type Home } from '../core/contract/chain.js';
 import { byCodepoint } from '../core/canonical-json.js';
@@ -267,7 +267,9 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       total += sendLength(sent.lines);
       files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha });
     }
-    if (files.length < 2) return { ok: false, error: 'no-chain' };
+    // Every hop is a different file than the start and each other (chainProblem): fewer than MIN_HOPS neighbours
+    // can make no chain that holds, so no call is spent on it (Qodo f04bc8b3).
+    if (files.length < 1 + MIN_HOPS) return { ok: false, error: 'no-chain' };
     const index = new Map(files.map((f, i) => [f.fileId, i]));
     const linked = new Set(edges.map((e) => `${e.from}\0${e.to}`));
     const pairs = edges.filter((e) => index.has(e.from) && index.has(e.to)).map((e): [number, number] => [index.get(e.from)!, index.get(e.to)!])

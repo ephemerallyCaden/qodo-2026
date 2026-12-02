@@ -4,7 +4,7 @@
 // answer. One call is in flight per bridge (one per server), and identical keys share one call.
 // Everything the agent returns is untrusted until src/core/agent-check.ts has re-checked it.
 import { homedir } from 'node:os';
-import { CHAIN_SCHEMA, checkChain, checkDrill, checkQuestions, checkSummary, DRILL_SCHEMA, MAX_DRILL_SPAN, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
+import { CHAIN_SCHEMA, checkChain, checkDrill, checkQuestions, checkSummary, DRILL_SCHEMA, MAX_DRILL_SPAN, MIN_HOPS, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
 import {
   AGENT_TIMEOUT_MS, DEFAULT_DAILY_CAP, DEFAULT_MODEL, PROMPT_VERSIONS,
   type AgentChain, type AgentConsent, type AgentDir, type AgentDrill, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
@@ -466,7 +466,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
     },
     async chainHops(d, i) {
       const dir = stateOf(d);
-      const ok = Array.isArray(i.files) && i.files.length >= 2 && i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines))
+      // a start and MIN_HOPS other files at least: with fewer, no chain could pass checkChain (Qodo f04bc8b3)
+      const ok = Array.isArray(i.files) && i.files.length >= 1 + MIN_HOPS && i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines))
         && Array.isArray(i.edges) && i.edges.every((e) => Array.isArray(e) && e.length === 2 && e.every((x) => Number.isSafeInteger(x) && x >= 0 && x < i.files.length));
       if (!ok) return refused(dir, fail('agent-error', 'bad chain input'));
       // Every path is named raw in the prompt (its intro and <imports>): one that could forge a line of it, or

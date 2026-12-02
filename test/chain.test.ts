@@ -5,7 +5,7 @@
 // wasn't sent is refused, retried once and then given up, never repaired.
 import { describe, expect, it } from 'vitest';
 import { createBridge, type BridgeDeps } from '../src/agent/bridge.js';
-import { chainProblem, checkChain } from '../src/core/agent-check.js';
+import { chainProblem, checkChain, MIN_HOPS } from '../src/core/agent-check.js';
 import { answerHop, chainResult, hits, hopView, startChain, type Step } from '../src/core/chain.js';
 import type { AgentExecResult, ChainInput } from '../src/core/contract/agent.js';
 import { CHAIN } from '../src/core/contract/chain.js';
@@ -159,6 +159,8 @@ describe('the bridge\'s chain kind', () => {
   it('refuses bad input before any call', async () => {
     const { bridge, dir, fake } = await setup(['chain-ok']);
     expect(await bridge.chainHops(dir, { ...input, files: input.files.slice(0, 1) })).toMatchObject({ ok: false, reason: 'agent-error' });
+    // fewer files than a start and MIN_HOPS hops: no chain can hold, so no call is spent (Qodo f04bc8b3)
+    expect(await bridge.chainHops(dir, { ...input, files: input.files.slice(0, MIN_HOPS), edges: [[0, 1]] })).toMatchObject({ ok: false, reason: 'agent-error' });
     expect(await bridge.chainHops(dir, { ...input, edges: [[0, 9]] })).toMatchObject({ ok: false, reason: 'agent-error' });
     expect(fake.calls).toHaveLength(0);
   });

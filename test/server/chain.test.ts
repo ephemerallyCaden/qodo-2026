@@ -14,6 +14,7 @@ import type { ChainAnswerResult, ChainStartResult, HopTarget } from '../../src/c
 import { fileIdOf } from '../../src/core/fog/index.js';
 import type { DirId } from '../../src/core/snapshot/types.js';
 import { MAX_SEND_TOTAL, type HeadBlob } from '../../src/agent/send.js';
+import { MIN_HOPS } from '../../src/core/agent-check.js';
 import { newToken } from '../../src/server/guard.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
@@ -36,6 +37,11 @@ const FILES: Record<string, string> = {
   // a name with a bidi override: it could forge a line of the prompt, so it is never sent (Qodo PR #286 0901c2ab)
   'db/odd\u202e.ts': 'export const odd = 1;\n',
   'db/alone.ts': 'export const lonely = 1;\n',
+  // a start with three neighbours of its own, for the send budget (api/app.ts's neighbourhood stays as it is)
+  'tools/cli.ts': "import { a } from './a.js';\nimport { b } from './b.js';\nimport { c } from './c.js';\nexport const all = [a, b, c];\n",
+  'tools/a.ts': 'export const a = 1;\n',
+  'tools/b.ts': 'export const b = 2;\n',
+  'tools/c.ts': 'export const c = 3;\n',
   'README.md': '# chain\n',
 };
 
@@ -136,17 +142,27 @@ describe('#204 the call-chain routes', () => {
     expect(await level('db/alone.ts')).toBe('fogged');
   });
 
-  it('sends neighbours only while they fit the bridge\'s one-call budget, the start always (Qodo 412789cd)', async () => {
-    // A reader that ignores §9's per-file cap: two ~100 KiB neighbours can't both go with the start.
+  it('sends neighbours only while they fit the bridge\'s one-call budget, the start always, skipping one that would pass it (Qodo 412789cd)', async () => {
+    // A reader that ignores §9's per-file cap: tools/a.ts and tools/b.ts at ~100 KiB each can't both go with the start.
     const big = Array.from({ length: 1000 }, (_, i) => `// ${String(i).padStart(4, '0')} ${'x'.repeat(91)}`);
     const read = async (path: string): Promise<HeadBlob> => {
       const r = await readFile(path);
-      return r.ok && path !== 'api/app.ts' ? { ...r, lines: big } : r;
+      return r.ok && (path === 'tools/a.ts' || path === 'tools/b.ts') ? { ...r, lines: big } : r;
     };
-    await routes(read).chainStart({ at: head, fileId: fileIdOf('api/app.ts') });
-    expect(sent[0]!.files.map((f) => f.path)).toEqual(['api/app.ts', 'core/router.ts']); // db/store.ts would pass the budget: left out
-    expect(sent[0]!.edges).toEqual([[0, 1]]);
+    await routes(read).chainStart({ at: head, fileId: fileIdOf('tools/cli.ts') });
+    const paths = sent[0]!.files.map((f) => f.path);
+    expect(paths[0]).toBe('tools/cli.ts');
+    expect(paths).toContain('tools/c.ts'); // a small one after a big one left out still goes
+    expect(paths.filter((p) => p === 'tools/a.ts' || p === 'tools/b.ts')).toHaveLength(1);
     expect(sent[0]!.files.reduce((n, f) => n + f.lines.join('\n').length, 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
+  });
+
+  it('answers no-chain with no agent call when the start has fewer sendable neighbours than a chain has hops (Qodo f04bc8b3)', async () => {
+    // api/app.ts's neighbours are core/router.ts and db/store.ts; with db/store.ts refused, one is left, and a chain needs MIN_HOPS
+    const read = async (path: string): Promise<HeadBlob> => (path === 'db/store.ts' ? { ok: false, error: 'not-sendable', why: 'secret' } : readFile(path));
+    expect(await routes(read).chainStart({ at: head, fileId: fileIdOf('api/app.ts') })).toEqual({ ok: false, error: 'no-chain' });
+    expect(sent).toHaveLength(0);
+    expect(1).toBeLessThan(MIN_HOPS); // what the case above stands on: one sendable neighbour is too few hops
   });
 
   it('settles a hop once: two answers to it at the same moment grade one, and the other is never graded against the next hop (Qodo e5384bd4)', async () => {
