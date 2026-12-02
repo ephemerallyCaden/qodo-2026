@@ -8,8 +8,8 @@
 //
 // Measured on 5ef4ddf at load ~10-12 (14 cores): 0 ms PASS 18.6 s, 50 ms PASS 24.9 s, 100 ms PASS 29.2 s,
 // 150 ms FAIL 'Test timed out in 30000ms', 200 ms FAIL. (The scan's own git calls run partly in
-// parallel, so the test grows by less than 210 × delay.) A fix that bounds each test's share of the
-// work (one test per (config, flags) case: 35 git calls each) is expected to pass at 200 ms (not yet run).
+// parallel, so the test grows by less than 210 × delay.) The fix (one test per (config, flags) case,
+// 35 git calls each) at load ~9-11: before 200 ms FAIL (timed out at 30000 ms); after 200 ms PASS.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import console from 'node:console';
