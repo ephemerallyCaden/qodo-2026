@@ -9,12 +9,13 @@ import { beaconTextProblem } from '../../../src/core/beacon-text.js';
 import type { Beacon, BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
 import type { BodyMastery, ChartAction, FogCounts, FogView } from '../../../src/core/contract/fog.js';
+import { AGENT_API, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { CrewDetailResult } from '../../../src/core/contract/crew.js';
 import type { DebrisDetailResult } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult } from '../../../src/core/contract/drones.js';
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
 import { TOUR_SCHEMA } from '../../../src/core/contract/tour.js';
-import { checkCrewDetail } from '../crew/check.js';
+import { checkCrewDetail, checkSummaryResult } from '../crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseImports, parseLayout, parseTreeSource, ViewError, type DataClient } from '../data/client.js';
 import { checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail } from '../drones/check.js';
@@ -288,6 +289,16 @@ export function demoClient(source: DemoSource): DemoClient {
       const route = routeKey(API.crewDetail, person);
       if (!has(route)) return { ok: false, error: 'no-such-person' };
       return baked(route, (t) => parseChecked(t, 'crew detail', SOURCE, checkCrewDetail));
+    },
+    // #208: a teammate's summary, recorded from a real agent run over the dataset (agent bridge §10). The demo
+    // runs no agent, so every summary it shows is labelled recorded, whatever the file says.
+    summary: async (person, at): Promise<SummaryResult> => {
+      const head = await headNow();
+      if (at !== head) return unknownHead(head);
+      const route = routeKey(AGENT_API.summary, person);
+      if (!has(route)) return { ok: false, error: 'not-found' };
+      const got = await baked(route, (t) => parseChecked(t, 'summary', SOURCE, checkSummaryResult));
+      return got.ok ? { ...got, recorded: true } : got;
     },
     // R13: the dataset's stale work, and one piece's panel (its commands are only ever shown, never run)
     debris: async () => {

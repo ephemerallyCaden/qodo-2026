@@ -101,7 +101,7 @@ async function live(reduced = false) {
     drones: async () => droneView(miniLayout.source.head, []),
     droneDetail: async () => ({ ok: false, error: 'no-such-session' }),
     crew: async () => { throw new Error('no crew here'); },
-    crewDetail: async () => ({ ok: false, error: 'no-such-person' }), debris: async () => ({ schemaVersion: 'debris.1', head: miniLayout.source.head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }),
+    crewDetail: async () => ({ ok: false, error: 'no-such-person' }), summary: async () => ({ ok: false, error: 'not-found' }), debris: async () => ({ schemaVersion: 'debris.1', head: miniLayout.source.head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }),
     unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
     diff: async () => ({ ok: false, error: 'no-such-file' }),
     chart: async () => ({ ok: false, error: 'not used' }),

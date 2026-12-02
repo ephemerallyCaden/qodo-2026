@@ -3,6 +3,8 @@
 // like the drones' (#207, docs/contracts/phase2.md "Crew"). The checks also hold the contract's own promises
 // the view relies on: members by person id (never by activity, Rule 6), one captain at most, files in folder
 // order, no per-person count in the list.
+import { MAX_BULLET, MAX_BULLETS } from '../../../src/core/agent-check.js';
+import { AGENT_REASONS, type AgentReason, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';
 import { byCodepoint } from '../../../src/core/canonical-json.js';
 import { byFolderThenName } from '../../../src/core/drones.js';
@@ -97,4 +99,43 @@ export function checkCrewDetail(v: unknown): Checked<CrewDetailResult> {
   else if (v['needsRescan'] && (last !== null || planets.length > 0 || files.length > 0)) errors.push('needsRescan means no lastActive, planets or files');
   else if (!v['needsRescan'] && last === null) errors.push('lastActive is null only when needsRescan');
   return errors.length === 0 ? { ok: true, value: v as unknown as CrewDetailResult } : refused(errors);
+}
+
+const isSha = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
+const MAX_DETAIL = 200;
+// eslint-disable-next-line no-control-regex -- the point: a bullet with a control character is refused, not shown
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
+/** #208, agent bridge §5: a plain line of at most MAX_BULLET chars; the server may drop some, so one bullet is enough. */
+const isBullet = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '' && v.length <= MAX_BULLET && !CONTROL.test(v);
+const keys = (o: Obj) => Object.keys(o).sort().join(',');
+
+/** `POST /api/summary`'s answer: a summary, or one of its refusals, with exactly the contract's keys. */
+export function checkSummaryResult(v: unknown): Checked<SummaryResult> {
+  const ok = (value: unknown): Checked<SummaryResult> => ({ ok: true, value: value as SummaryResult });
+  if (!isObj(v)) return { ok: false, errors: ['the summary must be an object'] };
+  if (v['ok'] === true) {
+    const errors: string[] = [];
+    const k = keys(v);
+    if (k !== 'bullets,cached,ok,range' && k !== 'bullets,cached,ok,range,recorded') errors.push('a summary has exactly ok, bullets, range, cached and (recorded)');
+    const bullets = v['bullets'];
+    if (!Array.isArray(bullets) || bullets.length < 1 || bullets.length > MAX_BULLETS || !bullets.every(isBullet)) {
+      errors.push(`bullets must be 1 to ${MAX_BULLETS} plain lines of at most ${MAX_BULLET} characters`);
+    }
+    const r = v['range'];
+    if (!isObj(r) || keys(r) !== 'commits,from,to' || !isSha(r['from']) || !isSha(r['to']) || !Number.isSafeInteger(r['commits']) || (r['commits'] as number) < 1) {
+      errors.push('range must be {from, to, commits ≥ 1} with full SHAs');
+    }
+    if (typeof v['cached'] !== 'boolean') errors.push('cached must be a boolean');
+    if (v['recorded'] !== undefined && v['recorded'] !== true) errors.push('recorded is true when present');
+    return errors.length === 0 ? ok(v) : { ok: false, errors };
+  }
+  if (v['ok'] !== false) return { ok: false, errors: ['ok must be a boolean'] };
+  const k = keys(v);
+  if (v['error'] === 'unknown-head' && k === 'error,head,ok' && isSha(v['head'])) return ok(v);
+  if (v['error'] === 'not-found' && k === 'error,ok') return ok(v);
+  if (v['error'] === 'not-sendable' && k === 'error,ok,why' && ['secret', 'excluded', 'too-large'].includes(v['why'] as string)) return ok(v);
+  const detail = v['detail'];
+  if (v['error'] === 'unavailable' && (k === 'error,ok,reason' || k === 'detail,error,ok,reason') && AGENT_REASONS.includes(v['reason'] as AgentReason)
+    && (detail === undefined || (typeof detail === 'string' && detail.length <= MAX_DETAIL && !CONTROL.test(detail)))) return ok(v);
+  return { ok: false, errors: ['a refusal must be unknown-head, not-found, not-sendable or unavailable, with exactly its keys'] };
 }

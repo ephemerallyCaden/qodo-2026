@@ -26,7 +26,9 @@ const BAKED: readonly string[] = [API.snapshot, API.layout, API.fog, API.drones,
 /** The per-item routes, by the one query parameter that names the item (`at` is checked by the client, never baked). */
 const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.diff]: 'fileId', [API.droneDetail]: 'key', [API.crewDetail]: 'person', [API.debrisDetail]: 'id',
   // #203: a recorded quiz pool per file (DemoQuiz), keyed by the route a mission starts with
-  [AGENT_API.quizStart]: 'fileId' };
+  [AGENT_API.quizStart]: 'fileId',
+  // #208: a teammate's recorded AI summary (agent bridge §10), served with `recorded: true`.
+  [AGENT_API.summary]: 'person' };
 /** A data file: a plain name in the data folder, so a manifest can't point outside it. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/;
 /** An item id as the contract writes them (f_…, d_…, s_…, p_…, x_…), or the star's home. */

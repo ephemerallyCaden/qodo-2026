@@ -1,6 +1,7 @@
 // The view's data source. Live: the hardened local server (#32), every request carrying the
 // per-launch token in TOKEN_HEADER (contract). Nothing here talks to any other origin.
 import { API, STAR_HOME, TOKEN_HEADER, type ChartResult, type DiffResult, type LiveEvent, type UnseenResult } from '../../../src/core/contract/api.js';
+import { AGENT_API, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
 import { DAILY_API, type DailyView } from '../../../src/core/contract/daily.js';
@@ -16,7 +17,7 @@ import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, Qu
 import type { DirId, FileId, PersonId, SessionKey, Sha } from '../../../src/core/snapshot/types.js';
 import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
-import { checkCrew, checkCrewDetail } from '../crew/check.js';
+import { checkCrew, checkCrewDetail, checkSummaryResult } from '../crew/check.js';
 import { checkDebris, checkDebrisDetail } from '../debris/check.js';
 import { checkDroneDetail, checkDrones } from '../drones/check.js';
 import { checkDaily, checkQuizAnswer, checkQuizFile, checkQuizFlag, checkQuizStart } from '../mission/check.js';
@@ -59,6 +60,11 @@ export interface DataClient {
   crew(): Promise<CrewView>;
   /** #207: one crew member's planets and files at the head the view shows; a refusal comes back, not thrown. */
   crewDetail(person: PersonId, at: Sha): Promise<CrewDetailResult>;
+  /**
+   * #208: one teammate's AI summary at the head the view shows, written by the user's own agent. Asked only
+   * when the user presses the panel's button (it costs an agent call); a refusal comes back, not thrown.
+   */
+  summary(person: PersonId, at: Sha): Promise<SummaryResult>;
   /** R13: the repo's stale work, one piece per item, by id. A failure is announced, not fatal. */
   debris(): Promise<DebrisView>;
   /** R13: one piece's panel at the head the view shows; a refusal comes back, not thrown. */
@@ -197,6 +203,7 @@ export function serverClient(token: string): DataClient {
     droneDetail: (key, at) => answer(`${API.droneDetail}?${new URLSearchParams({ key, at })}`, API.droneDetail, 'session detail', checkDroneDetail),
     crew: async () => parseCrew(await get(API.crew), API.crew),
     crewDetail: (person, at) => answer(`${API.crewDetail}?${new URLSearchParams({ person, at })}`, API.crewDetail, 'crew detail', checkCrewDetail),
+    summary: (person, at) => answer(AGENT_API.summary, AGENT_API.summary, 'summary', checkSummaryResult, JSON.stringify({ person, at })),
     debris: async () => parseDebris(await get(API.debris), API.debris),
     debrisDetail: (id, at) => answer(`${API.debrisDetail}?${new URLSearchParams({ id, at })}`, API.debrisDetail, 'debris detail', checkDebrisDetail),
     unseen: (home, at) => answer(`${API.unseen}?${new URLSearchParams({ home: home ?? STAR_HOME, at })}`, API.unseen, 'unseen list', checkUnseen),

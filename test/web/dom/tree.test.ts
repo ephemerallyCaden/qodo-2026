@@ -458,7 +458,7 @@ async function live(reduced: boolean) {
   const client: DataClient = {
     layout: async () => miniLayout, fog: async () => miniFog, follow: () => () => {}, drones: async () => droneView(miniLayout.source.head, []),
     droneDetail: async () => ({ ok: false, error: 'no-such-session' }),
-    crew: async () => { throw new Error('no crew here'); }, crewDetail: async () => ({ ok: false, error: 'no-such-person' }), debris: async () => ({ schemaVersion: 'debris.1', head: miniLayout.source.head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }), unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
+    crew: async () => { throw new Error('no crew here'); }, crewDetail: async () => ({ ok: false, error: 'no-such-person' }), summary: async () => ({ ok: false, error: 'not-found' }), debris: async () => ({ schemaVersion: 'debris.1', head: miniLayout.source.head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }), unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
     diff: async () => ({ ok: false, error: 'no-such-file' }), chart: async () => ({ ok: false, error: 'not used' }),
     beacons: async () => ({ schemaVersion: 'beacons.1', head: miniLayout.source.head, beacons: [], unplaced: 0 }),
     beacon: async () => ({ ok: false, error: 'not used' }), files: async () => miniTree,

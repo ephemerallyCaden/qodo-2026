@@ -37,6 +37,7 @@ export function fixtureClient(name: string): DataClient {
     // The invented crew of test/fixtures/crew, on the mini layout's head (#207).
     crew: async () => parseCrew(await file('mini.crew.json'), `fixture ${name}`),
     crewDetail: () => Promise.reject(new ViewError("A crew member's files need `commet open`: the dev fixtures have no paths.")),
+    summary: () => Promise.reject(new ViewError("A teammate's summary needs `commet open` and your own agent: the dev fixtures have no diffs.")),
     // Invented stale work on the mini layout's head (R13): every class git finds, all three ages.
     debris: async () => parseDebris(await file('mini.debris.json'), `fixture ${name}`),
     debrisDetail: () => Promise.reject(new ViewError("A piece's branch and commands need `commet open`: the dev fixtures have no branches.")),
