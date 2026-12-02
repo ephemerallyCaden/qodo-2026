@@ -9,6 +9,7 @@ import '../agent/consent.css';
 import '../mission/mission.css';
 import '../chain/chain.css';
 import '../settings/settings.css';
+import '../settings/settings-demo.css';
 import type { RenderInput } from '../../../src/core/contract/api.js';
 import { recordedAgentClient } from '../agent/client.js';
 import { setAgentClient } from '../agent/consent.js';

@@ -1,0 +1,23 @@
+/* The accessibility settings on the demo's own parts (live-demo L3: the title card, its badge and its legend), beside
+   settings.css, imported by the demo's entry only, so the product's bundle carries none of the demo. Its page-wide
+   settings are html data attributes set only away from their defaults (a11y.ts), so at the defaults only the title
+   card's link applies (S10). Palette colours only (AGENTS.md Rule 5). */
+
+/* The demo title card's link (S2): opens the dialog before Play, without starting the demo. */
+#demo-settings { background: var(--space); border: 0; padding: 0; color: var(--ink); font: inherit; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 2px; }
+#demo-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Text size (S5): the card's and the legend's DOM text; the card widens with it, as its bitmap lines (the pitch, the
+   DEMO label, Play) grow too. */
+html[data-text-size] :is(#demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how, .noscript) { font-size: calc(12px * var(--ui-k)); }
+html[data-text-size] #demo-legend .cap { font-size: calc(10px * var(--ui-k)); }
+html[data-text-size] #demo-title .card { width: min(calc(52ch * var(--ui-k)), 100%); }
+
+/* Spacing (S6): the card's and the legend's prose. */
+html[data-spacing=wide] :is(#demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how) {
+  letter-spacing: 0.12em; word-spacing: 0.16em; line-height: var(--wide-leading);
+}
+
+/* High contrast (S7): the card's, the label's, the legend's and the badge's frames, 2 px solid. */
+html[data-contrast=high] :is(#demo-title .card, #demo-label, #demo-legend, #demo-legend .top button, #demo-badge, #demo-badge button) { border-width: 2px; border-style: solid; }

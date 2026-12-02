@@ -1,5 +1,4 @@
-/* The accessibility settings (docs/features/accessibility-settings.md): the HUD's gear, the dialog, the demo title
-   card's link, and the page-wide settings, which web/src/settings/a11y.ts sets as html data attributes only away
+/* The accessibility settings (docs/features/accessibility-settings.md): the HUD's gear, the dialog, and the page-wide settings, which web/src/settings/a11y.ts sets as html data attributes only away
    from their defaults, so with every setting at its default nothing here but the gear, the dialog and the link
    applies (S10). Colours are the palette's UI roles only (virtual:commet-palette.css, AGENTS.md Rule 5). Nothing is
    translucent, graded, shadowed or animated. */
@@ -59,11 +58,6 @@ html[data-click-only] #click-bar { display: flex; flex-direction: column; align-
 #settings kbd { font: inherit; border: 1px solid var(--rule); padding: 0 3px; }
 #settings .actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 
-/* The demo title card's link (S2): opens the dialog before Play, without starting the demo. */
-#demo-settings { background: var(--space); border: 0; padding: 0; color: var(--ink); font: inherit; cursor: pointer;
-  text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 2px; }
-#demo-settings:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
 /* Text size (S5): the UI's DOM text, scaled by --ui-k; the bitmap text grows in whole device px (a11y.ts textPx).
    The planet and scene labels on the map keep their size. The panels' widths are in ch, so they grow with it, and
    their heights are capped, so what doesn't fit scrolls inside them. The HUD's count lines widen with their text (44ch
@@ -71,35 +65,33 @@ html[data-click-only] #click-bar { display: flex; flex-direction: column; align-
 html[data-text-size="150"] { --ui-k: 1.5; }
 html[data-text-size="200"] { --ui-k: 2; }
 html[data-text-size] :is(#counts, #counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .cmd, #panel .diff, #panel .log input,
-  #demo-title .lede, #demo-title .fine, :is(#demo-legend, .legend) :is(dd, .how), #tour #tour-text, .noscript) { font-size: calc(12px * var(--ui-k)); }
+  .legend :is(dd, .how), #tour #tour-text) { font-size: calc(12px * var(--ui-k)); }
 html[data-text-size] :is(#drone-panel, #crew-panel, #debris-panel, #tree) :is(h2, h3, p) { font-size: inherit; }
-html[data-text-size] :is(#demo-legend, .legend) .cap { font-size: calc(10px * var(--ui-k)); }
+html[data-text-size] .legend .cap { font-size: calc(10px * var(--ui-k)); }
 html[data-text-size] #tour h2.plain { font-size: calc(14px * var(--ui-k)); }
 /* The directory view gets more of the window for its bigger text, and a row whose name and counts don't fit on one
    line puts the counts under the name instead of past the panel's side. */
 html[data-text-size] #tree { width: min(44ch, 48vw); }
 html[data-text-size] #tree .row { flex-wrap: wrap; }
 html[data-text-size] #tree .row .tag { white-space: pre-wrap; min-width: 0; }
-/* The demo's title card widens with its text, whose bitmap lines (the pitch, the DEMO label, Play) grow too. */
-html[data-text-size] #demo-title .card { width: min(calc(52ch * var(--ui-k)), 100%); }
 
 /* Spacing (S6): wide adds letter, word and line spacing to the UI's prose text (the WCAG 1.4.12 amounts, and more
    line height). The bitmap font keeps its own spacing, and diff, command and code text keeps its columns. */
 html[data-spacing=wide] { --wide-leading: 1.8; --settings-leading: 1.8; }
 html[data-spacing=wide][data-font=dyslexic] { --wide-leading: 2; --settings-leading: 2; }
 html[data-spacing=wide] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .log input,
-  #demo-title .lede, #demo-title .fine, :is(#demo-legend, .legend) :is(dd, .how), #tour #tour-text, .ui-text, #settings) {
+  .legend :is(dd, .how), #tour #tour-text, .ui-text, #settings) {
   letter-spacing: 0.12em; word-spacing: 0.16em; line-height: var(--wide-leading);
 }
 html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff) { letter-spacing: normal; word-spacing: normal; }
 
 /* High contrast (S7): secondary text in the cloud's cream (--dimHigh, 14:1 on space; --dim is 6.9:1), every frame and
-   rule in the ink (19:1), solid 2 px borders and bold focus outlines, in the HUD, the panels, the dialog and the demo's
-   parts. The map draws its own colours, unchanged. */
+   rule in the ink (19:1), solid 2 px borders and bold focus outlines, in the HUD, the panels and the dialog (the demo's
+   own parts: settings-demo.css). The map draws its own colours, unchanged. */
 html[data-contrast=high] { --dim: var(--dimHigh); --rule: var(--ink); }
 html[data-contrast=high] :is(#hud button, #panel, #panel button, #panel .cmd, #panel .log input, #drone-panel, #drone-panel button, #crew-panel, #crew-panel button,
   #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #settings, #settings button, #settings fieldset, #settings kbd,
-  #demo-title .card, #demo-label, :is(#demo-legend, .legend), :is(#demo-legend, .legend) .top button, #demo-badge, #demo-badge button, #tour, #tour button) {
+  .legend, .legend .top button, #tour, #tour button) {
   border-width: 2px; border-style: solid;
 }
 /* !important: every control's own focus rule (an id selector each) gives way to the bold outline. */
