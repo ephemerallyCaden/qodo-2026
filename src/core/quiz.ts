@@ -8,6 +8,7 @@
 // without it, or once it can no longer hold with the questions left. A flagged question is replaced and
 // never counts, either way.
 import { QUIZ_MAX, QUIZ_MIN, type QuestionView } from './contract/quiz.js';
+import type { FileId } from './snapshot/types.js';
 
 /** One checked question (the §5 shape; agent-check.ts has dropped any whose cite doesn't hold). */
 export interface PoolQuestion {
@@ -126,7 +127,7 @@ export function current(s: QuizState): { questionId: number; q: number } | null 
 }
 
 /** The pending question as the view may see it: no answer, no cite (§7). */
-export function questionView(s: QuizState, fileOf: (path: string) => string | undefined = () => undefined): QuestionView | null {
+export function questionView(s: QuizState, fileOf: (path: string) => FileId | undefined = () => undefined): QuestionView | null {
   const c = current(s);
   if (!c) return null;
   const q = s.pool[c.q]!;
