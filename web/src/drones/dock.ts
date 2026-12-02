@@ -7,7 +7,7 @@
 import { fovOf, project, projectedRadius, type OrbitPose } from '../camera/pose.js';
 import type { Rect } from '../labels/place.js';
 import { LOOP_FRAMES } from '../model/motion.js';
-import type { SystemModel } from '../model/system.js';
+import { planetCentre, type SystemModel } from '../model/system.js';
 import type { Vec3 } from '../model/vec.js';
 import { DRONE_PICK_RADIUS, DRONE_TURNS, homeBody, placeDrone } from './place.js';
 
@@ -66,6 +66,8 @@ export interface DockInput {
   topRight: number;
   /** The other open panels, which the drone panel shouldn't cover, window CSS px. */
   others: readonly Rect[];
+  /** The planets' discs on screen (discBoxes), which it covers only when every corner that keeps the drone clear does (#198), window CSS px. */
+  discs: readonly Rect[];
 }
 
 /**
@@ -75,6 +77,17 @@ export interface DockInput {
  */
 export const dockRoom = (i: Pick<DockInput, 'window' | 'topLeft' | 'topRight'>): number =>
   Math.max(0, Math.floor(i.window.h - DOCK_INSET.bottom - Math.max(i.topLeft, i.topRight)));
+
+/** The planets' discs at `frame`, seen from `pose`, as squares in window CSS px (`screen`: the view canvas's box); a planet behind the eye has none. */
+export function discBoxes(model: SystemModel, frame: number, pose: OrbitPose, screen: Rect): Rect[] {
+  return model.planets.flatMap((p) => {
+    const c = project(pose, planetCentre(p, frame));
+    if (!c) return [];
+    const r = projectedRadius(p.radius, c.depth, fovOf(pose)) * (screen.h / 2);
+    const x = screen.x + ((c.x + 1) / 2) * screen.w, y = screen.y + ((1 - c.y) / 2) * screen.h;
+    return [{ x: x - r, y: y - r, w: 2 * r, h: 2 * r }];
+  });
+}
 
 /** The panel's box at a dock, window CSS px. */
 export function dockBox(d: Dock, i: DockInput): Rect {
@@ -87,30 +100,37 @@ export function dockBox(d: Dock, i: DockInput): Rect {
 const overlap = (a: Rect, b: Rect): number =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
-/** How a dock does: the most of the drone it covers at any point of its turn (a share), and how much of other panels or off-window space it covers (CSS px²). */
-export function dockCost(d: Dock, i: DockInput): { worst: number; clash: number } {
+/**
+ * How a dock does: the most of the drone it covers at any point of its turn (a share), how much of other
+ * panels or off-window space it covers, and how much of the planets' discs (CSS px²).
+ */
+export function dockCost(d: Dock, i: DockInput): { worst: number; clash: number; discs: number } {
   const box = dockBox(d, i);
   const worst = i.track.reduce((m, t) => (t.w > 0 && t.h > 0 ? Math.max(m, overlap(t, box) / (t.w * t.h)) : m), 0);
   const inside = overlap(box, { x: 0, y: 0, w: i.window.w, h: i.window.h });
   const clash = i.others.reduce((n, o) => n + overlap(box, o), box.w * box.h - inside);
-  return { worst, clash };
+  const discs = i.discs.reduce((n, o) => n + overlap(box, o), 0);
+  return { worst, clash, discs };
 }
 
-/** Hiding the drone is worst, then covering another panel or running off the window. */
-const tier = (c: { worst: number; clash: number }) => (c.worst > HIDES ? 2 : 0) + (c.clash > 0 ? 1 : 0);
+type Cost = ReturnType<typeof dockCost>;
+/** Hiding the drone is worst, then covering another panel or running off the window, then covering a planet (#198). */
+const tier = (c: Cost) => (c.worst > HIDES ? 4 : 0) + (c.clash > 0 ? 2 : 0) + (c.discs > 0 ? 1 : 0);
 
 /**
  * Where the panel docks now, given where it is (`current`, null when it just opened). It stays while it keeps
- * the drone clear and covers nothing else; otherwise it moves only to a corner of a better tier (not hiding the
- * drone, not covering another panel) or one that covers at least DOCK_MARGIN less of the drone, so a camera that
- * hovers near a tie never makes it flicker between two corners. A panel that just opened takes the best corner,
- * ties going to the first of DOCKS.
+ * the drone clear and covers no other panel; otherwise it moves only to a corner of a better tier (not hiding the
+ * drone, not covering another panel, not covering a planet) or one that covers at least DOCK_MARGIN less of the
+ * drone, so a camera that hovers near a tie never makes it flicker between two corners. A planet that drifts
+ * under it never moves it on its own: the planet's label moves out from under it instead (view.ts). A panel that
+ * just opened takes the best corner, ties going to the first of DOCKS.
  */
 export function chooseDock(i: DockInput, current: Dock | null): Dock {
   const costs = new Map(DOCKS.map((d) => [d, dockCost(d, i)] as const));
   const cost = (d: Dock) => costs.get(d)!;
   if (current !== null && cost(current).worst === 0 && cost(current).clash === 0) return current;
-  const rank = (a: Dock, b: Dock) => tier(cost(a)) - tier(cost(b)) || cost(a).worst - cost(b).worst || cost(a).clash - cost(b).clash || DOCKS.indexOf(a) - DOCKS.indexOf(b);
+  const rank = (a: Dock, b: Dock) => tier(cost(a)) - tier(cost(b)) || cost(a).worst - cost(b).worst || cost(a).clash - cost(b).clash
+    || cost(a).discs - cost(b).discs || DOCKS.indexOf(a) - DOCKS.indexOf(b);
   const best = [...DOCKS].sort(rank)[0]!;
   if (current === null) return best;
   const b = cost(best), c = cost(current);

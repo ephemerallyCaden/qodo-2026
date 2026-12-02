@@ -157,15 +157,15 @@ test.describe('B. a docked panel in the top-right corner', () => {
         for (let seed = 0; seed < 400; seed++) {
           const track = droneTrack(model, home, seed, 0, pose, screen);
           if (track.length === 0) continue;
-          const d = chooseDock({ track, panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [] }, null);
+          const d = chooseDock({ track, panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [], discs: [] }, null);
           if (d !== 'top-right') continue;
-          const b = dockBox(d, { track, panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [] });
+          const b = dockBox(d, { track, panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [], discs: [] });
           const over = Math.max(0, Math.min(b.x + b.w, hud.x + hud.w) - Math.max(b.x, hud.x)) * Math.max(0, Math.min(b.y + b.h, hud.y + hud.h) - Math.max(b.y, hud.y));
           tops.push(`${home}@${seed}: box ${Math.round(b.x)},${b.y}..${Math.round(b.x + b.w)},${b.y + b.h}; over the files button ${over} of ${hud.w * hud.h} px²`);
         }
       }
       console.log(`[B ${W}x${H}] ${tops.length} of ${(model.planets.length + 1) * 400} drones dock top-right (review panel closed): ${tops.slice(0, 6).join(' | ')}`);
-      console.log(`[B ${W}x${H}] dockBox top-right for any drone: ${JSON.stringify(dockBox('top-right', { track: [], panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [] }))} (DOCKS ${DOCKS.join(', ')})`);
+      console.log(`[B ${W}x${H}] dockBox top-right for any drone: ${JSON.stringify(dockBox('top-right', { track: [], panel, window: { w: W, h: H }, topLeft: 60, topRight: hud.y + hud.h + 8, others: [], discs: [] }))} (DOCKS ${DOCKS.join(', ')})`);
     }
   });
 });

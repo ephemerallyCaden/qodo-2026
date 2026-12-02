@@ -5,12 +5,12 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { project, startPose } from '../../web/src/camera/pose.js';
-import { chooseDock, DOCK_INSET, DOCK_MARGIN, DOCKS, dockBox, dockRoom, droneTrack, HIDES, TRACK_SAMPLES, type Dock, type DockInput } from '../../web/src/drones/dock.js';
+import { fovOf, project, projectedRadius, startPose } from '../../web/src/camera/pose.js';
+import { chooseDock, discBoxes, DOCK_INSET, DOCK_MARGIN, DOCKS, dockBox, dockRoom, droneTrack, HIDES, TRACK_SAMPLES, type Dock, type DockInput } from '../../web/src/drones/dock.js';
 import { DRONE_TURNS, homeBody, placeDrone } from '../../web/src/drones/place.js';
 import type { Rect } from '../../web/src/labels/place.js';
 import { LOOP_FRAMES } from '../../web/src/model/motion.js';
-import { systemModel } from '../../web/src/model/system.js';
+import { planetCentre, systemModel } from '../../web/src/model/system.js';
 import { layout } from '../../src/core/layout/index.js';
 import { A, world } from '../fixtures/layout.js';
 
@@ -22,7 +22,7 @@ const SCREEN: Rect = { x: 0, y: 0, w: W, h: H };
 /** #drone-panel's size with one file listed (drone-panel.spec.ts measured it: the same at 1280x720 and 1920x1080). */
 const PANEL = { w: 289, h: 381 };
 const TURN = LOOP_FRAMES / DRONE_TURNS;
-const input = (track: readonly Rect[], over: Partial<DockInput> = {}): DockInput => ({ track, panel: PANEL, window: { w: W, h: H }, topLeft: 60, topRight: 56, others: [], ...over });
+const input = (track: readonly Rect[], over: Partial<DockInput> = {}): DockInput => ({ track, panel: PANEL, window: { w: W, h: H }, topLeft: 60, topRight: 56, others: [], discs: [], ...over });
 /** How much of box `a` lies under box `b`, as a share of `a`. */
 const under = (a: Rect, b: Rect) =>
   (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))) / (a.w * a.h);
@@ -119,6 +119,40 @@ describe("the selected drone's panel docks clear of it (#189)", () => {
     const got = chooseDock(input(turn, { others: [review] }), null);
     expect(got.endsWith('right')).toBe(true);
     for (const b of turn) expect(under(b, dockBox(got, input(turn)))).toBeLessThanOrEqual(HIDES);
+  });
+
+  it('covers a planet only when every corner that keeps the drone clear does, and never hides the drone for it (#198)', () => {
+    const centre = box(W / 2, H / 2); // clear of every corner
+    const under = (d: Dock): Rect => { const b = dockBox(d, input([])); return { x: b.x + 20, y: b.y + 20, w: 40, h: 40 }; };
+    expect(chooseDock(input([centre]), null)).toBe('bottom-left');
+    expect(chooseDock(input([centre], { discs: [under('bottom-left')] }), null)).toBe('bottom-right');
+    expect(chooseDock(input([centre], { discs: [under('bottom-left'), under('bottom-right')] }), null)).toBe('top-left');
+    expect(chooseDock(input([centre], { discs: DOCKS.map(under) }), null), 'a planet under every corner: the usual order').toBe('bottom-left');
+    // the drone more than half under every corner but the bottom left, a planet under that one: the drone wins
+    const hidden = (['bottom-right', 'top-left', 'top-right'] as const).map(under).map((r) => ({ ...r, w: 30, h: 30 }));
+    expect(chooseDock(input(hidden, { discs: [under('bottom-left')] }), null)).toBe('bottom-left');
+  });
+
+  it('would rather cover a planet than another panel', () => {
+    const review: Rect = { x: W - 8 - 512, y: 56, w: 512, h: H - 64 };
+    const left = (d: Dock): Rect => { const b = dockBox(d, input([])); return { x: b.x + 20, y: b.y + 20, w: 40, h: 40 }; };
+    expect(chooseDock(input([box(W / 2, H / 2)], { others: [review], discs: [left('bottom-left'), left('top-left')] }), null)).toBe('bottom-left');
+  });
+
+  it('never moves a docked panel only because a planet drifted under it: the planet\'s label moves instead (view.ts)', () => {
+    const b = dockBox('bottom-right', input([]));
+    expect(chooseDock(input([box(W / 2, H / 2)], { discs: [{ x: b.x + 10, y: b.y + 10, w: 50, h: 50 }] }), 'bottom-right')).toBe('bottom-right');
+  });
+
+  it('boxes each planet\'s disc where it is drawn', () => {
+    const boxes = discBoxes(model, 0, pose, SCREEN);
+    expect(boxes).toHaveLength(model.planets.length);
+    model.planets.forEach((p, k) => {
+      const c = project(pose, planetCentre(p, 0))!, r = projectedRadius(p.radius, c.depth, fovOf(pose)) * (H / 2);
+      expect(boxes[k]!.x + boxes[k]!.w / 2).toBeCloseTo(((c.x + 1) / 2) * W, 6);
+      expect(boxes[k]!.y + boxes[k]!.h / 2).toBeCloseTo(((1 - c.y) / 2) * H, 6);
+      expect(boxes[k]!.w).toBeCloseTo(2 * r, 6);
+    });
   });
 
   it('gives the panel the room between the lower of the two top corners\' tops and the bottom inset, at every corner (#190, #260)', () => {

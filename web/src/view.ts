@@ -417,7 +417,15 @@ export class View {
     out.push(...this.clear(this.noteLabels(s, frame, pose, focus, beacons, H, lh), covers, W, H));
     // drone labels come first in the budget (a few at most), so a busy system never drops a selected drone's name
     const drones = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS).map((l) => this.clear([l], covers, W, H)[0]!);
-    const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length);
+    // a planet label under an open panel moves clear of it too (#198), and the constellation names stacked under it follow;
+    // one clear of every panel stays exactly where placeLabels put it
+    const underCover = (b: Rect) => covers.some((c) => b.x < c.x + c.w && c.x < b.x + b.w && b.y < c.y + c.h && c.y < b.y + b.h);
+    const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
+      const label: Label = { text: s.model.planets[l.i]!.path, x: l.x, y: l.y, align: 'centre', colour: ink };
+      if (!underCover(labelBox(label, px))) return l;
+      const [moved] = this.clear([label], covers, W, H);
+      return { ...l, x: moved!.x, y: moved!.y };
+    });
     // #211: the constellation's names, stacked under the planet labels they belong to; the farthest planet labels give way to them
     const co = this.coLabels(s, pose, plan, placed, W, H, px, lh, covers);
     const anchors = new Set([focus, ...plan.lines.map((l) => l.body)]);

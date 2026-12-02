@@ -6,7 +6,7 @@ import type { CrewDetailResult, CrewMember, CrewView } from '../../../src/core/c
 import type { PersonId } from '../../../src/core/snapshot/types.js';
 import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { chooseDock, DOCK_INSET, dockBox, dockRoom } from '../drones/dock.js';
+import { chooseDock, discBoxes, DOCK_INSET, dockBox, dockRoom } from '../drones/dock.js';
 import type { Rect } from '../labels/place.js';
 import { byId } from '../ui/dom.js';
 import type { View } from '../view.js';
@@ -178,7 +178,7 @@ export class Crew {
     this.panel.fit(dockRoom(at)); // before it is measured, so every corner is judged at the height it will have
     const input = {
       ...at, track: seatTrack(model, spec, seat, frame, pose, screen), panel: this.panel.size(),
-      others: this.host.others().flatMap((e) => boxOf(e) ?? []),
+      others: this.host.others().flatMap((e) => boxOf(e) ?? []), discs: discBoxes(model, frame, pose, screen),
     };
     const corner = chooseDock(input, this.panel.docked);
     this.panel.dock(corner, dockBox(corner, input).y);
