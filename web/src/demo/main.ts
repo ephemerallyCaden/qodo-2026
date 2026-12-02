@@ -54,6 +54,8 @@ async function main(): Promise<void> {
   let client: DemoClient;
   try {
     client = demoClient(await staticSource(`${import.meta.env.BASE_URL}data/`, location.origin));
+    // #202, #208: the demo's AI answers are recorded, so there is no opt-in to ask for (and nothing is sent)
+    setAgentClient(recordedAgentClient());
   } catch (e) {
     byId('demo-title').hidden = true;
     hud.error('The demo data could not load.', [e instanceof Error ? e.message : String(e)]);

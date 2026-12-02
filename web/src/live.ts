@@ -9,6 +9,7 @@ import type { ConnFile } from './connections/model.js';
 import { ConnectionsPanel } from './connections/panel.js';
 import { FreeFlightRig, GLIDE_MS } from './camera/rig.js';
 import { ViewError, type DataClient } from './data/client.js';
+import { ensureAgentConsent } from './agent/consent.js';
 import { Crew } from './crew/controller.js';
 import { Debris } from './debris/controller.js';
 import { Drones } from './drones/controller.js';
@@ -230,9 +231,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     others: () => [byId('panel'), byId('tree'), byId('connections')], hudBottom: () => hud.bottom(),
     // the ship changed: a camera still where Home put it frames the new ship (#207)
     reframe: () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } },
-    // #208: the agent opt-in before a summary. Until the onboarding's consent prompt (web/src/agent/, #202) is
-    // wired here, the server's own consent check refuses an unasked repo ('unasked'), which the panel says plainly.
-    ensureConsent: async () => true });
+    // #208: the one-time agent opt-in (#202's card) before a teammate's first summary
+    ensureConsent: () => ensureAgentConsent() });
   // R13: the stale work drifting round its planets, refetched with every layout load and snapshot event; one
   // selection at a time with the drones and the crew.
   const debris = new Debris({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),

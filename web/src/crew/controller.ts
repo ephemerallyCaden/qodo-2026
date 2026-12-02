@@ -150,7 +150,7 @@ export class Crew {
     try {
       got = (await this.host.ensureConsent())
         ? await this.host.client.summary(m.person as PersonId, head)
-        : { ok: false, error: 'unavailable', reason: 'declined' };
+        : { ok: false, error: 'unavailable', reason: 'unasked' }; // no opt-in (closed or "Not now"): nothing is sent
     } catch (e) { got = e instanceof Error ? e : new Error(String(e)); }
     if (this.summaries.get(m.person)?.gen !== gen || this.data?.head !== head) return;
     const state = summaryState(got);

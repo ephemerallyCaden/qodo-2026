@@ -159,11 +159,11 @@ describe("a teammate's AI summary in the panel (#208)", () => {
     let asked = 0;
     p.onSummarise = () => { asked++; };
     p.show(memberOf(panelOf('Bram Tiller')));
-    p.showSummary(summaryState({ ok: false, error: 'unavailable', reason: 'declined' }));
-    expect(summaryBox()!.text()).toBe('AI summary AI is off: turn it on in help');
+    p.showSummary(summaryState({ ok: false, error: 'unavailable', reason: 'cap-reached' }));
+    expect(summaryBox()!.text()).toContain("Today's cap of agent calls is used.");
     expect(summaryBox()!.querySelector('button')).toBeNull();
     p.showSummary(summaryState({ ok: false, error: 'unavailable', reason: 'timeout' }));
-    expect(summaryBox()!.text()).toBe('AI summary your agent took too long; try again try again');
+    expect(summaryBox()!.text()).toBe('AI summary The agent took too long to answer. Try again. try again');
     summaryBox()!.querySelector('button')!.click();
     expect(asked).toBe(1);
     p.showSummary(summaryState({ ok: false, error: 'not-sendable', why: 'secret' }));

@@ -4,6 +4,7 @@
 // (textContent) and never parsed. Rule 6: the panel shows the commit range a summary covers, never a count of
 // the person's commits, and nothing scores, ranks or compares them.
 import type { AgentReason, SummaryResult } from '../../../src/core/contract/agent.js';
+import { reasonText } from '../agent/reasons.js';
 import { ViewError } from '../data/client.js';
 
 /** What the panel's summary section shows. */
@@ -23,19 +24,20 @@ export const SUMMARY_WAIT = 'your agent is reading their recent commits… (abou
 /** Said once beside the button: what pressing it does, so nothing is sent unasked. */
 export const SUMMARY_NOTE = 'sends their recent diffs to your own coding agent, never names or commit messages';
 
-/** Each reason the agent can't help, said plainly with the next step. */
-const REASONS: Readonly<Record<AgentReason, { text: string; retry: boolean }>> = {
-  unasked: { text: 'AI is off: turn it on in help', retry: false },
-  declined: { text: 'AI is off: turn it on in help', retry: false },
-  'not-installed': { text: 'no coding agent found: install Claude Code, then try again', retry: true },
-  'not-logged-in': { text: 'your agent is not logged in: run `claude` once in a terminal, then try again', retry: true },
-  'too-old': { text: 'your agent is too old for this: update Claude Code, then try again', retry: true },
-  'cap-reached': { text: "today's AI calls for this repo are used up; the cap is in help", retry: false },
-  timeout: { text: 'your agent took too long; try again', retry: true },
-  'invalid-output': { text: "your agent's answer did not check out, so it is not shown; try again", retry: true },
-  'agent-error': { text: 'your agent stopped with an error; try again', retry: true },
-  'not-sendable': { text: 'nothing of theirs can be sent: only secret, excluded or binary files changed', retry: false },
-};
+/** Pressing the button again can't help these: the day's cap, or nothing of theirs that may be sent. */
+const FINAL: ReadonlySet<AgentReason> = new Set(['cap-reached', 'not-sendable']);
+/** Their diffs, not a file, were refused: the shared words (agent/reasons.ts) speak of a file. */
+const NOTHING_SENDABLE = 'Nothing of theirs can be sent: only secret, excluded or binary files changed.';
+
+/**
+ * Each reason the agent can't help, in the plain words every AI feature shares (agent/reasons.ts), with the
+ * next step. Pressing again re-asks the opt-in, so AI turned off ("unasked", "declined") can be turned on there.
+ */
+function reasonState(reason: AgentReason): Extract<SummaryState, { kind: 'failed' }> {
+  if (reason === 'not-sendable') return { kind: 'failed', text: NOTHING_SENDABLE, retry: false };
+  const r = reasonText(reason);
+  return { kind: 'failed', text: `${r.text} ${r.next}`, retry: !FINAL.has(reason) };
+}
 
 const short = (sha: string) => sha.slice(0, 7);
 
@@ -53,8 +55,8 @@ export function summaryState(got: SummaryResult | Error): SummaryState {
   switch (got.error) {
     case 'unknown-head': return { kind: 'failed', text: 'the repository was rescanned; summarise again after the update', retry: true };
     case 'not-found': return { kind: 'failed', text: 'no summary for this crew member', retry: false };
-    case 'not-sendable': return { kind: 'failed', text: REASONS['not-sendable'].text, retry: false };
-    case 'unavailable': return { kind: 'failed', ...REASONS[got.reason] };
+    case 'not-sendable': return reasonState('not-sendable');
+    case 'unavailable': return reasonState(got.reason);
   }
 }
 

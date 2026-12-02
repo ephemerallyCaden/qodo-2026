@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { AGENT_REASONS, type SummaryResult } from '../../src/core/contract/agent.js';
 import { checkSummaryResult } from '../../web/src/crew/check.js';
 import { SUMMARY_IDLE, SUMMARY_LOADING, summaryAnnouncement, summaryFooter, summaryState } from '../../web/src/crew/summary.js';
+import { reasonText } from '../../web/src/agent/reasons.js';
 import { ViewError } from '../../web/src/data/client.js';
 
 const A = 'a'.repeat(40);
@@ -50,11 +51,15 @@ describe('summaryState', () => {
 
   it('says each refusal plainly, with whether trying again can help', () => {
     const failed = (r: SummaryResult) => summaryState(r) as Extract<ReturnType<typeof summaryState>, { kind: 'failed' }>;
-    expect(failed({ ok: false, error: 'unavailable', reason: 'declined' })).toEqual({ kind: 'failed', text: 'AI is off: turn it on in help', retry: false });
-    expect(failed({ ok: false, error: 'unavailable', reason: 'unasked' }).text).toBe('AI is off: turn it on in help');
-    expect(failed({ ok: false, error: 'unavailable', reason: 'not-logged-in' }).text).toContain('run `claude` once');
+    const said = (r: Parameters<typeof reasonText>[0]) => `${reasonText(r).text} ${reasonText(r).next}`;
+    // AI off: pressing again re-asks the opt-in, so it can be turned on there
+    expect(failed({ ok: false, error: 'unavailable', reason: 'declined' })).toEqual({ kind: 'failed', text: said('declined'), retry: true });
+    expect(failed({ ok: false, error: 'unavailable', reason: 'unasked' })).toEqual({ kind: 'failed', text: said('unasked'), retry: true });
+    expect(failed({ ok: false, error: 'unavailable', reason: 'not-logged-in' }).text).toContain('Run `claude` in a terminal');
     expect(failed({ ok: false, error: 'unavailable', reason: 'timeout' }).retry).toBe(true);
-    expect(failed({ ok: false, error: 'not-sendable', why: 'secret' })).toMatchObject({ retry: false, text: expect.stringContaining('nothing of theirs can be sent') });
+    expect(failed({ ok: false, error: 'unavailable', reason: 'cap-reached' }).retry).toBe(false);
+    expect(failed({ ok: false, error: 'not-sendable', why: 'secret' })).toMatchObject({ retry: false, text: expect.stringContaining('Nothing of theirs can be sent') });
+    expect(failed({ ok: false, error: 'unavailable', reason: 'not-sendable' })).toEqual(failed({ ok: false, error: 'not-sendable', why: 'excluded' }));
     expect(failed({ ok: false, error: 'unknown-head', head: A })).toMatchObject({ retry: true, text: expect.stringContaining('rescanned') });
     expect(failed({ ok: false, error: 'not-found' }).retry).toBe(false);
     for (const reason of AGENT_REASONS) {
@@ -73,6 +78,6 @@ describe('summaryState', () => {
     expect(summaryAnnouncement(SUMMARY_IDLE)).toBeNull();
     expect(summaryAnnouncement(SUMMARY_LOADING)).toBeNull();
     expect(summaryAnnouncement(summaryState(OK))).toBe('summary ready: 2 points');
-    expect(summaryAnnouncement(summaryState({ ok: false, error: 'unavailable', reason: 'declined' }))).toBe('no summary: AI is off: turn it on in help');
+    expect(summaryAnnouncement(summaryState({ ok: false, error: 'unavailable', reason: 'timeout' }))).toBe('no summary: The agent took too long to answer. Try again.');
   });
 });

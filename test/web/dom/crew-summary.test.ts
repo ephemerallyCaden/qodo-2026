@@ -115,13 +115,17 @@ describe("a teammate's summary through the crew controller", () => {
     expect(asked).toHaveLength(1);
   });
 
-  it('sends nothing without the opt-in, and says AI is off (AC 5)', async () => {
+  it('sends nothing without the opt-in, says AI is off, and asks for the opt-in again on the next press (AC 5)', async () => {
     consent = false;
     open(mate);
     press();
     await until(() => last()?.kind === 'failed');
-    expect(last()).toEqual({ kind: 'failed', text: 'AI is off: turn it on in help', retry: false });
+    expect(last()).toMatchObject({ kind: 'failed', retry: true, text: expect.stringContaining('AI missions are off for this repo.') });
     expect(asked).toEqual([]);
+    consent = true;
+    press();
+    await until(() => asked.length === 1);
+    expect(consentAsked).toBe(2);
   });
 
   it("says a refusal plainly, and a failed request as one that can be retried", async () => {
@@ -130,7 +134,7 @@ describe("a teammate's summary through the crew controller", () => {
     await until(() => asked.length === 1);
     asked[0]!.answer({ ok: false, error: 'unavailable', reason: 'not-logged-in' });
     await until(() => last()?.kind === 'failed');
-    expect(last()).toMatchObject({ retry: true, text: expect.stringContaining('not logged in') });
+    expect(last()).toMatchObject({ retry: true, text: expect.stringContaining("isn't logged in") });
     press();
     await until(() => asked.length === 2);
   });
