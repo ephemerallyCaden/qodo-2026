@@ -117,6 +117,20 @@ describe('readDaily on a scanned repo', () => {
     await expect(readDaily(dir, '2026-12-04')).rejects.toMatchObject({ exitCode: EXIT.state });
     expect(readFileSync(join(state, DAILY_FILE), 'utf8')).toBe('{"schemaVersion":"daily-state.1"}');
   });
+
+  it('refuses a mission whose path isn\'t its file id\'s as a state error, never serves it (#377)', async () => {
+    const head = (await readFog(dir)).head;
+    const kept = (path: string) => JSON.stringify({
+      schemaVersion: 'daily-state.1', day: '2026-12-05', head, done: true,
+      mission: { fileId: fileIdOf('aa/one.ts'), path, home: null, why: 'foggiest' },
+    });
+    writeFileSync(join(state, DAILY_FILE), kept('bb/three.ts'));
+    await expect(readDaily(dir, '2026-12-05')).rejects.toMatchObject({ exitCode: EXIT.state });
+    expect(readFileSync(join(state, DAILY_FILE), 'utf8')).toBe(kept('bb/three.ts'));
+    // The same record with the id's own path reads.
+    writeFileSync(join(state, DAILY_FILE), kept('aa/one.ts'));
+    expect(await readDaily(dir, '2026-12-05')).toMatchObject({ mission: { path: 'aa/one.ts' }, done: true });
+  });
 });
 
 describe('readDaily: "most recently changed" from the scan (Qodo adf90fc9)', () => {

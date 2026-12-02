@@ -8,7 +8,7 @@ import type { BodyMastery, FogView } from '../core/contract/fog.js';
 import { DAY, pickDaily, type DailyFile } from '../core/daily.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import type { DirId, FileId, Sha } from '../core/snapshot/types.js';
-import { fogFrom, type FogBase } from '../core/fog/index.js';
+import { fileIdOf, fogFrom, type FogBase } from '../core/fog/index.js';
 import { gitRunner, tryGit } from '../scan/git.js';
 import { withLock } from './lock.js';
 import { openFogSource, readChart } from './chart.js';
@@ -26,7 +26,7 @@ async function readDailyState(dir: string): Promise<DailyState | null> {
   try { v = JSON.parse(text); } catch { v = null; }
   const m = isObj(v) ? v['mission'] : null;
   if (!isObj(v) || v['schemaVersion'] !== 'daily-state.1' || typeof v['day'] !== 'string' || !DAY.test(v['day']) || typeof v['head'] !== 'string' || !SHA.test(v['head'])
-    || !isObj(m) || typeof m['fileId'] !== 'string' || typeof m['path'] !== 'string' || (m['home'] !== null && typeof m['home'] !== 'string') || (m['why'] !== 'foggiest' && m['why'] !== 'changed')
+    || !isObj(m) || typeof m['fileId'] !== 'string' || typeof m['path'] !== 'string' || fileIdOf(m['path']) !== m['fileId'] || (m['home'] !== null && typeof m['home'] !== 'string') || (m['why'] !== 'foggiest' && m['why'] !== 'changed')
     || (v['done'] !== undefined && v['done'] !== true)) {
     throw new CommetError(`state error: .git/commet/${DAILY_FILE} is unreadable; move it aside to start over`, EXIT.state);
   }
