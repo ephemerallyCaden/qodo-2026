@@ -70,6 +70,8 @@ describe('the debrief through the drone controller', () => {
   let fog: FogView | null;
   /** Each session's files at HEAD, as its detail says them. */
   let detailFiles: FileId[];
+  /** Holds the next detail answers until released, in turn (none queued: each answers at once). */
+  let detailHold: Promise<void>[];
   let detailAsked: string[];
   let said: string[];
   const refresh = async (v: DroneView) => { current = v; await ctl.refresh(head); };
@@ -85,6 +87,7 @@ describe('the debrief through the drone controller', () => {
     dronesAnswer = async () => current;
     fog = null;
     detailFiles = [F1, F2];
+    detailHold = [];
     detailAsked = [];
     said = [];
     missionOpen = false;
@@ -97,8 +100,10 @@ describe('the debrief through the drone controller', () => {
       drones: () => dronesAnswer(),
       droneDetail: async (key: string, at: string): Promise<DroneDetailResult> => {
         detailAsked.push(key);
+        const files = [...detailFiles]; // the list as the server had it when asked
+        await detailHold.shift();
         return { ok: true, schemaVersion: 'drone-detail.1', head: at, key: key as DroneSession['key'], startedAt: '2026-10-01T09:00:00Z', endedAt: '2026-10-01T10:30:00Z',
-          files: detailFiles.map((fileId, i) => ({ fileId, path: `src/${i}.ts`, edits: 1 })), otherFiles: 0, otherEdits: 0, buckets: new Array<number>(DETAIL_BUCKETS).fill(0), spanMs: 1, needsRescan: false } as DroneDetailResult;
+          files: files.map((fileId, i) => ({ fileId, path: `src/${i}.ts`, edits: 1 })), otherFiles: 0, otherEdits: 0, buckets: new Array<number>(DETAIL_BUCKETS).fill(0), spanMs: 1, needsRescan: false } as DroneDetailResult;
       },
     };
     ctl = new Drones({ view, client: client as never, announce: (t) => said.push(t), redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0,
@@ -268,6 +273,26 @@ describe('the debrief through the drone controller', () => {
     await refresh(miniDrones);
     await vi.waitFor(() => expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull());
     expect(detailAsked.filter((k) => k === s.key)).toHaveLength(2);
+  });
+
+  it("drops a session's files asked for before a newer scan, even at the same head: the newer scan's own list stands (Qodo 3fdae5d2)", async () => {
+    await refresh(miniDrones);
+    const s = miniDrones.sessions[0]!;
+    fog = fogWith({ [F1]: 'clear', [F2]: 'clear' });
+    let release!: () => void;
+    detailHold = [new Promise((r) => { release = r; })]; // the first ask (after the pass) answers late
+    ctl.missionPassed({ mode: 'debrief', session: s.key, title: 't' }, [F1, F2]);
+    await settle();
+    const [F3] = miniFog.files.map((f) => f.fileId).slice(2) as [FileId];
+    detailFiles = [F1, F2, F3]; // a same-head rescan: the session edited one more file, not understood yet
+    await refresh(miniDrones);
+    await vi.waitFor(() => expect(detailAsked).toHaveLength(2)); // the newer scan asks for its own list
+    await settle();
+    expect(labels().find(([k]) => k === s.key)?.[1]).toBeNull();
+    release(); // the older scan's answer, two files, lands last
+    await settle();
+    await settle();
+    expect(labels().find(([k]) => k === s.key)?.[1], 'a mark on the older scan\'s list').toBeNull();
   });
 
   it('redraws a mark without dropping a drone refresh on its way (Qodo 9c85ccbd)', async () => {

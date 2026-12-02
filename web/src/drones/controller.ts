@@ -73,6 +73,10 @@ export class Drones {
   private readonly cleared = new Map<string, Set<FileId>>();
   /** #213: a session's files at HEAD, for its mark: from its panel's detail, or asked for once its debrief passed; with the head they're of. */
   private readonly filesOf = new Map<string, { head: string; files: readonly FileId[] }>();
+  /** #213: the sessions whose marks need their files (a panel loaded them, or a debrief passed): each new scan asks again. */
+  private readonly wanted = new Set<string>();
+  /** #213: bumped by every new scan's drone view: a session's files asked for before it are of an older scan. */
+  private scanGen = 0;
   /** #213: the new session a held notice offers once no mission, legend or tour card is open. */
   private pending: DroneSession | null = null;
   /** #213: the session the notice on show offers (stale once it's dismissed: the notice is then not open). */
@@ -155,10 +159,17 @@ export class Drones {
     this.relabel();
   }
 
-  /** #213: a session's files at HEAD for its mark, without its panel (a debrief started from the notice). None on a failure: no mark. */
+  /**
+   * #213: a session's files at HEAD for its mark, without its panel (a debrief started from the notice). None on a
+   * failure: no mark. The answer counts only for the scan it was asked in: a newer one, even at the same head, may
+   * list other files, and asks for its own (Qodo 3fdae5d2).
+   */
   private async learnFiles(key: string, head: string): Promise<void> {
+    this.wanted.add(key);
+    const scan = this.scanGen;
     let got: DroneDetailResult;
     try { got = await this.host.client.droneDetail(key as SessionKey, head); } catch { return; }
+    if (scan !== this.scanGen) return;
     const state = detailState(got, key, head);
     if (state.kind !== 'ready' || this.data?.head !== head) return;
     this.filesOf.set(key, { head, files: state.detail.files.map((f) => f.fileId as FileId) });
@@ -206,7 +217,6 @@ export class Drones {
   async refresh(head: string | null): Promise<void> {
     if (head === null) return;
     const gen = ++this.gen;
-    const known = [...this.filesOf.keys()]; // #213: the sessions whose marks rest on files known
     // A refresh means a new scan (a snapshot or layout event), maybe of the same head: the open panel asks
     // for its detail again however the drone view fetch goes, and an answer still out is dropped (Qodo PR #167 09393e2b).
     // The list on show is of the old scan, so it goes at once too, not only from the cache (34ee1e52).
@@ -232,12 +242,14 @@ export class Drones {
     } else {
       this.note = '';
       // #213: a new scan can change what a session edited at HEAD, even at the same head (Qodo 32bf0631): the files
-      // its mark rests on are asked for again, the open panel's by its own reload, so no mark outlives its evidence
+      // its mark rests on are asked for again, the open panel's by its own reload, and an answer still out for the
+      // old scan is dropped (Qodo 3fdae5d2), so no mark outlives its evidence
       this.filesOf.clear();
+      this.scanGen++;
       await this.apply(got, head, gen);
-      if (gen !== this.gen) return;
+      if (gen !== this.gen) return; // the newer refresh asks for them (`wanted` stays)
       const open = this.openAgentSession()?.key;
-      for (const key of known) if (key !== open && got.sessions.some((s) => s.key === key)) void this.learnFiles(key, head);
+      for (const key of [...this.wanted]) if (key !== open && got.sessions.some((s) => s.key === key)) void this.learnFiles(key, head);
     }
   }
 
@@ -325,6 +337,7 @@ export class Drones {
     this.detail = { key, head, state, gen };
     this.panel.showDetail(state);
     if (state.kind === 'ready') { // its files are known now: the fog can prove its mark, on the panel and the label
+      this.wanted.add(key);
       this.filesOf.set(key, { head, files: state.detail.files.map((f) => f.fileId as FileId) });
       this.marksChanged();
     }
