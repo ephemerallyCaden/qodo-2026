@@ -44,7 +44,7 @@ export async function wisdomPreview(cfg: Config, issue: number, d: {
     qodo: (args) => shell.qodo(args), judge: (call) => wisdomJudge(cfg, call, (cmd, args, opts) => shell.sh(cmd, args, opts), shell.env),
   });
   d.print(`${JSON.stringify({
-    issue, base: cfg.base, sha, line: wisdomLine(out.result), result: out.result, reads: out.reads.map(({ id, label }) => ({ id, label })),
+    issue, base: cfg.base, sha, line: wisdomLine(out.result), judgeCostUsd: out.costUsd, result: out.result, reads: out.reads.map(({ id, label }) => ({ id, label })),
   }, null, 2)}\n`);
   if (out.result?.state === 'failed') d.print(`\n--- the comment a tick would post on #${issue} ---\n${wisdomComment(out.result, out.reads)}\n`);
   return 0;

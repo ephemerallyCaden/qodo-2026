@@ -60,6 +60,12 @@ export function ticketHash(title: string, body: string): string {
   return createHash('sha256').update(title).update('\0').update(body).digest('hex');
 }
 
+/**
+ * Model-written text bound for GitHub: a mention would notify someone from the human's account, so
+ * a word joiner goes after each `@` (Qodo PR #395 682cb453). Only the runner's own text may mention.
+ */
+export const defuseMentions = (s: string) => s.replace(/@(?=[A-Za-z0-9])/g, '@\u2060');
+
 /** One markdown table cell: no pipes or newlines can break the row. */
 export function cell(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';

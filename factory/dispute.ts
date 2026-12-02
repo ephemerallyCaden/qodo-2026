@@ -4,6 +4,7 @@
 // only puts the evidence in front of Qodo where the finding lives, instead of a fix round.
 import type { Disposition } from './agent.js';
 import { isHigh, type Finding } from './review.js';
+import { defuseMentions } from './ticket.js';
 
 export interface ReviewComment {
   id: number;
@@ -39,7 +40,7 @@ export function answerIn(comments: ReviewComment[], bot: string, thread: number,
 }
 
 /** Mentions in the agent's text would notify people: only the runner's own @qodo may. */
-const defuse = (s: string) => s.replace(/@(?=[A-Za-z0-9])/g, '@⁠');
+const defuse = defuseMentions;
 
 export function disputeBody(f: Finding, d: Disposition, round: number, runId: string): string {
   const quote = defuse(d.reason.trim()).split('\n').map((l) => `> ${l}`).join('\n');

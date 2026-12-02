@@ -14,7 +14,7 @@
 import type { ExecResult } from './exec.js';
 import type { JudgeCall, JudgeResult } from './judge.js';
 import { firstJson, shortSha } from './review.js';
-import { cell, type Ticket } from './ticket.js';
+import { cell, defuseMentions, type Ticket } from './ticket.js';
 
 /** One read the runner makes: `qodo <args>` (always `read …`), and how the judge cites it. */
 export interface WisdomRead {
@@ -246,11 +246,11 @@ export function wisdomComment(w: Extract<WisdomResult, { state: 'failed' }>, rea
   ];
   if (w.wrong.length) {
     out.push('', '**Assumptions that don\'t hold**', '', '| # | The ticket says | The code shows | Read |', '|---|---|---|---|');
-    w.wrong.forEach((x, i) => out.push(`| ${i + 1} | ${cell(x.what)} | ${cell(x.why)} | ${cell(cite(x.sources))} |`));
+    w.wrong.forEach((x, i) => out.push(`| ${i + 1} | ${cell(defuseMentions(x.what))} | ${cell(defuseMentions(x.why))} | ${cell(cite(x.sources))} |`));
   }
   if (w.missing.length) {
     out.push('', '**Missing acceptance criteria**', '', '| # | Criterion to add | Why | Read |', '|---|---|---|---|');
-    w.missing.forEach((x, i) => out.push(`| ${i + 1} | ${cell(x.what)} | ${cell(x.why)} | ${cell(cite(x.sources))} |`));
+    w.missing.forEach((x, i) => out.push(`| ${i + 1} | ${cell(defuseMentions(x.what))} | ${cell(defuseMentions(x.why))} | ${cell(cite(x.sources))} |`));
   }
   out.push('', 'Revise the ticket (or say why a point is wrong), then re-apply `ready-for-agent`. The check runs again on the new text.');
   return out.join('\n');
@@ -264,34 +264,47 @@ export function wisdomComment(w: Extract<WisdomResult, { state: 'failed' }>, rea
 export async function runWisdom(o: {
   ticket: Ticket; criteria: string[]; slug: string; sha: string; maxReads: number; budgetMs: number;
   now: () => number; qodo: (args: string[]) => Promise<ExecResult>; judge: (call: JudgeCall) => Promise<JudgeResult>;
-}): Promise<{ result: WisdomResult | null; reads: WisdomRead[]; prompt: string | null }> {
-  if (o.maxReads <= 0) return { result: null, reads: [], prompt: null };
-  const { reads, skipped } = wisdomReads(o.ticket, o.slug, o.sha, o.maxReads);
-  const unavailable = (reason: string, done: number, prompt: string | null = null) =>
-    ({ result: { state: 'unavailable' as const, reason, reads: done }, reads, prompt });
-  const deadline = o.now() + o.budgetMs;
+}): Promise<{ result: WisdomResult | null; reads: WisdomRead[]; prompt: string | null; costUsd: number }> {
+  if (o.maxReads <= 0) return { result: null, reads: [], prompt: null, costUsd: 0 };
+  const { reads: planned, skipped } = wisdomReads(o.ticket, o.slug, o.sha, o.maxReads);
+  // The reads as made: an issue read that fell back to its PR is cited as the PR (Qodo PR #395 3f8b5d98).
+  const made: WisdomRead[] = [];
   const evidence: { read: WisdomRead; text: string }[] = [];
+  const unavailable = (reason: string, prompt: string | null = null, costUsd = 0) =>
+    ({ result: { state: 'unavailable' as const, reason, reads: made.length }, reads: [...made], prompt, costUsd });
+  // The budget holds for every call (Qodo PR #395 636501a9): none starts past the deadline, a
+  // retry and a fallback included, so a check takes at most it plus one qodo call, then the judge.
+  const deadline = o.now() + o.budgetMs;
+  const late = () => o.now() > deadline;
+  const outOfTime = () => unavailable(`out of time after ${made.length} of ${planned.length} reads`);
   // A tool error is tried once more (Qodo's upstream drops single calls: MT-UPSTREAM-DOWN on #148's
   // replay passed on the retry); a timeout is not, as it already cost the whole qodo timer.
   const once = async (r: Pick<WisdomRead, 'label' | 'args'>) => {
     const res = await o.qodo(r.args);
     const e = readEvidence(r, res);
-    return e.ok || res.timedOut ? e : readEvidence(r, await o.qodo(r.args));
+    return e.ok || res.timedOut || late() ? e : readEvidence(r, await o.qodo(r.args));
   };
-  for (const read of reads) {
-    if (o.now() > deadline) return unavailable(`out of time after ${evidence.length} of ${reads.length} reads`, evidence.length);
+  for (const read of planned) {
+    if (late()) return outOfTime();
     let e = await once(read);
-    if (e.ok && e.notFound && read.fallback) e = await once(read.fallback);
-    if (!e.ok) return unavailable(e.why, evidence.length);
-    evidence.push({ read, text: e.text });
+    let used = read;
+    if (e.ok && e.notFound && read.fallback) {
+      if (late()) return outOfTime();
+      used = { id: read.id, ...read.fallback };
+      e = await once(read.fallback);
+    }
+    if (!e.ok) return unavailable(e.why);
+    made.push(used);
+    evidence.push({ read: used, text: e.text });
   }
+  if (late()) return outOfTime();
   const call = wisdomCall(o.ticket, o.criteria, o.sha, evidence, skipped);
   const res = await o.judge(call);
-  const n = evidence.length;
-  if (!res.ok) return unavailable(res.reason, n, call.prompt);
-  const found = parseWisdom(res.answer, reads.map((r) => r.id));
-  if (!found) return unavailable('the judge gave no usable answer', n, call.prompt);
+  const n = made.length;
+  if (!res.ok) return unavailable(res.reason, call.prompt, res.costUsd);
+  const found = parseWisdom(res.answer, made.map((r) => r.id));
+  if (!found) return unavailable('the judge gave no usable answer', call.prompt, res.costUsd);
   const result: WisdomResult = found.wrong.length || found.missing.length
     ? { state: 'failed', sha: o.sha, reads: n, ...found } : { state: 'passed', sha: o.sha, reads: n };
-  return { result, reads, prompt: call.prompt };
+  return { result, reads: [...made], prompt: call.prompt, costUsd: res.costUsd };
 }

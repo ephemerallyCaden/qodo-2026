@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main, type CliDeps } from '../../factory/cli.js';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
-import { realExec } from '../../factory/exec.js';
+import { realExec, type Exec } from '../../factory/exec.js';
 import { assertGhAllowed, assertQodoAllowed, GuardError } from '../../factory/guard.js';
 import { qodoMergeRisk } from '../../factory/review.js';
 import { decisionsSection } from '../../factory/ticket.js';
@@ -150,7 +150,7 @@ describe('the WIP limit', () => {
     expect(w.issues.get(24)!.comments).toEqual([]);
     expect(w.callsTo('claude')).toHaveLength(0);
     const list = w.callsTo('gh').find((c) => c.args[0] === 'pr' && c.args[1] === 'list')!;
-    expect(list.args).toEqual(['pr', 'list', '--repo', 'owner/repo', '--base', 'session/week1', '--state', 'open', '--json', 'number', '--limit', '100']);
+    expect(list.args).toEqual(['pr', 'list', '--repo', 'owner/repo', '--base', 'session/week1', '--state', 'open', '--json', 'number', '--limit', '3']);
     const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
     expect(ticks.at(-1)).toMatchObject({ event: 'idle', reason: 'wip', openPrs: 3, wipLimit: 3, next: 24 });
   });
@@ -789,5 +789,81 @@ describe('Wisdom retries a read that failed once', () => {
     v.claude.push(implementDone());
     await v.tick();
     expect(v.callsTo('qodo').filter((c) => c.args[2] === 'read-file')).toHaveLength(1);
+  });
+});
+
+describe('PR #395 review round 1', () => {
+  it('3f8b5d98: a #N read as a PR is cited as the PR, in the judge input and the issue comment', async () => {
+    const w = world();
+    w.addIssue(24, { body: 'Follows #147.\n\n## Acceptance criteria\n1. Works.\n' });
+    w.wisdomRead = (args) => ok(JSON.stringify(args[2] === 'get-issue' ? { error: { code: 'MT-NOT-FOUND' } }
+      : args[2] === 'get-pr' ? { change: { number: 147, title: 'Rule 6', state: 'closed', body: '' } } : { pull_requests: [] }));
+    w.wisdom = () => judgeOut({ wrong_assumptions: [{ claim: 'x', finding: 'y', sources: ['r1'] }], missing_criteria: [] });
+    await w.tick();
+    const comment = w.issues.get(24)!.comments.find((c) => c.startsWith('**Codebase Wisdom check'))!;
+    expect(comment).toContain('| 1 | x | y | `PR #147` |');
+    expect(comment).not.toContain('issue #147');
+    const saved = JSON.parse(readFileSync(join(w.runDir(), 'wisdom.json'), 'utf8')) as { reads: { label: string }[] };
+    expect(saved.reads[0]!.label).toBe('PR #147');
+  });
+
+  it('636501a9: no read, retry, fallback or judge call starts past the budget; the check is then unavailable', async () => {
+    const w = world();
+    w.addIssue(24, { body: 'In src/a.ts and src/b.ts.\n\n## Acceptance criteria\n1. Works.\n' });
+    w.wisdomRead = (args) => {
+      w.now += 9 * MIN; // the first read alone crosses the 8 min budget
+      return ok(JSON.stringify(args[2] === 'read-file' ? { error: { code: 'MT-UPSTREAM-DOWN' } } : { pull_requests: [] }));
+    };
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(w.callsTo('qodo').filter((c) => c.args[2] === 'read-file')).toHaveLength(1);
+    expect(w.callsTo('claude').filter((c) => c.args.includes('--json-schema'))).toHaveLength(0);
+    expect(w.prs[0]!.body).toContain('Codebase Wisdom: unavailable (read-file src/a.ts from line 1 failed (MT-UPSTREAM-DOWN))');
+    const v = world();
+    v.addIssue(24, { body: 'In src/a.ts.\n\n## Acceptance criteria\n1. Works.\n' });
+    v.wisdomRead = (args) => {
+      if (args[1] === 'pull-request') v.now += 9 * MIN;
+      return ok(JSON.stringify(args[2] === 'read-file' ? { ok: true, content: 'x', total_lines: 1 } : { pull_requests: [] }));
+    };
+    v.claude.push(implementDone());
+    await v.tick();
+    expect(v.callsTo('claude').filter((c) => c.args.includes('--json-schema'))).toHaveLength(0);
+    expect(v.prs[0]!.body).toContain('Codebase Wisdom: unavailable (out of time after 2 of 2 reads)');
+  });
+
+  it('7405332f: a run file path with a space passes the guard, and an error in the notes or a dispute never stops the run', async () => {
+    const spaced = '/Users/me/My Projects/repo/.git/factory/runs/x/03-review-notes.json';
+    expect(() => assertQodoAllowed(['review-notes', 'save-pr', '--args-file', spaced, '--idempotency-key', 'commet-runner-x-notes', '--json'])).not.toThrow();
+    expect(() => assertGhAllowed(['api', '--method', 'POST', 'repos/o/r/pulls/1/comments/2/replies', '--input', spaced.replace('03-review-notes', '05-dispute-r1')])).not.toThrow();
+    expect(() => assertQodoAllowed(['review-notes', 'save-pr', '--args-file', '/x\n.json', '--idempotency-key', 'commet-runner-x-notes', '--json'])).toThrow(GuardError);
+    const w = world();
+    w.findings = () => [finding('r1', { action_level: 'remediation_recommended' })];
+    w.addIssue(24, { body: 'A bug.\n\n## Decisions\n1. Build now.\n\n## Acceptance criteria\n1. A.\n2. B.\n' });
+    w.claude.push(implementDone(), fixDone('rejected', 0));
+    const refuse: Exec = (cmd, args, opts) => (args.includes('save-pr') || args.includes('--method')
+      ? Promise.reject(new GuardError('refused for the test')) : w.exec(cmd, args, opts));
+    expect(await w.tick({}, { exec: refuse })).toMatchObject({ state: 'done' });
+    const summary = w.prs[0]!.comments.at(-1)!;
+    expect(summary).toContain('Review notes: unavailable (refused for the test)');
+    expect(summary).toContain('`r1` not sent (the reply failed)');
+  });
+
+  it('fcd9466a: the WIP count is exact above 100 open PRs', async () => {
+    const w = world();
+    w.addIssue(24);
+    for (let n = 1; n <= 101; n++) w.addOwnerPr(n, [], { over: { state: 'OPEN' } });
+    expect(await w.tick({ wipLimit: 101 })).toEqual({ state: 'idle', reason: 'wip' });
+    expect(w.callsTo('gh').find((c) => c.args[1] === 'list' && c.args.includes('--base'))!.args.at(-1)).toBe('101');
+  });
+
+  it('682cb453: mentions in the judge\'s text are defused in the issue comment', async () => {
+    const w = world();
+    w.addIssue(24, { body: 'In src/a.ts.\n\n## Acceptance criteria\n1. Works.\n' });
+    w.wisdom = () => judgeOut({ wrong_assumptions: [{ claim: 'ask @alice', finding: 'cc @bob-x', sources: ['r1'] }], missing_criteria: [] });
+    await w.tick();
+    const comment = w.issues.get(24)!.comments.find((c) => c.startsWith('**Codebase Wisdom check'))!;
+    expect(comment).toContain('ask @⁠alice');
+    expect(comment).toContain('cc @⁠bob-x');
+    expect(comment).not.toMatch(/@[A-Za-z0-9]/);
   });
 });

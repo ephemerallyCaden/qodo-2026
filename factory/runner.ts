@@ -223,8 +223,9 @@ class Tick {
   private async wipReached(next: number): Promise<boolean> {
     const { cfg } = this;
     if (cfg.wipLimit <= 0) return false;
+    // Up to the limit itself, so any limit is counted exactly (Qodo PR #395 fcd9466a).
     const open = this.json<unknown[]>(await this.ghOk(['pr', 'list', '--repo', cfg.slug, '--base', cfg.base, '--state', 'open',
-      '--json', 'number', '--limit', '100'], `list open PRs into ${cfg.base}`), 'open PRs').length;
+      '--json', 'number', '--limit', String(cfg.wipLimit)], `list open PRs into ${cfg.base}`), 'open PRs').length;
     if (open < cfg.wipLimit) return false;
     this.log.event('idle', { reason: 'wip', openPrs: open, wipLimit: cfg.wipLimit, next });
     return true;
@@ -514,11 +515,11 @@ class Tick {
    */
   private async wisdomGate(): Promise<void> {
     const t = this.ticket!;
-    const { result, reads } = await this.wisdomCheck();
+    const { result, reads, costUsd } = await this.wisdomCheck();
     this.wisdom = result;
     this.writeRunFile('wisdom.json', JSON.stringify({ result, reads: reads.map(({ id, label }) => ({ id, label })) }, null, 2), false);
     this.log.event('wisdom', {
-      state: result?.state ?? 'off', reads: result?.reads ?? 0, line: wisdomLine(result),
+      state: result?.state ?? 'off', reads: result?.reads ?? 0, line: wisdomLine(result), judgeCostUsd: costUsd,
       ...(result?.state === 'failed' ? { wrong: result.wrong.length, missing: result.missing.length } : {}),
     });
     if (result?.state !== 'failed') return;
@@ -526,7 +527,7 @@ class Tick {
     throw new Stop(`Codebase Wisdom: ${result.wrong.length} wrong assumption(s) and ${result.missing.length} missing criteria, listed on the issue for the human to revise the ticket`);
   }
 
-  private async wisdomCheck(): Promise<{ result: WisdomResult | null; reads: WisdomRead[] }> {
+  private async wisdomCheck(): Promise<{ result: WisdomResult | null; reads: WisdomRead[]; costUsd: number }> {
     const { cfg, deps } = this;
     const out = await runWisdom({
       ticket: this.ticket!, criteria: this.criteria, slug: cfg.slug, sha: this.baseSha, maxReads: cfg.wisdom.maxReads, budgetMs: cfg.wisdom.budgetMs,
@@ -655,6 +656,15 @@ class Tick {
    * opens so its first review can read them. Best effort: a failure is "unavailable", logged.
    */
   private async saveNotes(): Promise<void> {
+    try {
+      await this.trySaveNotes();
+    } catch (e) {
+      // Best effort, a guardrail included (Qodo PR #395 7405332f): the notes are unavailable, the run goes on.
+      this.notesDone({ state: 'unavailable', reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async trySaveNotes(): Promise<void> {
     const { cfg } = this;
     const t = this.ticket!;
     const decisions = decisionsSection(t.body);
@@ -677,6 +687,14 @@ class Tick {
   private async bindNotes(): Promise<void> {
     const n = this.notes;
     if (n?.state !== 'recorded') return;
+    try {
+      await this.tryBind(n);
+    } catch (e) {
+      this.notesDone({ ...n, bindError: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async tryBind(n: Extract<NotesResult, { state: 'recorded' }>): Promise<void> {
     const res = await this.sh(this.cfg.qodo, bindCommand(n.notesId, this.pr!.number, `commet-runner-${this.runId}-bind`), { cwd: this.cfg.home, timeoutMs: this.cfg.timeouts.qodo });
     const err = bindFailure(res);
     this.notesDone(err ? { ...n, bindError: err } : { ...n, bound: this.pr!.number });
@@ -767,10 +785,15 @@ class Tick {
         this.log.event('dispute', { finding: d.id, sent: false, why: comments ? 'no Qodo thread links this finding' : 'review comments unreadable' });
         continue;
       }
-      const file = this.writeRunFile(`dispute-${d.id.slice(0, 8)}.json`, JSON.stringify({ body: disputeBody(f, d, this.fixRounds, this.runId) }));
-      const res = await this.gh(['api', '--method', 'POST', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments/${thread}/replies`, '--input', file]);
-      dispute.reply = res.code === 0 ? postedId(res.stdout) : null;
-      this.log.event('dispute', { finding: d.id, sent: dispute.reply !== null, thread, reply: dispute.reply, ...(res.code === 0 ? {} : { exit: res.code }) });
+      try {
+        const file = this.writeRunFile(`dispute-${d.id.slice(0, 8)}.json`, JSON.stringify({ body: disputeBody(f, d, this.fixRounds, this.runId) }));
+        const res = await this.gh(['api', '--method', 'POST', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments/${thread}/replies`, '--input', file]);
+        dispute.reply = res.code === 0 ? postedId(res.stdout) : null;
+        this.log.event('dispute', { finding: d.id, sent: dispute.reply !== null, thread, reply: dispute.reply, ...(res.code === 0 ? {} : { exit: res.code }) });
+      } catch (e) {
+        // Best effort, a guardrail included (Qodo PR #395 7405332f).
+        this.log.event('dispute', { finding: d.id, sent: false, thread, why: e instanceof Error ? e.message : String(e) });
+      }
     }
   }
 

@@ -69,7 +69,7 @@ const GH_API_REPLY = new RegExp(`^repos/${SLUG}/pulls/[1-9][0-9]*/comments/[1-9]
  */
 function assertApiReply(rest: readonly string[]): void {
   const [m, method, endpoint = '', input, file = ''] = rest;
-  if (rest.length !== 5 || m !== '--method' || method !== 'POST' || input !== '--input' || !/^\/\S+\.json$/.test(file)) {
+  if (rest.length !== 5 || m !== '--method' || method !== 'POST' || input !== '--input' || !RUN_FILE.test(file)) {
     throw new GuardError('gh api writes only as --method POST <review comment replies> --input <file.json>');
   }
   if (!GH_API_REPLY.test(endpoint)) throw new GuardError('gh api POST only replies to a review comment of a PR (repos/<o>/<r>/pulls/<n>/comments/<id>/replies)');
@@ -141,9 +141,13 @@ function assertSafePush(rest: readonly string[]): void {
   if (!m || !AGENT_BRANCH.test(m[1]!)) throw new GuardError(`push to ${rest[1]} is not allowed`);
 }
 
+/** A JSON file the runner wrote: absolute, any characters but NUL and newlines. */
+const RUN_FILE = /^\/[^\0\n]+\.json$/;
+
 /** The only qodo writes: a run's PR Review Notes (factory/notes.ts), each flag once and nothing else. */
 const QODO_WRITES: Record<string, Record<string, RegExp>> = {
-  'review-notes save-pr': { '--args-file': /^\/\S+\.json$/, '--idempotency-key': /^[\w.:-]{8,128}$/ },
+  // Any absolute path, spaces included (Qodo PR #395 7405332f): the run dir sits under the checkout.
+  'review-notes save-pr': { '--args-file': RUN_FILE, '--idempotency-key': /^[\w.:-]{8,128}$/ },
   'review-notes bind-pr': {
     '--notes-id': /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, '--pr-number': /^[1-9][0-9]*$/, '--idempotency-key': /^[\w.:-]{8,128}$/,
   },
