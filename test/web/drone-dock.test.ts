@@ -22,7 +22,7 @@ const SCREEN: Rect = { x: 0, y: 0, w: W, h: H };
 /** #drone-panel's size with one file listed (drone-panel.spec.ts measured it: the same at 1280x720 and 1920x1080). */
 const PANEL = { w: 289, h: 381 };
 const TURN = LOOP_FRAMES / DRONE_TURNS;
-const input = (track: readonly Rect[], over: Partial<DockInput> = {}): DockInput => ({ track, panel: PANEL, window: { w: W, h: H }, topLeft: 60, others: [], ...over });
+const input = (track: readonly Rect[], over: Partial<DockInput> = {}): DockInput => ({ track, panel: PANEL, window: { w: W, h: H }, topLeft: 60, topRight: 56, others: [], ...over });
 /** How much of box `a` lies under box `b`, as a share of `a`. */
 const under = (a: Rect, b: Rect) =>
   (Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))) / (a.w * a.h);
@@ -121,12 +121,12 @@ describe("the selected drone's panel docks clear of it (#189)", () => {
     for (const b of turn) expect(under(b, dockBox(got, input(turn)))).toBeLessThanOrEqual(HIDES);
   });
 
-  it('places each corner at its insets, the bottom left matching style.css (#drone-panel)', () => {
-    const i = input([], { topLeft: 97 });
+  it('places each corner at its insets, the bottom left matching style.css (#drone-panel), the top ones under the info lines and the HUD (#250)', () => {
+    const i = input([], { topLeft: 97, topRight: 106 });
     expect(dockBox('bottom-left', i)).toEqual({ x: 8, y: H - 40 - PANEL.h, ...PANEL });
     expect(dockBox('bottom-right', i)).toEqual({ x: W - 8 - PANEL.w, y: H - 40 - PANEL.h, ...PANEL });
     expect(dockBox('top-left', i)).toEqual({ x: 8, y: 97, ...PANEL });
-    expect(dockBox('top-right', i)).toEqual({ x: W - 8 - PANEL.w, y: 56, ...PANEL });
+    expect(dockBox('top-right', i)).toEqual({ x: W - 8 - PANEL.w, y: 106, ...PANEL });
     const css = readFileSync(join(import.meta.dirname, '../../web/src/style.css'), 'utf8');
     const rule = /#drone-panel \{([^}]*)\}/.exec(css)![1]!;
     expect(rule).toContain(`left: ${DOCK_INSET.side}px`);

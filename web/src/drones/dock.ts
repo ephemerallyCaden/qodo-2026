@@ -18,11 +18,12 @@ export type Dock = 'bottom-left' | 'top-left' | 'bottom-right' | 'top-right';
  */
 export const DOCKS: readonly Dock[] = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
 /**
- * The panel's distance from the window's edges, CSS px: 8 at the sides; 40 at the bottom, above the help
- * line (style.css #drone-panel); 56 at the top right, under the HUD controls, where the review panel opens.
- * The top left sits under the planet info lines instead (`DockInput.topLeft`).
+ * The panel's distance from the window's edges, CSS px: 8 at the sides, and from what it docks under; 40 at
+ * the bottom, above the help line (style.css #drone-panel). The top corners sit under what is drawn there,
+ * whose height scales with the text (#250): the planet info lines on the left (`DockInput.topLeft`), the HUD's
+ * controls and count lines on the right (`DockInput.topRight`).
  */
-export const DOCK_INSET = { side: 8, bottom: 40, top: 56 } as const;
+export const DOCK_INSET = { side: 8, bottom: 40 } as const;
 /** Points of the drone's track per turn round its home. */
 export const TRACK_SAMPLES = 48;
 /** A corner that covers more than this share of the drone at any point of its turn hides it (#189 AC 1: at least half stays visible). */
@@ -61,6 +62,8 @@ export interface DockInput {
   window: { w: number; h: number };
   /** The top-left dock's top: under the planet info lines, CSS px. */
   topLeft: number;
+  /** The top-right dock's top: under the HUD (its controls and count lines), CSS px. */
+  topRight: number;
   /** The other open panels, which the drone panel shouldn't cover, window CSS px. */
   others: readonly Rect[];
 }
@@ -69,7 +72,7 @@ export interface DockInput {
 export function dockBox(d: Dock, i: DockInput): Rect {
   const { w, h } = i.panel;
   const x = d.endsWith('left') ? DOCK_INSET.side : i.window.w - DOCK_INSET.side - w;
-  const y = d.startsWith('bottom') ? i.window.h - DOCK_INSET.bottom - h : d === 'top-left' ? i.topLeft : DOCK_INSET.top;
+  const y = d.startsWith('bottom') ? i.window.h - DOCK_INSET.bottom - h : d === 'top-left' ? i.topLeft : i.topRight;
   return { x, y, w, h };
 }
 

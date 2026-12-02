@@ -101,8 +101,8 @@ export class CrewPanel {
   }
 
   /** Docks the panel in a corner of the window (drones/dock.ts), at once, never animated. Touches the page only when it moves. */
-  dock(corner: Dock, topLeft: number): void {
-    const top = corner === 'top-left' ? topLeft : DOCK_INSET.top;
+  dock(corner: Dock, cornerTop: number): void {
+    const top = corner.startsWith('top') ? cornerTop : 0;
     if (this.at?.corner === corner && this.at.top === top) return;
     const left = corner.endsWith('left'), bottom = corner.startsWith('bottom');
     const s = this.root.style;

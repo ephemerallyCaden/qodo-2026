@@ -5,7 +5,7 @@
 import type { DebrisId, DebrisView } from '../../../src/core/contract/debris.js';
 import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { chooseDock, DOCK_INSET } from '../drones/dock.js';
+import { chooseDock, DOCK_INSET, dockBox } from '../drones/dock.js';
 import type { Rect } from '../labels/place.js';
 import { CLASS_LABEL } from '../render/debris-kits.js';
 import { byId } from '../ui/dom.js';
@@ -26,6 +26,8 @@ export interface DebrisHost {
   release(): void;
   /** The other panels laid over the view, which the debris panel docks clear of when they're open. */
   others(): readonly HTMLElement[];
+  /** The HUD's bottom edge in the window (its controls and count lines; ui/hud.ts bottom()), CSS px, 0 while hidden: the top-right corner docks under it (#250). */
+  hudBottom(): number;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -148,13 +150,18 @@ export class Debris {
     if (!model || !piece) return;
     const canvas = view.labels.canvas, c = canvas.getBoundingClientRect();
     if (c.width === 0 || c.height === 0 || canvas.height === 0) return;
-    const topLeft = Math.round(c.top + (view.infoEnd(focus) * c.height) / canvas.height + DOCK_INSET.side);
+    const screen = { x: c.left, y: c.top, w: c.width, h: c.height };
+    const at = {
+      window: { w: innerWidth, h: innerHeight },
+      topLeft: Math.round(c.top + (view.infoEnd(focus) * c.height) / canvas.height + DOCK_INSET.side), // under the planet info lines
+      topRight: Math.round(this.host.hudBottom() + DOCK_INSET.side), // under the HUD, however tall its text (#250)
+    };
     const input = {
-      track: pieceTrack(model, piece, frame, pose, { x: c.left, y: c.top, w: c.width, h: c.height }),
-      panel: this.panel.size(), window: { w: innerWidth, h: innerHeight }, topLeft,
+      ...at, track: pieceTrack(model, piece, frame, pose, screen), panel: this.panel.size(),
       others: this.host.others().flatMap((e) => boxOf(e) ?? []),
     };
-    this.panel.dock(chooseDock(input, this.panel.docked), topLeft);
+    const corner = chooseDock(input, this.panel.docked);
+    this.panel.dock(corner, dockBox(corner, input).y);
   }
 
   /** The selected piece's id, while it is still drawn at rest. */

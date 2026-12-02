@@ -26,11 +26,6 @@
 #demo-play:hover { border-color: var(--ink); }
 #demo-play:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
-/* The review panel below the HUD's controls (main.ts measures them), so the directory view's button stays clickable. */
-@media (min-width: 721px) {
-  #panel { top: calc(var(--hud-bottom, 48px) + 8px); max-height: calc(100vh - var(--hud-bottom, 48px) - 16px); }
-}
-
 /* The permanent badge, bottom centre, clear of the help line (bottom left) and the review panel (right). */
 #demo-badge { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
   padding: 3px 6px; background: var(--space); border: 1px solid var(--accent); z-index: 1; }

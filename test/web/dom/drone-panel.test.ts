@@ -142,8 +142,8 @@ describe('where the drone panel docks (#189)', () => {
     expect(anchors()).toEqual({ left: 'auto', right: '8px', top: 'auto', bottom: '40px' }); // it holds its bottom edge, so a list that loads grows it upward
     p.dock('top-left', 97);
     expect(anchors()).toEqual({ left: '8px', right: 'auto', top: '97px', bottom: 'auto' }); // under the planet info lines
-    p.dock('top-right', 97);
-    expect(anchors()).toEqual({ left: 'auto', right: '8px', top: '56px', bottom: 'auto' });
+    p.dock('top-right', 82);
+    expect(anchors()).toEqual({ left: 'auto', right: '8px', top: '82px', bottom: 'auto' }); // under the HUD controls (#250)
     expect(Object.keys(root.style).some((k) => k.startsWith('transition'))).toBe(false);
   });
 

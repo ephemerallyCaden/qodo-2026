@@ -156,17 +156,17 @@ export async function runLive(view: View, hud: Hud, client: DataClient): Promise
   const cochange = new CoChange({ view, client, announce: (t) => hud.announce(t), changed: () => { summarise(); redraw(); } });
   // #80: the agent drones, refetched with every layout load and snapshot event.
   const drones = new Drones({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree')] });
+    others: () => [byId('panel'), byId('tree')], hudBottom: () => hud.bottom() });
   // #207: the crew aboard the ship, refetched with every layout load and snapshot event. One selection at a
   // time: picking a crew member closes a drone's panel, and the other way round.
   const crew = new Crew({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree')],
+    others: () => [byId('panel'), byId('tree')], hudBottom: () => hud.bottom(),
     // the ship changed: a camera still where Home put it frames the new ship (#207)
     reframe: () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } } });
   // R13: the stale work drifting round its planets, refetched with every layout load and snapshot event; one
   // selection at a time with the drones and the crew.
   const debris = new Debris({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree')] });
+    others: () => [byId('panel'), byId('tree')], hudBottom: () => hud.bottom() });
   // the bodies drawing debris changed (a first piece came, a last one was swept): a camera still at Home follows
   view.onHomeMoved = () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } };
   const deselect = () => { drones.deselect(); crew.deselect(); debris.deselect(); };

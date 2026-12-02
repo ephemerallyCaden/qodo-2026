@@ -133,7 +133,7 @@ describe('Drones controller over the real view: the fleet drawn is the fleet lis
     const answers: ((v: DroneView) => void)[] = [];
     const client = { drones: () => new Promise<DroneView>((r) => answers.push(r)), droneDetail: () => new Promise<never>(() => {}) };
     const announced: string[] = [];
-    const drones = new Drones({ view, client: client as never, announce: (t) => announced.push(t), redraw: () => {}, release: () => {}, others: () => [] });
+    const drones = new Drones({ view, client: client as never, announce: (t) => announced.push(t), redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0 });
     gl.gates = [];
 
     const first = drones.refresh(head); // a snapshot event
@@ -172,7 +172,7 @@ describe('Drones controller over the real view: the fleet drawn is the fleet lis
     await view.load(miniLayout);
     const answers: ((v: DroneView) => void)[] = [];
     const client = { drones: () => new Promise<DroneView>((r) => answers.push(r)), droneDetail: () => new Promise<never>(() => {}) };
-    const drones = new Drones({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [] });
+    const drones = new Drones({ view, client: client as never, announce: () => {}, redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0 });
     const listed = () => (drones as unknown as { shown: { key: string }[] }).shown.map((s) => s.key).sort();
     gl.gates = [];
 

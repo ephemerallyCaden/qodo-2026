@@ -130,10 +130,10 @@ export class DronePanel {
   /**
    * Docks the panel in a corner of the window (#189; dock.ts), at once: never animated, under reduced motion
    * or not. A bottom corner holds its bottom edge and a top one its top, so a list that loads grows it away
-   * from the edge. `topLeft`: the top-left corner's top, CSS px. Touches the page only when it moves.
+   * from the edge. `cornerTop`: a top corner's top (dockBox), CSS px. Touches the page only when it moves.
    */
-  dock(corner: Dock, topLeft: number): void {
-    const top = corner === 'top-left' ? topLeft : DOCK_INSET.top;
+  dock(corner: Dock, cornerTop: number): void {
+    const top = corner.startsWith('top') ? cornerTop : 0;
     if (this.at?.corner === corner && this.at.top === top) return;
     const left = corner.endsWith('left'), bottom = corner.startsWith('bottom');
     const s = this.root.style;

@@ -16,6 +16,7 @@ function setBitmap(host: HTMLElement, text: string, px: number, dpr: number): vo
 
 export class Hud {
   private readonly hud = $<HTMLDivElement>('hud');
+  private readonly counts = $<HTMLDivElement>('counts');
   private readonly pixel = $<HTMLInputElement>('pixel');
   private readonly motion = $<HTMLInputElement>('motion');
   private readonly pixelLabel = $<HTMLLabelElement>('pixel-control');
@@ -25,6 +26,8 @@ export class Hud {
   private readonly errorBox = $<HTMLDivElement>('error');
   private px = 2;
   private dpr = 1;
+  /** Keeps `--hud-bottom` at the HUD's bottom edge while it's shown (show()). */
+  private watch: ResizeObserver | null = null;
   /** The internal-resolution slider moved (120..480). */
   onPixelHeight: (h: number) => void = () => {};
   /** The in-app reduced-motion toggle changed. */
@@ -38,8 +41,26 @@ export class Hud {
     this.motion.addEventListener('change', () => this.onReducedMotion(this.motion.checked));
   }
 
-  /** Shows the controls (live mode only; test mode has no HUD). */
-  show(): void { this.hud.hidden = false; }
+  /**
+   * Shows the controls (live mode only; test mode has no HUD), and from then on keeps the page's `--hud-bottom`
+   * at the HUD's bottom edge (bottom()): the review panel opens under it (style.css #panel), so it never covers
+   * a control or a count line, however tall the text scale or the counts make them (#250, #222).
+   */
+  show(): void {
+    this.hud.hidden = false;
+    if (this.watch) return;
+    const publish = () => document.documentElement.style.setProperty('--hud-bottom', `${Math.ceil(this.bottom())}px`);
+    this.watch = new ResizeObserver(publish);
+    this.watch.observe(this.hud);
+    this.watch.observe(this.counts); // fixed at the top centre, outside the controls' box; its lines come and go with the data
+    publish();
+  }
+
+  /** The HUD's bottom edge in the window, CSS px: the lower of its controls (top right) and its count lines (top centre); 0 while hidden. */
+  bottom(): number {
+    if (this.hud.hidden) return 0;
+    return Math.max(0, ...[this.hud, this.counts].map((e) => { const r = e.getBoundingClientRect(); return r.height > 0 ? r.bottom : 0; }));
+  }
 
   setReducedMotion(on: boolean): void { this.motion.checked = on; }
 

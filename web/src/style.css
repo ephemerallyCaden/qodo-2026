@@ -78,8 +78,9 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #tree .row.haze .name { text-decoration: underline dotted var(--dim); text-underline-offset: 2px; }
 #tree .row[aria-selected=true] .name { color: var(--accent); }
 
-/* Review panel (#75): crisp DOM outside the pixel pass. Bitmap titles and buttons; diff text monospace. */
-#panel { position: fixed; right: 8px; top: 56px; max-height: calc(100vh - 64px); box-sizing: border-box; width: min(64ch, 42vw); display: flex; flex-direction: column; gap: 6px;
+/* Review panel (#75): crisp DOM outside the pixel pass. Bitmap titles and buttons; diff text monospace. It opens
+   under the HUD, its controls and count lines, however tall they are (--hud-bottom, set by ui/hud.ts; #250, #222). */
+#panel { position: fixed; right: 8px; top: calc(var(--hud-bottom, 48px) + 8px); max-height: calc(100vh - var(--hud-bottom, 48px) - 16px); box-sizing: border-box; width: min(64ch, 42vw); display: flex; flex-direction: column; gap: 6px;
   padding: 8px; overflow: auto; background: var(--space); border: 1px solid var(--rule); line-height: normal; }
 #panel[hidden] { display: none; }
 #panel canvas { display: block; image-rendering: pixelated; max-width: 100%; }
