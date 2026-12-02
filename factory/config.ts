@@ -55,6 +55,8 @@ export interface Config {
   wipLimit: number;
   /** An `agent-working` ticket whose run's heartbeat is older than this is an orphaned run, even with its PID alive. */
   heartbeatStaleMs: number;
+  /** The pre-build Codebase Wisdom check (factory/wisdom.ts): its read cap (0 is off), time and judge budgets. */
+  wisdom: { maxReads: number; budgetMs: number; budgetUsd: number };
   /** Local `qodo review --json` exports the findings sweep reads (repeat-findings R1). */
   evidenceDir: string;
   /** LLM calls (judge and draft) one sweep may make (repeat-findings R10); `sweep --max-calls` sets it. */
@@ -88,7 +90,7 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
     maxTurns: 120, fixMaxTurns: 80, maxBudgetUsd: 15, fixMaxBudgetUsd: 8,
     timeouts: { gh: MIN, git: 2 * MIN, agent: 90 * MIN, fix: 30 * MIN, qodo: 2 * MIN, judge: 5 * MIN },
     checkTimeouts: { npmCi: 10 * MIN, build: 10 * MIN, typecheck: 10 * MIN, lint: 10 * MIN, test: 20 * MIN }, wipLimit: 0,
-    heartbeatStaleMs: 30 * MIN,
+    heartbeatStaleMs: 30 * MIN, wisdom: { maxReads: 20, budgetMs: 8 * MIN, budgetUsd: 1 },
     evidenceDir: join(repoDir, '.archive/docs/hackathon/evidence'),
     sweepMaxCalls: 4, judgeBatch: 20, judgeBudgetUsd: 1, sweepBudgetMs: 20 * MIN, prListLimit: 1000, prRereadMs: 24 * 60 * MIN,
     dryRun: false, previewIssue: null,

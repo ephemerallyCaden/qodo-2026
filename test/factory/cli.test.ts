@@ -400,7 +400,9 @@ describe('timers (R13)', () => {
     const verifies = 1 + c.maxFixRounds;
     const t = c.checkTimeouts;
     const verify = t.build + t.typecheck + t.lint + t.test;
-    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
+    // The Codebase Wisdom check: its read budget, one qodo read started just before it ran out, then its judge call.
+    const wisdom = c.wisdom.budgetMs + c.timeouts.qodo + c.timeouts.judge;
+    const worst = PROBE_TIMEOUT_MS + SELF_TEST_TIMEOUT_MS + wisdom + 2 * t.npmCi + c.timeouts.agent + verifies * verify + c.maxFixRounds * c.timeouts.fix + verifies * c.reviewTimeoutMs;
     // Then the findings sweep: its budget, plus one judge call or qodo read started just before it ran out.
     const sweep = c.sweepBudgetMs + Math.max(c.timeouts.judge, c.timeouts.qodo, c.timeouts.gh);
     expect(worst + sweep).toBeLessThan(RUN_CAP_MS);

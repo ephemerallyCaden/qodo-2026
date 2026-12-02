@@ -890,7 +890,8 @@ describe('the agent runs sandboxed (Qodo PR93 b274f225)', () => {
     permissions: { deny: string[]; blockWritesOutsideWorkingDirectories?: boolean };
   }
   const settingsOf = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1]!) as Settings;
-  const selfTests = (w: World) => w.callsTo('claude').filter((c) => c.args.includes('--no-session-persistence'));
+  // The self-test's call; a judge's (the Codebase Wisdom check's) is tool-less and asks for a schema.
+  const selfTests = (w: World) => w.callsTo('claude').filter((c) => c.args.includes('--no-session-persistence') && !c.args.includes('--json-schema'));
   const stateDir = (w: World) => join(w.commonDir, 'factory');
 
   it('every agent call runs Bash sandboxed, with no fallback, no egress, and credentials denied to Bash and the file tools (S1, S2, S3, S4)', async () => {

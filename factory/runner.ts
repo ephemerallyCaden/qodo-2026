@@ -11,6 +11,7 @@ import {
 import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { guarded, GuardError } from './guard.js';
+import { judgeArgs, readJudge } from './judge.js';
 import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
 import { iso, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
@@ -22,6 +23,7 @@ import {
 import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfile, worktreeGit, type SandboxPaths } from './sandbox.js';
 import { Shell, type ShOptions } from './shell.js';
 import { acceptanceCriteria, branchStem, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
+import { parseWisdom, readEvidence, wisdomCall, wisdomComment, wisdomLine, wisdomReads, type WisdomRead, type WisdomResult } from './wisdom.js';
 
 export interface Deps {
   exec: Exec;
@@ -135,6 +137,8 @@ class Tick {
   private lastReview: Review | null = null;
   private dispositions: (Disposition & { round: number })[] = [];
   private files = 0;
+  /** The pre-build Codebase Wisdom check's result, once it ran. */
+  private wisdom: WisdomResult | null = null;
   /** Stops the heartbeat's timer; set while a claimed run is live. */
   private stopBeat: (() => void) | null = null;
 
@@ -272,6 +276,7 @@ class Tick {
       return this.preview(n, 'would claim', [
         'sandbox self-test (sandbox-exec, then one headless call); a failure hands the ticket back with agent-needs-help',
         `claim #${n}: ${LABELS.ready} → ${LABELS.working}, comment`,
+        `Codebase Wisdom: up to ${cfg.wisdom.maxReads} qodo reads at origin/${cfg.base} and one tool-less judge call; wrong assumptions or missing criteria stop with ${LABELS.help}`,
         `worktree .sandboxes/agent-${n} on ${stem} from origin/${cfg.base}, npm ci --ignore-scripts, npm rebuild (sandboxed)`,
         `run ${basename(cfg.claude)} -p (dontAsk, sandboxed, ${cfg.maxTurns} turns, $${cfg.maxBudgetUsd}) on the ticket snapshot`,
         `verify (sandboxed), push ${stem}, open a PR against ${cfg.base}, wait for CI + Qodo (≤ ${cfg.maxFixRounds} fix rounds)`,
@@ -459,6 +464,7 @@ class Tick {
     await this.git(cfg.repoDir, ['fetch', 'origin', cfg.base]);
     this.baseSha = (await this.git(cfg.repoDir, ['rev-parse', `origin/${cfg.base}^{commit}`])).trim();
     if (!/^[0-9a-f]{40}$/.test(this.baseSha)) throw new Stop(`could not read the fetched origin/${cfg.base}`);
+    await this.wisdomGate();
     await this.chooseBranch(t);
     await this.git(cfg.repoDir, ['worktree', 'add', '--no-track', '-b', this.branch, this.worktree, this.baseSha]);
     this.gitDir = (await this.git(this.worktree, ['rev-parse', '--absolute-git-dir'])).trim();
@@ -478,6 +484,52 @@ class Tick {
     await this.verifyAndPush();
     await this.openPr(impl);
     await this.reviewLoop();
+  }
+
+  /**
+   * The ticket's claims and criteria against the code it names, before any worktree or agent: wrong
+   * assumptions or missing criteria go on the issue and stop the run; a tool error or a timeout
+   * is "unavailable" and the run goes on, never "passed".
+   */
+  private async wisdomGate(): Promise<void> {
+    const t = this.ticket!;
+    const { result, reads } = await this.wisdomCheck();
+    this.wisdom = result;
+    this.writeRunFile('wisdom.json', JSON.stringify({ result, reads: reads.map(({ id, label }) => ({ id, label })) }, null, 2), false);
+    this.log.event('wisdom', {
+      state: result?.state ?? 'off', reads: result?.reads ?? 0, line: wisdomLine(result),
+      ...(result?.state === 'failed' ? { wrong: result.wrong.length, missing: result.missing.length } : {}),
+    });
+    if (result?.state !== 'failed') return;
+    await this.post('issue', String(t.number), wisdomComment(result, reads));
+    throw new Stop(`Codebase Wisdom: ${result.wrong.length} wrong assumption(s) and ${result.missing.length} missing criteria, listed on the issue for the human to revise the ticket`);
+  }
+
+  private async wisdomCheck(): Promise<{ result: WisdomResult | null; reads: WisdomRead[] }> {
+    const { cfg, deps } = this;
+    if (cfg.wisdom.maxReads <= 0) return { result: null, reads: [] };
+    const { reads, skipped } = wisdomReads(this.ticket!, cfg.slug, this.baseSha, cfg.wisdom.maxReads);
+    const unavailable = (reason: string, done: number) => ({ result: { state: 'unavailable' as const, reason, reads: done }, reads });
+    const deadline = deps.clock.now() + cfg.wisdom.budgetMs;
+    const evidence: { read: WisdomRead; text: string }[] = [];
+    for (const read of reads) {
+      if (deps.clock.now() > deadline) return unavailable(`out of time after ${evidence.length} of ${reads.length} reads`, evidence.length);
+      let e = readEvidence(read, await this.qodo(read.args));
+      if (e.ok && e.notFound && read.fallback) e = readEvidence(read.fallback, await this.qodo(read.fallback.args));
+      if (!e.ok) return unavailable(e.why, evidence.length);
+      evidence.push({ read, text: e.text });
+    }
+    const call = wisdomCall(this.ticket!, this.criteria, this.baseSha, evidence, skipped);
+    this.writeRunFile('wisdom-input.md', call.prompt, false);
+    // Like the findings judge (factory/repeats.ts): tool-less, from HOME, the prompt on stdin, no gh token.
+    const res = readJudge(await this.sh(cfg.claude, judgeArgs(call, cfg.wisdom.budgetUsd), {
+      cwd: cfg.home, timeoutMs: cfg.timeouts.judge, env: { ...this.env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
+    }));
+    if (!res.ok) return unavailable(res.reason, evidence.length);
+    const found = parseWisdom(res.answer, reads.map((r) => r.id));
+    if (!found) return unavailable('the judge gave no usable answer', evidence.length);
+    const n = evidence.length;
+    return { result: found.wrong.length || found.missing.length ? { state: 'failed', sha: this.baseSha, reads: n, ...found } : { state: 'passed', sha: this.baseSha, reads: n }, reads };
   }
 
   /** `agent/<N>-<slug>`, or `-2`, `-3`… if an earlier run left that name locally, on origin or on disk. */
@@ -603,7 +655,7 @@ class Tick {
       ticket: t, base: cfg.base, branch: this.branch, head: this.head!, summary: impl.summary, criteria: this.criteria,
       evidence: impl.criteria, checks: this.checks, sessionId: this.sessionId, turns: this.turns, costUsd: this.costUsd,
     });
-    const file = this.writeRunFile('pr-body.md', body);
+    const file = this.writeRunFile('pr-body.md', `${body}\n\n## Runner checks\n${this.checkLines().map((l) => `- ${l}`).join('\n')}`);
     const out = await this.ghOk(['pr', 'create', '--repo', cfg.slug, '--base', cfg.base, '--head', this.branch, '--title', title, '--body-file', file], 'open the PR');
     const url = /https:\/\/github\.com\/\S+\/pull\/(\d+)/.exec(out);
     if (!url) throw new Stop('gh pr create printed no PR URL');
@@ -737,7 +789,16 @@ class Tick {
     };
   }
 
+  /** The runner's own gates, for the PR body and the run's summary. */
+  private checkLines(): string[] {
+    return [wisdomLine(this.wisdom)];
+  }
+
   private summary(state: 'done' | 'needs-help', reason: string | null): string {
+    return `${this.summaryTable(state, reason)}\n\n**Runner checks**\n${this.checkLines().map((l) => `- ${l}`).join('\n')}`;
+  }
+
+  private summaryTable(state: 'done' | 'needs-help', reason: string | null): string {
     return summaryComment({
       state, reason, runId: this.runId, logPath: join(this.runDir, 'log.jsonl'), checks: this.checks, ci: this.lastReview?.ci ?? null,
       lastRun: this.lastReview?.run ?? null, maxFixRounds: this.cfg.maxFixRounds, findings: this.lastReview?.findings ?? [],
@@ -751,17 +812,31 @@ class Tick {
    */
   private async finish(): Promise<Outcome> {
     await this.assertNotEdited();
-    await this.post('issue', String(this.ticket!.number), this.summary('done', null));
+    const summary = this.summary('done', null);
+    await this.post('issue', String(this.ticket!.number), summary);
+    await this.prSummary(summary);
     await this.relabel(LABELS.working, LABELS.done);
     this.log.event('end', { state: 'done', reason: null, ...this.stats() });
     return { state: 'done', issue: this.ticket!.number, pr: this.pr!.url };
   }
 
+  /** The same summary on the run's PR, if it opened one: best effort, it never changes how the run ends. */
+  private async prSummary(summary: string): Promise<void> {
+    if (!this.pr) return;
+    try {
+      await this.post('pr', this.pr.url, summary);
+    } catch (e) {
+      this.log.event('end-report-failed', { error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   /** The last resort: each step runs even if the one before failed. */
   private async needsHelp(reason: string): Promise<Outcome> {
     this.log.event('stop', { reason });
+    const summary = this.summary('needs-help', reason);
     const steps = [
-      () => this.post('issue', String(this.ticket!.number), this.summary('needs-help', reason)),
+      () => this.post('issue', String(this.ticket!.number), summary),
+      () => this.prSummary(summary),
       () => this.relabel(LABELS.working, LABELS.help),
     ];
     for (const step of steps) {

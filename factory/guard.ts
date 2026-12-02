@@ -1,6 +1,6 @@
-// Runtime guardrails (R8). `guarded` wraps the runner's Exec, so every gh and git command it
-// runs is checked before it starts: a bug elsewhere can't merge, push a protected branch,
-// force-push, or touch repo settings and secrets. Every runner test goes through it too.
+// Runtime guardrails (R8). `guarded` wraps the runner's Exec, so every gh, git and qodo command
+// it runs is checked before it starts: a bug elsewhere can't merge, push a protected branch,
+// force-push, touch repo settings and secrets, or make a Qodo write. Every runner test goes through it too.
 import { basename } from 'node:path';
 import { LABELS } from './config.js';
 import type { Exec } from './exec.js';
@@ -126,12 +126,22 @@ function assertSafePush(rest: readonly string[]): void {
   if (!m || !AGENT_BRANCH.test(m[1]!)) throw new GuardError(`push to ${rest[1]} is not allowed`);
 }
 
-/** Checks every gh and git command before it runs, also one sandbox-exec runs; anything else passes through. */
+/**
+ * qodo through its read gateway only (`qodo read …` runs only tools Qodo proved non-mutating):
+ * never `review`, `plan-review`, a dismissal, a rule or skill change, or a forge write.
+ */
+export function assertQodoAllowed(args: readonly string[]): void {
+  if (args[0] === 'read') return;
+  throw new GuardError(`qodo ${args.slice(0, 2).join(' ')} is not allowed: the runner only reads through qodo read`);
+}
+
+/** Checks every gh, git and qodo command before it runs, also one sandbox-exec runs; anything else passes through. */
 export function guarded(exec: Exec): Exec {
   return async (cmd, args, opts) => {
     const [name, inner] = basename(cmd) === 'sandbox-exec' ? [basename(args[2] ?? ''), args.slice(3)] : [basename(cmd), args];
     if (name === 'gh') assertGhAllowed(inner);
     if (name === 'git') assertGitAllowed(inner);
+    if (name === 'qodo') assertQodoAllowed(inner);
     return exec(cmd, args, opts);
   };
 }

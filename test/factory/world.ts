@@ -11,6 +11,7 @@ import { ledgerFile, runSweep, type SweepOptions, type SweepSummary } from '../.
 import type { CheckRun, Finding, ReviewRun } from '../../factory/review.js';
 import { runTick, type Deps, type Outcome } from '../../factory/runner.js';
 import { PROBE, STATE_MARK } from '../../factory/sandbox.js';
+import { WISDOM_SYSTEM } from '../../factory/wisdom.js';
 import { realTempDir } from '../fixtures/tmp.js';
 
 export const OWNER = 'owner';
@@ -239,6 +240,10 @@ export class World {
   /** `qodo read rules search` results; null = the search fails. */
   rules: { id: number; name: string; content: string; severity: string }[] | null = [];
   judge: Judge = kindJudge;
+  /** The Codebase Wisdom judge: by default it finds the ticket sound. */
+  wisdom: Judge = () => judgeOut({ wrong_assumptions: [], missing_criteria: [] });
+  /** Qodo's answer to a Wisdom read (`qodo read codebase|pull-request …`); null answers as an empty repo would. */
+  wisdomRead: ((args: string[]) => ExecResult) | null = null;
   /** GitHub's author search lets other people's PRs through (the runner must filter them itself). */
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
@@ -373,7 +378,8 @@ export class World {
         // The judge first: like the self-test it saves no session, but only it asks for a JSON schema.
         if (args.includes('--json-schema')) {
           const at = (f: string) => args[args.indexOf(f) + 1]!;
-          return this.judge(this, { system: at('--system-prompt'), prompt: opts.input ?? '', schema: JSON.parse(at('--json-schema')) as JudgeSeen['schema'] });
+          const seen = { system: at('--system-prompt'), prompt: opts.input ?? '', schema: JSON.parse(at('--json-schema')) as JudgeSeen['schema'] };
+          return seen.system === WISDOM_SYSTEM ? this.wisdom(this, seen) : this.judge(this, seen);
         }
         if (args.includes('--no-session-persistence')) {
           this.selfTestCwd = opts.cwd!;
@@ -514,6 +520,15 @@ export class World {
 
   private qodo(args: string[]): ExecResult {
     if (args[1] === 'whoami') return this.qodoOk ? ok('{"schema_version":1}\ntrace abc\n') : fail();
+    if (args[0] === 'read' && (args[1] === 'codebase' || args[1] === 'pull-request')) {
+      if (this.wisdomRead) return this.wisdomRead(args);
+      const empty: Record<string, unknown> = {
+        'read-file': { ok: true, content: 'export {};', total_lines: 1 }, grep: { ok: true, matches: [], found: false },
+        'get-issue': { issue: { number: 1, title: 'An issue', state: 'open', body: '' } }, 'get-pr': { change: { number: 1, title: 'A PR', state: 'closed', body: '' } },
+        similar: { pull_requests: [] },
+      };
+      return ok(`${JSON.stringify(empty[args[2]!] ?? { ok: true })}\n  trace w\n`);
+    }
     if (args[1] === 'rules') return this.rules ? ok(`${JSON.stringify({ rules: this.rules })}\n  trace 1\n`) : fail();
     const url = args[args.indexOf('--pr-url') + 1];
     const owned = this.ownerPrs.find((p) => url === `https://github.com/${SLUG}/pull/${p.number}`);
