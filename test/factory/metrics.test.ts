@@ -1,7 +1,7 @@
 // `factory report --metrics [--since] [--out] [--fog]` (factory-learning AC6): the factory's flow
 // metrics, read-only from gh, Qodo and the runner's own logs, and Commet's fog share on request.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main, type CliDeps } from '../../factory/cli.js';
@@ -261,6 +261,48 @@ describe('the command', () => {
     expect(await main(['report', '--metrics', '--out', join(w.commonDir, 'commet/m.md')], d)).toBe(2);
     expect(err.join('')).toContain('--out must be outside the git dir');
     expect(existsSync(join(w.commonDir, 'commet'))).toBe(false);
+    w.cleanup();
+  });
+
+  it('--out never writes into the git dir through a symlink, at the file or a parent folder (Qodo PR #391 5704b776)', async () => {
+    const w = new World();
+    const { d, err } = deps(w);
+    const victim = join(w.commonDir, 'victim');
+    writeFileSync(victim, 'keep');
+    symlinkSync(victim, join(w.root, 'link.md'));
+    symlinkSync(w.commonDir, join(w.root, 'gitlink'));
+    expect(await main(['report', '--metrics', '--out', join(w.root, 'link.md')], d)).toBe(2);
+    expect(await main(['report', '--metrics', '--out', join(w.root, 'gitlink/m.md')], d)).toBe(2);
+    expect(err.join('')).toContain('--out must not be a symlink');
+    expect(err.join('')).toContain('--out must be outside the git dir');
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+    expect(existsSync(join(w.commonDir, 'm.md'))).toBe(false);
+    w.cleanup();
+  });
+
+  it('an --out that can\'t be written is an error with an exit code, not a crash (Qodo PR #391 5df8c82c)', async () => {
+    const w = new World();
+    const { d, err } = deps(w);
+    expect(await main(['report', '--metrics', '--out', join(w.root, 'missing/m.md')], d)).toBe(2);
+    expect(err.join('')).toContain("--out's folder doesn't exist");
+    const locked = join(w.root, 'locked.md');
+    writeFileSync(locked, '');
+    chmodSync(locked, 0o444);
+    expect(await main(['report', '--metrics', '--out', locked], d)).toBe(1);
+    expect(err.join('')).toContain("can't write the --out file (EACCES)");
+    w.cleanup();
+  });
+
+  it('--fog finds Commet\'s build in the selected checkout, also from the runner installed under the git dir (Qodo PR #391 8fce932d)', async () => {
+    const w = new World();
+    // This checkout's build of src/state, stood in for by a module with the same export.
+    mkdirSync(join(w.repoDir, 'dist/state'), { recursive: true });
+    writeFileSync(join(w.repoDir, 'dist/package.json'), '{"type":"module"}\n');
+    writeFileSync(join(w.repoDir, 'dist/state/chart.js'),
+      `export async function readFog() { return { schemaVersion: 'fog.2', head: '${'a'.repeat(40)}', files: [{ state: 'clear' }, { state: 'fogged' }, { state: 'fogged' }, { state: 'haze' }] }; }\n`);
+    const { d, out } = deps(w, { script: join(w.commonDir, 'factory/bin/bin.js') });
+    expect(await main(['report', '--metrics', '--fog'], d)).toBe(0);
+    expect(out.join('')).toContain("| Uncharted files (Commet fog, this repo) | 50.0% fogged; 25.0% haze, 25.0% clear (Commet's last scan, of aaaaaaa) |");
     w.cleanup();
   });
 

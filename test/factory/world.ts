@@ -650,6 +650,7 @@ export class World {
     switch (sub) {
       case 'rev-parse':
         if (rest[0] === '--path-format=absolute') return ok(`${this.commonDir}\n`);
+        if (rest[0] === '--show-toplevel') return ok(`${this.repoDir}\n`);
         if (rest[0] === '--verify') return fail();
         if (rest[0] === '--absolute-git-dir') return ok(`${join(this.commonDir, 'worktrees', opts.cwd!.split('/').at(-1)!)}\n`);
         if (rest[0]?.startsWith('origin/')) return ok(`${this.resolve(rest[0].replace('^{commit}', ''))}\n`);

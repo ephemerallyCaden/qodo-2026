@@ -3,7 +3,7 @@
 // the factory's flow metrics (`factory report --metrics`), read-only from gh, Qodo and the runner's
 // own logs, with Commet's fog share on request.
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { CriterionEvidence, Disposition } from './agent.js';
 import type { Config } from './config.js';
@@ -428,13 +428,15 @@ export async function gatherMetrics(cfg: Config, deps: MetricsDeps, o: { sinceMs
 }
 
 /**
- * Commet's own fog read (`readFog` in src/state/chart.ts), from this checkout's build: the factory
- * is built on its own, so it loads `dist/state/chart.js` beside it rather than compiling src/ in.
- * Undefined when Commet isn't built here. `readFog` only reads `.git/commet` (it never creates it).
+ * Commet's own fog read (`readFog` in src/state/chart.ts), from a checkout's build: the factory is
+ * built on its own, so it loads `dist/state/chart.js` rather than compiling src/ in. `checkouts`
+ * are tried in order (the selected one first: the installed runner lives under the git dir, with
+ * no Commet build beside it). Undefined when none has a build. `readFog` only reads `.git/commet`
+ * (it never creates it).
  */
-export function commetFogReader(script: string): ((repoDir: string) => Promise<unknown>) | undefined {
-  const file = resolve(dirname(script), '../../dist/state/chart.js');
-  if (!existsSync(file)) return undefined;
+export function commetFogReader(checkouts: readonly string[]): ((repoDir: string) => Promise<unknown>) | undefined {
+  const file = checkouts.map((c) => join(c, 'dist/state/chart.js')).find((f) => existsSync(f));
+  if (!file) return undefined;
   return async (repoDir) => {
     const mod = await import(pathToFileURL(file).href) as { readFog?: (dir: string) => Promise<unknown> };
     if (typeof mod.readFog !== 'function') throw new Error('this build of Commet has no readFog');

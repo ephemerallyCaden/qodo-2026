@@ -1,5 +1,5 @@
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { configError, defaults, localConfigFile, machinePaths, readLocalConfig, slugFromRemote, ticksFile, withLocalConfig, type Config } from './config.js';
 import type { Exec } from './exec.js';
 import { gateCommand } from './gate.js';
@@ -273,15 +273,47 @@ async function proposals(cfg: Config, d: CliDeps): Promise<number> {
   return 0;
 }
 
-async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
-  const commonDir = dirname(cfg.stateDir);
-  const out = a.out === null ? null : resolve(d.cwd, a.out);
-  // Never into the git dir: Commet's state and the runner's live there.
-  if (out !== null && !relative(commonDir, out).startsWith('..')) {
-    d.printErr('agent-runner: --out must be outside the git dir\n');
-    return 2;
+/** Whether `p` is `dir` or inside it. */
+const within = (dir: string, p: string) => !relative(dir, p).startsWith('..') && !isAbsolute(relative(dir, p));
+
+/**
+ * Where `--out` may write, or why not: never into the git dir, where Commet's state and the
+ * runner's live, also through a symlinked parent folder or a symlink at the file itself.
+ */
+function outTarget(out: string, commonDir: string): string | { refused: string } {
+  const gitDir = realpathSync(commonDir);
+  if (within(commonDir, out) || within(gitDir, out)) return { refused: '--out must be outside the git dir' };
+  let parent: string;
+  try {
+    parent = realpathSync(dirname(out));
+  } catch {
+    return { refused: "--out's folder doesn't exist" };
   }
-  const readFog = d.readFog ?? commetFogReader(d.script);
+  const target = join(parent, basename(out));
+  if (within(gitDir, target)) return { refused: '--out must be outside the git dir' };
+  try {
+    if (lstatSync(target).isSymbolicLink()) return { refused: '--out must not be a symlink' };
+  } catch {
+    // Not there yet: it is created.
+  }
+  return target;
+}
+
+async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
+  const start = resolve(d.cwd, a.repo ?? '.');
+  let out: string | null = null;
+  if (a.out !== null) {
+    const t = outTarget(resolve(d.cwd, a.out), dirname(cfg.stateDir));
+    if (typeof t !== 'string') {
+      d.printErr(`agent-runner: ${t.refused}\n`);
+      return 2;
+    }
+    out = t;
+  }
+  // The selected checkout's own build first, then the main checkout's, then the one this script came from.
+  const top = await guarded(d.exec)('git', ['rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 30_000, env: d.env });
+  const checkouts = [...(top.code === 0 ? [top.stdout.replace(/\n$/, '')] : []), cfg.repoDir, resolve(dirname(d.script), '../..')];
+  const readFog = d.readFog ?? commetFogReader(checkouts);
   let text: string;
   try {
     text = metricsReport(await gatherMetrics(cfg, { exec: d.exec, clock: d.clock, env: d.env, progress: d.printErr, ...(readFog ? { readFog: () => readFog(cfg.repoDir) } : {}) },
@@ -294,9 +326,20 @@ async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
     d.print(text);
     return 0;
   }
-  writeFileSync(out, redact(text, machinePaths(cfg)));
+  // O_NOFOLLOW: a symlink planted after the check is refused, not followed.
+  try {
+    const fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
+    try {
+      writeSync(fd, redact(text, machinePaths(cfg)));
+    } finally {
+      closeSync(fd);
+    }
+  } catch (e) {
+    d.printErr(`agent-runner: can't write the --out file (${(e as NodeJS.ErrnoException).code ?? 'error'})\n`);
+    return 1;
+  }
   // No absolute path in output (AGENTS.md Rule 2): relative to here, or just its name.
   const shown = relative(d.cwd, out);
-  d.print(`wrote the metrics to ${shown.startsWith('..') ? basename(out) : shown}\n`);
+  d.print(`wrote the metrics to ${shown.startsWith('..') || isAbsolute(shown) ? basename(out) : shown}\n`);
   return 0;
 }
