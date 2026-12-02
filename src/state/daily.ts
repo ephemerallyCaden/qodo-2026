@@ -4,6 +4,7 @@
 import { join } from 'node:path';
 import { canonicalJson } from '../core/canonical-json.js';
 import { DAILY_FILE, type DailyPick, type DailyState, type DailyView } from '../core/contract/daily.js';
+import type { BodyMastery } from '../core/contract/fog.js';
 import { DAY, pickDaily, type DailyFile } from '../core/daily.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import type { DirId, FileId } from '../core/snapshot/types.js';
@@ -27,10 +28,6 @@ async function readDailyState(dir: string): Promise<DailyState | null> {
   return v as unknown as DailyState;
 }
 
-/** #210's mastery per body, when the fog view carries it: its share understood by weight and its "start here" order. */
-type WithMastery = { mastery?: { star: Body; planets: Body[] } };
-type Body = { weight: number; clearWeight: number; start: { fileId: FileId }[] };
-
 /** GET /api/daily: today's mission at the current head, for the server's local `day`. State errors throw CommetError. */
 export async function readDaily(repoDir: string, day: string): Promise<DailyView> {
   if (!DAY.test(day)) throw new Error('not a day');
@@ -47,14 +44,12 @@ export async function readDaily(repoDir: string, day: string): Promise<DailyView
     const l = level.get(f.id)!;
     return { fileId: f.id, path: f.path, home: src.base.home.get(f.id) ?? null, state: l.state, sinceSeq: l.since === null ? null : src.base.seqOf.get(l.since) ?? null };
   });
-  const m = (fog as WithMastery).mastery;
-  const mastery = m ? new Map<DirId | null, { share: number; start: FileId[] }>([
-    [null, { share: m.star.weight > 0 ? m.star.clearWeight / m.star.weight : 0, start: m.star.start.map((s) => s.fileId) }],
-    ...fog.planets.map((p, i): [DirId, { share: number; start: FileId[] }] => {
-      const b = m.planets[i]!;
-      return [p.dirId, { share: b.weight > 0 ? b.clearWeight / b.weight : 0, start: b.start.map((s) => s.fileId) }];
-    }),
-  ]) : undefined;
+  // #210: each body's share understood by weight, and its "start here" order (learningOrder).
+  const body = (b: BodyMastery) => ({ share: b.weight > 0 ? b.clearWeight / b.weight : 0, start: b.start.map((x) => x.fileId) });
+  const mastery = new Map<DirId | null, { share: number; start: FileId[] }>([
+    [null, body(fog.mastery.star)],
+    ...fog.mastery.planets.map((p): [DirId, { share: number; start: FileId[] }] => [p.dirId, body(p)]),
+  ]);
   const pick = pickDaily(day, fog.head, files, mastery);
   if (pick) writeAtomic(join(src.dir, DAILY_FILE), canonicalJson({ schemaVersion: 'daily-state.1', day, head: fog.head, mission: pick } satisfies DailyState));
   return view(pick);

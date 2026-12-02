@@ -21,8 +21,8 @@ export const FOGGIEST_SPREAD = 3;
 
 /**
  * The day's mission. Bodies (planets, and the star as `null`) with a file not yet clear are candidates:
- * - `foggiest`: the FOGGIEST_SPREAD with the smallest share understood (clear ÷ files; `mastery` instead
- *   when given, #210's clear weight ÷ weight), more files not clear first, then by id;
+ * - `foggiest`: the FOGGIEST_SPREAD with the smallest share understood (#210's clear weight ÷ weight when
+ *   `mastery` is given, else clear ÷ files), more files not clear first, then by id;
  * - `changed`: the body of the fogged file whose unreviewed change is newest.
  * The seed picks the kind (one in two, when anything is fogged) and which of the foggiest. Within the body,
  * the file is the top of its "start here" order when given (#210), else fogged before misted, then by path.

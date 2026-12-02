@@ -149,23 +149,10 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     const v = await client.daily().catch(() => null); // a chip that can't be read just isn't shown
     if (gen === dailyGen) daily.set(v && v.head === drawnHead ? v : null);
   };
-  /** File paths by id at the drawn head (the directory view's source), fetched when a mission first needs them. */
-  let pathsAt: { head: string; paths: Map<FileId, string> } | null = null;
-  const startMission = async (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
-    if (file) return mission.start({ mode: 'file', ...file });
-    const m = view.model;
-    if (!m) return;
-    if (pathsAt?.head !== drawnHead) {
-      try {
-        const t = await client.files();
-        pathsAt = { head: t.head, paths: new Map(t.files.map((f) => [f.id, f.path])) };
-      } catch (e) {
-        hud.announce(`no mission: the file list couldn't be read (${describeError(e).title})`);
-        return;
-      }
-    }
-    const f = missionFile(m, view.fog, home, pathsAt.paths);
-    if (!f) { hud.announce('no mission here: every file is clear, or the fog view isn\'t loaded'); return; }
+  /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
+  const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
+    const f = file ?? missionFile(view.fog, home);
+    if (!f) { hud.announce('no mission here: nothing left to understand on it, or the fog view isn\'t loaded'); return; }
     return mission.start({ mode: 'file', ...f });
   };
 

@@ -2,35 +2,27 @@
 // every quiz answer passes before the panel reads it (untrusted JSON, agent-written text).
 import { describe, expect, it } from 'vitest';
 import type { FogView } from '../../src/core/contract/fog.js';
-import type { FileId } from '../../src/core/snapshot/types.js';
+import type { DirId, FileId } from '../../src/core/snapshot/types.js';
 import { checkQuizAnswer, checkQuizFile, checkQuizFlag, checkQuizStart } from '../../web/src/mission/check.js';
 import { missionFile } from '../../web/src/mission/target.js';
-import type { SystemModel } from '../../web/src/model/system.js';
 
 const id = (n: number) => `f_${String(n).padStart(12, '0')}` as FileId;
-const model = {
-  star: { moonlets: [{ fileId: id(9) }] },
-  planets: [{ dirId: 'd_aa', surface: { settlements: [{ fileId: id(1) }, { fileId: id(2) }, { fileId: id(3) }] }, moons: [{ fileId: id(4) }] }],
-} as unknown as SystemModel;
-const fog = (states: Record<number, 'fogged' | 'haze' | 'clear'>): FogView => ({
-  schemaVersion: 'fog.2', head: 'a'.repeat(40), baseline: null, charted: false,
-  files: Object.entries(states).map(([n, state]) => ({ fileId: id(Number(n)), state, reasons: [], since: null })), planets: [], star: { total: 0, fogged: 0, haze: 0, clear: 0 },
+const body = (start: { n: number; path: string; state: 'fogged' | 'haze' }[]) => ({ weight: 10, clearWeight: 0, start: start.map((x) => ({ fileId: id(x.n), path: x.path, state: x.state, weight: 5 })) });
+const fog = (aa: Parameters<typeof body>[0], star: Parameters<typeof body>[0] = []): FogView => ({
+  schemaVersion: 'fog.2', head: 'a'.repeat(40), baseline: null, charted: false, files: [],
+  planets: [{ dirId: 'd_aa' as DirId, total: 4, fogged: 2, haze: 1, clear: 1 }], star: { total: 1, fogged: 1, haze: 0, clear: 0 },
+  mastery: { files: [], planets: [{ dirId: 'd_aa' as DirId, ...body(aa) }], star: body(star) },
 });
-const paths = new Map([[id(1), 'aa/z.ts'], [id(2), 'aa/b.ts'], [id(3), 'aa/a.ts'], [id(4), 'aa/a.test.ts'], [id(9), 'README.md']]);
 
 describe('missionFile (#203 AC1)', () => {
-  it('takes the foggiest file, fogged before misted, then by path; never a clear one', () => {
-    expect(missionFile(model, fog({ 1: 'fogged', 2: 'haze', 3: 'clear', 4: 'fogged' }), 'd_aa', paths)).toEqual({ fileId: id(4), path: 'aa/a.test.ts' });
-    expect(missionFile(model, fog({ 1: 'haze', 2: 'haze', 3: 'clear', 4: 'clear' }), 'd_aa', paths)).toEqual({ fileId: id(2), path: 'aa/b.ts' });
-    expect(missionFile(model, fog({ 1: 'clear', 2: 'clear', 3: 'clear', 4: 'clear' }), 'd_aa', paths)).toBeNull();
-    expect(missionFile(model, fog({ 9: 'fogged' }), null, paths)).toEqual({ fileId: id(9), path: 'README.md' });
-    expect(missionFile(model, null, 'd_aa', paths)).toBeNull();
-    expect(missionFile(model, fog({ 1: 'fogged' }), 'd_zz', paths)).toBeNull();
+  it('takes the top of the body\'s "start here" order (#210)', () => {
+    expect(missionFile(fog([{ n: 2, path: 'aa/b.ts', state: 'haze' }, { n: 1, path: 'aa/a.ts', state: 'fogged' }]), 'd_aa')).toEqual({ fileId: id(2), path: 'aa/b.ts' });
+    expect(missionFile(fog([], [{ n: 9, path: 'README.md', state: 'fogged' }]), null)).toEqual({ fileId: id(9), path: 'README.md' });
   });
-  it('takes the top of the "start here" order when the fog carries it (#210)', () => {
-    const f = { ...fog({ 1: 'fogged', 2: 'fogged' }), planets: [{ dirId: 'd_aa', total: 2, fogged: 2, haze: 0, clear: 0 }],
-      mastery: { star: { start: [] }, planets: [{ start: [{ fileId: id(2), path: 'aa/b.ts' }] }] } } as FogView;
-    expect(missionFile(model, f, 'd_aa', paths)).toEqual({ fileId: id(2), path: 'aa/b.ts' });
+  it('is none when nothing is left to learn there, the planet is unknown, or there is no fog view', () => {
+    expect(missionFile(fog([]), 'd_aa')).toBeNull();
+    expect(missionFile(fog([{ n: 1, path: 'aa/a.ts', state: 'fogged' }]), 'd_zz')).toBeNull();
+    expect(missionFile(null, 'd_aa')).toBeNull();
   });
 });
 

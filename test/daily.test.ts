@@ -79,6 +79,11 @@ describe('readDaily on a scanned repo', () => {
     expect(a.mission).not.toBeNull();
     expect(a.done).toBe(false);
     expect(await readDaily(dir, '2026-12-02')).toEqual(a);
+    // #210: the file is its body's "start here" top, the ranking by weight the panel and the mission use.
+    const f0 = await readFog(dir);
+    const i = f0.planets.findIndex((p) => p.dirId === a.mission!.home);
+    const start = a.mission!.home === null ? f0.mastery.star.start : f0.mastery.planets[i]!.start;
+    expect(a.mission!.fileId).toBe(start[0]!.fileId);
     expect(lstatSync(join(state, DAILY_FILE)).mode & 0o777).toBe(0o600);
     // Passing it: still today's mission, now done.
     const fog = await readFog(dir);
