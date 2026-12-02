@@ -5,9 +5,10 @@
 // same panel in a real browser.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { QuestionView, QuizAnswerResult, QuizFileResult, QuizFlagResult, QuizStartResult } from '../../../src/core/contract/quiz.js';
-import { answer, flag, questionView, startQuiz, type QuizState } from '../../../src/core/quiz.js';
+import { answer, current, flag, flagAnswered, questionView, startQuiz, type QuizState } from '../../../src/core/quiz.js';
 import type { QuizClient } from '../../../web/src/data/client.js';
-import { MissionPanel, type MissionHost } from '../../../web/src/mission/panel.js';
+import { checkQuizFile } from '../../../web/src/mission/check.js';
+import { MissionPanel, SHOWN_LINE, type MissionHost } from '../../../web/src/mission/panel.js';
 import { poolFor, RIGHT_CHOICE } from '../../fixtures/quiz.js';
 
 type Listener = (e: { key: string; preventDefault(): void }) => void;
@@ -81,7 +82,13 @@ function fakeQuiz(start?: QuizStartResult) {
       const out = { ok: true as const, correct: r.correct, explanation: q.explanation, cite: { ...q.cite, lines: LINES.slice(q.cite.startLine - 1, q.cite.endLine) }, ...(q.answer !== undefined ? { answer: q.answer } : {}) };
       return s.done ? { ...out, done: { passed: s.done.passed, cleared: s.done.passed ? [FILE] : [] } } : { ...out, next: view() };
     },
-    async flag(): Promise<QuizFlagResult> { calls.push('flag'); s = flag(s!)!.state; return s.done ? { ok: true, done: { passed: false, cleared: [] } } : { ok: true, next: view() }; },
+    async flag(b): Promise<QuizFlagResult> {
+      calls.push(`flag:${b.questionId}`);
+      const c = current(s!)!;
+      if (b.questionId === String(c.questionId - 1)) { s = flagAnswered(s!, c.questionId - 1)!.state; return { ok: true, next: view() }; }
+      s = flag(s!)!.state;
+      return s.done ? { ok: true, done: { passed: false, cleared: [] } } : { ok: true, next: view() };
+    },
     async file(): Promise<QuizFileResult> { calls.push('file'); return { ok: true, fileId: FILE, path: PATH, lines: LINES }; },
   };
   return { quiz, pool, calls, current: (): QuestionView => view() };
@@ -219,5 +226,85 @@ describe('the mission panel (#203)', () => {
     await p.start({ mode: 'file', fileId: FILE, path: PATH });
     expect(prompt()).toBe(hostile);
     expect(root.all().some((e) => 'innerHTML' in e)).toBe(false);
+  });
+});
+
+describe('the mission panel, PR #288 round 1', () => {
+  it('a refusal\'s fog refetch never lands over a mission restarted meanwhile (Qodo 63e2cfd1)', async () => {
+    let open = () => {};
+    const f = fakeQuiz();
+    const ok = f.quiz.start.bind(f.quiz);
+    let first = true;
+    f.quiz.start = async (b) => { if (first) { first = false; return { ok: false, error: 'unknown-head', head: 'b'.repeat(40) }; } return ok(b); };
+    const host = hostWith(f.quiz);
+    host.refreshFog = () => new Promise<void>((resolve) => { open = resolve; });
+    const p = new MissionPanel(host, root as unknown as HTMLElement);
+    const stale = p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await flush();
+    await p.start({ mode: 'file', fileId: FILE, path: PATH }); // restarted while the fog is refetched
+    expect(prompt()).toBeDefined();
+    open();
+    await stale;
+    expect(prompt()).toBeDefined(); // still the new mission's question, not the old refusal
+    expect(root.text()).not.toContain('changed before the mission started');
+  });
+
+  it('an old mission\'s pending answer never blocks a restarted one (Qodo fe7fd4bf)', async () => {
+    const f = fakeQuiz();
+    let hold = true;
+    const real = f.quiz.answer.bind(f.quiz);
+    f.quiz.answer = async (b) => { if (hold) { hold = false; return new Promise(() => {}); } return real(b); };
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    const q = f.pool.find((x) => x.prompt === prompt())!;
+    if (q.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    else { await flush(); button('file')!.fire('keydown', 'Enter'); }
+    await flush();
+    await p.start({ mode: 'file', fileId: FILE, path: PATH }); // a restart while that answer hangs
+    const q2 = f.pool.find((x) => x.prompt === prompt())!;
+    const before = f.calls.filter((c) => c === 'answer').length;
+    if (q2.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    else { await flush(); button('file')!.fire('keydown', 'Enter'); }
+    await flush();
+    expect(f.calls.filter((c) => c === 'answer').length).toBe(before + 1);
+    expect(root.byClass('verdict')).toHaveLength(1);
+  });
+
+  it('offers "this question is wrong" once the answer shows, and un-counts it (Qodo de48a994)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    const q = f.pool.find((x) => x.prompt === prompt())!;
+    if (q.kind === 'choice') button(`choice:${(RIGHT_CHOICE + 1) % 4}`)!.fire('click');
+    else { await flush(); button('file')!.fire('keydown', 'End'); button('file')!.fire('keydown', 'Enter'); }
+    await flush();
+    expect(root.byClass('verdict')[0]!.textContent).toBe('Not quite.');
+    expect(root.all().filter((e) => e.className === 'dot wrong')).toHaveLength(1);
+    button('flag')!.fire('click');
+    await flush();
+    expect(f.calls.at(-1)).toBe('flag:0');
+    expect(root.byClass('verdict')).toHaveLength(0); // straight to the next question
+    expect(root.all().filter((e) => e.className === 'dot wrong')).toHaveLength(0);
+  });
+
+  it('loads a file with a line longer than the old 4 KiB cap and shortens it on screen only (Qodo fec4184b)', async () => {
+    const long = `const x = '${'y'.repeat(5000)}';`;
+    expect(checkQuizFile({ ok: true, fileId: FILE, path: PATH, lines: [long] }).ok).toBe(true);
+    const f = fakeQuiz();
+    f.quiz.file = async () => ({ ok: true, fileId: FILE, path: PATH, lines: LINES.map((l, i) => (i === 0 ? long : l)) });
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    // Answer until a point question shows its file.
+    for (let n = 0; n < 5 && !button('file'); n++) {
+      button(`choice:${RIGHT_CHOICE}`)?.fire('click');
+      await flush();
+      button('continue')?.fire('click');
+      await flush();
+    }
+    await flush();
+    const first = root.byClass('line')[0]!;
+    const text = first.children[1]!.textContent;
+    expect(text.length).toBe(SHOWN_LINE + 1);
+    expect(text.endsWith('…')).toBe(true);
   });
 });

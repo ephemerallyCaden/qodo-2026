@@ -48,6 +48,9 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, classN
 const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went wrong');
 /** Lines a page key moves in the file view. */
 const PAGE = 20;
+/** The longest line shown whole; longer ones are shortened on screen only (the server sends them whole, Qodo fec4184b). */
+export const SHOWN_LINE = 400;
+const shown = (l: string) => (l.length > SHOWN_LINE ? `${l.slice(0, SHOWN_LINE)}…` : l);
 
 export class MissionPanel {
   private readonly root: HTMLElement;
@@ -56,7 +59,9 @@ export class MissionPanel {
   private screen: Screen = { kind: 'loading' };
   /** A request's generation: an answer for a mission that has since closed or restarted is dropped. */
   private gen = 0;
-  private busy = false;
+  /** The generation of the request out (-1: none): an old mission's pending request never blocks a new one (Qodo fe7fd4bf). */
+  private busyGen = -1;
+  private get busy(): boolean { return this.busyGen === this.gen; }
   private opener: HTMLElement | null = null;
   /** Where the opener was, to find it again when its panel was rebuilt meanwhile: its panel's id and its own key. */
   private openerAt: { panel: string; key: string } | null = null;
@@ -128,6 +133,7 @@ export class MissionPanel {
       const problem = startProblem(r);
       if (!r.ok) {
         if (r.error === 'unknown-head') await this.host.refreshFog();
+        if (gen !== this.gen) return; // closed or restarted while the fog was refetched (Qodo 63e2cfd1)
         return this.show({ kind: 'problem', ...problem! });
       }
       this.run = { quizId: r.quizId, mode: r.mode, at, files: r.files, recorded: r.recorded === true, marks: [] };
@@ -162,7 +168,7 @@ export class MissionPanel {
     const quiz = this.host.quiz;
     if (!run || !quiz || this.busy) return;
     const gen = this.gen;
-    this.busy = true;
+    this.busyGen = gen;
     this.root.setAttribute('aria-busy', 'true');
     try {
       const r = await quiz.answer({ quizId: run.quizId, questionId: q.questionId, ...response });
@@ -170,6 +176,7 @@ export class MissionPanel {
       if (!r.ok) {
         if (r.error === 'unknown-head') {
           await this.host.refreshFog();
+          if (gen !== this.gen) return;
           this.host.announce(MOVED_QUIZ);
           return this.show({ kind: 'problem', text: MOVED_QUIZ, next: '', retry: true });
         }
@@ -185,28 +192,33 @@ export class MissionPanel {
     } catch (e) {
       if (gen === this.gen) this.show({ kind: 'problem', text: `The answer wasn't sent: ${say(e)}`, next: 'Start the mission again.', retry: true });
     } finally {
-      this.busy = false;
-      this.root.setAttribute('aria-busy', 'false');
+      if (this.busyGen === gen) {
+        this.busyGen = -1;
+        this.root.setAttribute('aria-busy', 'false');
+      }
     }
   }
 
-  private async flag(q: QuestionView): Promise<void> {
+  /** "This question is wrong": the pending question, or (`answered`) the one whose feedback is showing. */
+  private async flag(q: QuestionView, answered = false): Promise<void> {
     const run = this.run;
     const quiz = this.host.quiz;
     if (!run || !quiz || this.busy) return;
     const gen = this.gen;
-    this.busy = true;
+    this.busyGen = gen;
     try {
       const r = await quiz.flag({ quizId: run.quizId, questionId: q.questionId });
       if (gen !== this.gen) return;
       if (!r.ok) return this.show({ kind: 'problem', text: 'This mission has ended on the server (it may have restarted).', next: 'Start it again.', retry: true });
+      // Flagged after its answer showed (Qodo de48a994): that answer no longer counts.
+      if (answered) run.marks.pop();
       this.host.announce('Question discarded; it won\'t count.');
       if (r.next) this.show({ kind: 'question', q: r.next, feedback: null });
       else this.show({ kind: 'done', done: r.done! });
     } catch (e) {
       if (gen === this.gen) this.show({ kind: 'problem', text: `The flag wasn't sent: ${say(e)}`, next: 'Start the mission again.', retry: true });
     } finally {
-      this.busy = false;
+      if (this.busyGen === gen) this.busyGen = -1;
     }
   }
 
@@ -273,7 +285,7 @@ export class MissionPanel {
     pre.tabIndex = 0;
     pre.setAttribute('aria-label', `the cited lines of ${c.path}`);
     const width = String(c.endLine).length;
-    c.lines.forEach((l, i) => pre.append(el('span', `${String(c.startLine + i).padStart(width)}  ${l}\n`)));
+    c.lines.forEach((l, i) => pre.append(el('span', `${String(c.startLine + i).padStart(width)}  ${shown(l)}\n`)));
     box.append(pre);
     return box;
   }
@@ -317,7 +329,7 @@ export class MissionPanel {
       row.dataset['line'] = String(n);
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', 'false');
-      row.append(el('span', String(n).padStart(width), 'no'), el('span', text === '' ? ' ' : text, 'text'));
+      row.append(el('span', String(n).padStart(width), 'no'), el('span', text === '' ? ' ' : shown(text), 'text'));
       row.addEventListener('click', () => pick(n));
       rows.push(row);
     });
@@ -357,6 +369,8 @@ export class MissionPanel {
       out.push(el('p', r.explanation, 'note'), this.citeBlock(r.cite));
       const actions = el('div', undefined, 'actions');
       actions.append(this.button('continue', r.next ? 'next question' : 'see how it went', () => this.continue(feedback)));
+      // Often only clear once the explanation shows (Qodo de48a994); after the last answer, the verdict stands.
+      if (r.next) actions.append(this.button('flag', 'this question is wrong', () => void this.flag(q, true), 'This question is wrong: discard it; its answer won\'t count'));
       out.push(actions);
       return out;
     }

@@ -3,6 +3,7 @@
 // a reason, as every other route's is. Text is bounded and only ever shown through textContent.
 import { AGENT_REASONS } from '../../../src/core/contract/agent.js';
 import type { DailyView } from '../../../src/core/contract/daily.js';
+import { SEND_LIMITS } from '../../../src/core/send-rules.js';
 import { QUIZ_MAX, type QuizAnswerResult, type QuizFileResult, type QuizFlagResult, type QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { Checked } from '../model/validate.js';
 
@@ -13,8 +14,12 @@ const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const QUIZ_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** The longest path, line and agent text shown (the bridge's own limits are tighter, §5). */
 const MAX_PATH = 4096;
-const MAX_LINE = 4096;
-const MAX_LINES = 1500;
+/**
+ * A line the server may send: any length within the whole file's cap (§9: 64 KiB and 1,500 lines), so a file
+ * the server serves always loads (Qodo fec4184b); the panel shortens a long line for display only.
+ */
+const MAX_LINE = SEND_LIMITS.bytes;
+const MAX_LINES = SEND_LIMITS.lines;
 const str = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max && (empty || v.length > 0);
 const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 
