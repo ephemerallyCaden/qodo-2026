@@ -2,8 +2,8 @@
 // server over the showcase (test/fixtures/showcase, as panels-720.spec.ts serves it), under reduced motion with
 // requestAnimationFrame stepped by hand. Per reading font (OpenDyslexic, plain) at 1280x720 and 1024x768 (the
 // smallest desktop size #267's probe measured; at 720 px and less the review panel moves to the bottom), it measures:
-// - R9: no text in the HUD, the review panel (its list and a diff), the directory view, or the drone, crew and debris
-//   panels is clipped or overflows (a box that clips its text shows all of it, nothing runs past its panel, no panel
+// - R9: no text in the HUD, the review panel (its list and a diff), the directory view, a file's connections (#212),
+//   the help panel (the legend, onboarding O6), or the drone, crew and debris panels is clipped or overflows (a box that clips its text shows all of it, nothing runs past its panel, no panel
 //   scrolls sideways or leaves the window), and the HUD controls don't overlap and are where a pointer lands;
 // - R2, R3: the DOM text and the bitmap-drawn UI text are real text in that font, the diff and the command monospace,
 //   names unchanged and nothing named twice; R4: the label canvas still holds only the bitmap's palette colours.
@@ -18,6 +18,7 @@ import type { CrewView } from '../../src/core/contract/crew.js';
 import type { DebrisDetailResult, DebrisView } from '../../src/core/contract/debris.js';
 import type { DroneDetailResult, DroneView } from '../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
+import { TOUR_SCHEMA } from '../../src/core/contract/tour.js';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer, type ServerOptions } from '../../src/server/server.js';
 import { focusPose, project, projectedRadius, startPose } from '../../web/src/camera/pose.js';
@@ -52,7 +53,7 @@ const layout = (): LayoutV1 => route<LayoutV1>('/api/layout');
 type Parts = 'drones' | 'debris' | 'crew';
 /**
  * The showcase from its committed route answers; a part left out answers 501, so it isn't drawn or framed. Nothing is
- * kept: the chart a diff makes as it opens (#201) answers the showcase's own fog.
+ * kept: the chart a diff makes as it opens (#201) answers the showcase's own fog, and the first-run tour reads as seen.
  */
 async function showcase(parts: readonly Parts[]): Promise<CommetServer> {
   const state = realTempDir('commet-fonts-');
@@ -60,10 +61,11 @@ async function showcase(parts: readonly Parts[]): Promise<CommetServer> {
   writeFileSync(join(state, 'layout.json'), readFileSync(join(DATA, manifest.routes['/api/layout'])));
   const opts: ServerOptions = {
     stateDir: state, webRoot: WEB, port: 0, token: newToken(), pollMs: 100,
-    fog: async () => route('/api/fog'), beacons: async () => route('/api/beacons'), cochange: async () => route('/api/cochange'),
+    fog: async () => route('/api/fog'), beacons: async () => route('/api/beacons'), cochange: async () => route('/api/cochange'), imports: async () => route('/api/imports'),
     unseen: (q) => keyed(manifest.unseen, q.home ?? 'star', 'no-such-home'),
     diff: (q) => keyed(manifest.diff, q.fileId, 'no-such-file'),
     chart: async () => ({ ok: true, fog: route('/api/fog') }),
+    tour: async () => ({ schemaVersion: TOUR_SCHEMA, seen: true }), // seen: the first-run tour doesn't start on its own here
     ...(parts.includes('drones') ? { drones: async () => route<DroneView>('/api/drones'), droneDetail: (q) => keyed<DroneDetailResult>(manifest.droneDetail, q.key, 'no-such-session') } : {}),
     ...(parts.includes('debris') ? { debris: async () => route<DebrisView>('/api/debris'), debrisDetail: (q) => keyed<DebrisDetailResult>(manifest.debrisDetail, q.id, 'no-such-item') } : {}),
     ...(parts.includes('crew') ? { crew: async () => route('/api/crew'), crewDetail: (q) => keyed(manifest.crewDetail, q.person, 'no-such-person') } : {}),
@@ -161,7 +163,7 @@ const clipped = (page: Page, root: string) => page.evaluate((sel) => {
 /** The font families of the reading text in `root`: every `.ui-text` and the DOM text elements given. */
 const families = (page: Page, sels: readonly string[]) => page.evaluate((ss) => Object.fromEntries(ss.map((s) => [s, [...document.querySelectorAll(s)].map((e) => getComputedStyle(e).fontFamily)])), sels);
 
-const HUD = ['#pixel-control', '#motion-control', '#tree-toggle'] as const;
+const HUD = ['#pixel-control', '#motion-control', '#tree-toggle', '#help-toggle'] as const;
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y));
 
 for (const { font, family } of READING) {
@@ -185,6 +187,9 @@ for (const { font, family } of READING) {
         await expect(page.getByRole('checkbox', { name: 'reduce motion', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Close the review panel', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'directory view', exact: true })).toHaveCount(1);
+        // the help control is a bitmap host: its short word shown, its full name kept (ui/bitmap.ts)
+        await expect(page.locator('#help-toggle')).toHaveText('help');
+        await expect(page.getByRole('button', { name: 'Help: the legend and the first-run tour', exact: true })).toHaveCount(1);
         const h2 = page.locator('#panel h2');
         await expect(h2).toHaveText('the star: root files and unmatched tests');
         await expect(page.getByRole('heading', { name: 'the star: root files and unmatched tests', exact: true })).toHaveCount(1);
@@ -212,6 +217,25 @@ for (const { font, family } of READING) {
         await settle(page);
         for (const f of Object.values(await families(page, ['#tree .row .name', '#tree h2'])).flat()) expect(f).toMatch(family);
         expect(await clipped(page, '#tree'), 'the directory view').toEqual([]);
+        // a file's connections (#212), from the tree: C on a file row
+        const fileRow = page.locator('#tree .row.file').first();
+        await fileRow.click();
+        await fileRow.focus();
+        await page.keyboard.press('c');
+        await expect(page.locator('#connections')).toBeVisible({ timeout: 10_000 });
+        await settle(page);
+        for (const f of Object.values(await families(page, ['#connections h2', '#connections .row .name', '#connections .path'])).flat()) expect(f).toMatch(family);
+        expect(await clipped(page, '#connections'), 'the connections panel').toEqual([]);
+        await page.keyboard.press('Escape');
+        // the help panel (the legend): its bitmap title and buttons are text, its words in the font
+        await page.locator('#help-toggle').click();
+        await expect(page.locator('#help-panel')).toBeVisible({ timeout: 10_000 });
+        await settle(page);
+        await expect(page.locator('#help-panel h2')).toHaveText('How to read the map');
+        expect(await page.locator('#help-panel :is(canvas.bitmap, .sr)').count(), 'no bitmap text, no second copy').toBe(0);
+        for (const f of Object.values(await families(page, ['#help-panel h2', '#help-panel dd', '#help-panel .how', '#help-panel .name'])).flat()) expect(f).toMatch(family);
+        expect(await clipped(page, '#help-panel'), 'the help panel').toEqual([]);
+        await page.keyboard.press('Escape');
         // R4: the label canvas is still bitmap text only: no colour but the UI palette's (font text would add anti-aliased ones)
         const palette = new Set(Object.values(UI_COLOURS).map((h) => h.toLowerCase()));
         const odd = await page.$eval('#labels', (c, pal) => {
