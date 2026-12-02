@@ -33,7 +33,8 @@ jobs:
     # R8 render tests (#31). Goldens are authoritative only in this image: test/render/README.md.
     # Bump the tag together with @playwright/test, and re-pin the digest with it.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The suite alone took 14:56 of the old 15 minutes on 2026-12-02 (#271; #272 was cancelled at 15:00).
+    timeout-minutes: 35
     container:
       image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d
     steps:
@@ -45,7 +46,7 @@ jobs:
       - run: npm run test:render
       # On a failure, rerun the failed tests with UPDATE_GOLDEN=1 in this image and upload what it wrote, so
       # a deliberate update needs no Docker (test/render/README.md). A blank or over-budget frame fails this
-      # step too. Only the failed tests: the whole suite twice no longer fits the job's 15 minutes (#225).
+      # step too. Only the failed tests: the whole suite twice would not fit the job's time limit (#225).
       - run: UPDATE_GOLDEN=1 npx playwright test --last-failed
         id: update
         if: failure()
