@@ -44,7 +44,7 @@ Walk your diff against AGENTS.md Rules 8–12. For each new `await`, read, check
 - Does each async result go through its stream's ticketed apply, re-checked after every `await`, and is success announced only once it was applied (Rule 11)?
 - Does every doc line you touched about CI, lint or tests match the config (Rule 12)?
 
-Then run the one local `qodo review` round (AGENTS.md Testing). Fix valid High and Medium findings with a failing test first, commit, and put the export's path and every finding's disposition in your report.
+Then run the one local `qodo review` round (AGENTS.md Testing). You run unsandboxed in a worktree the lead made, so the Qodo CLI and the main checkout's `.archive/` are reachable. The agent runner's sandboxed agents don't use this prompt, and they skip this step. Fix valid High and Medium findings with a failing test first, commit, and put the export's path and every finding's disposition in your report.
 
 ## Report (≤150 words)
 Files changed; checks run with results (verbatim failure lines only); adjacent changes; docs now inaccurate; bugs found outside the task as file:line, what, suggested fix (don't fix them).
