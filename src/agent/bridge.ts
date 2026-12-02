@@ -474,7 +474,9 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if (typeof body !== 'string') return refused(dir, body);
       const imports = i.edges.map(([a, b]) => `${i.files[a]!.path} imports ${i.files[b]!.path}`).join('\n');
       const job: Job<AgentChain> = {
-        kind: 'chain', inputKey: i.files.map((f) => `${f.path}:${f.blobSha}`).join(','), system: CHAIN_SYSTEM, schema: CHAIN_SCHEMA, retryNote: CHAIN_RETRY_NOTE,
+        // The import map sent is part of the input (Qodo 24c24fd5): the same blobs under other resolved edges ask again.
+        kind: 'chain', inputKey: `${i.files.map((f) => `${f.path}:${f.blobSha}`).join(',')}|${i.edges.map(([a, b]) => `${a}>${b}`).join(',')}`,
+        system: CHAIN_SYSTEM, schema: CHAIN_SCHEMA, retryNote: CHAIN_RETRY_NOTE,
         stdin: `Trace a call chain that starts in ${i.files[0]!.path}, through the files below.\n<imports>\n${imports}\n</imports>\n\n${body}`,
         check: (answer) => checkChain(answer, files),
         toAnswer: (chain) => chain,

@@ -130,6 +130,17 @@ describe('the bridge\'s chain kind', () => {
     expect(fake.calls).toHaveLength(1);
   });
 
+  it('keys its cache by the import edges sent too: the same blobs with other edges ask again (Qodo 24c24fd5)', async () => {
+    const { bridge, dir, fake } = await setup(['chain-ok']);
+    expect(await bridge.chainHops(dir, input)).toMatchObject({ ok: true, cached: false });
+    const other = await bridge.chainHops(dir, { ...input, edges: [[0, 1], [0, 2]] });
+    expect(other).toMatchObject({ ok: true, cached: false });
+    expect(fake.calls).toHaveLength(2);
+    expect(fake.calls[1]!.opts.input).toContain('src/app.ts imports src/db.ts');
+    expect(await bridge.chainHops(dir, { ...input, edges: [[0, 1], [0, 2]] })).toMatchObject({ ok: true, cached: true });
+    expect(fake.calls).toHaveLength(2);
+  });
+
   it('refuses a chain with a hop to a file it wasn\'t sent: one retry, then invalid-output, never a guessed hop', async () => {
     const { bridge, dir, fake } = await setup(['chain-missing-file']);
     expect(await bridge.chainHops(dir, input)).toEqual({ ok: false, reason: 'invalid-output', detail: 'the agent gave no usable answer twice' });

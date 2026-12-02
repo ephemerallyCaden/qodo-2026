@@ -38,7 +38,7 @@ Read the CLI's JSON (`type, subtype, is_error, structured_output, total_cost_usd
   - debrief: `sessionKey + sorted (fileId, blobSha)`
   - summary: `person + newest window commit SHA + window`
   - drill: never cached (§5): its planted lines never reach a file.
-  - chain (#204): every file sent, `path:blobSha`, in order (the start first)
+  - chain (#204): every file sent, `path:blobSha`, in order (the start first), then the import edges sent, by index (Qodo 24c24fd5)
 
   Prompt versions: `quiz.1`, `debrief.1`, `summary.1`, `drill.1`, `chain.1`.
 - `quiz-flags.json`: `{ [blobSha]: questionHash[] }`, the questions flagged "this question is wrong".
