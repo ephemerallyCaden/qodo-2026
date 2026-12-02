@@ -3,7 +3,7 @@
 // like the drones' (#207, docs/contracts/phase2.md "Crew"). The checks also hold the contract's own promises
 // the view relies on: members by person id (never by activity, Rule 6), one captain at most, files in folder
 // order, no per-person count in the list.
-import { MAX_BULLET, MAX_BULLETS } from '../../../src/core/agent-check.js';
+import { MAX_BULLET, MAX_BULLETS } from '../../../src/core/summary-limits.js';
 import { isSha } from '../../../src/core/sha.js';
 import { AGENT_REASONS, type AgentReason, type SummaryResult } from '../../../src/core/contract/agent.js';
 import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew.js';

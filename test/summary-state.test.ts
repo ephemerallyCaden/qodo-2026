@@ -13,7 +13,7 @@ import { personId } from '../src/core/hash.js';
 import type { PersonId, SnapshotV02 } from '../src/core/snapshot/types.js';
 import { createBridge } from '../src/agent/bridge.js';
 import { writeAgentConfig } from '../src/state/agent.js';
-import { SUMMARY_COMMITS } from '../src/core/teammate-summary.js';
+import { SUMMARY_COMMITS } from '../src/core/summary-limits.js';
 import { readTeammateSummary, summaryInput, type AskSummary } from '../src/state/teammate-summary.js';
 import { agentHome, fakeExec, recording, replay } from './fixtures/agent.js';
 import { cli } from './fixtures/cli.js';

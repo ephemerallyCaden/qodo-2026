@@ -12,9 +12,9 @@ export const MAX_PROMPT = 300;
 export const MAX_CHOICE = 120;
 export const MAX_EXPLANATION = 400;
 export const MAX_CITE_SPAN = 40;
-export const MIN_BULLETS = 2;
-export const MAX_BULLETS = 5;
-export const MAX_BULLET = 160;
+// The summary's limits live in a package-free module the view can import (#208, test/web/source.test.ts).
+import { MAX_BULLET, MAX_BULLETS, MIN_BULLETS } from './summary-limits.js';
+export { MAX_BULLET, MAX_BULLETS, MIN_BULLETS };
 /** Fewer usable questions than this, or none hard, or none point, triggers the one retry. */
 export const MIN_USABLE = 3;
 

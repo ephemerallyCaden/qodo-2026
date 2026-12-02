@@ -4,7 +4,7 @@
 // (textContent) and never parsed. Rule 6: the panel shows the commit range a summary covers, never a count of
 // the person's commits, and nothing scores, ranks or compares them.
 import type { AgentReason, SummaryResult } from '../../../src/core/contract/agent.js';
-import { SUMMARY_FOOTER } from '../../../src/core/teammate-summary.js';
+import { SUMMARY_FOOTER } from '../../../src/core/summary-limits.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError } from '../data/client.js';
 
