@@ -207,9 +207,9 @@ describe('showcase fixture data', () => {
     expect(new Set(layout.planets.map((p) => p.radiusMilli)).size).toBe(layout.planets.length);
   });
 
-  it('has all three fog levels, a planet at 0% and one at 100% mastery, and others between', () => {
+  it('has all three fog levels, a planet at 0% and one at 100% mastery (by weight, #210), and others between', () => {
     expect(new Set(fog.files.map((f) => f.state))).toEqual(new Set(['fogged', 'haze', 'clear']));
-    const mastery = fog.planets.map((p) => p.clear / p.total);
+    const mastery = fog.mastery.planets.map((p) => p.clearWeight / p.weight);
     expect(mastery).toContain(0);
     expect(mastery).toContain(1);
     expect(mastery.filter((m) => m > 0 && m < 1).length).toBeGreaterThanOrEqual(4);

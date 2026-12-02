@@ -12,9 +12,9 @@ Files: `repo.ts` scripts the repo, its branches and worktree and its agent logs,
 
 ## The system (`--root src`)
 
-| Planet | Look (band) | Why | Fog: fogged / misted / clear |
+| Planet | Look (band) | Why | Fog: fogged / misted / clear (mastery) |
 |---|---|---|---|
-| `src/core` | ice (healthy) | no debt markers; small (50 LOC) | 0 / 1 / 3 (75%) |
+| `src/core` | ice (healthy) | no debt markers; small (50 LOC) | 0 / 1 / 3 (51% by weight) |
 | `src/sync` | toxic | 1 marker in 131 LOC | 2 / 1 / 0 (0%) |
 | `src/api` | ocean (healthy) | continents `routes/` and `schema/` | 5 / 1 / 1 |
 | `src/billing` | desert (ash) | 1 marker in 241 LOC | 2 / 1 / 1 |
