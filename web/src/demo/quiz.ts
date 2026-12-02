@@ -68,6 +68,12 @@ export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>,
         if (!back) return { ok: false, error: 'not-found' };
         r.state = back.state;
         flagged.set(r.rec.fileId, new Set([...(flagged.get(r.rec.fileId) ?? []), back.question.prompt]));
+        // As the server: once a quiz, and when the rule is out of reach without it, the quiz is over (Qodo 54377128, 49ab5dcf).
+        if (back.state.done) {
+          quizzes.delete(body.quizId);
+          finish(r);
+          return { ok: true, done: { passed: false, cleared: [] } };
+        }
         return { ok: true, next: view(r) };
       }
       if (String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };

@@ -87,6 +87,21 @@ describe('the showcase\'s recorded quizzes', () => {
     expect(f).toEqual({ ok: true, next: { ...a.next, index: 1 } });
   });
 
+  it('withdraws a revealed answer once a quiz, as the server does (Qodo 54377128)', async () => {
+    const client = demoClient(source());
+    const rec = JSON.parse(dataFile(d, d.manifest.routes[quizRoutes[0]!]!)) as DemoQuiz;
+    const fog = await client.fog();
+    const s = await client.quiz!.start({ mode: 'file', at: fog.head, fileId: rec.fileId });
+    if (!s.ok) throw new Error('no quiz');
+    const wrong = (q: QuestionView) => { const p = rec.questions.find((x) => x.prompt === q.prompt)!; return p.kind === 'choice' ? { choice: (p.answer! + 1) % 4 } : { line: p.cite.endLine + 1 }; };
+    const a1 = await client.quiz!.answer({ quizId: s.quizId, questionId: s.question.questionId, ...wrong(s.question) });
+    if (!a1.ok || !a1.next) throw new Error('no next');
+    expect((await client.quiz!.flag({ quizId: s.quizId, questionId: s.question.questionId })).ok).toBe(true);
+    const a2 = await client.quiz!.answer({ quizId: s.quizId, questionId: a1.next.questionId, ...wrong(a1.next) });
+    if (!a2.ok) throw new Error('refused');
+    expect(await client.quiz!.flag({ quizId: s.quizId, questionId: a1.next.questionId })).toEqual({ ok: false, error: 'not-found' });
+  });
+
   it('says which files have recordings, and refuses another head', async () => {
     const client = demoClient(source());
     const fog = await client.fog();
