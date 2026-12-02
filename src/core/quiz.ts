@@ -156,18 +156,33 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
 export const askedPrompts = (s: QuizState): string[] => s.asked.map((a) => s.pool[a.q]!.prompt);
 
 /**
- * The new-side line ranges of a diff's hunks (1-based, inclusive), from their `@@ -a,b +c,d @@` headers:
- * what a change quiz's cites must meet. A hunk that only deletes (`+c,0`) is the line it follows.
+ * The changed new-side lines of a diff's hunks (1-based, inclusive ranges): only the added and changed
+ * lines (`+`), never the context around them (Qodo 8f20d433), so a change quiz's cites must meet what
+ * changed. A hunk that only deletes is the new-side line its deletion follows (1 at the top).
  */
-export function newSideRanges(hunkHeaders: readonly string[]): LineRange[] {
+export function newSideRanges(hunks: readonly { header: string; lines: readonly string[] }[]): LineRange[] {
   const out: LineRange[] = [];
-  for (const h of hunkHeaders) {
-    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(h);
+  for (const h of hunks) {
+    const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(h.header);
     if (!m) continue;
-    const start = Number(m[1]);
-    const count = m[2] === undefined ? 1 : Number(m[2]);
-    const from = Math.max(1, start);
-    out.push([from, Math.max(from, start + count - 1)]);
+    let n = Number(m[1]);
+    let run: LineRange | null = null;
+    let added = false;
+    let deletedAfter: number | null = null;
+    for (const l of h.lines) {
+      if (l.startsWith('-')) deletedAfter ??= n - 1;
+      if (l.startsWith('+')) {
+        added = true;
+        if (run && run[1] === n - 1) run[1] = n;
+        else out.push(run = [n, n]);
+        n++;
+      } else if (l.startsWith(' ')) n++;
+      // '-' and '\\ No newline' lines take no new-side line
+    }
+    if (!added) {
+      const at = Math.max(1, deletedAfter ?? n - 1);
+      out.push([at, at]);
+    }
   }
   return out;
 }

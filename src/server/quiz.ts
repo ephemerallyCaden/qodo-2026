@@ -120,7 +120,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     let ranges: LineRange[] = [];
     if (since) {
       const diff = await fileDiff(git(), since.base, head, since.oldPath ? [entry.path, since.oldPath] : [entry.path]);
-      ranges = newSideRanges(diff.sections.find((s) => s.path === entry.path)?.hunks.map((h) => h.header) ?? []);
+      ranges = newSideRanges(diff.sections.find((s) => s.path === entry.path)?.hunks ?? []);
     }
     // A change with no new-side hunk (a rename, a deletion of the whole content) is quizzed as the whole file.
     if (mode === 'change' && ranges.length === 0) return { ok: false, error: 'no-change' };
@@ -150,7 +150,7 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     let refused: NotSendableWhy | null = null;
     for (const f of entries) {
       const hunks = diff.sections.find((x) => x.path === f.path)?.hunks ?? [];
-      const ranges = newSideRanges(hunks.map((h) => h.header));
+      const ranges = newSideRanges(hunks);
       if (ranges.length === 0) continue;
       const sent = await deps.readFile(f.path, head);
       if (!sent.ok) { if (sent.error === 'not-sendable') refused ??= sent.why; continue; } // refused whole, never redacted (§9)

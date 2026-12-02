@@ -25,8 +25,16 @@ const step = (s: QuizState, right: boolean) => answer(s, respond(s, right))!.sta
 const pendingQ = (s: QuizState) => s.pool[current(s)!.q]!;
 
 describe('the change rule', () => {
-  it('reads the new side of each hunk, a pure deletion as the line it follows', () => {
-    expect(newSideRanges(['@@ -1,3 +1,4 @@', '@@ -20 +21 @@ fn()', '@@ -30,2 +31,0 @@', '@@ -0,0 +1,2 @@', 'not a hunk'])).toEqual([[1, 4], [21, 21], [31, 31], [1, 2]]);
+  it('takes only the added and changed new-side lines, never the context, and a pure deletion as the line it follows (Qodo 8f20d433)', () => {
+    const hunk = (header: string, lines: string[]) => ({ header, lines });
+    expect(newSideRanges([
+      hunk('@@ -1,7 +1,8 @@', [' a', ' b', ' c', '-d', '+D', '+E', ' f', ' g', ' h']), // context 1-3 and 6-8: only 4-5 changed
+      hunk('@@ -20,3 +21,3 @@ fn()', [' x', '+y', ' z']),
+      hunk('@@ -30,4 +31,3 @@', [' p', '-q', ' r', ' s']), // only a deletion: after line 31
+      hunk('@@ -0,0 +1,2 @@', ['+one', '+two']),
+      hunk('@@ -5,3 +5,3 @@', ['+top', '-old', ' m', '+bot', '-old2']), // two separate runs
+      hunk('not a hunk', ['+x']),
+    ])).toEqual([[4, 5], [22, 22], [31, 31], [1, 2], [5, 5], [7, 7]]);
   });
   it('serves a change quiz only questions that cite a changed hunk', () => {
     const file = { path: cite.path, lines: LINES, ranges: [[11, 11], [15, 18]] as [number, number][] };
