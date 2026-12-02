@@ -31,7 +31,8 @@ export interface Deps {
 }
 
 export type Outcome =
-  | { state: 'idle' }
+  /** `wip`: a ticket was ready, but open PRs into the base had reached `wipLimit`. */
+  | { state: 'idle'; reason?: 'wip' }
   | { state: 'error'; reason: string }
   | { state: 'preflight-failed'; issue: number; reasons: string[] }
   | { state: 'refused'; issue: number; reason: string }
@@ -148,6 +149,11 @@ class Tick {
       this.log.event('idle', { label: LABELS.ready });
       return { state: 'idle' };
     }
+    try {
+      if (await this.wipReached(n)) return { state: 'idle', reason: 'wip' };
+    } catch (e) {
+      return this.error(e);
+    }
     this.runId = `${stamp(this.deps.clock.now())}-issue${n}`;
     this.runDir = join(cfg.stateDir, 'runs', this.runId);
     try {
@@ -176,6 +182,17 @@ class Tick {
     ready.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.number - b.number));
     this.log.event('picked', { issue: ready[0]!.number, labelled: ready.map((i) => i.number) });
     return ready[0]!.number;
+  }
+
+  /** The WIP limit: with `wipLimit` open PRs into the base, nothing new is claimed (`idle: wip`). */
+  private async wipReached(next: number): Promise<boolean> {
+    const { cfg } = this;
+    if (cfg.wipLimit <= 0) return false;
+    const open = this.json<unknown[]>(await this.ghOk(['pr', 'list', '--repo', cfg.slug, '--base', cfg.base, '--state', 'open',
+      '--json', 'number', '--limit', '100'], `list open PRs into ${cfg.base}`), 'open PRs').length;
+    if (open < cfg.wipLimit) return false;
+    this.log.event('idle', { reason: 'wip', openPrs: open, wipLimit: cfg.wipLimit, next });
+    return true;
   }
 
   /**

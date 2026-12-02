@@ -51,6 +51,8 @@ export interface Config {
    * kills the check's process group and stops the run: "check timed out: <name>".
    */
   checkTimeouts: CheckTimeouts;
+  /** Open PRs into `base` at which a tick claims nothing and logs `idle: wip`; 0 is off. */
+  wipLimit: number;
   /** Local `qodo review --json` exports the findings sweep reads (repeat-findings R1). */
   evidenceDir: string;
   /** LLM calls (judge and draft) one sweep may make (repeat-findings R10); `sweep --max-calls` sets it. */
@@ -83,7 +85,7 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
     maxFixRounds: 2, pollMs: MIN, reviewTimeoutMs: 30 * MIN, settleMs: 3 * MIN,
     maxTurns: 120, fixMaxTurns: 80, maxBudgetUsd: 15, fixMaxBudgetUsd: 8,
     timeouts: { gh: MIN, git: 2 * MIN, agent: 90 * MIN, fix: 30 * MIN, qodo: 2 * MIN, judge: 5 * MIN },
-    checkTimeouts: { npmCi: 10 * MIN, build: 10 * MIN, typecheck: 10 * MIN, lint: 10 * MIN, test: 20 * MIN },
+    checkTimeouts: { npmCi: 10 * MIN, build: 10 * MIN, typecheck: 10 * MIN, lint: 10 * MIN, test: 20 * MIN }, wipLimit: 0,
     evidenceDir: join(repoDir, '.archive/docs/hackathon/evidence'),
     sweepMaxCalls: 4, judgeBatch: 20, judgeBudgetUsd: 1, sweepBudgetMs: 20 * MIN, prListLimit: 1000, prRereadMs: 24 * 60 * MIN,
     dryRun: false, previewIssue: null,
@@ -151,12 +153,14 @@ export interface LocalConfig {
   denyReads?: string[];
   /** Overrides for the checks' timers, in minutes, by check (`TIMED_CHECKS`). */
   checkTimeoutMinutes?: Partial<CheckTimeouts>;
+  /** Overrides `Config.wipLimit`. */
+  wipLimit?: number;
 }
 
 /** Beside the runner's other state, which neither sandbox can write, and outside every work tree. */
 export const localConfigFile = (c: Config) => join(c.stateDir, 'local.json');
 
-const LOCAL_KEYS = ['agentCli', 'credentials', 'denyReads', 'checkTimeoutMinutes'];
+const LOCAL_KEYS = ['agentCli', 'credentials', 'denyReads', 'checkTimeoutMinutes', 'wipLimit'];
 const CHECK_KEYS = ['cookieJar', 'domain', 'cookie', 'minHours'];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -216,6 +220,11 @@ export function parseLocalConfig(text: string): LocalConfig | string {
     if (typeof t === 'string') return t;
     out.checkTimeoutMinutes = t;
   }
+  if ('wipLimit' in v) {
+    const n = v['wipLimit'];
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return '"wipLimit" must be a whole number of open PRs, 0 for off';
+    out.wipLimit = n;
+  }
   return out;
 }
 
@@ -248,7 +257,10 @@ export function readLocalConfig(file: string): LocalConfig | null | string {
 export function withLocalConfig(c: Config, l: LocalConfig): Config {
   const checkTimeouts = { ...c.checkTimeouts };
   for (const [k, m] of Object.entries(l.checkTimeoutMinutes ?? {})) checkTimeouts[k as keyof CheckTimeouts] = m * MIN;
-  return { ...c, localConfig: true, claude: l.agentCli ?? c.claude, credentials: l.credentials ?? null, denyReads: l.denyReads ?? [], checkTimeouts };
+  return {
+    ...c, localConfig: true, claude: l.agentCli ?? c.claude, credentials: l.credentials ?? null, denyReads: l.denyReads ?? [], checkTimeouts,
+    wipLimit: l.wipLimit ?? c.wipLimit,
+  };
 }
 
 /** What both sandboxes deny on top of the generic list: the local denies and the checked cookie jar. */

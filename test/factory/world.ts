@@ -243,6 +243,8 @@ export class World {
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
   proposalListOk = true;
+  /** `gh pr list --base <base>` (the WIP limit's count) works. */
+  prListOk = true;
   readonly evidenceDir = join(this.repoDir, '.archive/docs/hackathon/evidence');
   /** How the probe fares under claude's sandbox and under sandbox-exec: 'on' refuses what it should. */
   claudeSandbox: SandboxMode = 'on';
@@ -416,6 +418,12 @@ export class World {
         labels: new Set([flag('--label')]), labeler: null, comments: [], state: 'OPEN',
       });
       return ok(`https://github.com/${SLUG}/issues/${number}\n`);
+    }
+    if (a === 'pr' && b === 'list' && args.includes('--base')) {
+      // The WIP limit's list: open PRs into one base (the owner's PRs all target BASE).
+      if (!this.prListOk) return fail();
+      const into = [...this.prs.filter((p) => p.base === flag('--base')), ...(flag('--base') === BASE ? this.ownerPrs : [])];
+      return ok(JSON.stringify(into.filter((p) => p.state === 'OPEN').map((p) => ({ number: p.number }))));
     }
     if (a === 'pr' && b === 'list') {
       const mine = this.prs.map((p) => ({ number: p.number, url: p.url, title: p.title, body: p.body, headRefName: p.branch, headRefOid: this.remoteHead, state: p.state, updatedAt: new Date(this.now).toISOString(), author: { login: this.ghUser } }));

@@ -122,3 +122,64 @@ describe('the local config sets the checks\' timers', () => {
     expect(parseLocalConfig(JSON.stringify(v))).toBe(why);
   });
 });
+
+describe('the WIP limit', () => {
+  const openPr = (w: World, number: number) => w.addOwnerPr(number, [], { over: { state: 'OPEN' } });
+
+  it('ships off: with wipLimit 0 it never lists PRs and claims as before', async () => {
+    const w = world();
+    expect(defaults('/h', '/r', '/r/.git', 'o/r').wipLimit).toBe(0);
+    w.addIssue(24);
+    for (const n of [1, 2, 3]) openPr(w, n);
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(w.callsTo('gh').filter((c) => c.args[0] === 'pr' && c.args[1] === 'list')).toHaveLength(0);
+  });
+
+  it('at the limit: logs idle: wip and claims nothing', async () => {
+    const w = world();
+    w.addIssue(24);
+    for (const n of [1, 2, 3]) openPr(w, n);
+    expect(await w.tick({ wipLimit: 3 })).toEqual({ state: 'idle', reason: 'wip' });
+    expect(labels(w, 24)).toEqual([LABELS.ready]);
+    expect(w.issues.get(24)!.comments).toEqual([]);
+    expect(w.callsTo('claude')).toHaveLength(0);
+    const list = w.callsTo('gh').find((c) => c.args[0] === 'pr' && c.args[1] === 'list')!;
+    expect(list.args).toEqual(['pr', 'list', '--repo', 'owner/repo', '--base', 'session/week1', '--state', 'open', '--json', 'number', '--limit', '100']);
+    const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
+    expect(ticks.at(-1)).toMatchObject({ event: 'idle', reason: 'wip', openPrs: 3, wipLimit: 3, next: 24 });
+  });
+
+  it('below the limit it claims, counting only open PRs into the base', async () => {
+    const w = world();
+    w.addIssue(24);
+    openPr(w, 1);
+    openPr(w, 2);
+    w.addOwnerPr(3, []); // merged
+    w.claude.push(implementDone());
+    expect(await w.tick({ wipLimit: 3 })).toMatchObject({ state: 'done' });
+  });
+
+  it('a failed PR list claims nothing (fail closed)', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.prListOk = false;
+    expect(await w.tick({ wipLimit: 3 })).toMatchObject({ state: 'error' });
+    expect(labels(w, 24)).toEqual([LABELS.ready]);
+  });
+
+  it('still sweeps orphans first, and an idle tick with nothing ready never lists PRs', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    expect(await w.tick({ wipLimit: 3 })).toEqual({ state: 'idle' });
+    expect(labels(w, 21)).toEqual([LABELS.help]);
+    expect(w.callsTo('gh').filter((c) => c.args[0] === 'pr' && c.args[1] === 'list')).toHaveLength(0);
+  });
+
+  it('the local config sets it', () => {
+    expect(parseLocalConfig('{"wipLimit": 3}')).toEqual({ wipLimit: 3 });
+    expect(withLocalConfig(defaults('/h', '/r', '/r/.git', 'o/r'), { wipLimit: 3 }).wipLimit).toBe(3);
+    expect(withLocalConfig(defaults('/h', '/r', '/r/.git', 'o/r'), {}).wipLimit).toBe(0);
+    for (const bad of ['-1', '2.5', '"3"']) expect(parseLocalConfig(`{"wipLimit": ${bad}}`)).toBe('"wipLimit" must be a whole number of open PRs, 0 for off');
+  });
+});
