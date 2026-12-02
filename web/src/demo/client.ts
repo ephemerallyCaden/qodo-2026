@@ -80,6 +80,9 @@ export function demoClient(source: DemoSource): DemoClient {
   /** A fogged file is seen once charted this visit, or once any baseline stands (the dataset has one head). */
   const seen = (fileId: FileId) => baselines.length > 0 || charted.has(fileId);
 
+  /** The counts a fog keeps for a body, or none: an unseen list can name a home that isn't one of the fog's bodies (#373). */
+  const countsIn = (fog: Pick<FogView, 'planets' | 'star'>, home: Home): FogCounts | undefined => (home === 'star' ? fog.star : fog.planets.find((p) => p.dirId === home));
+
   const fogNow = async (): Promise<FogView> => {
     const base = await baseFog();
     const flip = (c: FogCounts): FogCounts => ({ ...c, fogged: 0, haze: c.haze + c.fogged });
@@ -90,7 +93,8 @@ export function demoClient(source: DemoSource): DemoClient {
       star = flip(star);
     } else {
       for (const home of charted.values()) {
-        const c = home === 'star' ? star : planets.find((p) => p.dirId === home)!;
+        const c = countsIn({ planets, star }, home);
+        if (!c) continue; // never here: chart refuses a file on a body the fog keeps no counts for (#373)
         c.fogged--;
         c.haze++;
       }
@@ -103,7 +107,7 @@ export function demoClient(source: DemoSource): DemoClient {
       const f = base.files.find((x) => x.fileId === fileId);
       const from = f ? seenState(f) : 'clear';
       if (from === 'clear') continue;
-      const c = home === 'star' ? star : planets.find((p) => p.dirId === home);
+      const c = countsIn({ planets, star }, home);
       if (!c) continue;
       c[from]--;
       c.clear++;
@@ -178,11 +182,13 @@ export function demoClient(source: DemoSource): DemoClient {
       if (baselines.length === 0) return { ok: false, error: (await baseFog()).baseline === null ? 'no baseline to undo' : 'the demo can\'t undo the baseline its invented data starts with' };
       baselines.pop();
     } else {
-      const file = (await baseFog()).files.find((f) => f.fileId === action.fileId);
+      const base = await baseFog();
+      const file = base.files.find((f) => f.fileId === action.fileId);
       if (!file) return { ok: false, error: 'no such file at that head' };
       if (file.state === 'fogged' && !charted.has(file.fileId)) {
         const home = await homeOf(file.fileId);
-        if (home === null) return { ok: false, error: 'the demo data doesn\'t say where this file is' };
+        // #373: a home the fog keeps no counts for (an unseen list naming a body it doesn't have) doesn't say either
+        if (home === null || !countsIn(base, home)) return { ok: false, error: 'the demo data doesn\'t say where this file is' };
         charted.set(file.fileId, home);
       }
       everCharted.add(file.fileId);

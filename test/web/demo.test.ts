@@ -214,6 +214,21 @@ describe('demo client', () => {
     expect(countsOf((r as { fog: FogView }).fog, DOCS)).toMatchObject({ fogged: 0, haze: 1 });
   });
 
+  it('refuses to chart a file whose unseen list names a body the fog keeps no counts for, and the fog still answers (#373, Qodo b0da0578)', async () => {
+    // the docs overflow file of the test above, fogged and counted on docs, but in a list whose home no planet has
+    const overflow = 'f_000000000010', NOWHERE = 'd_0000000000ff';
+    const fog: FogView = { ...miniFog, files: miniFog.files.map((f) => (f.fileId === overflow ? { fileId: overflow, state: 'fogged', reasons: ['agent'], since: HEAD } : f)),
+      planets: miniFog.planets.map((p) => (p.dirId === DOCS ? { ...p, fogged: 1, haze: 0 } : p)),
+      mastery: { ...miniFog.mastery, planets: miniFog.mastery.planets.map((b) => (b.dirId === DOCS ? { ...b, start: b.start.map((x) => ({ ...x, state: 'fogged' as const })) } : b)) } };
+    const d = dataset({ [unseenKey(NOWHERE as never)]: { ok: true, at: HEAD, home: NOWHERE, files: [{ fileId: overflow, path: 'docs/more.md', since: HEAD, reasons: ['agent'] }] } });
+    const c = demoClient(memorySource(d.manifest, { ...d.files, 'fog.json': JSON.stringify(fog) }));
+    expect(await c.chart({ kind: 'chart', fileId: overflow, at: HEAD })).toEqual({ ok: false, error: 'the demo data doesn\'t say where this file is' });
+    expect(await c.fog(), 'nothing charted: the fog is the dataset\'s').toEqual(fog);
+    expect(c.wrote()).toBe(false);
+    // the other files still chart
+    expect((await c.chart({ kind: 'chart', fileId: WEB_FILE, at: HEAD })).ok).toBe(true);
+  });
+
   it('refuses a write at a head the dataset doesn\'t have, and a file it doesn\'t know', async () => {
     const c = client();
     expect(await c.chart({ kind: 'chart', fileId: WEB_FILE, at: OTHER })).toEqual({ ok: false, error: 'unknown-head', head: HEAD });
