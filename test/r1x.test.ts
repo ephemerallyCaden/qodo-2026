@@ -1,0 +1,101 @@
+// The r1x diff renderer (#208, agent bridge §9): the baseline's chosen rule, ported. Goldens fix the bytes of
+// the three shapes it can take (whole, per-commit fair share, per file); the cases pin the rules each one
+// follows. Update the golden deliberately with UPDATE_GOLDEN=1 and a Golden-Update: reason.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { canonicalJson } from '../src/core/canonical-json.js';
+import { fairCap, R1X_BUDGET, renderR1x, type R1xCommit, type R1xFile, type R1xInput } from '../src/core/r1x.js';
+
+const GOLDEN = join(import.meta.dirname, 'golden/r1x.json');
+
+/** A file whose diff is one hunk of `n` added lines, each `width` chars. */
+function added(path: string, n: number, width = 30, extra: Partial<R1xFile> = {}): R1xFile {
+  const body = [`@@ -0,0 +1,${n} @@`, ...Array.from({ length: n }, (_, i) => `+${`${path}:${i} `.padEnd(width - 1, 'x')}`)];
+  return { path, oldPath: null, status: 'new', added: n, removed: 0, body, ...extra };
+}
+const commit = (files: R1xFile[], merge = false): R1xCommit => ({ merge, files });
+const input = (commits: R1xCommit[], leftOut = 0, older = 0): R1xInput => ({ commits, leftOut, older });
+
+const SMALL = input([
+  commit([added('src/a.ts', 3), { path: 'src/b.ts', oldPath: 'src/old-b.ts', status: 'renamed', added: 1, removed: 1, body: ['@@ -1 +1 @@', '-old', '+new'] }]),
+  commit([{ path: 'docs/x.md', oldPath: null, status: 'deleted', added: 0, removed: 2, body: ['@@ -1,2 +0,0 @@', '-a', '-b'] }], true),
+], 2, 0);
+const BIG = input([
+  commit([added('src/big.ts', 900), added('src/tiny.ts', 2)]),
+  commit([added('src/big.ts', 400, 30, { status: 'modified' }), { ...added('src/unread.ts', 5), body: null }]),
+], 1, 3);
+const MANY = input(Array.from({ length: 40 }, (_, c) => commit(Array.from({ length: 6 }, (_, f) => added(`packages/pkg${c % 5}/src/module-${f}-${'n'.repeat(c % 3)}.ts`, 1 + ((c * 7 + f * 3) % 40))))));
+
+describe('renderR1x', () => {
+  it('matches the golden text of each shape: whole, fair-share cut, per file', () => {
+    const json = canonicalJson({ small: renderR1x(SMALL), big: renderR1x(BIG), many: renderR1x(MANY) });
+    if (process.env['UPDATE_GOLDEN'] === '1') writeFileSync(GOLDEN, json);
+    expect(json).toBe(readFileSync(GOLDEN, 'utf8'));
+  });
+
+  it('is empty for a window with no commits', () => {
+    expect(renderR1x(input([]))).toEqual({ text: '', truncated: false, cap: null });
+    expect(renderR1x(input([], 4, 2)).text).toBe('');
+  });
+
+  it('shows small input whole, per commit oldest first, with file lists, renames, merges and the counted left-outs', () => {
+    const r = renderR1x(SMALL);
+    expect(r).toMatchObject({ truncated: false, cap: null });
+    const t = r.text;
+    expect(t.indexOf('### Commit 1 of 2')).toBeLessThan(t.indexOf('### Commit 2 of 2 (a merge: its diff against its first parent)'));
+    expect(t).toContain('- src/a.ts (new, +3 -0)');
+    expect(t).toContain('=== src/b.ts (renamed from src/old-b.ts)');
+    expect(t).toContain('- docs/x.md (deleted, +0 -2)');
+    expect(t).toContain('[2 more changed files left out: lockfiles, binaries, generated, secret or unreadable files]');
+    expect(t).not.toContain('older commit');
+    expect(t).not.toContain('cut]');
+  });
+
+  it('cuts every diff to one fair-share cap at line boundaries, with a marker, inside the budget', () => {
+    const r = renderR1x(BIG);
+    expect(r.truncated).toBe(true);
+    expect(r.cap).toBeGreaterThan(0);
+    // The small file stays whole; the big ones are cut with a count of the lines left.
+    expect(r.text).toContain('+src/tiny.ts:1 ');
+    expect(r.text).toMatch(/\[\.\.\. \d+ more lines of this file's diff cut\]/);
+    expect(r.text).toContain("=== src/unread.ts\n[this file's diff was not read: the commit's diff is too large]");
+    expect(r.text).toContain('[3 older commits not shown]');
+    expect(r.text).toContain('[1 more changed file left out');
+    // Every shown diff line is a whole line of the input.
+    const lines = new Set(BIG.commits.flatMap((c) => c.files.flatMap((f) => f.body ?? [])));
+    for (const l of r.text.split('\n').filter((x) => x.startsWith('+') && !x.startsWith('+++'))) expect(lines.has(l), l).toBe(true);
+    const diffChars = r.text.split('\n').filter((l) => lines.has(l)).reduce((n, l) => n + l.length + 1, 0);
+    expect(diffChars).toBeLessThanOrEqual(R1X_BUDGET);
+  });
+
+  it('switches to one list per file when the per-commit lists pass 40% of the budget, keeping the highest churn', () => {
+    const r = renderR1x(MANY);
+    expect(r.truncated).toBe(true);
+    expect(r.text.startsWith('### All 40 commits, shown per file (hunks in commit order)\nFiles changed:\n')).toBe(true);
+    expect(r.text).not.toContain('### Commit ');
+    expect(r.text).toMatch(/- packages\/pkg\d\/src\/module-\d-n*\.ts \(new, \+\d+ -0, in \d+ commits?\)/);
+    // 240 changes over 90 paths: the lists alone are too long, so the smallest files go.
+    const more = /\[\.\.\. (\d+) more files with smaller changes not shown\]/.exec(r.text);
+    expect(Number(more?.[1])).toBeGreaterThan(0);
+    // The baseline's budget is for the diff and the lists: only the cut markers come on top of it.
+    const withoutMarkers = r.text.split('\n').filter((l) => !/^\[\.\.\. \d+ more lines of this file's diff cut\]$/.test(l)).join('\n');
+    expect(withoutMarkers.length).toBeLessThanOrEqual(R1X_BUDGET);
+  });
+
+  it('is deterministic and never reads the file order of its input as importance', () => {
+    expect(renderR1x(MANY)).toEqual(renderR1x(MANY));
+    const shuffled = input(MANY.commits.map((c) => commit([...c.files].reverse())));
+    // Per file, the listing is by path: the commits' own file order doesn't change it.
+    expect(renderR1x(shuffled).text).toBe(renderR1x(MANY).text);
+  });
+});
+
+describe('fairCap', () => {
+  it('is the largest cap whose cut bodies fit the room together', () => {
+    const bodies = [['a'.repeat(9)], ['b'.repeat(99)], null];
+    expect(fairCap(bodies, 1000)).toBe(100); // everything fits: the longest body's length
+    expect(fairCap(bodies, 50)).toBe(40); // 10 + 40
+    expect(fairCap(bodies, 0)).toBe(0);
+  });
+});

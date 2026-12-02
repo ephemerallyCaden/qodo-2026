@@ -1,0 +1,176 @@
+// The r1x diff renderer (agent bridge §9, #208): commits' diffs as one bounded text for the user's own
+// agent, ported from the drone-summary baseline's chosen rule (`.archive/research/drone-summary-baseline/
+// round2/FINAL-RULE.md`, `probe2.mjs` r1Render). Pure and deterministic: the same commits give the same
+// bytes. Per commit, oldest first: its file list with +/- counts, then each file's diff under one
+// fair-share cap, 18,000 chars of diff in all, cut at line boundaries with a marker. When the file lists
+// alone pass 40% of the budget, the diff is shown per file instead (hunks in commit order), and only the
+// highest-churn files are kept. The caller has already left out every refused file (lockfiles,
+// test/golden/, binaries, §9's secret and unreadable files) and passes their count, which the text states.
+// No commit message, author name, email or SHA is ever part of the input (§9 "Never sent").
+import { byCodepoint } from './canonical-json.js';
+
+/** The diff text budget, in UTF-16 code units (the baseline's 18,000 chars). */
+export const R1X_BUDGET = 18_000;
+/** Past this share of the budget, the per-commit file lists give way to one list per file. */
+const LIST_SHARE = 0.4;
+
+export type R1xStatus = 'new' | 'modified' | 'deleted' | 'renamed';
+
+/** One file's change in one commit, already past the §9 refusals. */
+export interface R1xFile {
+  /** Repo-relative, the new side's (the old one's for a deletion). */
+  path: string;
+  /** The old path of a rename, else null. */
+  oldPath: string | null;
+  status: R1xStatus;
+  added: number;
+  removed: number;
+  /**
+   * Its hunk lines, `@@` headers included, as git wrote them; null when the commit's diff was too large
+   * to read this far (the file is listed, its diff said to be unread).
+   */
+  body: readonly string[] | null;
+}
+
+export interface R1xCommit {
+  /** A merge: its diff is against its first parent, as the scan reads the window. */
+  merge: boolean;
+  files: readonly R1xFile[];
+}
+
+export interface R1xInput {
+  /** Oldest first. */
+  commits: readonly R1xCommit[];
+  /** Changed files the caller left out (refused or excluded): counted in the text, never named. */
+  leftOut: number;
+  /** Older commits in range that weren't read: counted in the text, never shown. */
+  older: number;
+}
+
+export interface R1xText {
+  /** The rendered diffs; '' for no commits. */
+  text: string;
+  /** Some diff was cut, or files were left out of a per-file listing. */
+  truncated: boolean;
+  /** The fair-share cap each file's diff got, in chars; null when nothing was cut. */
+  cap: number | null;
+}
+
+const lineLen = (body: readonly string[] | null): number => (body ?? []).reduce((n, l) => n + l.length + 1, 0);
+
+/** The largest cap such that every body cut to it fits `room` together (binary search; 0 when nothing fits). */
+export function fairCap(bodies: readonly (readonly string[] | null)[], room: number): number {
+  let lo = 0;
+  let hi = Math.max(0, ...bodies.map(lineLen));
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (bodies.reduce((n, b) => n + Math.min(lineLen(b), mid), 0) <= room) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
+/** Whole lines of `body` within `cap` chars (each line counts its newline), and how many were cut. */
+function capBody(body: readonly string[], cap: number): { lines: readonly string[]; cut: number } {
+  if (cap === Infinity) return { lines: body, cut: 0 };
+  let used = 0;
+  let i = 0;
+  for (; i < body.length; i++) {
+    const next = used + body[i]!.length + 1;
+    if (next > cap) break;
+    used = next;
+  }
+  return { lines: body.slice(0, i), cut: body.length - i };
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const headLine = (f: Pick<R1xFile, 'path' | 'oldPath'>) => `=== ${f.path}${f.oldPath !== null ? ` (renamed from ${f.oldPath})` : ''}`;
+const fileLine = (f: R1xFile) => `- ${f.path} (${f.status}, +${f.added} -${f.removed})`;
+
+function section(f: Pick<R1xFile, 'path' | 'oldPath' | 'body'>, cap: number): string {
+  if (f.body === null) return [headLine(f), "[this file's diff was not read: the commit's diff is too large]"].join('\n');
+  const { lines, cut } = capBody(f.body, cap);
+  return [headLine(f), ...lines, ...(cut > 0 ? [`[... ${cut} more lines of this file's diff cut]`] : [])].join('\n');
+}
+
+/** The closing lines that count what isn't shown (Rule 1: counted, never silently dropped). */
+function footer(input: R1xInput): string[] {
+  const out: string[] = [];
+  if (input.leftOut > 0) out.push(`[${plural(input.leftOut, 'more changed file')} left out: lockfiles, binaries, generated, secret or unreadable files]`);
+  if (input.older > 0) out.push(`[${plural(input.older, 'older commit')} not shown]`);
+  return out;
+}
+
+/** One file's changes across every commit, for the per-file listing. */
+interface Merged extends R1xFile { commits: number; statuses: R1xStatus[]; parts: (readonly string[] | null)[] }
+
+function mergeByPath(commits: readonly R1xCommit[]): Merged[] {
+  const byPath = new Map<string, Merged>();
+  for (const c of commits) {
+    for (const f of c.files) {
+      const m = byPath.get(f.path);
+      if (m) {
+        m.added += f.added;
+        m.removed += f.removed;
+        m.statuses.push(f.status);
+        m.parts.push(f.body);
+        m.commits += 1;
+      } else byPath.set(f.path, { ...f, commits: 1, statuses: [f.status], parts: [f.body] });
+    }
+  }
+  return [...byPath.values()].map((m) => {
+    const status: R1xStatus = m.statuses[0] === 'new' ? 'new' : m.statuses.at(-1) === 'deleted' ? 'deleted' : m.statuses[0]!;
+    // A part never read leaves the merged diff unread too: half a history reads as the whole one.
+    const body = m.parts.some((p) => p === null) ? null : m.parts.flatMap((p) => p ?? []);
+    return { ...m, status, body };
+  }).sort((x, y) => byCodepoint(x.path, y.path));
+}
+
+/** The r1x text for `input` (see the module comment). Deterministic: codepoint ties, whole-line cuts. */
+export function renderR1x(input: R1xInput): R1xText {
+  const { commits } = input;
+  if (commits.length === 0) return { text: '', truncated: false, cap: null };
+  const listCost = commits.reduce((n, c) => n + 40 + c.files.reduce((m, f) => m + fileLine(f).length + headLine(f).length + 2, 0), 0);
+  if (listCost <= R1X_BUDGET * LIST_SHARE) {
+    const all = commits.flatMap((c) => c.files.map((f) => f.body));
+    const room = R1X_BUDGET - listCost;
+    const truncated = all.reduce((n, b) => n + lineLen(b), 0) > room;
+    const cap = truncated ? fairCap(all, room) : Infinity;
+    const parts: string[] = [];
+    commits.forEach((c, i) => {
+      parts.push(`### Commit ${i + 1} of ${commits.length}${c.merge ? ' (a merge: its diff against its first parent)' : ''}`, 'Files changed:');
+      for (const f of c.files) parts.push(fileLine(f));
+      if (c.files.length === 0) parts.push('- (none after filtering)');
+      parts.push('');
+      for (const f of c.files) parts.push(section(f, cap));
+      parts.push('');
+    });
+    parts.push(...footer(input));
+    return { text: parts.join('\n').trimEnd(), truncated, cap: truncated ? cap : null };
+  }
+
+  let files = mergeByPath(commits);
+  const mergedLine = (f: Merged) => `- ${f.path} (${f.status}, +${f.added} -${f.removed}, in ${plural(f.commits, 'commit')})`;
+  // The one change from the baseline (byte-identical otherwise): the overhead counts each list line as it is
+  // written, ", in N commits" included, so a per-file listing stays inside the budget (it ran ~20% over).
+  const overhead = (fs: readonly Merged[]) => fs.reduce((m, f) => m + mergedLine(f).length + headLine(f).length + 2, 120);
+  let omitted = 0;
+  if (overhead(files) > R1X_BUDGET * LIST_SHARE) {
+    const byChurn = [...files].sort((x, y) => y.added + y.removed - (x.added + x.removed) || byCodepoint(x.path, y.path));
+    const keep: Merged[] = [];
+    for (const f of byChurn) {
+      if (overhead([...keep, f]) > R1X_BUDGET * LIST_SHARE) break;
+      keep.push(f);
+    }
+    omitted = files.length - keep.length;
+    files = keep.sort((x, y) => byCodepoint(x.path, y.path));
+  }
+  const cap = fairCap(files.map((f) => f.body), R1X_BUDGET - overhead(files));
+  const parts = [`### All ${commits.length} commits, shown per file (hunks in commit order)`, 'Files changed:'];
+  for (const f of files) parts.push(mergedLine(f));
+  if (omitted > 0) parts.push(`- [... ${plural(omitted, 'more file')} with smaller changes not shown]`);
+  parts.push('');
+  for (const f of files) parts.push(section(f, cap));
+  parts.push('', ...footer(input));
+  return { text: parts.join('\n').trimEnd(), truncated: true, cap };
+}
