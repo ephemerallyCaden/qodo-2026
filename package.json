@@ -26,6 +26,7 @@
     "demo:record-quiz": "vite-node test/fixtures/showcase/record-quiz.ts",
     "demo:record-summaries": "vite-node test/fixtures/showcase/record-summaries.ts",
     "demo:record-chain": "vite-node test/fixtures/showcase/record-chain.ts",
+    "demo:record-debrief": "vite-node test/fixtures/showcase/record-debrief.ts",
     "factory:build": "tsc -p factory/tsconfig.json",
     "factory": "npm run -s factory:build && node factory/dist/bin.js"
   },

@@ -1,0 +1,205 @@
+{
+  "schemaVersion": "demo-debrief.1",
+  "session": "s_0295f07886d79d",
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does the new AppActive block in src/index.ts do?",
+      "choices": [
+        "It stores AppActive items in an in-memory Map keyed by id, with a load function and a save function.",
+        "It writes AppActive items to a file on disk so they survive restarts.",
+        "It sends AppActive items to the API server and waits for a confirmation.",
+        "It replaces the AppDraft store, so draft items are no longer kept."
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 14,
+        "endLine": 17
+      },
+      "explanation": "The block declares an AppActive interface, a private Map named appActiveStore, and two exported functions that read from and write to that Map. Nothing in it touches disk, the network, or the draft store."
+    },
+    {
+      "kind": "point",
+      "difficulty": 1,
+      "prompt": "Click the line that declares the in-memory store holding the active items.",
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 15,
+        "endLine": 15
+      },
+      "explanation": "Line 15 creates the Map that every AppActive load and save goes through. The other lines only read from or write to it."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "What happens when saveAppActive is called with an item whose id is already in the store?",
+      "choices": [
+        "The existing entry is overwritten with the new item.",
+        "The call throws an error about a duplicate id.",
+        "The new item is appended, so the store holds two entries for that id.",
+        "The new item is ignored and the old entry is kept."
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 17
+      },
+      "explanation": "saveAppActive calls Map.set with the item's id as the key. Map.set replaces any existing value for that key, so the old entry is overwritten without error."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "What does loadAppActive return when no active item has the requested id?",
+      "choices": [
+        "undefined",
+        "null",
+        "An empty AppActive object with an empty id and label",
+        "It throws a not-found error"
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 16,
+        "endLine": 16
+      },
+      "explanation": "loadAppActive returns the result of Map.get, which is undefined for a missing key. Callers must handle that case rather than expecting an error or a placeholder object."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "appActiveLimit is exported as 24, but nothing in the changed code reads it. What happens if 30 active items are saved?",
+      "choices": [
+        "All 30 are stored, because saveAppActive never checks the limit.",
+        "The 25th save is rejected once the limit is reached.",
+        "The oldest entries are evicted so the store never holds more than 24.",
+        "saveAppActive throws on the first save that exceeds the limit."
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 18
+      },
+      "explanation": "The limit is only a constant. saveAppActive writes unconditionally, so anything that relies on appActiveLimit to cap the store is wrong until the save path checks it."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line in the README that says when offline changes get synced.",
+      "cite": {
+        "path": "README.md",
+        "startLine": 16,
+        "endLine": 16
+      },
+      "explanation": "Line 16 is the only sentence in the changed offline section that describes sync timing. It says offline changes wait in the outbox and sync when the app reconnects."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If the offline outbox were removed and offline edits were dropped instead of queued, which promise in the README would break?",
+      "choices": [
+        "Offline changes wait in the outbox and sync when the app reconnects.",
+        "npm ci installs the locked dependencies before tests run.",
+        "The src folder holds one folder per area.",
+        "The app is an invented demo for the Commet live demo."
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "README.md",
+        "startLine": 13,
+        "endLine": 16
+      },
+      "explanation": "The offline section promises that queued changes are synced after reconnect. Dropping edits would break that promise, while the other README lines are unrelated to offline behaviour."
+    }
+  ],
+  "files": [
+    {
+      "fileId": "f_7ae45ad102ea",
+      "path": "package.json",
+      "blobSha": "2821fe26c19a20b98d83b7dc7b93de775e14deb7",
+      "lines": [
+        "{",
+        "  \"name\": \"harbor\",",
+        "  \"version\": \"0.2.0\",",
+        "  \"private\": true,",
+        "  \"type\": \"module\",",
+        "  \"scripts\": {",
+        "    \"build\": \"tsc\",",
+        "    \"lint\": \"eslint .\",",
+        "    \"test\": \"vitest run\"",
+        "  }",
+        "}"
+      ],
+      "ranges": [
+        [
+          8,
+          8
+        ]
+      ]
+    },
+    {
+      "fileId": "f_a2a171449d86",
+      "path": "src/index.ts",
+      "blobSha": "1ced27200a8a5cc2f5162e1256a66d4a34218eed",
+      "lines": [
+        "import { loadEndpointDraft } from './api/server.js';",
+        "import { loadPaletteDraft } from './ui/theme.js';",
+        "import { loadSessionDraft } from './auth/session.js';",
+        "export interface AppDraft { id: string; label: string }",
+        "const appDraftStore = new Map<string, AppDraft>();",
+        "export function loadAppDraft(id: string): AppDraft | undefined { return appDraftStore.get(id); }",
+        "export function saveAppDraft(item: AppDraft): void { appDraftStore.set(item.id, item); }",
+        "export const appDraftLimit = 10;",
+        "export interface AppPending { id: string; label: string }",
+        "const appPendingStore = new Map<string, AppPending>();",
+        "export function loadAppPending(id: string): AppPending | undefined { return appPendingStore.get(id); }",
+        "export function saveAppPending(item: AppPending): void { appPendingStore.set(item.id, item); }",
+        "export const appPendingLimit = 17;",
+        "export interface AppActive { id: string; label: string }",
+        "const appActiveStore = new Map<string, AppActive>();",
+        "export function loadAppActive(id: string): AppActive | undefined { return appActiveStore.get(id); }",
+        "export function saveAppActive(item: AppActive): void { appActiveStore.set(item.id, item); }",
+        "export const appActiveLimit = 24;"
+      ],
+      "ranges": [
+        [
+          14,
+          18
+        ]
+      ]
+    },
+    {
+      "fileId": "f_b33563055168",
+      "path": "README.md",
+      "blobSha": "3ff0a968599827e31311db276840e5f42cbe48de",
+      "lines": [
+        "# harbor",
+        "",
+        "An invented app for the Commet live demo: accounts, orders, billing and offline sync.",
+        "",
+        "## Getting started",
+        "",
+        "- `npm ci`",
+        "- `npm test`",
+        "",
+        "## Layout",
+        "",
+        "- `src/` holds one folder per area; `docs/` the guides.",
+        "",
+        "## Offline mode",
+        "",
+        "Changes made offline wait in the outbox and sync when the app reconnects."
+      ],
+      "ranges": [
+        [
+          13,
+          16
+        ]
+      ]
+    }
+  ]
+}
