@@ -1,6 +1,7 @@
 // The ticket's human decisions as Qodo PR Review Notes (the qodo-review-notes skill's "Decision"
-// section), so Qodo's review of the run's PR reads them as settled instead of flagging them
-// again. Only for a ticket with a `## Decisions` section; nothing here can stop a run.
+// section), meant to keep Qodo from re-flagging settled decisions. Whether Qodo's reviewer reads
+// published notes is undocumented and unconfirmed, so the run says only that they were published.
+// Only for a ticket with a `## Decisions` section; nothing here can stop a run.
 //
 // The writes are `qodo review-notes save-pr` (saved and published at once, before the PR opens,
 // for the verified head) and `bind-pr` (once it has a number): the only qodo writes
@@ -113,5 +114,5 @@ export function notesLine(n: NotesResult | null): string {
   if (n.state === 'none') return 'Review notes: none (the ticket has no `## Decisions` section)';
   if (n.state === 'unavailable') return `Review notes: unavailable (${n.reason})`;
   const bound = n.bound !== null ? `, bound to PR #${n.bound}` : `, not bound to the PR${n.bindError ? `: ${n.bindError}` : ''}`;
-  return `Review notes: the ticket's decisions recorded in Qodo (notes \`${n.notesId.slice(0, 8)}\`${bound})`;
+  return `Review notes: published (the ticket's decisions; notes \`${n.notesId.slice(0, 8)}\`${bound})`;
 }

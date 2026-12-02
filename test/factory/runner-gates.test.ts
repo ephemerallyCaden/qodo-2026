@@ -528,7 +528,7 @@ describe('the ticket\'s decisions as Qodo review notes', () => {
     expect(doc['content_markdown']).not.toContain('Acceptance criteria');
     expect(doc['validation_checks']).toEqual(expect.arrayContaining([{ name: 'npm test', tested_commit_sha: head, performed_at: expect.any(String), result: 'passed' }]));
     expect(w.boundNotes).toEqual([{ id: NOTES_ID, pr: 100 }]);
-    expect(w.prs[0]!.comments.at(-1)).toContain(`Review notes: the ticket's decisions recorded in Qodo (notes \`${NOTES_ID.slice(0, 8)}\`, bound to PR #100)`);
+    expect(w.prs[0]!.comments.at(-1)).toContain(`Review notes: published (the ticket's decisions; notes \`${NOTES_ID.slice(0, 8)}\`, bound to PR #100)`);
   });
 
   it('a ticket with no Decisions section makes no notes call at all', async () => {
