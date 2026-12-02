@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "776487d5b88f679a32b9107016d1ce0d97844ec363d4ba85026cdecad39cfa69",
+  "exitCode": 1,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": true,
+    "num_turns": 1,
+    "result": "Not logged in · Please run /login",
+    "total_cost_usd": 0,
+    "modelUsage": {}
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "summary",
+  "promptVersion": "summary.1",
+  "inputSha256": "08f4bd8414854a6b4a96874d0fbb63d4490550e51e7641ea68a14ea4dc7ba6b8",
+  "exitCode": 0,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "result": "",
+    "structured_output": {
+      "bullets": [
+        "Made `clampZoom` treat NaN as the minimum zoom, so a bad pinch no longer blanks the view.",
+        "Added `wrapAngle` so camera turns stay in one full circle."
+      ]
+    },
+    "total_cost_usd": 0.0004,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {
+        "inputTokens": 1800,
+        "outputTokens": 900,
+        "costUSD": 0.0006
+      }
+    },
+    "terminal_reason": "completed"
+  }
+}

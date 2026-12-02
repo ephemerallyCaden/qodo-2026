@@ -1,0 +1,122 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "f039b3c9a092ead57e9489705191427868d92ca26358c61528507979be828582",
+  "exitCode": 0,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "result": "",
+    "structured_output": {
+      "questions": [
+        {
+          "kind": "choice",
+          "difficulty": 1,
+          "prompt": "What does clampZoom return when it is given NaN?",
+          "choices": [
+            "MAX_ZOOM",
+            "MIN_ZOOM",
+            "NaN",
+            "0"
+          ],
+          "answer": 1,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 6,
+            "endLine": 9
+          },
+          "explanation": "The NaN check on line 7 returns MIN_ZOOM before the min/max clamp runs."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 2,
+          "prompt": "How far does stepZoom move the zoom on each call?",
+          "choices": [
+            "A fixed 0.2 units",
+            "Half the remaining distance",
+            "20% of the remaining distance",
+            "All the way to the target"
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 19,
+            "endLine": 19
+          },
+          "explanation": "It adds (target - current) * 0.2: a fifth of what is left."
+        },
+        {
+          "kind": "point",
+          "difficulty": 1,
+          "prompt": "Click the line that keeps a zoom level between its limits.",
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "explanation": "Line 8 takes the max with MIN_ZOOM, then the min with MAX_ZOOM."
+        },
+        {
+          "kind": "point",
+          "difficulty": 3,
+          "prompt": "Click the line that decides when stepZoom stops easing and snaps to the target.",
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 20,
+            "endLine": 20
+          },
+          "explanation": "Within 0.001 of the target it returns the clamped target instead of easing forever."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "Why does wrapAngle add a full turn before the second modulo?",
+          "choices": [
+            "To round to whole turns",
+            "So negative angles still land in [0, 2π)",
+            "To avoid dividing by zero",
+            "To convert degrees to radians"
+          ],
+          "answer": 1,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 12,
+            "endLine": 15
+          },
+          "explanation": "JavaScript % keeps the sign, so a negative angle needs a turn added before wrapping again."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "What happens when stepZoom is given a target above MAX_ZOOM?",
+          "choices": [
+            "It eases toward MAX_ZOOM",
+            "It eases past MAX_ZOOM",
+            "It throws",
+            "It returns the target unchanged"
+          ],
+          "answer": 0,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 18,
+            "endLine": 21
+          },
+          "explanation": "The target goes through clampZoom first, so it eases toward MAX_ZOOM."
+        }
+      ]
+    },
+    "total_cost_usd": 0.0006,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {
+        "inputTokens": 1800,
+        "outputTokens": 900,
+        "costUSD": 0.0006
+      }
+    },
+    "terminal_reason": "completed"
+  }
+}

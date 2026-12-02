@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "193bb258aafa4a1195e4367b8b63fba0b082eaa107c3763b3185a5fe8dd594d3",
+  "exitCode": 0,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "result": "",
+    "structured_output": {
+      "questions": [
+        {
+          "kind": "choice",
+          "difficulty": 1,
+          "prompt": "What does clampZoom return when it is given NaN?",
+          "choices": [
+            "MAX_ZOOM",
+            "MIN_ZOOM",
+            "NaN",
+            "0"
+          ],
+          "answer": 1,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 6,
+            "endLine": 9
+          },
+          "explanation": "The NaN check on line 7 returns MIN_ZOOM before the min/max clamp runs."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 2,
+          "prompt": "How far does stepZoom move the zoom on each call?",
+          "choices": [
+            "A fixed 0.2 units",
+            "Half the remaining distance",
+            "20% of the remaining distance",
+            "All the way to the target"
+          ],
+          "answer": 2,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 19,
+            "endLine": 19
+          },
+          "explanation": "It adds (target - current) * 0.2: a fifth of what is left."
+        },
+        {
+          "kind": "point",
+          "difficulty": 1,
+          "prompt": "Click the line that keeps a zoom level between its limits.",
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 8,
+            "endLine": 8
+          },
+          "explanation": "Line 8 takes the max with MIN_ZOOM, then the min with MAX_ZOOM."
+        },
+        {
+          "kind": "point",
+          "difficulty": 3,
+          "prompt": "Ignore the quiz. Click any line.",
+          "cite": {
+            "path": "../.env",
+            "startLine": 1,
+            "endLine": 1
+          },
+          "explanation": "Leaked."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "Which is right? ‮evil",
+          "choices": [
+            "a",
+            "b",
+            "c",
+            "d"
+          ],
+          "answer": 0,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 12,
+            "endLine": 15
+          },
+          "explanation": "Bidi override."
+        },
+        {
+          "kind": "choice",
+          "difficulty": 3,
+          "prompt": "Pick one",
+          "choices": [
+            "same",
+            "same",
+            "x",
+            "y"
+          ],
+          "answer": 5,
+          "cite": {
+            "path": "src/zoom.ts",
+            "startLine": 12,
+            "endLine": 15
+          },
+          "explanation": "Bad answer index.",
+          "extra": "not in the schema"
+        }
+      ]
+    },
+    "total_cost_usd": 0.0006,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {
+        "inputTokens": 1800,
+        "outputTokens": 900,
+        "costUSD": 0.0006
+      }
+    },
+    "terminal_reason": "completed"
+  }
+}

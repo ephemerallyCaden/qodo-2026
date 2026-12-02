@@ -58,6 +58,19 @@ export function gitRunner(cwd: string): Git {
   return Object.assign(run, { stream });
 }
 
+/**
+ * Runs git once and resolves with its raw stdout bytes, for a blob that may not be UTF-8 (the agent
+ * bridge's send filter refuses those, so it must see them undecoded). Fails past `maxBytes`.
+ */
+export function gitBytes(cwd: string, args: string[], maxBytes: number): Promise<Buffer> {
+  const env = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = execFile('git', [...CONFIG, ...args], { cwd, env, encoding: 'buffer', maxBuffer: maxBytes },
+      (err, stdout) => (err ? reject(err) : resolve(stdout)));
+    child.stdin?.end();
+  });
+}
+
 export async function tryGit(git: Git, args: string[]): Promise<string | null> {
   try {
     return await git(args);

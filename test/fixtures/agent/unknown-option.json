@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "cb815d0e1141c23208a3acd1ddb7d7c87fa65adb264fa9e6fbd8b12b5680ed4f",
+  "exitCode": 1,
+  "stderr": "error: unknown option '--safe-mode'\n",
+  "result": null
+}
