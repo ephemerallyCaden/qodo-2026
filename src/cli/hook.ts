@@ -252,6 +252,12 @@ function hookPart(name: string, are: string, plan: InstallPlan): HookPart {
 const names = (parts: HookPart[]) => parts.map((p) => p.name).join(' and ');
 const are = (parts: HookPart[]) => `${names(parts)} ${parts.length === 1 ? parts[0]!.are : 'are'}`;
 
+/** An error's errno code (EACCES), or "an internal error": what the guided start shows of an error that isn't a CommetError, whose text can hold absolute paths. */
+export function errorCode(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? code : 'an internal error';
+}
+
 /**
  * The guided start's hook step (onboarding O1, #77's consent): one `hooks:` line saying where each
  * part stands, and, only when there is something to install, the question has never been answered
@@ -270,9 +276,7 @@ export async function offerHooks(io: Io, ask: Ask | undefined, saved: HookAnswer
     // A CommetError's message is written for the user; any other error's can hold absolute paths, so only its code is shown.
     if (e instanceof CommetError) say(`not set up: ${e.message}; the map opens without them`);
     else {
-      const code = (e as NodeJS.ErrnoException | null)?.code;
-      say(`couldn't be checked or set up (${typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? code : 'an internal error'}); `
-        + 'the map opens without them. `COMMET_DEBUG=1 commet hook install` shows why');
+      say(`couldn't be checked or set up (${errorCode(e)}); the map opens without them. \`COMMET_DEBUG=1 commet hook install\` shows why`);
       if (io.env['COMMET_DEBUG']) io.stderr(`${e instanceof Error ? e.stack ?? e.message : 'a non-Error value was thrown'}\n`);
     }
     return null;

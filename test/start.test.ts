@@ -205,6 +205,31 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expect(existsSync(state(dir, 'start.json'))).toBe(false);
   });
 
+  it.skipIf(process.getuid?.() === 0)('an answer that can\'t be saved is one line, and the map still opens (#380, Qodo cb9049f5)', async () => {
+    const { dir } = appRepo();
+    const commet = join(dir, '.git', 'commet');
+    const asked: string[] = [];
+    // The state dir turns read-only while the hooks question is open, so start.json can't be written.
+    const ask: Ask = async (q) => {
+      asked.push(q);
+      if (q.startsWith('Install the agent hooks?')) { chmodSync(commet, 0o500); return 'n'; }
+      chmodSync(commet, 0o700);
+      return null;
+    };
+    let r;
+    try {
+      r = await start(dir, ['--no-root'], ask);
+    } finally {
+      chmodSync(commet, 0o700);
+    }
+    expect(asked).toEqual(['Install the agent hooks? [y/N/show] ', AI_QUESTION]);
+    expect([r.code, r.err, r.opened]).toEqual([0, '', true]);
+    expect(r.out).toContain("hooks: your answer couldn't be saved (EACCES), so the next start asks again; the map opens all the same\n");
+    expect(r.out).toContain('Your repo is a star system now: opening the map…');
+    expectNoPaths(dir, r.out);
+    expect(existsSync(state(dir, 'start.json'))).toBe(false);
+  });
+
   it('a damaged answers file stops the start before anything is asked (exit 5) and is left as it is', async () => {
     const { dir } = appRepo();
     await start(dir, ['--yes']);

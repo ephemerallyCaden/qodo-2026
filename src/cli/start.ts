@@ -9,8 +9,8 @@ import { CommetError, EXIT } from '../core/errors.js';
 import { printable } from '../core/summary.js';
 import { gitRunner, tryGit } from '../scan/git.js';
 import { stateDir } from '../state/io.js';
-import { readStartAnswers, saveStartAnswers } from '../state/start.js';
-import { offerHooks, type HookPaths } from './hook.js';
+import { readStartAnswers, saveStartAnswers, type StartAnswers } from '../state/start.js';
+import { errorCode, offerHooks, type HookPaths } from './hook.js';
 import { failure, parseScanArgs, publishScan, saveQodoCache, START_USAGE, type Io, type Published, type ScanArgs } from './main.js';
 import { parseOpenArgs, runOpen, type OpenControl } from './open.js';
 import type { Ask } from './roots.js';
@@ -80,6 +80,16 @@ function scanLine({ snapshot: s, layout }: Published): string {
     + `${count(s.sessions.length, 'agent session')} (the full summary: \`commet scan\`).`;
 }
 
+/** Saves the answers; one that can't be (a full disk, a read-only state dir) is a line, never stops the map opening (#380). */
+function saveAnswers(dir: string, answers: StartAnswers, say: (line: string) => void): void {
+  try {
+    saveStartAnswers(dir, answers);
+  } catch (e) {
+    // A CommetError's message is written for the user; any other error's can hold absolute paths, so only its code is shown.
+    say(`hooks: your answer couldn't be saved (${e instanceof CommetError ? e.message : errorCode(e)}), so the next start asks again; the map opens all the same`);
+  }
+}
+
 /** Runs the guided start and returns its exit code once the map's server has stopped (or a step failed). */
 export async function runStart(argv: string[], io: Io, ctl: StartControl = {}): Promise<number> {
   const args = parseStartArgs(argv);
@@ -103,7 +113,7 @@ export async function runStart(argv: string[], io: Io, ctl: StartControl = {}): 
     }
     say(scanLine(scanned));
     const hooks = await offerHooks(io, ask, answers.hooks, ctl.hookPaths);
-    if (hooks !== null && hooks !== answers.hooks) saveStartAnswers(dir, { ...answers, hooks });
+    if (hooks !== null && hooks !== answers.hooks) saveAnswers(dir, { ...answers, hooks }, say);
     // Only a real terminal is asked: --yes never turns AI on, and records nothing (#202).
     await offerAi({ dir, ask: args.yes ? undefined : io.ask, say });
     say('Your repo is a star system now: opening the map…');
