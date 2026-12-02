@@ -46,6 +46,11 @@ export type CameraSpeed = (typeof CAMERA_SPEEDS)[number];
 const cameraSpeed: Spec<CameraSpeed> = { initial: '1', valid: oneOf(CAMERA_SPEEDS), apply: () => {} };
 const spacing: Spec<Spacing> = { initial: 'normal', valid: oneOf(SPACINGS), apply: rootData('spacing', 'normal') };
 const contrast: Spec<Contrast> = { initial: 'normal', valid: oneOf(CONTRASTS), apply: rootData('contrast', 'normal') };
+/** Tier 2 (T2, settings/reader.ts): how much the map's text equivalent (#summary) says, and whether #status is announced. */
+export const SUMMARY_DETAILS = ['full', 'brief'] as const;
+export type SummaryDetail = (typeof SUMMARY_DETAILS)[number];
+const summaryDetail: Spec<SummaryDetail> = { initial: 'full', valid: oneOf(SUMMARY_DETAILS), apply: () => {} };
+const announceChanges: Spec<boolean> = { initial: true, valid: (v): v is boolean => typeof v === 'boolean', apply: () => {} };
 /** Reduce motion: null follows the system's prefers-reduced-motion, true or false is the reader's choice, which wins over it. */
 const reduceMotion: Spec<boolean | null> = { initial: null, valid: (v): v is boolean | null => v === null || isBool(v), apply: none };
 const pauseAnimation: Spec<boolean> = { initial: false, valid: isBool, apply: none };
@@ -56,6 +61,7 @@ const SPECS = {
   font,
   cameraSpeed,
   textSize, spacing, contrast,
+  summaryDetail, announceChanges,
   reduceMotion, pauseAnimation, noFlashes,
 };
 

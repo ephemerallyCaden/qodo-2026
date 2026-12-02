@@ -4,6 +4,7 @@
 import { textCanvas } from '../labels/overlay.js';
 import { PIXEL_HEIGHT } from '../model/pixels.js';
 import { paintGear } from '../settings/gear.js';
+import { liveStatus } from '../settings/reader.js';
 import { UI_COLOURS } from './colours.js';
 import { byId as $ } from './dom.js';
 import { onFontChange, readingFont, uiText } from './font-pref.js';
@@ -47,6 +48,7 @@ export class Hud {
     this.pixel.max = String(PIXEL_HEIGHT.max);
     this.pixel.value = String(PIXEL_HEIGHT.default);
     this.pixel.addEventListener('input', () => { this.onPixelHeight(Number(this.pixel.value)); this.paint(); });
+    liveStatus(this.status); // T2: announced as it changes, or kept to read
     onFontChange(() => {
       this.paint();
       if (this.shownError) this.error(this.shownError.title, this.shownError.detail);

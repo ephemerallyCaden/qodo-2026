@@ -15,8 +15,9 @@ import { Crew } from './crew/controller.js';
 import { Debris } from './debris/controller.js';
 import { Drones } from './drones/controller.js';
 import { coveredBy } from './labels/overlay.js';
+import { mapText, onMapText } from './settings/reader.js';
 import { startLoop } from './loop.js';
-import { planetLines, summaryText } from './model/describe.js';
+import { planetLines } from './model/describe.js';
 import { FPS } from './model/motion.js';
 import { PIXEL_HEIGHT } from './model/pixels.js';
 import { surfaceDirection } from './model/system.js';
@@ -207,8 +208,9 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   /** The screen-reader summary: what the canvas shows, the focus's co-change links and the flags included (#211). */
   const summarise = () => {
     const m = view.model;
-    if (m) hud.summary([summaryText(m, focus, view.fog, view.beacons), ...view.coChangeLines(focus)].join('. '));
+    if (m) hud.summary(mapText(m, focus, view.fog, view.beacons, view.coChangeLines(focus))); // T2: in full or brief
   };
+  onMapText(() => summarise());
   const say = () => {
     const m = view.model;
     const p = focus === null ? null : m?.planets[focus];
