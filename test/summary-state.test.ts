@@ -11,7 +11,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { SummaryInput, SummaryOutcome } from '../src/core/contract/agent.js';
 import { personId } from '../src/core/hash.js';
 import type { PersonId, SnapshotV02 } from '../src/core/snapshot/types.js';
+import { createBridge } from '../src/agent/bridge.js';
+import { writeAgentConfig } from '../src/state/agent.js';
 import { readTeammateSummary, SUMMARY_COMMITS, summaryInput, type AskSummary } from '../src/state/teammate-summary.js';
+import { agentHome, fakeExec, recording, replay } from './fixtures/agent.js';
 import { cli } from './fixtures/cli.js';
 import { ADA, buildCrewRepo, CLEO, DEPENDABOT, IDENTITIES, NOVA, type Who } from './fixtures/crew/repo.js';
 import { realTempDir } from './fixtures/tmp.js';
@@ -132,6 +135,25 @@ describe("a teammate's summary input", () => {
     expect(await refuse(personId('nobody@crew.test'))).toEqual({ ok: false, error: 'not-found' });
     expect(await refuse(ADA_ID, 'f'.repeat(40))).toEqual({ ok: false, error: 'unknown-head', head });
     expect(asked).toEqual([]);
+  });
+
+  it('sends the agent none of it through the real bridge: the canary key, .env, names, emails, messages or paths (§9)', async () => {
+    const ok = replay(recording('summary-ok'));
+    const cli = JSON.parse(ok.stdout) as Record<string, unknown>;
+    const answer = { ...ok, stdout: JSON.stringify({ ...cli, structured_output: { bullets: BULLETS } }) };
+    const { dir: state, home, cli: bin } = agentHome();
+    await writeAgentConfig(state, 'granted');
+    const fake = fakeExec([answer]);
+    const bridge = createBridge({ exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: bin }, home, today: () => '2026-12-02' });
+    const got = await readTeammateSummary(dir, { person: ADA_ID, at: head }, (input) => bridge.teammateSummary(state, input));
+    expect(got).toMatchObject({ ok: true, bullets: BULLETS });
+    const sent = fake.calls.filter((c) => c.opts.input !== undefined).map((c) => `${c.args.join('\n')}\n${c.opts.input}`).join('\n');
+    expect(sent).toContain('=== engine/net.ts');
+    for (const never of ['hunter2', KEY, '.env', 'package-lock.json', 'logo.png', SUBJECT, 'merge side', dir, home]) expect(sent, never).not.toContain(never);
+    for (const who of IDENTITIES) {
+      expect(sent, who.email).not.toContain(who.email);
+      expect(sent, who.name).not.toContain(who.name);
+    }
   });
 
   it('is cached until she commits again, and only her own commits move it (AC 4)', async () => {
