@@ -23,8 +23,8 @@ import { readStateBytes } from '../state/io.js';
 import { bundleKey, contentType, loadBundle, NO_SNAPSHOT, readBundleFile, STATE_FILES } from './files.js';
 import {
   BIND_HOST, hostAllowed, parseAgentConsent, parseBeaconAction, parseChartAction, parseCrewDetailQuery, parseDebrisDetailQuery, parseDiffQuery, parseDroneDetailQuery,
-  parseDrillAnswer, parseDrillFileQuery, parseDrillHint, parseDrillStart, parseQuizAnswer, parseQuizFlag, parseQuizStart, parseSummaryBody, parseTourSeenAction, parseUnseenQuery,
-  sameOrigin, tokenMatches,
+  parseChainAnswer, parseChainStart, parseDrillAnswer, parseDrillFileQuery, parseDrillHint, parseDrillStart, parseQuizAnswer, parseQuizFlag, parseQuizStart, parseSummaryBody,
+  parseTourSeenAction, parseUnseenQuery, sameOrigin, tokenMatches,
 } from './guard.js';
 import type { DrillRoutes } from './drill.js';
 import type { QuizRoutes } from './quiz.js';
@@ -252,6 +252,8 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
     [AGENT_API.quizAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizAnswer, (q, b) => q.answer(b)) }],
     [AGENT_API.quizFlag, { method: 'POST', handle: (req, res) => quizPost(req, res, parseQuizFlag, (q, b) => q.flag(b)) }],
     [AGENT_API.quizFile, { method: 'GET', handle: (req, res) => quizFile(req, res) }],
+    [AGENT_API.chainStart, { method: 'POST', handle: (req, res) => quizPost(req, res, parseChainStart, (q, b) => q.chainStart(b)) }], // #204
+    [AGENT_API.chainAnswer, { method: 'POST', handle: (req, res) => quizPost(req, res, parseChainAnswer, (q, b) => q.chainAnswer(b)) }],
     [DRILL_API.start, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillStart, (d, b) => d.start(b)) }],
     [DRILL_API.answer, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillAnswer, (d, b) => d.answer(b)) }],
     [DRILL_API.hint, { method: 'POST', handle: (req, res) => drillPost(req, res, parseDrillHint, (d, b) => d.hint(b)) }],

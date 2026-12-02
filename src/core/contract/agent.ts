@@ -22,6 +22,9 @@ export const AGENT_API = {
   quizFlag: '/api/quiz/flag',
   quizFile: '/api/quiz/file',
   summary: '/api/summary',
+  /** #204: a call-chain mission (src/core/contract/chain.ts). */
+  chainStart: '/api/chain/start',
+  chainAnswer: '/api/chain/answer',
 } as const;
 
 // ---- Where a call works (§4) ----
@@ -102,13 +105,13 @@ export interface AgentUsage { schemaVersion: 'agent-usage.1'; day: string; calls
 /** `quiz-flags.json`: the question hashes flagged "this question is wrong", by blob. */
 export type QuizFlags = Record<Sha, string[]>;
 
-export type AgentKind = 'quiz' | 'debrief' | 'summary' | 'drill';
+export type AgentKind = 'quiz' | 'debrief' | 'summary' | 'drill' | 'chain';
 
 /** Part of every cache key: a prompt change is a new key. */
-export const PROMPT_VERSIONS = { quiz: 'quiz.1', debrief: 'debrief.1', summary: 'summary.1', drill: 'drill.1' } as const satisfies Record<AgentKind, string>;
+export const PROMPT_VERSIONS = { quiz: 'quiz.1', debrief: 'debrief.1', summary: 'summary.1', drill: 'drill.1', chain: 'chain.1' } as const satisfies Record<AgentKind, string>;
 
 /** How long one call may run before its process group is killed (§2). */
-export const AGENT_TIMEOUT_MS = { quiz: 90_000, debrief: 90_000, summary: 60_000, drill: 90_000 } as const satisfies Record<AgentKind, number>;
+export const AGENT_TIMEOUT_MS = { quiz: 90_000, debrief: 90_000, summary: 60_000, drill: 90_000, chain: 90_000 } as const satisfies Record<AgentKind, number>;
 
 // ---- Agent output (§5), after src/core/agent-check.ts re-checked it ----
 
@@ -163,6 +166,24 @@ export interface SummaryInput {
   rendered: string;
   range: { from: Sha; to: Sha; commits: number };
 }
+
+/**
+ * #204: a call chain's input. `files[0]` is the mission's file, where the chain starts; the rest are its
+ * import neighbourhood (#212's edges, followed outward), so every hop the agent names is a real file it was
+ * shown. `edges` are those import edges, by index into `files`: the agent's map, never a constraint.
+ */
+export interface ChainInput {
+  files: { fileId: FileId; path: string; blobSha: Sha; lines: string[] }[];
+  edges: [number, number][];
+}
+
+/** One step of a chain as the agent wrote it, re-checked: a file that was sent, a symbol in it, and the lines that hand on. Untrusted text. */
+export interface AgentHop { path: string; symbol: string; why: string; startLine: number; endLine: number }
+
+/** A checked chain: where it starts (in `files[0]`), then each next file, all different files. */
+export interface AgentChain { start: AgentHop; hops: AgentHop[] }
+
+export type ChainResult = { ok: true; chain: AgentChain; cached: boolean; model: string } | AgentFailure;
 
 export type QuestionsResult = { ok: true; questions: AgentQuestion[]; cached: boolean; model: string } | AgentFailure;
 

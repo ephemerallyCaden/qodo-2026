@@ -38,8 +38,9 @@ Read the CLI's JSON (`type, subtype, is_error, structured_output, total_cost_usd
   - debrief: `sessionKey + sorted (fileId, blobSha)`
   - summary: `person + newest window commit SHA + window`
   - drill: never cached (§5): its planted lines never reach a file.
+  - chain (#204): every file sent, `path:blobSha`, in order (the start first)
 
-  Prompt versions: `quiz.1`, `debrief.1`, `summary.1`, `drill.1`.
+  Prompt versions: `quiz.1`, `debrief.1`, `summary.1`, `drill.1`, `chain.1`.
 - `quiz-flags.json`: `{ [blobSha]: questionHash[] }`, the questions flagged "this question is wrong".
 - None of these feed `snapshot.json` or `layout.json` (determinism, R1/R8).
 
@@ -53,6 +54,7 @@ setAgentConsent(dir, consent:'granted'|'declined'): Promise<AgentStatus>   // on
 quizQuestions(dir, { fileId, path, blobSha, lines, change?:{ base:Sha, ranges:[number,number][] }, round:number, avoid:string[] }) → { ok:true, questions:AgentQuestion[], cached:boolean, model:string } | AgentFailure
 debriefQuestions(dir, { sessionKey, files:{ fileId, path, blobSha, lines, ranges }[] }) → same shape
 teammateSummary(dir, { person, newestSha, rendered:string, range:{ from:Sha, to:Sha, commits:number } }) → { ok:true, bullets:string[], range, cached:boolean, model:string } | AgentFailure
+chainHops(dir, { files:{ fileId, path, blobSha, lines }[] /* the start first, then its import neighbourhood */, edges:[number,number][] /* #212 imports, by index */ }) → { ok:true, chain:AgentChain, cached, model } | AgentFailure   // #204
 ```
 **Amended 2026-12-02 (lead):** wherever this section says `dir`, a function takes `ctx: AgentContext` (`{ repoDir /* worktree root */, stateDir /* <git-common-dir>/commet */ }`) or just the state dir (`AgentDir`); the bridge itself reads only `stateDir`.
 
@@ -66,7 +68,9 @@ Quiz / debrief: { questions: [ {                 // 6–8 generated; ≥2 at dif
   cite:{ path, startLine, endLine },                 // 1-based inclusive, span ≤ 40
   explanation:string≤400 } ] }
 Summary: { bullets: string≤160 [2..5] }             // r1x rules; a bullet naming anything not in the input is dropped
+Chain (#204): { start: Hop, hops: Hop[2..6] }      // Hop = { path, symbol:string≤80 (one line), why:string≤300, startLine, endLine }
 ```
+- **Chain (amended 2026-12-02, #204, lead):** the start is in the first file sent, every hop is a file that was sent (Commet only checks the path is one of them: no parser), every step a different file, each range a real one in its file (`citeProblem`). One bad step is a bad chain, never repaired: retried once, then `invalid-output` (`chainProblem`, `checkChain`). The server re-checks it before serving.
 Checks:
 - `cite.path` is one of the files sent.
 - 1 ≤ startLine ≤ endLine ≤ the blob's line count, and the range holds at least one non-blank line.
@@ -119,6 +123,7 @@ Checks:
   - An answered choice question's answer carries `answer`: the right choice, shown after a wrong one.
   - Status codes: 200 ok, 409 `unknown-head`, 404 `not-found`, 400 any other refusal. Quizzes are kept in memory (at most 32), round and `avoid` per mode, file and blob. `quiz-flags.json` holds `questionHash`es (src/state/agent.ts).
 - **Incident drills (#206, `src/core/contract/drill.ts`):** `POST /api/drill/start {at}` → `{ok, drillId, symptom, error, step:'planet', hintsUsed:0}` (never the file or line), or 409 `unknown-head`, `unavailable`, `not-sendable`, `{error:'no-target'}`. `POST /api/drill/answer {drillId, step, home|fileId|line}` → `{ok, correct, step, files?, done?}`, only for the current step (else 404 `not-found`); `step:'reveal'` gives up. `files` comes with the right planet only: the files drawn on it in the scan the drill started from, by path (the file step's choices). `done` holds the file, the real file's `lines` at the drill's head, the planted change (`before`/`after` from the patch's start), the bug's lines, why, and `cleared` (the file when found, nothing when given up); the view shows the real file read-only with the change in place as a diff. `POST /api/drill/hint {drillId}` → `{ok, step, hint, hintsUsed}`, `hintsUsed` counting the steps a hint was asked on (1–3). `not-sendable` carries §9's real reason. `GET /api/drill/file?drillId=` → the bugged copy, read-only, only on the line step. Drills live in server memory (at most 16); the head, the target (one of the bodies' start-here files, seeded by sha256(head, round)), its body and the file step's choices all come from one fog source. A find goes through `recordPasses` in `src/server/quiz.ts`. No timer and no score.
+- **Call chains (#204, `src/core/contract/chain.ts`):** `POST /api/chain/start {at, fileId}` sends the file and its import neighbourhood (#212's edges followed outward, breadth first, ≤ 3 deep, ≤ 12 sendable files; a refused one is left out, never redacted) to `chainHops`, and answers `{ok, chainId, at, start: ChainStep, hop: HopView}` (a HopView says where the flow is, never where it goes), `{error:'no-chain'}` (nothing to follow, or a chain whose hop isn't a sent file), or the start refusals above. `POST /api/chain/answer {chainId, hop, target: {fileId}|{dirId}|{star:true}}` grades the pending hop (`src/core/chain.ts`): right when it names the hop's file or its body; a miss gets a hint (the body, and the import that leads there when one does); a second miss reveals the hop. Passed only when every hop was found: then the quiz module's one pass write clears the start and every hop at the chain's `at`, all or nothing; a partial chain writes nothing (lead, 2026-12-02). Chains live in server memory beside quizzes (at most 32).
 - `GET /api/daily` (#205): today's mission, `DailyView` (`src/core/contract/daily.ts`): the server's local `day`, `head`, `mission: {fileId, path, home, why:'foggiest'|'changed'} | null` and `done`. The pick (`src/core/daily.ts`) is seeded by sha256(day, head); `.git/commet/daily.json` keeps the day's pick so passing it shows done (a new day, or a new head while it isn't done, picks again). No streak or day count.
 
 ## 8. Quiz passes

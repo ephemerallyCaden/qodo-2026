@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentStatus, debriefQuestions, drillPlan, localDay, quizQuestions, setAgentConsent, teammateSummary } from '../agent/bridge.js';
+import { agentStatus, chainHops, debriefQuestions, drillPlan, localDay, quizQuestions, setAgentConsent, teammateSummary } from '../agent/bridge.js';
 import { headBlob } from '../agent/send.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
@@ -94,7 +94,8 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
       tour: () => readTour(dir), tourSeen: () => markTourSeen(dir),
       // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
       quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path, at) => headBlob(io.cwd, path, at),
-        bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input) } }),
+        bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input),
+          chainHops: (input) => chainHops({ repoDir: io.cwd, stateDir: dir }, input) } }), // #204
       // #206: incident drills: the planted bug lives in this server's memory only.
       drill: drillRoutes({ repoDir: io.cwd, readFile: (path, at) => headBlob(io.cwd, path, at), plan: (input) => drillPlan({ repoDir: io.cwd, stateDir: dir }, input) }),
       // #205: today's mission, for the server's local date (the view never reads a clock).

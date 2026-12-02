@@ -4,11 +4,12 @@
 // answer. One call is in flight per bridge (one per server), and identical keys share one call.
 // Everything the agent returns is untrusted until src/core/agent-check.ts has re-checked it.
 import { homedir } from 'node:os';
-import { checkDrill, checkQuestions, checkSummary, DRILL_SCHEMA, MAX_DRILL_SPAN, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
+import { CHAIN_SCHEMA, checkChain, checkDrill, checkQuestions, checkSummary, DRILL_SCHEMA, MAX_DRILL_SPAN, QUESTIONS_SCHEMA, SUMMARY_SCHEMA, type CheckFile } from '../core/agent-check.js';
 import {
   AGENT_TIMEOUT_MS, DEFAULT_DAILY_CAP, DEFAULT_MODEL, PROMPT_VERSIONS,
-  type AgentConsent, type AgentDir, type AgentDrill, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
-  type DebriefInput, type DrillInput, type DrillResult, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput, type SummaryInput, type SummaryOutcome,
+  type AgentChain, type AgentConsent, type AgentDir, type AgentDrill, type AgentExec, type AgentFailure, type AgentKind, type AgentQuestion, type AgentReason, type AgentStatus,
+  type ChainInput, type ChainResult, type DebriefInput, type DrillInput, type DrillResult, type LineRange, type NotSendableWhy, type QuestionsResult, type QuizInput,
+  type SummaryInput, type SummaryOutcome,
 } from '../core/contract/agent.js';
 import { sha256Hex } from '../core/hash.js';
 import { pathNameRefusal } from '../core/send-rules.js';
@@ -47,6 +48,21 @@ const DEBRIEF_SYSTEM = [
   `- ${DATA_RULE}`,
   '- Answer only with the JSON the schema asks for.',
 ].join('\n');
+
+/** #204: a call chain, hop by hop through the files given (the first is where it starts). */
+const CHAIN_SYSTEM = [
+  'You trace a real flow through code in a developer\'s own repository, so they can learn to follow it hop by hop.',
+  '- Pick one entry point in the first file given (a function, handler or exported value) and follow what it calls or hands data to, into the other files, for 2 to 6 hops.',
+  '- Every hop is a different file, and every file is one of those given, named exactly as its path attribute gives it. Follow real calls or data flow you can see in the code; never invent a file or a hop.',
+  '- "symbol" is the function, method or value the flow is at in that file; "startLine" and "endLine" are the 1-based lines shown, at most 40, where it is (for a hop, where it receives the flow).',
+  '- "why": one plain sentence on how the flow gets from the step before to this one.',
+  '- The imports listed are how the files link; a hop may follow one, or a call you can see.',
+  '- Plain text only: no Markdown, no code fences, no HTML.',
+  `- ${DATA_RULE}`,
+  '- Answer only with the JSON the schema asks for.',
+].join('\n');
+const CHAIN_RETRY_NOTE = '\n\nYour previous answer could not be used: the start must be in the first file, every hop a different file '
+  + 'that was given, 2 to 6 hops, and every line range inside its file. Follow every rule.';
 
 // The summary's system prompt and instructions are #208's (src/core/teammate-summary.ts: the r1x rules).
 
@@ -174,6 +190,8 @@ export interface Bridge {
   teammateSummary(dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome>;
   /** #206: a planted bug for an incident drill. */
   drillPlan(dir: AgentDir, input: DrillInput): Promise<DrillResult>;
+  /** #204: a call chain through `files` (the first is its start). */
+  chainHops(dir: AgentDir, input: ChainInput): Promise<ChainResult>;
 }
 
 /** The state dir a call works in: all the bridge itself reads and writes. */
@@ -446,6 +464,24 @@ export function createBridge(deps: BridgeDeps): Bridge {
       const r = await run(dir, job);
       return r.ok ? { ok: true, drill: r.value, cached: false, model: r.model } : r;
     },
+    async chainHops(d, i) {
+      const dir = stateOf(d);
+      const ok = Array.isArray(i.files) && i.files.length >= 2 && i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines))
+        && Array.isArray(i.edges) && i.edges.every((e) => Array.isArray(e) && e.length === 2 && e.every((x) => Number.isSafeInteger(x) && x >= 0 && x < i.files.length));
+      if (!ok) return refused(dir, fail('agent-error', 'bad chain input'));
+      const files: CheckFile[] = i.files.map((f) => ({ path: f.path, lines: f.lines }));
+      const body = fenced(files);
+      if (typeof body !== 'string') return refused(dir, body);
+      const imports = i.edges.map(([a, b]) => `${i.files[a]!.path} imports ${i.files[b]!.path}`).join('\n');
+      const job: Job<AgentChain> = {
+        kind: 'chain', inputKey: i.files.map((f) => `${f.path}:${f.blobSha}`).join(','), system: CHAIN_SYSTEM, schema: CHAIN_SCHEMA, retryNote: CHAIN_RETRY_NOTE,
+        stdin: `Trace a call chain that starts in ${i.files[0]!.path}, through the files below.\n<imports>\n${imports}\n</imports>\n\n${body}`,
+        check: (answer) => checkChain(answer, files),
+        toAnswer: (chain) => chain,
+      };
+      const r = await run(dir, job);
+      return r.ok ? { ok: true, chain: r.value, cached: r.cached, model: r.model } : r;
+    },
     async teammateSummary(d, i) {
       const dir = stateOf(d);
       const { range } = i;
@@ -490,3 +526,4 @@ export const quizQuestions = (dir: AgentDir, input: QuizInput): Promise<Question
 export const debriefQuestions = (dir: AgentDir, input: DebriefInput): Promise<QuestionsResult> => bridge().debriefQuestions(dir, input);
 export const teammateSummary = (dir: AgentDir, input: SummaryInput): Promise<SummaryOutcome> => bridge().teammateSummary(dir, input);
 export const drillPlan = (dir: AgentDir, input: DrillInput): Promise<DrillResult> => bridge().drillPlan(dir, input);
+export const chainHops = (dir: AgentDir, input: ChainInput): Promise<ChainResult> => bridge().chainHops(dir, input);

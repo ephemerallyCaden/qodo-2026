@@ -6,9 +6,11 @@
 // the pass with writeQuizPass once per cleared file at the quiz's own head (AGENTS.md Rule 6: fog clears
 // only when a question is answered). No route takes a file to clear.
 import { randomBytes } from 'node:crypto';
-import { questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
+import { chainProblem, questionHash, questionProblem, type CheckFile } from '../core/agent-check.js';
+import { answerHop, chainDone, chainResult, hopView, startChain, type ChainState, type Step } from '../core/chain.js';
+import { CHAIN, type ChainAnswerBody, type ChainAnswerResult, type ChainStartBody, type ChainStartResult, type Home } from '../core/contract/chain.js';
 import { byCodepoint } from '../core/canonical-json.js';
-import type { DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
+import type { AgentHop, ChainInput, ChainResult, DebriefInput, LineRange, QuestionsResult, QuizInput } from '../core/contract/agent.js';
 import type { QuizPass } from '../core/contract/fog.js';
 import type { NotSendableWhy, QuestionView, QuizAnswerBody, QuizAnswerResult, QuizFileQuery, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizMode, QuizStartBody, QuizStartResult } from '../core/contract/quiz.js';
 import { changeSinceClear, fileIdOf } from '../core/fog/index.js';
@@ -25,6 +27,8 @@ import { openFogSource, readChart, writeQuizPass, type FogSource } from '../stat
 export interface QuizBridge {
   quizQuestions(input: QuizInput): Promise<QuestionsResult>;
   debriefQuestions(input: DebriefInput): Promise<QuestionsResult>;
+  /** #204: a call chain (absent: chains are unavailable). */
+  chainHops?(input: ChainInput): Promise<ChainResult>;
 }
 
 export interface QuizDeps {
@@ -65,6 +69,9 @@ export interface QuizRoutes {
   answer(body: QuizAnswerBody): Promise<QuizAnswerResult>;
   flag(body: QuizFlagBody): Promise<QuizFlagResult>;
   file(q: QuizFileQuery): Promise<QuizFileResult>;
+  /** #204: a call-chain mission (src/core/contract/chain.ts). */
+  chainStart(body: ChainStartBody): Promise<ChainStartResult>;
+  chainAnswer(body: ChainAnswerBody): Promise<ChainAnswerResult>;
 }
 
 const WHYS: readonly string[] = ['secret', 'excluded', 'too-large', 'empty'];
@@ -83,8 +90,30 @@ export async function recordPasses(repoDir: string, passes: readonly QuizPass[])
   return w.ok ? { ok: true } : { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(repoDir)).base.snapshot.repo.head };
 }
 
+/** A running chain: its head and the engine's state. */
+interface Chain { at: Sha; state: ChainState }
+
+/**
+ * #204: the files a chain from `startId` may go through: its import neighbourhood (#212's edges followed
+ * outward, breadth first, at most CHAIN.depth deep), in edge order, at most CHAIN.maxFiles besides the start.
+ */
+export function chainNeighbourhood(edges: readonly { from: FileId; to: FileId }[], startId: FileId): FileId[] {
+  const out = new Map<FileId, FileId[]>();
+  for (const e of edges) out.set(e.from, [...(out.get(e.from) ?? []), e.to]);
+  const seen = new Set<FileId>([startId]);
+  const order: FileId[] = [];
+  let ring: FileId[] = [startId];
+  for (let d = 0; d < CHAIN.depth && ring.length > 0; d++) {
+    const next: FileId[] = [];
+    for (const id of ring) for (const to of out.get(id) ?? []) if (!seen.has(to)) { seen.add(to); next.push(to); order.push(to); }
+    ring = next;
+  }
+  return order;
+}
+
 export function quizRoutes(deps: QuizDeps): QuizRoutes {
   const quizzes = new Map<string, Quiz>();
+  const chains = new Map<string, Chain>();
   const rounds = new Map<string, { round: number; avoid: string[] }>();
   const newId = deps.newId ?? (() => randomBytes(16).toString('base64url'));
   const git = () => gitRunner(deps.repoDir);
@@ -209,7 +238,80 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     return sorted(new Set(quiz.files.filter((f) => right.includes(f.path)).map((f) => f.fileId)), (x) => x);
   };
 
+  /** #204: a chain from the file `fileId`, through its import neighbourhood; the agent proposes it, this module only checks its files. */
+  async function chainStart(body: ChainStartBody): Promise<ChainStartResult> {
+    const src = await openFogSource(deps.repoDir);
+    const head = src.base.snapshot.repo.head;
+    if (body.at !== head) return { ok: false, error: 'unknown-head', head };
+    const byId = new Map(src.base.files.map((f) => [f.id, f]));
+    const entry = byId.get(body.fileId);
+    if (!entry) return { ok: false, error: 'not-found' };
+    if (!deps.bridge.chainHops) return { ok: false, error: 'unavailable', reason: 'agent-error', detail: 'chains are not available' };
+    const start = await deps.readFile(entry.path, head);
+    if (!start.ok) return start;
+    const edges = src.base.snapshot.imports?.edges ?? [];
+    // Each neighbour as §9 allows it; one it refuses is left out, never redacted (it can't be a hop then).
+    const files: (CheckFile & { fileId: FileId; blobSha: string })[] = [{ fileId: entry.id, path: entry.path, lines: start.lines, blobSha: start.blobSha }];
+    for (const id of chainNeighbourhood(edges, entry.id)) {
+      if (files.length > CHAIN.maxFiles) break;
+      const f = byId.get(id);
+      const sent = f && await deps.readFile(f.path, head);
+      if (f && sent?.ok) files.push({ fileId: f.id, path: f.path, lines: sent.lines, blobSha: sent.blobSha });
+    }
+    if (files.length < 2) return { ok: false, error: 'no-chain' };
+    const index = new Map(files.map((f, i) => [f.fileId, i]));
+    const linked = new Set(edges.map((e) => `${e.from}\0${e.to}`));
+    const pairs = edges.filter((e) => index.has(e.from) && index.has(e.to)).map((e): [number, number] => [index.get(e.from)!, index.get(e.to)!])
+      .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const got = await deps.bridge.chainHops({ files: files.map((f) => ({ fileId: f.fileId, path: f.path, blobSha: f.blobSha, lines: [...f.lines] })), edges: pairs });
+    if (!got.ok) {
+      if (got.reason === 'not-sendable') return { ok: false, error: 'not-sendable', why: 'excluded' };
+      return { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
+    }
+    // Checked again by the bridge's own rule: every step a file that was sent, a real range in it, no file twice.
+    if (chainProblem(got.chain, files) !== null) return { ok: false, error: 'no-chain' };
+    const stepOf = (h: AgentHop, prev: FileId | null): Step => {
+      const f = files.find((x) => x.path === h.path)!;
+      return {
+        fileId: f.fileId, path: f.path, home: (src.base.home.get(f.fileId) ?? 'star') as Home, symbol: h.symbol, why: h.why,
+        imported: prev !== null && linked.has(`${prev}\0${f.fileId}`),
+        cite: { startLine: h.startLine, endLine: h.endLine, lines: f.lines.slice(h.startLine - 1, h.endLine) },
+      };
+    };
+    const first = stepOf(got.chain.start, null);
+    const hops: Step[] = [];
+    for (const h of got.chain.hops) hops.push(stepOf(h, (hops[hops.length - 1] ?? first).fileId));
+    const id = newId();
+    chains.set(id, { at: head, state: startChain(first, hops) });
+    while (chains.size > MAX_QUIZZES) chains.delete(chains.keys().next().value!);
+    return { ok: true, chainId: id, at: head, start: first, hop: hopView(chains.get(id)!.state)! };
+  }
+
+  async function chainAnswer(body: ChainAnswerBody): Promise<ChainAnswerResult> {
+    const chain = chains.get(body.chainId);
+    const pending = chain && hopView(chain.state);
+    if (!chain || !pending || pending.hop !== body.hop) return { ok: false, error: 'not-found' };
+    const src = await openFogSource(deps.repoDir);
+    const dirs = new Map(src.base.snapshot.dirs.map((d) => [d.id, d.path]));
+    // Settled before anything else is awaited, so a second answer to the same hop is refused, never graded twice.
+    const r = answerHop(chain.state, body.target, (home) => (home === 'star' ? 'the star' : dirs.get(home) ?? 'its planet'))!;
+    chain.state = r.state;
+    const out = r.correct ? { ok: true as const, correct: true, step: r.step }
+      : r.revealed ? { ok: true as const, correct: false, revealed: true as const, step: r.step }
+        : { ok: true as const, correct: false, hint: r.hint };
+    if (!chainDone(chain.state)) return { ...out, next: hopView(chain.state)! };
+    chains.delete(body.chainId);
+    const done = chainResult(chain.state);
+    // A partial chain writes nothing (lead, 2026-12-02). A whole one clears its files in one write, all or nothing.
+    if (!done.passed) return { ...out, done };
+    const w = await writeQuizPass(await openFogSource(deps.repoDir), done.cleared.map((fileId) => ({ fileId, at: chain.at })));
+    if (!w.ok) return { ok: false, error: 'unknown-head', head: w.head ?? (await openFogSource(deps.repoDir)).base.snapshot.repo.head };
+    return { ...out, done };
+  }
+
   return {
+    chainStart,
+    chainAnswer,
     async start(body) {
       const src = await openFogSource(deps.repoDir);
       const head = src.base.snapshot.repo.head;

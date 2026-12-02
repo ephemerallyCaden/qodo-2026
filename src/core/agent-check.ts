@@ -3,7 +3,7 @@
 // question that fails a check is dropped and counted, never repaired. Pure and isomorphic: the bridge,
 // the quiz engine and the demo (client-side) share it.
 import { canonicalJson } from './canonical-json.js';
-import type { AgentCite, AgentDrill, AgentQuestion, LineRange } from './contract/agent.js';
+import type { AgentChain, AgentCite, AgentDrill, AgentHop, AgentQuestion, LineRange } from './contract/agent.js';
 import { sha256Hex } from './hash.js';
 
 export const MIN_QUESTIONS = 6;
@@ -281,4 +281,75 @@ export function checkSummary(answer: unknown, input: string): { ok: true; bullet
   }
   if (kept.length < MIN_BULLETS) return { ok: false, why: 'names something not in the input' };
   return { ok: true, bullets: kept, dropped: bullets.length - kept.length };
+}
+
+// ---- #204: call chains ----
+
+export const MAX_SYMBOL = 80;
+export const MAX_WHY = 300;
+/** A chain's hops after its start (CHAIN in src/core/contract/chain.ts holds the same numbers). */
+export const MIN_HOPS = 2;
+export const MAX_HOPS = 6;
+
+const HOP_SCHEMA = {
+  type: 'object',
+  properties: {
+    path: { type: 'string', description: 'one of the files given, exactly as its path attribute names it' },
+    symbol: { type: 'string', maxLength: MAX_SYMBOL, description: 'the function, method or value the flow is at in that file' },
+    why: { type: 'string', maxLength: MAX_WHY, description: 'one plain sentence: how the flow gets here from the step before' },
+    startLine: { type: 'integer', minimum: 1 },
+    endLine: { type: 'integer', minimum: 1 },
+  },
+  required: ['path', 'symbol', 'why', 'startLine', 'endLine'],
+  additionalProperties: false,
+} as const;
+
+/** Chain output (§5, #204): a start in the first file given, then 2–6 hops, each in another file given. */
+export const CHAIN_SCHEMA = {
+  type: 'object',
+  properties: { start: HOP_SCHEMA, hops: { type: 'array', minItems: MIN_HOPS, maxItems: MAX_HOPS, items: HOP_SCHEMA } },
+  required: ['start', 'hops'],
+  additionalProperties: false,
+} as const;
+
+const HOP_KEYS = 'endLine,path,startLine,symbol,why';
+
+/** One step's problem, or null: a file that was sent, a one-line symbol, a plain why, and a real range in it. */
+function hopProblem(h: unknown, files: readonly CheckFile[]): string | null {
+  if (!isObject(h) || Object.keys(h).sort().join(',') !== HOP_KEYS) return 'hop shape';
+  if (!plainText(h['symbol'], MAX_SYMBOL, false) || (h['symbol'] as string).trim() === '') return 'symbol';
+  if (!plainText(h['why'], MAX_WHY, true)) return 'why';
+  return citeProblem({ path: h['path'], startLine: h['startLine'], endLine: h['endLine'] }, files, false);
+}
+
+/**
+ * §5's re-check of a chain (#204): it starts in the first file sent, then 2–6 hops, each a file that was sent
+ * (Commet checks the path exists among them; it never parses code), every step a different file. One bad step
+ * is a bad chain, never repaired: a chain with a hole in it would teach a wrong path. Null when it's fine.
+ */
+export function chainProblem(answer: unknown, files: readonly CheckFile[]): string | null {
+  if (!isObject(answer) || Object.keys(answer).sort().join(',') !== 'hops,start' || !Array.isArray(answer['hops'])) return 'chain shape';
+  const hops = answer['hops'] as unknown[];
+  if (hops.length < MIN_HOPS || hops.length > MAX_HOPS) return 'hop count';
+  const start = answer['start'];
+  const bad = hopProblem(start, files);
+  if (bad) return `start: ${bad}`;
+  if ((start as AgentHop).path !== files[0]?.path) return 'start is not in the first file';
+  const seen = new Set([(start as AgentHop).path]);
+  for (const [i, h] of hops.entries()) {
+    const p = hopProblem(h, files);
+    if (p) return `hop ${i + 1}: ${p}`;
+    const path = (h as AgentHop).path;
+    if (seen.has(path)) return `hop ${i + 1}: a file the chain already visited`;
+    seen.add(path);
+  }
+  return null;
+}
+
+/** The checked chain, copied to its schema's shape (what the cache keeps), or null. */
+export function checkChain(answer: unknown, files: readonly CheckFile[]): AgentChain | null {
+  if (chainProblem(answer, files) !== null) return null;
+  const copy = (h: AgentHop): AgentHop => ({ path: h.path, symbol: h.symbol, why: h.why, startLine: h.startLine, endLine: h.endLine });
+  const a = answer as unknown as AgentChain;
+  return { start: copy(a.start), hops: a.hops.map(copy) };
 }
