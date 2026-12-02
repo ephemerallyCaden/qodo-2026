@@ -3,11 +3,30 @@
 // view has keyboard focus, so the HUD controls keep their own keys.
 import type { FlyKey, RigInput } from '../camera/rig.js';
 
-const FLY: Readonly<Record<string, FlyKey>> = {
-  KeyW: 'forward', ArrowUp: 'forward', KeyS: 'back', ArrowDown: 'back',
-  KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  KeyR: 'up', KeyF: 'down',
-};
+/** One of the view's keys, as the accessibility settings list it (S9): the key names, and what it does. */
+export interface KeyBinding { keys: readonly string[]; does: string }
+
+/** The held fly keys, by physical key (`code`), with their names and what they do. */
+const FLY_KEYS: readonly (KeyBinding & { codes: readonly string[]; fly: FlyKey })[] = [
+  { codes: ['KeyW', 'ArrowUp'], keys: ['W', '↑'], fly: 'forward', does: 'fly forward' },
+  { codes: ['KeyS', 'ArrowDown'], keys: ['S', '↓'], fly: 'back', does: 'fly back' },
+  { codes: ['KeyA', 'ArrowLeft'], keys: ['A', '←'], fly: 'left', does: 'fly left' },
+  { codes: ['KeyD', 'ArrowRight'], keys: ['D', '→'], fly: 'right', does: 'fly right' },
+  { codes: ['KeyR'], keys: ['R'], fly: 'up', does: 'rise' },
+  { codes: ['KeyF'], keys: ['F'], fly: 'down', does: 'fall' },
+];
+type Action = 'next' | 'previous' | 'release' | 'home';
+/** The one-press keys, by the character they type (`key`), with their names and what they do. */
+const ACTION_KEYS: readonly (KeyBinding & { values: readonly string[]; action: Action })[] = [
+  { values: [']', 'n'], keys: [']', 'N'], action: 'next', does: 'focus the next planet' },
+  { values: ['[', 'p'], keys: ['[', 'P'], action: 'previous', does: 'focus the previous planet' },
+  { values: ['Escape'], keys: ['Esc'], action: 'release', does: 'back to free flight' },
+  { values: ['Home', 'h'], keys: ['Home', 'H'], action: 'home', does: 'back to the start view' },
+];
+const FLY: ReadonlyMap<string, FlyKey> = new Map(FLY_KEYS.flatMap((b) => b.codes.map((c) => [c, b.fly] as const)));
+const ACTIONS: ReadonlyMap<string, Action> = new Map(ACTION_KEYS.flatMap((b) => b.values.map((v) => [v, b.action] as const)));
+/** Every key the view itself answers, from the same tables its handler reads, so the list can't drift from what the keys do. */
+export const VIEW_KEYS: readonly KeyBinding[] = [...FLY_KEYS, ...ACTION_KEYS].map(({ keys, does }) => ({ keys, does }));
 /** A press that moves less than this (CSS px) is a click, not a drag. */
 const CLICK_SLOP = 4;
 
@@ -63,16 +82,18 @@ export class Input {
     }, { passive: false });
     el.addEventListener('keydown', (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey) return;
-      const fly = FLY[e.code];
+      const fly = FLY.get(e.code);
       if (fly) { this.keys.add(fly); e.preventDefault(); h.wake(); return; }
-      if (e.key === ']' || e.key === 'n') { h.cycle(1); e.preventDefault(); }
-      else if (e.key === '[' || e.key === 'p') { h.cycle(-1); e.preventDefault(); }
-      else if (e.key === 'Escape') { h.release(); e.preventDefault(); }
-      else if (e.key === 'Home' || e.key === 'h') { h.home(); e.preventDefault(); }
-      else return;
+      const action = ACTIONS.get(e.key);
+      if (!action) return;
+      if (action === 'next') h.cycle(1);
+      else if (action === 'previous') h.cycle(-1);
+      else if (action === 'release') h.release();
+      else h.home();
+      e.preventDefault();
       h.wake();
     });
-    el.addEventListener('keyup', (e) => { const fly = FLY[e.code]; if (fly) this.keys.delete(fly); });
+    el.addEventListener('keyup', (e) => { const fly = FLY.get(e.code); if (fly) this.keys.delete(fly); });
     el.addEventListener('blur', () => this.keys.clear()); // a key released elsewhere must not stick
   }
 
