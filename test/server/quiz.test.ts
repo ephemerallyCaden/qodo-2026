@@ -16,7 +16,11 @@ import { AGENT_API, QUIZ_FLAGS_FILE } from '../../src/core/contract/agent.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import * as chart from '../../src/state/chart.js';
+import { sessionKey } from '../../src/core/hash.js';
+import type { SnapshotV02 } from '../../src/core/snapshot/types.js';
+import { writeAtomic } from '../../src/state/io.js';
 import { cli } from '../fixtures/cli.js';
+import { createResult, miniClaude, miniRepo, session } from '../fixtures/mini.js';
 import { req } from '../fixtures/http.js';
 import { fakeBridge, poolFor, RIGHT_CHOICE } from '../fixtures/quiz.js';
 import { realTempDir } from '../fixtures/tmp.js';
@@ -363,5 +367,64 @@ describe('#203 only the quiz module records a pass', () => {
     const users = files.filter((f) => /\bwriteQuizPass\b/.test(readFileSync(join(root, f), 'utf8')))
       .filter((f) => f !== 'src/state/chart.ts' && f !== 'src/core/contract/fog.ts');
     expect(users).toEqual(['src/server/quiz.ts']);
+  });
+});
+
+describe('#203 the debrief (U15): a quiz on what one agent session changed', () => {
+  const SID = '78787878-7878-4878-8878-787878787878';
+  const at = (t: string) => `2026-10-10T${t}.000Z`;
+  const L = (tag: string) => [1, 2, 3].map((i) => `export const ${tag}${i} = ${i};`);
+  const files = { 'src/a.ts': L('a'), 'src/b.ts': L('b'), 'README.md': ['# Readme', 'A root file.', 'Third line.'] };
+  let dir = '';
+  let head = '';
+
+  beforeAll(async () => {
+    const repo = miniRepo(Object.entries(files).map(([path, lines], i) => ({ id: `c${i}`, at: at(`09:0${i}:00`).replace('.000Z', 'Z'), path, lines })));
+    dir = repo.dir;
+    const s = session(SID, dir);
+    const edit = (n: number, t: string, path: keyof typeof files) => [
+      s.call(`a${n}`, at(t), 'Write', { file_path: join(dir, path) }),
+      s.result(`r${n}`, `a${n}`, at(t.replace(/:(\d\d)$/, (_, x: string) => `:${String(Number(x) + 1).padStart(2, '0')}`)), createResult(join(dir, path), files[path])),
+    ];
+    const projects = miniClaude({ [SID]: [s.user('u1', at('08:00:00')), ...edit(1, '08:10:10', 'src/a.ts'), ...edit(2, '08:20:10', 'src/b.ts'), s.user('u9', at('08:30:00'))] });
+    expect((await cli(['scan'], dir, { ...process.env, CLAUDE_CONFIG_DIR: dirname(projects) })).code).toBe(0);
+    // The session owns the commits that made src/a.ts and src/b.ts (its own git record, as the scan would match it).
+    const state = join(dir, '.git', 'commet');
+    const snap = JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) as SnapshotV02;
+    head = snap.repo.head;
+    const owned = snap.commits.filter((c) => c.files.some((f) => f[0] === 'src/a.ts' || f[0] === 'src/b.ts')).map((c) => c.sha);
+    snap.sessions.find((x) => x.key === sessionKey('claude-code', SID))!.commits = owned;
+    writeAtomic(join(state, 'snapshot.json'), JSON.stringify(snap));
+  });
+
+  it('sends the session\'s files with their changed ranges, and clears the files its right answers cited', async () => {
+    const state = join(dir, '.git', 'commet');
+    const bridge = fakeBridge();
+    const lines = (path: string) => execFileSync('git', ['cat-file', 'blob', `HEAD:${path}`], { cwd: dir, encoding: 'utf8' }).replace(/\n$/, '').split('\n');
+    const quiz = quizRoutes({ repoDir: dir, stateDir: state, bridge,
+      readFile: async (path) => ({ ok: true, blobSha: execFileSync('git', ['rev-parse', `HEAD:${path}`], { cwd: dir, encoding: 'utf8' }).trim(), lines: lines(path) }) });
+    passes.mockClear();
+    const key = sessionKey('claude-code', SID);
+    const s = await quiz.start({ mode: 'debrief', at: head, session: key });
+    if (!s.ok) throw new Error(`no debrief: ${JSON.stringify(s)}`);
+    expect(s.mode).toBe('debrief');
+    expect(s.files.map((f) => f.path).sort()).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(bridge.debrief[0]!.files.map((f) => [f.path, f.ranges])).toEqual([['src/a.ts', [[1, 3]]], ['src/b.ts', [[1, 3]]]]);
+    const pool = bridge.debrief[0]!.files.flatMap((f) => poolFor(f.path, f.lines, f.ranges));
+    let q: QuestionView | undefined = s.question;
+    let last: QuizAnswerResult | null = null;
+    while (q) {
+      const p = pool.find((x) => x.prompt === q!.prompt)!;
+      if (p.kind === 'point') expect(q.fileId).toBe(fileIdOf(p.cite.path));
+      last = await quiz.answer({ quizId: s.quizId, questionId: q.questionId, ...(q.kind === 'choice' ? { choice: RIGHT_CHOICE } : { line: p.cite.startLine }) });
+      q = last.ok ? last.next : undefined;
+    }
+    expect(last).toMatchObject({ ok: true, done: { passed: true } });
+    const cleared = last!.ok ? last!.done!.cleared : [];
+    expect(cleared.length).toBeGreaterThan(0);
+    expect(passes).toHaveBeenCalledTimes(cleared.length);
+    const fog = await chart.readFog(dir);
+    for (const id of cleared) expect(fog.files.find((f) => f.fileId === id)?.state).toBe('clear');
+    expect(await quiz.start({ mode: 'debrief', at: head, session: 's_00000000000000' })).toEqual({ ok: false, error: 'not-found' });
   });
 });
