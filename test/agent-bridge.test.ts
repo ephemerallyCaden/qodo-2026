@@ -12,7 +12,7 @@ import { CommetError } from '../src/core/errors.js';
 import { sha256Hex } from '../src/core/hash.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../src/core/teammate-summary.js';
 import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
-import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH, type ExecCall } from './fixtures/agent.js';
+import { agentHome, fakeExec, recording, replay, SAMPLE_LINES, SAMPLE_PATH, type ExecCall } from './fixtures/agent.js';
 
 const BLOB = 'a'.repeat(40);
 const BASE = 'b'.repeat(40);
@@ -198,6 +198,31 @@ describe('classification (§2) and the cap (§3)', () => {
     expect(modelWarning('haiku', ['claude-haiku-4-5-20251001'])).toBeUndefined();
     expect(modelWarning('sonnet', [])).toBe('asked for sonnet, but an unknown model ran');
     expect(modelWarning('my-custom-id', ['x'])).toBeUndefined();
+  });
+
+  it('a model id holding a path, a newline or 81+ characters reaches neither the result nor the cache (#121)', async () => {
+    const BAD = ['/Users/someone/.claude/sonnet', 'claude-haiku\n4-5', `claude-${'x'.repeat(80)}`];
+    /** The quiz-ok run, under these reported model ids. */
+    const under = (ids: string[]): AgentExecResult => {
+      const r = replay(recording('quiz-ok'));
+      return { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout) as object, modelUsage: Object.fromEntries(ids.map((m) => [m, {}])) }) };
+    };
+    const cachedModels = (dir: string) => cacheFiles(dir).map((f) => (JSON.parse(readFileSync(join(dir, 'agent-cache', 'quiz', f), 'utf8')) as { model: string }).model);
+    // a nameable id beside the bad ones: only it is said to have run
+    const mixed = await setup([under(['claude-haiku-4-5-20251001', ...BAD])]);
+    expect(await mixed.bridge.quizQuestions(mixed.dir, quizInput())).toMatchObject({ ok: true, model: 'claude-haiku-4-5-20251001' });
+    expect(cachedModels(mixed.dir)).toEqual(['claude-haiku-4-5-20251001']);
+    // only bad ids: an unknown model ran, as the warning says; never the model asked for
+    const bad = await setup([under(BAD)]);
+    expect(await bad.bridge.quizQuestions(bad.dir, quizInput())).toMatchObject({ ok: true, model: 'unknown' });
+    expect(cachedModels(bad.dir)).toEqual(['unknown']);
+    expect((await bad.bridge.agentStatus(bad.dir)).modelWarning).toBe('asked for haiku, but an unknown model ran');
+    for (const d of [mixed.dir, bad.dir]) for (const m of BAD) expect(cachedModels(d).join('|')).not.toContain(m.slice(0, 20));
+    // a cache file written before the filter: its model is filtered on the way out too
+    const [file] = cacheFiles(bad.dir);
+    const at = join(bad.dir, 'agent-cache', 'quiz', file!);
+    writeFileSync(at, JSON.stringify({ ...JSON.parse(readFileSync(at, 'utf8')) as object, model: BAD.join(',') }));
+    expect(await bad.bridge.quizQuestions(bad.dir, quizInput())).toMatchObject({ ok: true, cached: true, model: 'unknown' });
   });
 
   it('schema-invalid twice: invalid-output after the one retry, both counted', async () => {

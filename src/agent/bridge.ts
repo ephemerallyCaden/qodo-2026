@@ -163,11 +163,22 @@ const TOO_OLD = 'this Claude Code lacks --safe-mode or --json-schema';
 const FAMILIES = ['haiku', 'sonnet', 'opus', 'fable'];
 
 /** §2's model check: the warning when no model that ran is of the requested family, else undefined. */
+/**
+ * Whether a model id the agent CLI reported may be shown or stored (#121): a plain id, at most 80 characters,
+ * never a path, a newline or another control character. The one check for the warning, the result and the cache.
+ */
+export const isModelId = (m: string): boolean => /^[A-Za-z0-9.\-[\]@:_]{1,80}$/.test(m);
+
+/** The models a call says ran, as shown and stored: the nameable ids, `unknown` when none is, the model asked for when none was reported. */
+export const ranModels = (ids: readonly string[], asked: string): string => ids.filter(isModelId).join(',') || (ids.length > 0 ? 'unknown' : asked);
+
 export function modelWarning(requested: string, ran: readonly string[]): string | undefined {
   const family = FAMILIES.find((f) => requested.toLowerCase().includes(f));
   if (family === undefined) return undefined;
-  if (ran.some((m) => m.toLowerCase().includes(family))) return undefined;
-  const shown = ran.filter((m) => /^[A-Za-z0-9.\-[\]@:_]{1,80}$/.test(m)).join(', ');
+  // Only an id that may be shown vouches for the family (#121): the result says `unknown` for the others too.
+  const named = ran.filter(isModelId);
+  if (named.some((m) => m.toLowerCase().includes(family))) return undefined;
+  const shown = named.join(', ');
   return `asked for ${requested}, but ${shown || 'an unknown model'} ran`;
 }
 
@@ -333,7 +344,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
     const key = keyFor(job as Job<unknown>, model);
     const hit = unsaved.get(`${dir}\0${key}`) ?? await readCache(dir, job.kind, key);
     const value = hit ? job.check(hit.output) : null;
-    return hit && value !== null ? { ok: true, value, cached: true, model: hit.model } : null;
+    // An entry written before the filter (#121) may hold a raw id: it is filtered on the way out too.
+    return hit && value !== null ? { ok: true, value, cached: true, model: ranModels(hit.model.split(','), model) } : null;
   }
 
   /** The settings as they are now: consent, cap, model, CLI. Null with the refusal when AI is off. */
@@ -393,7 +405,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       }
       const value = job.check(c.output);
       if (value === null) continue;
-      const ran = c.models.join(',') || model;
+      const ran = ranModels(c.models, model);
       const warning = modelWarning(model, c.models);
       if (warning) warnings.set(dir, warning);
       else warnings.delete(dir);
