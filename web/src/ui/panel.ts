@@ -75,6 +75,11 @@ export class Panel {
   private told: string | null = null;
   /** #201: the write that charts a diff as it opens, while it's out; Chart waits for it, so the two never race. */
   private seenWrite: Promise<void> | null = null;
+  /**
+   * #166: captain's log notes typed and not yet left, by file. A rebuild of that file's diff (Reload diff, a
+   * 409, a fog outage) gets its draft back; another file never does. Dropped once left, or with another planet.
+   */
+  private readonly drafts = new Map<string, string>();
 
   constructor(private readonly host: PanelHost) {
     this.root.addEventListener('keydown', (e) => {
@@ -121,6 +126,7 @@ export class Panel {
     }
     this.home = { id, name: title };
     this.open = null;
+    this.drafts.clear();
     // A diff still loading for the old selection must not open under the new one (Qodo local r1 #2).
     this.diffGen++;
     this.closed = false;
@@ -191,7 +197,7 @@ export class Panel {
       const r = await this.host.client.diff(file.fileId, fog.head);
       if (gen !== this.diffGen) return;
       if (r.ok) {
-        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(), seen: false };
+        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(file.fileId), seen: false };
         this.open = o;
         this.note = '';
         this.render('chart');
@@ -309,17 +315,18 @@ export class Panel {
     // Focus follows only when this diff closed; otherwise it stays where the user moved it. Done before
     // the note is sent, so its round trip never moves focus after the user has moved on (Qodo 9a76b01a).
     this.render(closed ? 'list' : undefined);
-    // The note is left on the file just charted, at the head the chart was recorded at.
-    if (r === 'ok' && note !== '') await this.leaveBeacon(o, note);
+    // The note is left on the file just charted, at the head the chart was recorded at. Its draft goes once
+    // that is done; a note that wasn't left stays a draft for this file (#166).
+    if (r === 'ok' && (note === '' || (await this.leaveBeacon(o, note)))) this.drafts.delete(o.file.fileId);
   }
 
   /**
    * #79: one note, after its chart was written. A refusal or failure is always said in the status line;
    * it's written in the panel only while the panel still shows what the chart left (no diff opened or
    * closed, no other planet chosen since), so it never lands on another review (Qodo 9a76b01a). The
-   * chart stands either way.
+   * chart stands either way. True when the beacon was left.
    */
-  private async leaveBeacon(o: OpenDiff, text: string): Promise<void> {
+  private async leaveBeacon(o: OpenDiff, text: string): Promise<boolean> {
     const gen = this.diffGen;
     const ticket = this.host.beaconTicket();
     let failed: string;
@@ -328,16 +335,17 @@ export class Panel {
       if (r.ok) {
         this.host.applyBeacons(r.beacons, ticket);
         this.host.announce(`charted ${o.file.path} and left a beacon: ${text}`);
-        return;
+        return true;
       }
       failed = `Charted, but the beacon was not left: ${r.head !== undefined ? 'the repository moved on' : r.error}.`;
     } catch (e) {
       failed = `Charted, but the beacon was not left: ${say(e)}`;
     }
     this.host.announce(failed);
-    if (gen !== this.diffGen) return;
+    if (gen !== this.diffGen) return false;
     this.note = failed;
     this.render();
+    return false;
   }
 
   // ---- DOM ----
@@ -345,11 +353,16 @@ export class Panel {
   /**
    * The captain's log field of an open diff: plain text, one line; Enter charts. No `maxLength`: it
    * counts UTF-16 units and would cut a note of emoji at half the limit, so the shared rule alone
-   * decides and says why when it refuses (Qodo 68bd470a).
+   * decides and says why when it refuses (Qodo 68bd470a). It starts with the file's draft and keeps it (#166).
    */
-  private logField(): HTMLInputElement {
+  private logField(fileId: string): HTMLInputElement {
     const input = document.createElement('input');
     input.type = 'text';
+    input.value = this.drafts.get(fileId) ?? '';
+    input.addEventListener('input', () => {
+      if (input.value === '') this.drafts.delete(fileId);
+      else this.drafts.set(fileId, input.value);
+    });
     input.dataset['key'] = 'note';
     input.autocomplete = 'off';
     input.placeholder = 'what did you learn? (optional)';
