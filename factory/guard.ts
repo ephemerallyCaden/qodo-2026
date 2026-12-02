@@ -126,13 +126,33 @@ function assertSafePush(rest: readonly string[]): void {
   if (!m || !AGENT_BRANCH.test(m[1]!)) throw new GuardError(`push to ${rest[1]} is not allowed`);
 }
 
+/** The only qodo writes: a run's PR Review Notes (factory/notes.ts), each flag once and nothing else. */
+const QODO_WRITES: Record<string, Record<string, RegExp>> = {
+  'review-notes save-pr': { '--args-file': /^\/\S+\.json$/, '--idempotency-key': /^[\w.:-]{8,128}$/ },
+  'review-notes bind-pr': {
+    '--notes-id': /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, '--pr-number': /^[1-9][0-9]*$/, '--idempotency-key': /^[\w.:-]{8,128}$/,
+  },
+};
+
 /**
- * qodo through its read gateway only (`qodo read …` runs only tools Qodo proved non-mutating):
- * never `review`, `plan-review`, a dismissal, a rule or skill change, or a forge write.
+ * qodo through its read gateway (`qodo read …` runs only tools Qodo proved non-mutating), plus
+ * the run's review notes: never `review`, `plan-review`, a dismissal, a rule or skill change, or a
+ * forge write.
  */
 export function assertQodoAllowed(args: readonly string[]): void {
   if (args[0] === 'read') return;
-  throw new GuardError(`qodo ${args.slice(0, 2).join(' ')} is not allowed: the runner only reads through qodo read`);
+  const sub = args.slice(0, 2).join(' ');
+  const flags = QODO_WRITES[sub];
+  if (!flags) throw new GuardError(`qodo ${sub} is not allowed: the runner only reads, and writes a run's review notes`);
+  const rest = args.slice(2);
+  if (rest.at(-1) !== '--json') throw new GuardError(`qodo ${sub} must end with --json`);
+  const seen = new Set<string>();
+  for (let i = 0; i < rest.length - 1; i += 2) {
+    const [flag = '', value = ''] = [rest[i], rest[i + 1]];
+    if (!flags[flag] || seen.has(flag) || !flags[flag].test(value)) throw new GuardError(`qodo ${sub} takes only ${Object.keys(flags).join(', ')}, once each (argument ${i + 3})`);
+    seen.add(flag);
+  }
+  if (seen.size !== Object.keys(flags).length) throw new GuardError(`qodo ${sub} needs ${Object.keys(flags).join(', ')}`);
 }
 
 /** Checks every gh, git and qodo command before it runs, also one sandbox-exec runs; anything else passes through. */

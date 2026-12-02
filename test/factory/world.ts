@@ -22,6 +22,8 @@ export const COOKIE_VALUE = 'COOKIE-VALUE-MUST-NOT-LEAK-0123456789';
 /** The world's local-config freshness check, an invented login under its home (see `World.credentials`). */
 export const LOGIN = { domain: 'login.example.test', cookie: 'session', minHours: 2 };
 export const FAKE_TOKEN = 'ghp_' + 'A'.repeat(36);
+/** The id Qodo gives a run's saved review notes. */
+export const NOTES_ID = '0f6e2c1a-5b7d-4e2f-9a31-7c8d9e0f1a2b';
 /** Secrets in the runner's environment that nothing the agent runs may inherit (S6). */
 export const RUNNER_SECRETS = { AWS_SECRET_ACCESS_KEY: 'AWS-SECRET-MUST-NOT-LEAK', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'ANTHROPIC-KEY-MUST-NOT-LEAK' };
 
@@ -244,6 +246,10 @@ export class World {
   wisdom: Judge = () => judgeOut({ wrong_assumptions: [], missing_criteria: [] });
   /** Qodo's answer to a Wisdom read (`qodo read codebase|pull-request …`); null answers as an empty repo would. */
   wisdomRead: ((args: string[]) => ExecResult) | null = null;
+  /** Review notes: the `save-pr` argument objects Qodo got, the bindings, and Qodo's answer to each call. */
+  savedNotes: Record<string, unknown>[] = [];
+  boundNotes: { id: string; pr: number }[] = [];
+  notesAnswer: (call: 'resolve' | 'save' | 'bind') => ExecResult | null = () => null;
   /** GitHub's author search lets other people's PRs through (the runner must filter them itself). */
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
@@ -520,6 +526,22 @@ export class World {
 
   private qodo(args: string[]): ExecResult {
     if (args[1] === 'whoami') return this.qodoOk ? ok('{"schema_version":1}\ntrace abc\n') : fail();
+    if (args[1] === 'review-notes' && args[2] === 'resolve-repository') {
+      return this.notesAnswer('resolve') ?? ok(`${JSON.stringify({ provider: 'github', provider_host: 'github.com', repo_ref: '1442816191', full_path: SLUG })}\n  trace n\n`);
+    }
+    if (args[0] === 'review-notes') {
+      const flag = (f: string) => args[args.indexOf(f) + 1]!;
+      if (args[1] === 'save-pr') {
+        const answer = this.notesAnswer('save');
+        if (answer) return answer;
+        this.savedNotes.push(JSON.parse(readFileSync(flag('--args-file'), 'utf8')) as Record<string, unknown>);
+        return ok(`${JSON.stringify({ receipt: { notes_id: NOTES_ID, revision: 1, published_revision: 1 }, ready_to_open_pr: true })}\n  trace n\n`);
+      }
+      const answer = this.notesAnswer('bind');
+      if (answer) return answer;
+      this.boundNotes.push({ id: flag('--notes-id'), pr: Number(flag('--pr-number')) });
+      return ok(`${JSON.stringify({ receipt: { notes_id: flag('--notes-id'), pr_number: Number(flag('--pr-number')) }, error: null })}\n`);
+    }
     if (args[0] === 'read' && (args[1] === 'codebase' || args[1] === 'pull-request')) {
       if (this.wisdomRead) return this.wisdomRead(args);
       const empty: Record<string, unknown> = {

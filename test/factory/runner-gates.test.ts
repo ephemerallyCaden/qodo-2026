@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { defaults, LABELS, parseLocalConfig, withLocalConfig } from '../../factory/config.js';
 import { realExec } from '../../factory/exec.js';
 import { assertQodoAllowed, GuardError } from '../../factory/guard.js';
+import { decisionsSection } from '../../factory/ticket.js';
 import { parseWisdom, wisdomCall, wisdomReads } from '../../factory/wisdom.js';
 import { tempDir } from '../fixtures/tmp.js';
-import { assertGuardrails, fail, implementDone, judgeOut, ok, World } from './world.js';
+import { assertGuardrails, fail, implementDone, judgeOut, NOTES_ID, ok, World } from './world.js';
 
 const worlds: World[] = [];
 const world = () => {
@@ -486,5 +487,98 @@ describe('Wisdom reads a #N that is a PR as a PR', () => {
     const input = w.callsTo('claude').find((c) => c.args.includes('--json-schema'))!.input!;
     expect(input).toContain('[r1] PR #147 (closed): docs(agents): Rule 6\nMerged amendment.');
     expect(input).not.toContain('not found');
+  });
+});
+
+describe('the ticket\'s decisions as Qodo review notes', () => {
+  const DECIDED = 'A bug.\n\n## Decisions (confirmed by the human, 2026-11-18)\n1. **Build now.** Don\'t wait for #110.\n2. Route: `GET /api/x?at=`.\n\n' +
+    '## Acceptance criteria\n1. A failing-first fixture keeps every file row.\n2. Parse positionally on NUL.\n';
+  const notesCalls = (w: World) => w.callsTo('qodo').filter((c) => c.args.includes('review-notes'));
+
+  it('records them as published notes for the verified head before the PR opens, then binds them to it', async () => {
+    const w = world();
+    w.addIssue(24, { body: DECIDED });
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    const head = w.commits.at(-1)!;
+    expect(notesCalls(w).map((c) => c.args.slice(0, 3).join(' '))).toEqual([
+      'read review-notes resolve-repository', 'review-notes save-pr --args-file', 'review-notes bind-pr --notes-id',
+    ]);
+    const [, save, bind] = notesCalls(w);
+    // Never from a checkout: the CLI's local git capture can't read the agent's worktree.
+    expect(save!.cwd).toBe(w.home);
+    expect(bind!.cwd).toBe(w.home);
+    expect(save!.args).toEqual(expect.arrayContaining(['--idempotency-key', expect.stringMatching(/^commet-runner-.*-issue24-notes$/), '--json']));
+    expect(bind!.args).toEqual(['review-notes', 'bind-pr', '--notes-id', NOTES_ID, '--pr-number', '100', '--idempotency-key', expect.stringMatching(/-bind$/), '--json']);
+    // Saved before the PR was created, bound after.
+    const at = (c: (typeof w.calls)[number]) => w.calls.indexOf(c);
+    const create = w.calls.find((c) => c.args[0] === 'pr' && c.args[1] === 'create')!;
+    expect(at(save!)).toBeLessThan(at(create));
+    expect(at(bind!)).toBeGreaterThan(at(create));
+    const saved = w.savedNotes[0]!;
+    expect(saved).toMatchObject({ expected_revision: 0, publish: true, creation_key: expect.stringMatching(/^commet-runner-/) });
+    const doc = saved['document'] as Record<string, unknown>;
+    expect(doc).toMatchObject({
+      provider: 'github', provider_host: 'github.com', target_repo_ref: '1442816191', head_repo_ref: '1442816191', target_repo_path: 'owner/repo',
+      head_branch: 'agent/24-scan-windowcommits-splits-numstat-on-u', base_branch: 'session/week1', commit_sha_at_update: head, base_commit_sha: w.base,
+    });
+    expect(doc['content_markdown']).toContain('## Decision\nThe human owner made these decisions on #24');
+    expect(doc['content_markdown']).toContain("1. **Build now.** Don't wait for #110.\n2. Route: `GET /api/x?at=`.");
+    expect(doc['content_markdown']).not.toContain('Acceptance criteria');
+    expect(doc['validation_checks']).toEqual(expect.arrayContaining([{ name: 'npm test', tested_commit_sha: head, performed_at: expect.any(String), result: 'passed' }]));
+    expect(w.boundNotes).toEqual([{ id: NOTES_ID, pr: 100 }]);
+    expect(w.prs[0]!.comments.at(-1)).toContain(`Review notes: the ticket's decisions recorded in Qodo (notes \`${NOTES_ID.slice(0, 8)}\`, bound to PR #100)`);
+  });
+
+  it('a ticket with no Decisions section makes no notes call at all', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    await w.tick();
+    expect(notesCalls(w)).toHaveLength(0);
+    expect(w.prs[0]!.comments.at(-1)).toContain('Review notes: none (the ticket has no `## Decisions` section)');
+  });
+
+  it.each([
+    ['resolve', 'Review notes: unavailable (resolve-repository failed (MT-UPSTREAM-DOWN))'],
+    ['save', 'Review notes: unavailable (save-pr failed (MT-AUTH-FORBIDDEN))'],
+  ] as const)('a failed %s never stops the run: the summary says unavailable', async (call, line) => {
+    const w = world();
+    w.addIssue(24, { body: DECIDED });
+    w.notesAnswer = (c) => (c === call ? ok(`{"error":{"code":"${call === 'resolve' ? 'MT-UPSTREAM-DOWN' : 'MT-AUTH-FORBIDDEN'}"}}\n`) : null);
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(w.boundNotes).toEqual([]);
+    expect(w.issues.get(24)!.comments.at(-1)).toContain(line);
+  });
+
+  it('a failed bind is said, and the run still ends done', async () => {
+    const w = world();
+    w.addIssue(24, { body: DECIDED });
+    w.notesAnswer = (c) => (c === 'bind' ? fail(1, '') : null);
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done' });
+    expect(w.prs[0]!.comments.at(-1)).toContain('not bound to the PR: bind-pr failed (exit 1)');
+  });
+
+  it('reads the section under any heading level, up to the next heading of its level', () => {
+    expect(decisionsSection('x\n### Decisions\n- a\n#### Sub\n- b\n### Next\n- c')).toBe('- a\n#### Sub\n- b');
+    expect(decisionsSection('## Decisions:\n\n## Acceptance criteria\n1. x')).toBeNull();
+    expect(decisionsSection('## Decision log\n- a')).toBeNull();
+    expect(decisionsSection('no section')).toBeNull();
+  });
+
+  it('the guard allows exactly these two writes, each flag once', () => {
+    expect(() => assertQodoAllowed(['review-notes', 'save-pr', '--args-file', '/r/.git/factory/runs/x/03-review-notes.json', '--idempotency-key', 'commet-runner-x-notes', '--json'])).not.toThrow();
+    expect(() => assertQodoAllowed(['review-notes', 'bind-pr', '--notes-id', NOTES_ID, '--pr-number', '100', '--idempotency-key', 'commet-runner-x-bind', '--json'])).not.toThrow();
+    for (const bad of [
+      ['review-notes', 'publish-pr', '--record-id', NOTES_ID, '--revision', '1', '--json'],
+      ['review-notes', 'save-pr', '--args-file', '/x.json', '--json'],
+      ['review-notes', 'save-pr', '--args', '{}', '--idempotency-key', 'commet-runner-x', '--json'],
+      ['review-notes', 'save-pr', '--args-file', '/x.json', '--idempotency-key', 'commet-runner-x', '--args-file', '/y.json', '--json'],
+      ['review-notes', 'save-pr', '--args-file', '/x.json', '--idempotency-key', 'commet-runner-x'],
+      ['review-notes', 'bind-pr', '--notes-id', 'x', '--pr-number', '100', '--idempotency-key', 'commet-runner-x', '--json'],
+      ['review-notes', 'save-track', '--args-file', '/x.json', '--idempotency-key', 'commet-runner-x', '--json'],
+    ]) expect(() => assertQodoAllowed(bad), bad.join(' ')).toThrow(GuardError);
   });
 });

@@ -21,8 +21,9 @@ import {
   type CheckRun, type CiState, type Finding, type QodoState, type ReviewRun,
 } from './review.js';
 import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfile, worktreeGit, type SandboxPaths } from './sandbox.js';
+import { bindCommand, bindFailure, notesLine, repoRef, resolveArgs, saveArgs, saveCommand, savedNotesId, type NotesResult } from './notes.js';
 import { Shell, type ShOptions } from './shell.js';
-import { acceptanceCriteria, branchStem, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
+import { acceptanceCriteria, branchStem, decisionsSection, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
 import { parseWisdom, readEvidence, wisdomCall, wisdomComment, wisdomLine, wisdomReads, type WisdomRead, type WisdomResult } from './wisdom.js';
 
 export interface Deps {
@@ -139,6 +140,8 @@ class Tick {
   private files = 0;
   /** The pre-build Codebase Wisdom check's result, once it ran. */
   private wisdom: WisdomResult | null = null;
+  /** The ticket's decisions as Qodo review notes, once tried. */
+  private notes: NotesResult | null = null;
   /** Stops the heartbeat's timer; set while a claimed run is live. */
   private stopBeat: (() => void) | null = null;
 
@@ -482,7 +485,9 @@ class Tick {
     const unmet = unmetCriteria(impl.criteria);
     if (unmet.length) throw new Stop(`acceptance criteria not met: ${unmet.join(', ')}`);
     await this.verifyAndPush();
+    await this.saveNotes();
     await this.openPr(impl);
+    await this.bindNotes();
     await this.reviewLoop();
   }
 
@@ -646,6 +651,43 @@ class Tick {
     return res;
   }
 
+  /**
+   * The ticket's `## Decisions` as published PR Review Notes for the verified head, before the PR
+   * opens so its first review can read them. Best effort: a failure is "unavailable", logged.
+   */
+  private async saveNotes(): Promise<void> {
+    const { cfg } = this;
+    const t = this.ticket!;
+    const decisions = decisionsSection(t.body);
+    if (!decisions) {
+      this.notes = { state: 'none' };
+      return;
+    }
+    const ref = repoRef(await this.qodo(resolveArgs(cfg.slug)));
+    if (typeof ref !== 'string') return this.notesDone({ state: 'unavailable', reason: ref.why });
+    const args = saveArgs({
+      slug: cfg.slug, ref, ticket: t, decisions, branch: this.branch, base: cfg.base, head: this.head!, baseSha: this.baseSha,
+      checks: this.checks, at: iso(this.deps.clock.now()), creationKey: `commet-runner-${this.runId}`,
+    });
+    const file = this.writeRunFile('review-notes.json', JSON.stringify(args, null, 2));
+    // From HOME with every git field given: the CLI's local capture never reads a checkout.
+    const id = savedNotesId(await this.sh(cfg.qodo, saveCommand(file, `commet-runner-${this.runId}-notes`), { cwd: cfg.home, timeoutMs: cfg.timeouts.qodo }));
+    this.notesDone(typeof id === 'string' ? { state: 'recorded', notesId: id, bound: null } : { state: 'unavailable', reason: id.why });
+  }
+
+  private async bindNotes(): Promise<void> {
+    const n = this.notes;
+    if (n?.state !== 'recorded') return;
+    const res = await this.sh(this.cfg.qodo, bindCommand(n.notesId, this.pr!.number, `commet-runner-${this.runId}-bind`), { cwd: this.cfg.home, timeoutMs: this.cfg.timeouts.qodo });
+    const err = bindFailure(res);
+    this.notesDone(err ? { ...n, bindError: err } : { ...n, bound: this.pr!.number });
+  }
+
+  private notesDone(n: NotesResult): void {
+    this.notes = n;
+    this.log.event('review-notes', { ...n, line: notesLine(n) });
+  }
+
   private async openPr(impl: ImplementResult): Promise<void> {
     const { cfg } = this;
     const t = this.ticket!;
@@ -791,7 +833,7 @@ class Tick {
 
   /** The runner's own gates, for the PR body and the run's summary. */
   private checkLines(): string[] {
-    return [wisdomLine(this.wisdom)];
+    return [wisdomLine(this.wisdom), notesLine(this.notes)];
   }
 
   private summary(state: 'done' | 'needs-help', reason: string | null): string {
