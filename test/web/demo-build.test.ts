@@ -1,12 +1,13 @@
 // The demo build (live-demo L2, L5): `npm run build:demo` either writes a site that passed every check,
 // or leaves no site at all. Each test runs the real Vite build into its own temp folder (DEMO_OUT) on a
 // dataset it writes (DEMO_DATA).
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { build } from 'vite';
-import { libraryRuns, siteHits, siteOut } from '../../web/demo/site.js';
+import { PINNED_BINARIES } from '../../.claude/skills/visual-proof/scripts/privacy.js';
+import { libraryRuns, siteFiles, siteHits, siteOut } from '../../web/demo/site.js';
 import { tempDir } from '../fixtures/tmp.js';
 
 const ROOT = join(import.meta.dirname, '../..');
@@ -123,6 +124,18 @@ describe('demo build', () => {
     expect(hits.filter((h) => h.where.includes('data/beacons.json')).map((h) => h.rule)).toContain('absolute path');
     expect(hits.filter((h) => h.where.includes('data/crew.json')).map((h) => h.rule)).toContain('agent-log field');
     expect(hits.every((h) => !h.excerpt.includes('someone/notes'))).toBe(true); // masked, as every hit
+  });
+
+  it('reads each file with the SHA-256 of its bytes, and passes the pinned font while an unpinned binary with a path in it fails (readable-fonts R8)', () => {
+    const site = tempDir('commet-demo-site-');
+    mkdirSync(join(site, 'assets'));
+    writeFileSync(join(site, 'index.html'), '<!doctype html><title>demo</title>');
+    copyFileSync(join(ROOT, 'web/src/fonts/OpenDyslexic-Regular.woff2'), join(site, 'assets', 'OpenDyslexic-Regular-lDhYFwX0.woff2'));
+    const files = siteFiles(site);
+    expect(files.map((f) => [f.path, PINNED_BINARIES.has(f.sha256)])).toEqual([['assets/OpenDyslexic-Regular-lDhYFwX0.woff2', true], ['index.html', false]]);
+    expect(siteHits(site)).toEqual([]);
+    writeFileSync(join(site, 'assets', 'OpenDyslexic-Regular-Zz99.woff2'), Buffer.concat([Buffer.from([0x77, 0x4f, 0x46, 0x32, 0xff, 0]), Buffer.from(' D:\\Users\\dan\\notes '), Buffer.from([0x80, 1])]));
+    expect(siteHits(site).map((h) => `${h.rule} @ ${h.where}`)).toEqual(["absolute path @ the demo build's dist/demo/assets/OpenDyslexic-Regular-Zz99.woff2"]);
   });
 
   it("holds the data to the token rule with no library exemption: a value that matches three.js's own text is still a hit (Qodo PR249 40218c65)", () => {

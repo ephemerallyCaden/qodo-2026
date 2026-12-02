@@ -135,16 +135,27 @@ export function dataTexts(r: { subject: string; roots: string; state: readonly s
 }
 
 /**
+ * The reviewed binaries a bundle may ship, by the SHA-256 of their exact bytes (docs/features/readable-fonts.md R8).
+ * A binary read as text is a byte lottery: random bytes can spell a path or a token, so the scan can't judge one.
+ * These, and only these, are clean by review: their contents are skipped, never their names. One byte different
+ * is another file, scanned as every file is. Each entry names what it is and where its source note lives.
+ */
+export const PINNED_BINARIES: ReadonlyMap<string, string> = new Map([
+  ['0441bc21071e42db57c217f93fbc48d3b55a2987c02814c94dc93621c42e8695', 'OpenDyslexic-Regular.woff2 v0.990, unmodified upstream (web/src/fonts/SOURCE.md)'],
+]);
+
+/**
  * What a build wrote into dist/web, scanned before it is served, filmed or named in the record (Qodo
  * 648df95e, 878c1941): a build can copy any file the sandbox lets it read into the view, and a take scans
  * only what the page shows and the API answers. The file names first: a hit's place is printed unmasked,
- * so a file is named by its path only once every path is clean.
+ * so a file is named by its path only once every path is clean. A file's `sha256` is that of its bytes as
+ * the caller read them; when it is a pinned binary's (PINNED_BINARIES), its contents aren't scanned.
  */
-export function bundleHits(side: string, files: readonly { path: string; text: string }[], ctx: PrivacyContext): Hit[] {
+export function bundleHits(side: string, files: readonly { path: string; text: string; sha256?: string }[], ctx: PrivacyContext): Hit[] {
   const where = `the ${side} build's dist/web`;
   const names = privacyHits([{ where: `${where} file names`, text: files.map((f) => f.path).join('\n') }], ctx);
   if (names.length) return names;
-  return privacyHits(files.map((f) => ({ where: `${where}/${f.path}`, text: f.text })), ctx);
+  return privacyHits(files.filter((f) => f.sha256 === undefined || !PINNED_BINARIES.has(f.sha256)).map((f) => ({ where: `${where}/${f.path}`, text: f.text })), ctx);
 }
 
 /** The dist/web file a static request names: `/` is index.html (the server's own bundleKey), null for bad percent-encoding. */

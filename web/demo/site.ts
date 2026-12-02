@@ -1,5 +1,6 @@
 // Node side of the demo build (live-demo L2, L5): which dataset the site bakes, and the privacy scan of the
 // built site. Used by web/vite.demo.config.ts (the build refuses to finish on a hit) and by the tests.
+import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -335,14 +336,20 @@ export function siteBase(raw: string | undefined): string {
   return base;
 }
 
-/** Every file of a built site, as text. Only plain files and folders: a symlink or anything else is refused. */
-export function siteFiles(dir: string): { path: string; text: string }[] {
-  const out: { path: string; text: string }[] = [];
+/**
+ * Every file of a built site, as text, with the SHA-256 of its bytes (a pinned binary's contents aren't scanned,
+ * bundleHits). Only plain files and folders: a symlink or anything else is refused.
+ */
+export function siteFiles(dir: string): { path: string; text: string; sha256: string }[] {
+  const out: { path: string; text: string; sha256: string }[] = [];
   const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
-      else if (e.isFile()) out.push({ path: relative(dir, p).split(sep).join('/'), text: readFileSync(p, 'utf8') });
+      else if (e.isFile()) {
+        const bytes = readFileSync(p);
+        out.push({ path: relative(dir, p).split(sep).join('/'), text: bytes.toString('utf8'), sha256: createHash('sha256').update(bytes).digest('hex') });
+      }
       else throw new Error(`the demo site holds ${e.isSymbolicLink() ? 'a symlink' : 'a special file'} (${relative(dir, p)}); it may hold plain files only`);
     }
   };

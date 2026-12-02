@@ -1,6 +1,9 @@
 // visual-proof (R5): every frame's page text and every served response, layout and beacon is scanned
 // for what AGENTS.md Rule 2 keeps out of any output. A hit names its rule and where it was, never the
 // text it matched in full.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { assetPath, bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, takeTexts, type Scanned } from '../../.claude/skills/visual-proof/scripts/privacy.js';
 
@@ -161,6 +164,27 @@ describe('bundleHits (Qodo 648df95e)', () => {
     const leak = file('assets/y.js', `"${'aB3'.repeat(11)}","/home/eve/x","${TOKEN}"`);
     expect(bundleHits('after', [gl, leak], { ...ctx, library: new Set([...library, '/home/eve/x', TOKEN]) }).map((h) => h.rule).sort())
       .toEqual(['absolute path', 'the launch token', 'token-like string']);
+  });
+
+  // readable-fonts R8: a binary read as text is a byte lottery, so only the reviewed font, by the hash of its exact
+  // bytes, is clean by review. The gate stays as strict as it was for every other file, a one-byte copy of it included.
+  const font = readFileSync(join(import.meta.dirname, '../../web/src/fonts/OpenDyslexic-Regular.woff2'));
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  const binary = (path: string, b: Buffer) => ({ path, text: b.toString('utf8'), sha256: sha(b) });
+  // a run of the font's own bytes standing in for a private string the scan stops on: as if a machine's path were spelled in it
+  const inFont = { literals: [{ name: 'HOME', value: font.toString('utf8').slice(4096, 4128) }] };
+  it('skips the contents of the pinned font, by the hash of its bytes, whatever they read as (readable-fonts R8)', () => {
+    expect(bundleHits('after', [{ path: 'assets/OpenDyslexic-Regular-lDhYFwX0.woff2', text: font.toString('utf8') }], inFont).map((h) => h.rule), 'read as text, its bytes would stop the scan').toEqual(['HOME']);
+    expect(bundleHits('after', [binary('assets/OpenDyslexic-Regular-lDhYFwX0.woff2', font)], inFont)).toEqual([]);
+  });
+  it('still scans any other binary: one byte off the pinned font, or a file carrying a path-like run (readable-fonts R8)', () => {
+    const edited = Buffer.from(font);
+    edited.writeUInt8(edited.readUInt8(edited.length - 1) ^ 1, edited.length - 1); // far from the run the literal matches
+    expect(bundleHits('after', [binary('assets/OpenDyslexic-Regular-lDhYFwX0.woff2', edited)], inFont).map((h) => h.rule)).toEqual(['HOME']);
+    const bytes = Buffer.concat([Buffer.from([0x77, 0x4f, 0x46, 0x32, 0, 1, 0, 0, 0xff, 0x80]), Buffer.from(' C:\\Users\\carol\\key '), Buffer.from(font.subarray(0, 64))]);
+    expect(bundleHits('after', [binary('assets/other-font.woff2', bytes)], ctx).map((h) => `${h.rule} @ ${h.where}`)).toEqual(["absolute path @ the after build's dist/web/assets/other-font.woff2"]);
+    // a pinned file is still placed by its name, which is scanned first
+    expect(bundleHits('after', [binary(`assets/${'aB3'.repeat(11)}.woff2`, font)], ctx).map((h) => h.rule)).toEqual(['token-like string']);
   });
 });
 
