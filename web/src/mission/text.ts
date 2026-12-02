@@ -17,9 +17,9 @@ export function missionTitle(t: MissionTarget, mode: QuizMode = t.mode): string 
   return mode === 'change' ? `Mission: chart what changed in ${t.path}` : `Mission: chart ${t.path}`;
 }
 
-/** The loading line while the agent writes the questions (about 10–25 s). */
+/** The loading line while the agent writes the questions (about 30 s, §7). */
 export const loadingText = (t: MissionTarget): string =>
-  `Your agent is writing questions about ${t.mode === 'debrief' ? 'what this session changed' : t.path}. This takes 10 to 25 seconds.`;
+  `Your agent is writing questions about ${t.mode === 'debrief' ? 'what this session changed' : t.path}. This takes about 30 seconds.`;
 
 /** The win, in-world: "Fog cleared over cli/args.ts". */
 export const winText = (paths: readonly string[]): string =>

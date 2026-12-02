@@ -35,7 +35,7 @@ export class ViewError extends Error {
 
 /**
  * #203: the quiz routes (docs/contracts/agent-bridge.md §7). Refusals come back as answers, never thrown;
- * a generation takes 10–25 s, and nothing here is ever prefetched (it costs an agent call).
+ * a generation takes about 30 s, and nothing here is ever prefetched (it costs an agent call).
  */
 export interface QuizClient {
   start(body: QuizStartBody): Promise<QuizStartResult>;
