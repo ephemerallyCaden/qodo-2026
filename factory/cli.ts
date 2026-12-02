@@ -1,12 +1,13 @@
-import { chmodSync, mkdirSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { configError, defaults, localConfigFile, machinePaths, readLocalConfig, slugFromRemote, ticksFile, withLocalConfig, type Config } from './config.js';
 import type { Exec } from './exec.js';
 import { gateCommand } from './gate.js';
 import { guarded } from './guard.js';
 import { install, setupLabels, uninstall } from './launchd.js';
 import { PRIVATE_DIR, redact, RunLog, type Clock } from './log.js';
-import { runSweep, summaryLines } from './repeats.js';
+import { listProposals, runSweep, summaryLines } from './repeats.js';
+import { commetFogReader, gatherMetrics, metricsReport } from './report.js';
 import { runTick, type Outcome } from './runner.js';
 import { wisdomPreview } from './wisdom-preview.js';
 
@@ -20,6 +21,8 @@ commands:
   labels            create or update the agent-* and rule-proposal labels (idempotent)
   wisdom --issue N  read-only: the pre-build Codebase Wisdom check on issue N, printed (no claim, label or post)
   gate --pr <N>     the qodo gate's verdict on PR N's head (exit 0 pass, 1 fail, 2 pending); gate --help
+  proposals         the open rule proposals ranked by score, for triage (read-only)
+  report --metrics  the factory's flow metrics as a markdown table (read-only gh, Qodo and runner logs)
 
 options:
   --dry-run         print each decision; no labels, comments, worktrees, agent, pushes, PRs,
@@ -34,6 +37,9 @@ options:
   --interval <s>    install: seconds between ticks (default: 300)
   --body-file <f>   with wisdom: check this text as the issue's body (e.g. a draft or an earlier revision)
   --at <sha>        with wisdom: read the code at this commit (default: origin/<base>'s head)
+  --since <date>    with report: PRs merged and runs claimed on or after this day (YYYY-MM-DD, UTC)
+  --out <file>      with report: write the table to this file instead of printing it
+  --fog             with report: add the share of this repo's files Commet's fog leaves uncharted
 `;
 
 /** lockf's "lock is held" exit code (EX_TEMPFAIL with -t 0). */
@@ -62,6 +68,8 @@ export interface CliDeps {
   script: string;
   print: (text: string) => void;
   printErr: (text: string) => void;
+  /** Commet's fog reader for `report --fog`; by default this checkout's build of src/state's `readFog`. */
+  readFog?: (repoDir: string) => Promise<unknown>;
 }
 
 interface Args {
@@ -76,11 +84,16 @@ interface Args {
   maxCalls: number | null;
   bodyFile: string | null;
   at: string | null;
+  metrics: boolean;
+  since: number | null;
+  out: string | null;
+  fog: boolean;
 }
 
 function parse(argv: readonly string[]): Args | string {
   const a: Args = {
     command: '', dryRun: false, issue: null, repo: null, base: null, github: null, interval: 300, seedThrough: null, maxCalls: null, bodyFile: null, at: null,
+    metrics: false, since: null, out: null, fog: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i]!;
@@ -105,7 +118,14 @@ function parse(argv: readonly string[]): Args | string {
       else if (x === '--at') {
         a.at = value();
         if (!/^[0-9a-f]{40}$/.test(a.at)) return '--at takes a full commit SHA';
-      } else if (x === '--repo') a.repo = value();
+      } else if (x === '--since') {
+        const v = value();
+        a.since = /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00Z`) : NaN;
+        if (!Number.isFinite(a.since)) return '--since takes a day, YYYY-MM-DD';
+      } else if (x === '--metrics') a.metrics = true;
+      else if (x === '--fog') a.fog = true;
+      else if (x === '--out') a.out = value();
+      else if (x === '--repo') a.repo = value();
       else if (x === '--base') a.base = value();
       else if (x === '--github') a.github = value();
       else if (x === '--interval') {
@@ -147,7 +167,7 @@ async function resolveConfig(a: Args, d: CliDeps, exec: Exec): Promise<Config | 
 }
 
 /** Commands that run without the local config. */
-const LOCAL_FREE = ['uninstall', 'labels'];
+const LOCAL_FREE = ['uninstall', 'labels', 'proposals', 'report'];
 
 /** Options that mean something to one command only. */
 const OPTION_COMMANDS: [string, string, (a: Args) => boolean][] = [
@@ -156,6 +176,10 @@ const OPTION_COMMANDS: [string, string, (a: Args) => boolean][] = [
   ['--max-calls', 'sweep', (a) => a.maxCalls !== null],
   ['--body-file', 'wisdom', (a) => a.bodyFile !== null],
   ['--at', 'wisdom', (a) => a.at !== null],
+  ['--metrics', 'report', (a) => a.metrics],
+  ['--since', 'report', (a) => a.since !== null],
+  ['--out', 'report', (a) => a.out !== null],
+  ['--fog', 'report', (a) => a.fog],
 ];
 
 const exitCode = (o: Outcome) => (o.state === 'error' || o.state === 'preflight-failed' ? 1 : 0);
@@ -176,13 +200,17 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
     (a.command ? d.print : d.printErr)(USAGE);
     return a.command ? 0 : 2;
   }
-  if (!['tick', 'sweep', 'install', 'uninstall', 'labels', 'wisdom'].includes(a.command)) {
+  if (!['tick', 'sweep', 'install', 'uninstall', 'labels', 'wisdom', 'proposals', 'report'].includes(a.command)) {
     d.printErr(`agent-runner: unknown command ${JSON.stringify(a.command)}\n${USAGE}`);
     return 2;
   }
   const misplaced = OPTION_COMMANDS.find(([, commands, set]) => set(a) && !commands.split('|').includes(a.command));
   if (misplaced) {
     d.printErr(`agent-runner: ${misplaced[0]} only works with ${misplaced[1].replace('|', ' or ')}\n${USAGE}`);
+    return 2;
+  }
+  if (a.command === 'report' && !a.metrics) {
+    d.printErr(`agent-runner: report needs --metrics\n${USAGE}`);
     return 2;
   }
   // The same runtime guardrails as a tick (R8); runTick applies its own.
@@ -205,6 +233,9 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
     return wisdomPreview(cfg, { issue: a.issue, bodyFile: a.bodyFile === null ? null : resolve(d.cwd, a.bodyFile), at: a.at },
       { exec, clock: d.clock, env: d.env, print: d.print, printErr: d.printErr });
   }
+  // Read-only: no lock, no state written.
+  if (a.command === 'proposals') return proposals(cfg, d);
+  if (a.command === 'report') return report(cfg, d, a);
 
   // One run at a time (R1): re-run this tick or sweep under lockf, which the kernel releases if we crash.
   if (!cfg.dryRun && d.env[LOCKED_ENV] !== '1') {
@@ -230,4 +261,42 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
   // logs its own outcome and never changes the tick's. `sweep --dry-run` previews it.
   if (!cfg.dryRun) await runSweep(cfg, deps, { seedThrough: null });
   return exitCode(outcome);
+}
+
+async function proposals(cfg: Config, d: CliDeps): Promise<number> {
+  const r = await listProposals(cfg, { exec: d.exec, clock: d.clock, env: d.env, print: d.print });
+  if (!r.ok) {
+    d.printErr(`agent-runner: ${r.reason}\n`);
+    return 1;
+  }
+  d.print(r.text);
+  return 0;
+}
+
+async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
+  const commonDir = dirname(cfg.stateDir);
+  const out = a.out === null ? null : resolve(d.cwd, a.out);
+  // Never into the git dir: Commet's state and the runner's live there.
+  if (out !== null && !relative(commonDir, out).startsWith('..')) {
+    d.printErr('agent-runner: --out must be outside the git dir\n');
+    return 2;
+  }
+  const readFog = d.readFog ?? commetFogReader(d.script);
+  let text: string;
+  try {
+    text = metricsReport(await gatherMetrics(cfg, { exec: d.exec, clock: d.clock, env: d.env, progress: d.printErr, ...(readFog ? { readFog: () => readFog(cfg.repoDir) } : {}) },
+      { sinceMs: a.since, fog: a.fog }));
+  } catch (e) {
+    d.printErr(`agent-runner: ${(e as Error).message}\n`);
+    return 1;
+  }
+  if (out === null) {
+    d.print(text);
+    return 0;
+  }
+  writeFileSync(out, redact(text, machinePaths(cfg)));
+  // No absolute path in output (AGENTS.md Rule 2): relative to here, or just its name.
+  const shown = relative(d.cwd, out);
+  d.print(`wrote the metrics to ${shown.startsWith('..') ? basename(out) : shown}\n`);
+  return 0;
 }
