@@ -58,9 +58,22 @@ export function routeTable(o: FeatureOptions, server: ServerParts): Map<string, 
   return table;
 }
 
+/**
+ * Features' wired slices as one set of options. Two features wiring one option is a programming error, refused
+ * as routeTable refuses two routes for one path, never a silent overwrite (Qodo PR #392 4f3a88a4).
+ */
+export function mergeWired(slices: readonly object[]): Record<string, unknown> {
+  const o: Record<string, unknown> = {};
+  for (const slice of slices) {
+    for (const [key, value] of Object.entries(slice)) {
+      if (Object.hasOwn(o, key)) throw new Error(`two features wire ${key}`);
+      o[key] = value;
+    }
+  }
+  return o;
+}
+
 /** `commet open`'s options for every feature, each from its own `wire`. */
 export function wireAll(ctx: WireContext): FeatureOptions {
-  const o = {};
-  for (const feature of FEATURES) if (feature.wire) Object.assign(o, feature.wire(ctx));
-  return o as FeatureOptions;
+  return mergeWired(FEATURES.flatMap((feature) => (feature.wire ? [feature.wire(ctx)] : []))) as FeatureOptions;
 }
