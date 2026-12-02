@@ -28,7 +28,7 @@ You implement one task in the sandbox named in your prompt (`cd` back to it afte
 - Blocked: ask `team-lead` once, with the verbatim error. Toolchain/env problems are the lead's.
 
 ## Before you report
-Walk your diff against AGENTS.md Rules 8–9. For each new `await`, read, check, send or error mapping, answer:
+Walk your diff against AGENTS.md Rules 8–12. For each new `await`, read, check, send or error mapping, answer:
 - If it dies or throws at this `await`, what does a retry see? Durable write before state change; external sends idempotent (#292).
 - If this optional call never resolves or throws, does the required path still finish? Timeout, own catch, not in a required `Promise.all` (#282).
 - Does every spawn and long read get its signal or deadline before any other `await`, and stop on every failure path (#289)?
@@ -40,6 +40,9 @@ Walk your diff against AGENTS.md Rules 8–9. For each new `await`, read, check,
 - Is model output fully checked (schema limits, grounded paths) before it is stored, cached or shown, and is the checked value the one stored (#277)?
 - Is every egress gated at its call site, by path as well as content, with an allowlisted env and a notice that matches the path taken (#287)?
 - Does each failure cause get its own category, with the upstream `why` reaching the message (#293)?
+- Does every state, lock or output-path read and write go through `src/state/io.ts` and `src/state/lock.ts`: one atomic call, no symlinks followed, validated where read, published as a set (Rule 10)?
+- Does each async result go through its stream's ticketed apply, re-checked after every `await`, and is success announced only once it was applied (Rule 11)?
+- Does every doc line you touched about CI, lint or tests match the config (Rule 12)?
 
 Then run the one local `qodo review` round (AGENTS.md Testing). Fix valid High and Medium findings with a failing test first, commit, and put the export's path and every finding's disposition in your report.
 
