@@ -33,6 +33,8 @@ vi.mock('../../../web/src/crew/panel.js', () => ({ CrewPanel: class { onClose = 
 vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 // The directory view (#209) has its own DOM test (tree.test.ts).
 vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {} setLayout() {} setFog() {} } }));
+// The connections panel (#212) has its own DOM test: a no-op here.
+vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
 
 const HEAD = miniLayout.source.head;
 const OTHER = 'b'.repeat(40);

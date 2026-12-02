@@ -9,7 +9,7 @@ import type { DiffView, UnseenFile } from '../../../src/core/contract/api.js';
 import { beaconTextProblem, cleanBeaconText } from '../../../src/core/beacon-text.js';
 import { BEACON_TEXT_MAX, type BeaconView } from '../../../src/core/contract/beacons.js';
 import type { ChartAction, FogView, StartFile } from '../../../src/core/contract/fog.js';
-import type { DirId } from '../../../src/core/snapshot/types.js';
+import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import { textCanvas } from '../labels/overlay.js';
 import { startFiles } from '../model/fog.js';
@@ -33,6 +33,8 @@ export interface PanelHost {
   focusFile?(fileId: string | null): void;
   /** #210: a "start here" file was opened: the map focuses it on its body (`home`, null: the star). */
   openStart?(file: StartFile, home: DirId | null): void;
+  /** #212: opens the connections panel on a file (what it imports, what imports it, what changes with it). */
+  connections?(file: { fileId: FileId; path: string }): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -541,6 +543,11 @@ export class Panel {
         : `Chart ${o.file.path}: mark this change reviewed, up to ${shortSha(v.at)}`, () => void this.chart(), stale));
     }
     if (stale) actions.append(this.button('reload', 'reload diff', 'Reload the diff', () => void this.openDiff(o.file)));
+    const connections = this.host.connections;
+    if (connections) {
+      actions.append(this.button('connections', 'connections', `Connections of ${o.file.path}: what it imports, what imports it and what changes with it`,
+        () => connections({ fileId: o.file.fileId, path: o.file.path })));
+    }
     actions.append(this.button('back', 'back', 'Back to the list of unseen files', () => this.back()));
     box.append(actions, o.pre);
     return box;

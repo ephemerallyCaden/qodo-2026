@@ -82,6 +82,41 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #tree .row.haze .name { text-decoration: underline dotted var(--dim); text-underline-offset: 2px; }
 #tree .row[aria-selected=true] .name { color: var(--accent); }
 
+/* Connections panel (#212): bottom left over the map, beside the review panel's column on the right, under the
+   HUD however tall it is (--hud-bottom); in / file / out left to right, then the dashed changes-together group.
+   An arrow's thickness is its coupling (w1–w3). Nothing transitions, so reduced motion has nothing to stop. */
+#connections { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(96ch, calc(100vw - min(64ch, 42vw) - 32px)); max-height: calc(100vh - var(--hud-bottom, 48px) - 48px);
+  display: flex; flex-direction: column; gap: 6px; padding: 6px; overflow: auto; background: var(--space); border: 1px solid var(--rule); color: var(--ink);
+  font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#connections[hidden] { display: none; }
+#connections > * { flex-shrink: 0; }
+#connections h2, #connections h3, #connections p { margin: 0; font-size: 12px; }
+#connections h3 { font-weight: normal; color: var(--dim); }
+#connections .top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+#connections button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
+#connections button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#connections .trail { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; color: var(--dim); }
+#connections .trail .here { color: var(--accent); }
+#connections .flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr); gap: 8px; }
+#connections .col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#connections .col.file { justify-content: center; align-items: center; text-align: center; border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); padding: 0 6px; }
+#connections .col.file .path { color: var(--dim); overflow-wrap: anywhere; white-space: pre-wrap; }
+#connections .col.together { border: 1px dashed var(--rule); padding: 4px; }
+#connections .group { color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: pre; margin-top: 2px; }
+#connections .row { display: flex; align-items: center; gap: 4px; width: 100%; border-color: transparent; text-align: left; white-space: pre; }
+#connections .row:hover { border-color: var(--rule); }
+#connections .row .name, #connections .this .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; } /* a path's spaces are part of its name: pre keeps them */
+#connections .col.in .row .name { text-align: right; }
+#connections .this { display: flex; align-items: center; gap: 4px; max-width: 100%; color: var(--accent); }
+#connections .chip { display: inline-block; flex: none; width: 8px; height: 8px; }
+#connections .arrow { flex: none; width: 14px; border-top: 1px solid var(--dim); }
+#connections .row.w2 .arrow { border-top-width: 2px; }
+#connections .row.w3 .arrow { border-top: 3px solid var(--ink); }
+#connections .col.together .row .arrow { border-top-style: dashed; }
+#connections .note, #connections .external { color: var(--dim); overflow-wrap: anywhere; }
+#connections .more { align-self: flex-start; color: var(--dim); }
+@media (max-width: 720px) { #connections { right: 8px; width: auto; } }
+
 /* Review panel (#75): crisp DOM outside the pixel pass. Bitmap titles and buttons; diff text monospace. It opens
    under the HUD, its controls and count lines, however tall they are (--hud-bottom, set by ui/hud.ts; #250, #222). */
 #panel { position: fixed; right: 8px; top: calc(var(--hud-bottom, 48px) + 8px); max-height: calc(100vh - var(--hud-bottom, 48px) - 16px); box-sizing: border-box; width: min(64ch, 42vw); display: flex; flex-direction: column; gap: 6px;

@@ -77,6 +77,9 @@ export class ConnectionsPanel {
     this.root.addEventListener('keydown', (e) => this.key(e));
   }
 
+  /** Called once each time the panel closes (Escape, its button, or close()). */
+  onClose?: () => void;
+
   get isOpen(): boolean { return !this.root.hidden; }
 
   /** The file shown, or null when closed. */
@@ -94,7 +97,10 @@ export class ConnectionsPanel {
   close(release: boolean): void {
     if (!this.isOpen) return;
     this.root.hidden = true;
-    if (release) this.host.release();
+    this.onClose?.();
+    // the map gets the keyboard back, unless onClose handed it on (the directory view it stood in for)
+    const active = document.activeElement;
+    if (release && (active === null || this.root.contains(active))) this.host.release();
   }
 
   /** The layout drawn: an import view of another scan is dropped, and refetched while the panel is open. */
