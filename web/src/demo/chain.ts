@@ -38,7 +38,6 @@ export function demoChain(recorded: (fileId: FileId) => Promise<DemoChain | null
   const chains = new Map<string, ChainState>();
   let n = 0;
   return {
-    recorded: true,
     async start(body): Promise<ChainStartResult> {
       const at = await head();
       if (body.at !== at) return { ok: false, error: 'unknown-head', head: at };

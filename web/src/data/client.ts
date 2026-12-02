@@ -60,8 +60,6 @@ export interface DrillClient {
 
 /** #204: the call-chain routes. */
 export interface ChainClient {
-  /** The demo's: recorded chains, run in the page; no agent runs, so no AI opt-in is asked for. */
-  recorded?: true;
   start(body: ChainStartBody): Promise<ChainStartResult>;
   answer(body: ChainAnswerBody): Promise<ChainAnswerResult>;
 }
