@@ -2800,7 +2800,7 @@
     "settings": {
       "maxFileBytes": 1048576,
       "maxReadBytes": 67108864,
-      "version": 1
+      "version": 2
     },
     "unread": []
   },
