@@ -9,7 +9,7 @@ import { ViewError } from '../../web/src/data/client.js';
 
 const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
-const OK = { ok: true, bullets: ['Added a retry helper in the network client for failed calls.', 'Changed the menu copy to shorter words.'], range: { from: A, to: B, commits: 7 }, cached: false } as const;
+const OK: Extract<SummaryResult, { ok: true }> = { ok: true, bullets: ['Added a retry helper in the network client for failed calls.', 'Changed the menu copy to shorter words.'], range: { from: A, to: B, commits: 7 }, cached: false };
 
 describe('checkSummaryResult', () => {
   it('takes a summary and every refusal with exactly their keys', () => {
