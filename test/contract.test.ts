@@ -47,6 +47,26 @@ describe('Phase 2 contract fixtures', () => {
     }
   });
 
+  it('fog mastery (#210) weighs every file once, in order, and the bodies add up', () => {
+    const m = miniFog.mastery;
+    expect(m.files.map((f) => f.fileId)).toEqual(miniFog.files.map((f) => f.fileId));
+    expect(m.planets.map((p) => p.dirId)).toEqual(miniFog.planets.map((p) => p.dirId));
+    for (const f of m.files) expect(f.weight).toBeGreaterThanOrEqual(1);
+    const weightOf = new Map(m.files.map((f) => [f.fileId, f.weight]));
+    const stateOf = new Map(miniFog.files.map((f) => [f.fileId, f.state]));
+    const total = (key: 'weight' | 'clearWeight') => m.star[key] + m.planets.reduce((n, p) => n + p[key], 0);
+    expect(total('weight')).toBe(m.files.reduce((n, f) => n + f.weight, 0));
+    expect(total('clearWeight')).toBe(m.files.filter((f) => stateOf.get(f.fileId) === 'clear').reduce((n, f) => n + f.weight, 0));
+    for (const b of [...m.planets, m.star]) {
+      expect(b.clearWeight).toBeLessThanOrEqual(b.weight);
+      for (const s of b.start) {
+        expect(s.weight).toBe(weightOf.get(s.fileId));
+        expect(s.state).toBe(stateOf.get(s.fileId));
+      }
+      expect(b.start.map((s) => s.weight)).toEqual([...b.start.map((s) => s.weight)].sort((x, y) => y - x));
+    }
+  });
+
   it('drones are sorted, counted, and carry no counts or paths (Rules 2 and 6)', () => {
     const keys = miniDrones.sessions.map((s) => s.key);
     expect(keys).toEqual([...keys].sort());

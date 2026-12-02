@@ -41,6 +41,82 @@
       }
     ],
     "head": "e700c0628e1b60aedab9a59329ac74a75938cf42",
+    "mastery": {
+      "files": [
+        {
+          "fileId": "f_072fc23b941d",
+          "weight": 8
+        },
+        {
+          "fileId": "f_15e6fde2f92f",
+          "weight": 8
+        },
+        {
+          "fileId": "f_363f5941f4d8",
+          "weight": 11
+        },
+        {
+          "fileId": "f_a5102d02b1bf",
+          "weight": 8
+        },
+        {
+          "fileId": "f_b33563055168",
+          "weight": 5
+        }
+      ],
+      "planets": [
+        {
+          "clearWeight": 0,
+          "dirId": "d_25a6634263c1",
+          "start": [
+            {
+              "fileId": "f_363f5941f4d8",
+              "path": "src/b.ts",
+              "state": "fogged",
+              "weight": 11
+            },
+            {
+              "fileId": "f_072fc23b941d",
+              "path": "src/a.ts",
+              "state": "haze",
+              "weight": 8
+            },
+            {
+              "fileId": "f_15e6fde2f92f",
+              "path": "src/c.ts",
+              "state": "haze",
+              "weight": 8
+            }
+          ],
+          "weight": 27
+        },
+        {
+          "clearWeight": 0,
+          "dirId": "d_76b5a3573912",
+          "start": [
+            {
+              "fileId": "f_a5102d02b1bf",
+              "path": "lib/d.ts",
+              "state": "fogged",
+              "weight": 8
+            }
+          ],
+          "weight": 8
+        }
+      ],
+      "star": {
+        "clearWeight": 0,
+        "start": [
+          {
+            "fileId": "f_b33563055168",
+            "path": "README.md",
+            "state": "haze",
+            "weight": 5
+          }
+        ],
+        "weight": 5
+      }
+    },
     "planets": [
       {
         "clear": 0,

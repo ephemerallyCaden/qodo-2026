@@ -77,12 +77,17 @@ export function fogFor(layout: LayoutV1, fogged: (fileId: string) => boolean = (
     const n = (l: string) => list.filter((id) => level(id) === l).length;
     return { total: list.length, fogged: n('fogged'), haze: n('haze'), clear: n('clear') };
   };
+  // #210: every file weighs 1 and no body lists "start here" files (the pixels never read them)
+  const body = (list: string[]) => ({ weight: list.length, clearWeight: list.filter((id) => level(id) === 'clear').length, start: [] });
+  const planets = [...layout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1));
+  const moonlets = layout.star.moonlets.map((m) => m.fileId);
   return {
     schemaVersion: 'fog.2', head: layout.source.head, baseline: null, charted: false,
     files: all.map((fileId) => (fogged(fileId) ? { fileId, state: 'fogged', reasons: ['agent'], since: layout.source.head }
       : { fileId, state: hazed(fileId) ? 'haze' : 'clear', reasons: [], since: null })),
-    planets: [...layout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1)).map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
-    star: count(layout.star.moonlets.map((m) => m.fileId)),
+    planets: planets.map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
+    star: count(moonlets),
+    mastery: { files: all.map((fileId) => ({ fileId, weight: 1 })), planets: planets.map((p) => ({ dirId: p.dirId, ...body(ids(p)) })), star: body(moonlets) },
   };
 }
 

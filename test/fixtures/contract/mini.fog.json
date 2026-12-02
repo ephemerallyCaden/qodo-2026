@@ -231,6 +231,210 @@
     }
   ],
   "head": "1111111111111111111111111111111111111111",
+  "mastery": {
+    "files": [
+      {
+        "fileId": "f_000000000001",
+        "weight": 8
+      },
+      {
+        "fileId": "f_000000000002",
+        "weight": 1
+      },
+      {
+        "fileId": "f_000000000003",
+        "weight": 9
+      },
+      {
+        "fileId": "f_00000000000a",
+        "weight": 35
+      },
+      {
+        "fileId": "f_00000000000b",
+        "weight": 18
+      },
+      {
+        "fileId": "f_00000000000c",
+        "weight": 18
+      },
+      {
+        "fileId": "f_00000000000d",
+        "weight": 30
+      },
+      {
+        "fileId": "f_00000000000e",
+        "weight": 11
+      },
+      {
+        "fileId": "f_00000000000f",
+        "weight": 9
+      },
+      {
+        "fileId": "f_000000000010",
+        "weight": 6
+      },
+      {
+        "fileId": "f_000000000011",
+        "weight": 3
+      },
+      {
+        "fileId": "f_000000000012",
+        "weight": 3
+      },
+      {
+        "fileId": "f_0000000000a1",
+        "weight": 9
+      },
+      {
+        "fileId": "f_0000000000b0",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b1",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b2",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b3",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b4",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b5",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b6",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b7",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b8",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000b9",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000ba",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000bb",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000bc",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000bd",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000be",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000bf",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c0",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c1",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c2",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c3",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c4",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c5",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c6",
+        "weight": 4
+      },
+      {
+        "fileId": "f_0000000000c7",
+        "weight": 4
+      }
+    ],
+    "planets": [
+      {
+        "clearWeight": 80,
+        "dirId": "d_00000000000a",
+        "start": [],
+        "weight": 80
+      },
+      {
+        "clearWeight": 96,
+        "dirId": "d_00000000000c",
+        "start": [
+          {
+            "fileId": "f_00000000000d",
+            "path": "web/app.ts",
+            "state": "fogged",
+            "weight": 30
+          }
+        ],
+        "weight": 126
+      },
+      {
+        "clearWeight": 20,
+        "dirId": "d_00000000000d",
+        "start": [
+          {
+            "fileId": "f_000000000010",
+            "path": "docs/more.md",
+            "state": "haze",
+            "weight": 6
+          }
+        ],
+        "weight": 26
+      }
+    ],
+    "star": {
+      "clearWeight": 12,
+      "start": [
+        {
+          "fileId": "f_000000000003",
+          "path": "smoke.test.ts",
+          "state": "fogged",
+          "weight": 9
+        },
+        {
+          "fileId": "f_000000000011",
+          "path": "test/data/sample.json",
+          "state": "haze",
+          "weight": 3
+        }
+      ],
+      "weight": 24
+    }
+  },
   "planets": [
     {
       "clear": 4,

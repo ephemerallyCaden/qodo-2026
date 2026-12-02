@@ -96,6 +96,16 @@ const FOGGED: Record<string, FogView['files'][number]> = {
   f_000000000011: { fileId: 'f_000000000011', state: 'haze', reasons: [], since: null },
 };
 
+// #210 (U12): each file's weight, picked as fileWeight would give it (size, changes, co-change partners;
+// f_000000000002 is a root `package.json`, so trivial: 1), every web test moon 4. Each body's weight is its
+// files' sum, and its "start here" list its files not yet clear, heaviest first, with invented paths.
+const WEIGHT: Record<string, number> = {
+  f_000000000001: 8, f_000000000002: 1, f_000000000003: 9, f_000000000011: 3, f_000000000012: 3, // the star
+  f_00000000000a: 35, f_00000000000b: 18, f_00000000000c: 18, f_0000000000a1: 9, // src: 80
+  f_00000000000d: 30, // web: 30 + 24 moons × 4 = 126
+  f_00000000000e: 11, f_00000000000f: 9, f_000000000010: 6, // docs: 26
+};
+
 export const miniFog: FogView = {
   schemaVersion: 'fog.2',
   head: HEAD,
@@ -108,6 +118,18 @@ export const miniFog: FogView = {
     { dirId: 'd_00000000000d', total: 3, fogged: 0, haze: 1, clear: 2 },
   ],
   star: { total: 5, fogged: 1, haze: 1, clear: 3 },
+  mastery: {
+    files: fileIds.map((id) => ({ fileId: id as `f_${string}`, weight: WEIGHT[id] ?? 4 })),
+    planets: [
+      { dirId: 'd_00000000000a', weight: 80, clearWeight: 80, start: [] },
+      { dirId: 'd_00000000000c', weight: 126, clearWeight: 96, start: [{ fileId: 'f_00000000000d', path: 'web/app.ts', state: 'fogged', weight: 30 }] },
+      { dirId: 'd_00000000000d', weight: 26, clearWeight: 20, start: [{ fileId: 'f_000000000010', path: 'docs/more.md', state: 'haze', weight: 6 }] },
+    ],
+    star: { weight: 24, clearWeight: 12, start: [
+      { fileId: 'f_000000000003', path: 'smoke.test.ts', state: 'fogged', weight: 9 },
+      { fileId: 'f_000000000011', path: 'test/data/sample.json', state: 'haze', weight: 3 },
+    ] },
+  },
 };
 
 // Drone view of the same repo: a placed main session (on the src planet) with an inheriting subagent,

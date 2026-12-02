@@ -32,8 +32,29 @@ export interface FileFog {
   since: Sha | null;
 }
 
-/** Files by level: `fogged + haze + clear === total`. Mastery (U3) is `clear / total`, by count. */
+/** Files by level: `fogged + haze + clear === total`. Mastery is by weight since #210 (`BodyMastery`). */
 export interface FogCounts { total: number; fogged: number; haze: number; clear: number }
+
+/** #210 (U12): one of a body's files to learn first: not yet clear, not trivial, its repo-relative path for the list. */
+export interface StartFile { fileId: FileId; path: string; state: 'fogged' | 'haze'; weight: number }
+
+/**
+ * #210 (U12): a body's mastery by weight (src/core/mastery.ts). `weight` is the sum of its files'
+ * weights and `clearWeight` that of its clear files, so mastery is `clearWeight / weight`
+ * (`masteryPercent`). `start` is the first `MASTERY.start` files of its learning order (`learningOrder`:
+ * heaviest first, ties by path then id): the "start here" list.
+ */
+export interface BodyMastery { weight: number; clearWeight: number; start: StartFile[] }
+
+/**
+ * #210 (U12): mastery by weight. `files` holds every file of `FogView.files`, in the same order, with its
+ * weight (`fileWeight`: a positive integer); `planets` every planet of `FogView.planets`, in the same order.
+ */
+export interface FogMastery {
+  files: { fileId: FileId; weight: number }[];
+  planets: ({ dirId: DirId } & BodyMastery)[];
+  star: BodyMastery;
+}
 
 export interface FogView {
   schemaVersion: 'fog.2';
@@ -51,6 +72,8 @@ export interface FogView {
   planets: ({ dirId: DirId } & FogCounts)[];
   /** Root files and unmatched tests (the star's moonlets). */
   star: FogCounts;
+  /** #210 (U12): each file's weight, and each body's mastery by weight and "start here" list. */
+  mastery: FogMastery;
 }
 
 /**
