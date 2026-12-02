@@ -248,7 +248,7 @@ Source of truth: `docs/design/art-direction.md`. These rules summarise it and ch
   - Every animated layer completes a whole number of cycles per loop (48 s, human, 2026-11-19, #174), so the loop has no seam. **Exception:** the planets' orbits round the star, one turn per 12 minutes (15 loops), off the loop (human, 2026-11-10, #60; #174).
   - **Exception:** the per-pixel depth fade toward the depth tint is the one gradient.
   - **Exception:** debris (R13) has a 1 px red silhouette outline (`#d83843`, dimming to `#872a38` with age), although outlines are banned everywhere else: an inverted-hull shell, back faces only, in the z-buffer, debris only (human, 2026-11-10; art-direction §6 "Debris", `docs/features/space-debris.md` A3).
-  - **Exception:** labels and UI render outside the pixel pass, in the bitmap font, never into the low-resolution target (no `TextGeometry` or font-rendered canvas text in the scene).
+  - **Exception:** labels and UI render outside the pixel pass, in the bitmap font, never into the low-resolution target (no `TextGeometry` or font-rendered canvas text in the scene). A reader may opt in to a reading font (OpenDyslexic or the system sans-serif) for UI text, at native resolution and still outside the pixel pass; the bitmap font stays the default (human, 2026-12-02; art-direction §3, `docs/features/readable-fonts.md`).
 - **Why:** three.js defaults and polish passes give smooth gradients and soft edges, which is a blurry 3D render, not pixel art.
 - **Checked by:** asset-viewer render tests (line width, depth, loop seam); `test/render/orbits.spec.ts` (orbits); in review, any AA, filtering, stock material, planetary easing, post-pass or in-pass text.
 

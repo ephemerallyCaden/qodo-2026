@@ -35,6 +35,7 @@ You look down at a small, softly lit solar system that loops on its own. Clouds 
 - **No outlines and no dithering.** Shapes are defined by colour bands, light and silhouette alone.
 - **Deterministic.** The same seed and time always give the same pixels. No `Math.random` in render code.
 - **Labels and UI** are drawn at native resolution **outside** the pixel pass, in a crisp bitmap pixel font (Planetarium-style tiny lowercase).
+- **Reading font (opt-in):** a reader can switch UI text to a reading font, OpenDyslexic or the system sans-serif. It's drawn crisp at the screen's native resolution, still outside the pixel pass and never into the low-resolution target. The default stays the bitmap font. Planet and scene labels on the label canvas stay bitmap for now (human, 2026-12-02, `docs/features/readable-fonts.md`).
 
 ## 4. Colour
 
@@ -270,7 +271,7 @@ Files that usually change in the same commit (R9, #211; the human picked option 
 | Motion | 48 s loop lock (surface 2 : clouds 3, #174); 72 s 3:4 alternative; planets orbit once per 12 min, off the loop, and focus follows them (#60, #174); reduced motion freezes |
 | Astronaut | Chibi SDF, 4:3 screen visor, ApprenticeHack V2 eyes, BLK 36 |
 | Code layer | Filter-style glyphs; planet artefacts adopted as a toggle |
-| Labels and UI | Bitmap pixel font at native resolution, outside the pixel pass |
+| Labels and UI | Bitmap pixel font at native resolution, outside the pixel pass; an opt-in reading font (OpenDyslexic or system sans-serif) for UI text, default bitmap (human, 2026-12-02) |
 | Constellations | Option B "signal" (#211): focus only; a dim 2 px rail with 1–3 beads by strength in the starfield's colours, only over empty space, 1 px clear of everything; 0.7 s draw-in, at once under reduced motion; edge arrows; the teal missing-pair flag, always visible (§6 "Constellations") |
 
 **Not designed yet:** per-agent drones (the base drone D-final is picked on `feature/drone-lab`), captain's log beacons, the suspicious-silence flag, many moons at a glance, warp transitions, and the label/UI layout.
