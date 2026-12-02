@@ -57,9 +57,10 @@
 html[data-text-size="150"] { --ui-k: 1.5; }
 html[data-text-size="200"] { --ui-k: 2; }
 html[data-text-size] :is(#counts, #counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .cmd, #panel .diff, #panel .log input,
-  #demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how, .noscript) { font-size: calc(12px * var(--ui-k)); }
+  #demo-title .lede, #demo-title .fine, :is(#demo-legend, .legend) :is(dd, .how), #tour #tour-text, .noscript) { font-size: calc(12px * var(--ui-k)); }
 html[data-text-size] :is(#drone-panel, #crew-panel, #debris-panel, #tree) :is(h2, h3, p) { font-size: inherit; }
-html[data-text-size] #demo-legend .cap { font-size: calc(10px * var(--ui-k)); }
+html[data-text-size] :is(#demo-legend, .legend) .cap { font-size: calc(10px * var(--ui-k)); }
+html[data-text-size] #tour h2.plain { font-size: calc(14px * var(--ui-k)); }
 /* The directory view gets more of the window for its bigger text, and a row whose name and counts don't fit on one
    line puts the counts under the name instead of past the panel's side. */
 html[data-text-size] #tree { width: min(44ch, 48vw); }
@@ -73,7 +74,7 @@ html[data-text-size] #demo-title .card { width: min(calc(52ch * var(--ui-k)), 10
 html[data-spacing=wide] { --wide-leading: 1.8; --settings-leading: 1.8; }
 html[data-spacing=wide][data-font=dyslexic] { --wide-leading: 2; --settings-leading: 2; }
 html[data-spacing=wide] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #panel .note, #panel .log input,
-  #demo-title .lede, #demo-title .fine, #demo-legend dd, #demo-legend .how, .ui-text, #settings) {
+  #demo-title .lede, #demo-title .fine, :is(#demo-legend, .legend) :is(dd, .how), #tour #tour-text, .ui-text, #settings) {
   letter-spacing: 0.12em; word-spacing: 0.16em; line-height: var(--wide-leading);
 }
 html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff) { letter-spacing: normal; word-spacing: normal; }
@@ -84,6 +85,8 @@ html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff) { letter-spaci
 html[data-contrast=high] { --dim: var(--dimHigh); --rule: var(--ink); }
 html[data-contrast=high] :is(#hud button, #panel, #panel button, #panel .cmd, #panel .log input, #drone-panel, #drone-panel button, #crew-panel, #crew-panel button,
   #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #settings, #settings button, #settings fieldset, #settings kbd,
-  #demo-title .card, #demo-label, #demo-legend, #demo-legend .top button, #demo-badge, #demo-badge button) { border-width: 2px; border-style: solid; }
+  #demo-title .card, #demo-label, :is(#demo-legend, .legend), :is(#demo-legend, .legend) .top button, #demo-badge, #demo-badge button, #tour, #tour button) {
+  border-width: 2px; border-style: solid;
+}
 /* !important: every control's own focus rule (an id selector each) gives way to the bold outline. */
 html[data-contrast=high] :focus-visible { outline: 3px solid var(--accent) !important; outline-offset: 2px !important; }

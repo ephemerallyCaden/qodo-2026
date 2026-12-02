@@ -144,7 +144,7 @@ test.describe('accessibility settings', () => {
   test('the font option: each choice drawn in its own face, and choosing one restyles the title card at once (S3 S4)', async ({ page }) => {
     const v = await visit(page);
     await openSettings(page);
-    const radios = dialog(page).getByRole('radiogroup', { name: 'Font' }).getByRole('radio');
+    const radios = dialog(page).getByRole('group', { name: 'Font' }).getByRole('radio');
     await expect(radios).toHaveCount(3);
     await expect(dialog(page).getByRole('radio', { name: 'pixel', exact: true })).toBeChecked();
     expect(await dialog(page).locator('.face.pixel canvas').count(), 'pixel: its name in the bitmap font').toBe(1);
