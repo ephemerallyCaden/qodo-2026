@@ -184,7 +184,8 @@ export interface AgentDrill {
 /** What the bridge plants a bug in: one file at HEAD, as sent (§9). A new round asks for a different bug. */
 export interface DrillInput { fileId: FileId; path: string; blobSha: Sha; lines: string[]; round: number }
 
-export type DrillResult = { ok: true; drill: AgentDrill; cached: boolean; model: string } | AgentFailure;
+/** Never cached (bridge §5): a drill's planted lines never reach a file, so `cached` is always false. */
+export type DrillResult = { ok: true; drill: AgentDrill; cached: false; model: string } | AgentFailure;
 export type SummaryOutcome = { ok: true; bullets: string[]; range: SummaryInput['range']; cached: boolean; model: string } | AgentFailure;
 
 /**

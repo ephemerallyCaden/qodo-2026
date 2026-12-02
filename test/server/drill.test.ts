@@ -9,6 +9,7 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBridge } from '../../src/agent/bridge.js';
 import { headBlob, type HeadBlob } from '../../src/agent/send.js';
 import { checkDrill } from '../../src/core/agent-check.js';
 import type { AgentDrill, DrillInput } from '../../src/core/contract/agent.js';
@@ -17,7 +18,9 @@ import { DRILL_API, type DrillAnswerResult, type DrillFileResult, type DrillHint
 import { drillRoutes } from '../../src/server/drill.js';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
+import { writeAgentConfig } from '../../src/state/agent.js';
 import * as chart from '../../src/state/chart.js';
+import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH } from '../fixtures/agent.js';
 import { cli } from '../fixtures/cli.js';
 import { req } from '../fixtures/http.js';
 import { realTempDir } from '../fixtures/tmp.js';
@@ -41,7 +44,10 @@ function plant(i: DrillInput): AgentDrill {
   return d;
 }
 
-function repo() {
+const FILES: [string, string][] = [['aa/sum.ts', 'export function sum(xs: number[]): number {\n  return xs.reduce((a, b) => a + b, 0);\n}\n'],
+  ['aa/two.ts', 'export const two = 2;\n'], ['bb/three.ts', 'export const three = 3;\n'], ['README.md', '# r\n']];
+
+function repo(files: [string, string][] = FILES) {
   const dir = realTempDir('commet-drill206-');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
@@ -50,8 +56,7 @@ function repo() {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   };
-  for (const [p, t] of [['aa/sum.ts', 'export function sum(xs: number[]): number {\n  return xs.reduce((a, b) => a + b, 0);\n}\n'],
-    ['aa/two.ts', 'export const two = 2;\n'], ['bb/three.ts', 'export const three = 3;\n'], ['README.md', '# r\n']]) write(p!, t!);
+  for (const [p, t] of files) write(p, t);
   git('add', '-A');
   execFileSync('git', ['commit', '-q', '-m', 'c'], { cwd: dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T09:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T09:00:00Z' } });
   const readFile = async (path: string): Promise<HeadBlob> => {
@@ -189,5 +194,41 @@ describe('#206 a drill is planted in the version it was started at', () => {
     expect((await drill.start({ at })).ok).toBe(true);
     expect(asked[0]!.lines.join('\n')).not.toContain('moved');
     expect(asked[0]!.blobSha).toBe(r.git('rev-parse', `${at}:${asked[0]!.path}`));
+  });
+});
+
+describe('#206 AC5 through the real bridge: nothing on disk holds the planted lines (Qodo 60d23a63)', () => {
+  it('a whole drill planted by the bridge (a recorded answer) leaves the work tree and index byte-identical and no file under the repo, .git/commet included, with the planted lines', async () => {
+    const r = repo([[SAMPLE_PATH, `${SAMPLE_LINES.join('\n')}\n`]]);
+    expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+    const stateDir = join(r.dir, '.git', 'commet');
+    await writeAgentConfig(stateDir, 'granted');
+    const { home, cli: agentCli } = agentHome();
+    const fake = fakeExec(['drill-ok']);
+    const bridge = createBridge({ exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: agentCli }, home, today: () => '2026-12-02' });
+    const drill = drillRoutes({ repoDir: r.dir, readFile: (path, at) => headBlob(r.dir, path, at), plan: (i) => bridge.drillPlan({ repoDir: r.dir, stateDir }, i) });
+    const plan = (recording('drill-ok').result as { structured_output: AgentDrill }).structured_output;
+    /** The files under the repo, .git included, that hold a planted line (as written, or JSON-escaped). */
+    const holding = () => Object.keys(r.fingerprint().files).filter((p) => statSync(join(r.dir, p)).size < 1 << 20
+      && plan.patch.lines.some((l) => { const t = readFileSync(join(r.dir, p), 'utf8'); return t.includes(l) || t.includes(JSON.stringify(l).slice(1, -1)); }));
+    const before = r.fingerprint();
+    const at = (await chart.readFog(r.dir)).head;
+    const s = await drill.start({ at });
+    if (!s.ok) throw new Error(JSON.stringify(s));
+    expect(fake.calls).toHaveLength(1);
+    expect(holding()).toEqual([]);
+    const fileId = (await chart.readFog(r.dir)).files[0]!.fileId;
+    const where = (await chart.openFogSource(r.dir)).base.home.get(fileId) ?? 'star';
+    expect(await drill.answer({ drillId: s.drillId, step: 'planet', home: where })).toMatchObject({ ok: true, correct: true, step: 'file' });
+    expect(await drill.answer({ drillId: s.drillId, step: 'file', fileId })).toMatchObject({ ok: true, correct: true, step: 'line' });
+    const f = await drill.file(s.drillId);
+    expect(f.ok && f.lines[plan.bug.startLine - 1]).toBe(plan.patch.lines[0]);
+    expect(holding()).toEqual([]);
+    expect(await drill.answer({ drillId: s.drillId, step: 'line', line: plan.bug.startLine })).toMatchObject({ ok: true, correct: true, done: { found: true, cleared: [fileId] } });
+    const after = r.fingerprint();
+    expect(after.status).toBe(before.status);
+    expect(after.index).toBe(before.index);
+    expect(Object.keys(after.files).filter((p) => after.files[p] !== before.files[p]).every((p) => p.startsWith('.git/commet/'))).toBe(true);
+    expect(holding()).toEqual([]);
   });
 });

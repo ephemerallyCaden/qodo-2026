@@ -193,6 +193,8 @@ interface Job<T> {
   check(answer: unknown): T | null;
   /** The checked value in the schema's shape: what the cache keeps (never the raw answer, §3), and `check` reads back. */
   toAnswer(value: T): unknown;
+  /** Never read or written to the cache: a drill's planted lines live in server memory only (#206, Qodo 60d23a63). */
+  uncached?: true;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -308,7 +310,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     const coalesce = `${dir}\0${keyFor(job as Job<unknown>, g.cfg.model)}`;
     const running = inflight.get(coalesce);
     if (running) return running as Promise<Ran<T>>;
-    const p = (async () => (await cached(dir, job, g.cfg.model)) ?? serial(() => call(dir, job)))();
+    const p = (async () => (job.uncached ? null : await cached(dir, job, g.cfg.model)) ?? serial(() => call(dir, job)))();
     inflight.set(coalesce, p);
     try {
       return await p;
@@ -328,7 +330,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if ('ok' in g) return g;
       const { model, dailyCap, cli: configured } = g.cfg;
       // A call queued behind another for the same answer finds it here.
-      if (attempt === 0) {
+      if (attempt === 0 && !job.uncached) {
         const hit = await cached(dir, job, model);
         if (hit) return hit;
       }
@@ -354,7 +356,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
       if (warning) warnings.set(dir, warning);
       else warnings.delete(dir);
       // Only the checked value is kept (§3, Qodo e05888cf): a dropped question never reaches the cache.
-      writeCache(dir, job.kind, keyFor(job as Job<unknown>, model), { output: job.toAnswer(value), model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
+      if (!job.uncached) writeCache(dir, job.kind, keyFor(job as Job<unknown>, model), { output: job.toAnswer(value), model: ran, costMicroUsd: Math.round(c.costUsd * 1e6) });
       return { ok: true, value, cached: false, model: ran };
     }
     return fail('invalid-output', 'the agent gave no usable answer twice');
@@ -432,14 +434,17 @@ export function createBridge(deps: BridgeDeps): Bridge {
       }
       const file: CheckFile = { path: i.path, lines: i.lines };
       const body = fenced([file]);
+      // Never cached (Qodo 60d23a63): a cache entry would keep the planted lines on disk, and each drill is a new bug
+      // anyway. The key only coalesces identical asks in flight, and names the path (the hints point at it).
       const job: Job<AgentDrill> | AgentFailure = typeof body !== 'string' ? body : {
-        kind: 'drill', inputKey: `${i.blobSha}|${i.round}`, system: DRILL_SYSTEM, schema: DRILL_SCHEMA, retryNote: DRILL_RETRY_NOTE,
+        kind: 'drill', inputKey: `${i.path}|${i.blobSha}|${i.round}`, system: DRILL_SYSTEM, schema: DRILL_SCHEMA, retryNote: DRILL_RETRY_NOTE,
         stdin: `Plant one small bug in the file below for an incident drill. Round ${i.round}.\n\n${body}`,
         check: (answer) => checkDrill(answer, file, hasSecret),
         toAnswer: (drill) => drill,
+        uncached: true,
       };
       const r = await run(dir, job);
-      return r.ok ? { ok: true, drill: r.value, cached: r.cached, model: r.model } : r;
+      return r.ok ? { ok: true, drill: r.value, cached: false, model: r.model } : r;
     },
     async teammateSummary(d, i) {
       const dir = stateOf(d);

@@ -1,8 +1,9 @@
 // #206: the incident drill's bridge kind (docs/contracts/agent-bridge.md §5 "Drill"). `checkDrill` holds a
 // planted bug to its file: a small patch of a real range that changes it, a bug range inside what the patch
-// put there, plain bounded text and three hints. The bridge plants one through the same consent, cache, cap
-// and one-retry path as the other kinds, from recorded responses only (test/fixtures/agent/drill-*.json).
-import { readdirSync } from 'node:fs';
+// put there, plain bounded text and three hints. The bridge plants one through the same consent, cap and
+// one-retry path as the other kinds but never caches it (its planted lines stay in memory), from recorded
+// responses only (test/fixtures/agent/drill-*.json).
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createBridge, type BridgeDeps } from '../src/agent/bridge.js';
@@ -16,6 +17,15 @@ import { agentHome, fakeExec, recording, SAMPLE_LINES, SAMPLE_PATH } from './fix
 const AKIA = `AKIA${'Q'.repeat(16)}`;
 const ok = (recording('drill-ok').result as { structured_output: AgentDrill }).structured_output;
 const file = { lines: SAMPLE_LINES };
+/** Every file under `dir`, recursively, whose text holds one of `lines` (as written, or JSON-escaped). */
+function holding(dir: string, lines: readonly string[]): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return holding(p, lines);
+    const t = e.isFile() ? readFileSync(p, 'utf8') : '';
+    return lines.some((l) => t.includes(l) || t.includes(JSON.stringify(l).slice(1, -1))) ? [p] : [];
+  });
+}
 const input = (o: Partial<DrillInput> = {}): DrillInput => ({ fileId: 'f_0123456789ab', path: SAMPLE_PATH, blobSha: 'a'.repeat(40), lines: SAMPLE_LINES, round: 0, ...o });
 
 describe('checkDrill', () => {
@@ -66,19 +76,22 @@ describe('the bridge\'s drill kind', () => {
     return { bridge: createBridge(deps), dir, fake };
   }
 
-  it('plants a checked bug, cached under drill.1, with the file fenced on stdin and the drill schema', async () => {
+  it('plants a checked bug with the file fenced on stdin and the drill schema, and never caches it: the planted lines stay in memory (Qodo 60d23a63)', async () => {
     const { bridge, dir, fake } = await setup(['drill-ok']);
     const r = await bridge.drillPlan(dir, input());
     expect(r).toMatchObject({ ok: true, cached: false, drill: ok });
     expect(fake.calls).toHaveLength(1);
     expect(fake.calls[0]!.opts.input).toContain(`<file path="${SAMPLE_PATH}"`);
     expect(fake.calls[0]!.args.join(' ')).toContain('"hints"');
-    expect(readdirSync(join(dir, 'agent-cache', 'drill'))).toHaveLength(1);
-    expect(await bridge.drillPlan(dir, input())).toMatchObject({ ok: true, cached: true });
-    expect(fake.calls).toHaveLength(1);
-    // A new round is a new bug.
-    await bridge.drillPlan(dir, input({ round: 1 }));
+    // Nothing under the state dir holds the planted lines: no agent-cache/drill, and no other file names them.
+    expect(() => readdirSync(join(dir, 'agent-cache', 'drill'))).toThrow();
+    expect(holding(dir, ok.patch.lines)).toEqual([]);
+    // Every drill is a fresh call, the same ask too.
+    expect(await bridge.drillPlan(dir, input())).toMatchObject({ ok: true, cached: false });
     expect(fake.calls).toHaveLength(2);
+    await bridge.drillPlan(dir, input({ round: 1 }));
+    expect(fake.calls).toHaveLength(3);
+    expect(holding(dir, ok.patch.lines)).toEqual([]);
   });
 
   it('a bug outside its patch, or a patch too big, gets the one retry, then invalid-output; nothing cached', async () => {
