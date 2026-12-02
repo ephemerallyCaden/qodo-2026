@@ -21,44 +21,53 @@ Commet is a local-first, pixel-art 3D map of your codebase, for developers whose
 
 ## Getting started
 
-Requires Node 20.19+, npm, git and a browser with WebGL.
+Requires Node 20.19+, npm, git and a browser with WebGL. In any git clone with full history, run:
 
 ```sh
-git clone https://github.com/ephemerallyCaden/qodo-2026.git commet
-cd commet
-npm ci
-npm run build
-alias commet="node $PWD/dist/cli.js"
+npx github:ephemerallyCaden/qodo-2026
 ```
 
-Then map any git repository with full history:
-
-```sh
-cd path/to/your-repo
-commet scan
-commet open
-```
-
-`commet scan` prints what it found (commits by author class, agent sessions, planets and their health) and ends with:
+npx fetches Commet from this repository and builds it (about a minute the first time). Then the guided start checks the repo, scans it, asks two questions and opens the map. A first run on a small repo looks like this:
 
 ```text
-snapshot written to <git-common-dir>/commet/snapshot.json (…)
-layout written to <git-common-dir>/commet/layout.json (…)
-```
-
-`commet open` starts the view on a free port and opens your browser:
-
-```text
+Commet maps this repo from its local git history and your agents' session logs; nothing leaves this machine.
+Scanning main at 77f8016 (the last 24 months)…
+src holds 53% of the code.
+Use src as the system root? [Y/n/other]
+roots: src (saved; change with --root <dir>, --no-root or `commet scan --ask`)
+Scanned 6 files and 2 commits: 4 planets, 0 agent sessions (the full summary: `commet scan`).
+Agent hooks keep the map current after each commit and merge, and record which lines your agent's edits add,
+as hashes only. They would write:
+  <git-common-dir>/hooks/post-commit: new hook
+  <git-common-dir>/hooks/post-merge: new hook
+  .claude/settings.local.json (this worktree): new file with one PostToolUse hook; every other setting stays
+Install the agent hooks? [y/N/show] y
+hooks: installed; undo with `commet hook remove`
+AI features (quizzes, summaries): off for now; turn them on later in the view.
+Your repo is a star system now: opening the map…
 Commet is open at http://127.0.0.1:<port>/#t=<token>
 Watching HEAD and branches: a commit, checkout, merge, rebase or fetch rescans, and the view follows.
 Serving on 127.0.0.1 only. Press Ctrl+C to stop.
 ```
 
-- At a terminal, the first scan suggests your main code folder (such as `src`) and asks you to confirm it. Its subfolders become the inner planets. `--root <dir>` or `--no-root` sets it without asking.
+- **The two questions.** The main code folder: its subfolders become the inner planets. The agent hooks: git hooks that rescan after each commit and merge, and a Claude Code hook that records edit hashes. `show` prints the hooks' exact text first. The answers are saved in `.git/commet/`, so the next run skips straight to the map.
+- `--yes` takes every default: the suggested folder, and no hooks. Without a terminal nothing is asked, and each line says what was used and how to change it.
+- `--no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port. Ctrl+C stops the server.
+- Outside a repo, in a repo with no commits, or in a shallow clone (exit 3: run `git fetch --unshallow`), it says what to do and writes nothing.
 - A first run fogs every change you didn't provably write. `commet chart baseline` marks everything up to HEAD as read, so only later changes are fogged; `commet chart baseline --undo` takes it back.
 - Drones come from the Claude Code session logs on this machine (`~/.claude`, or `CLAUDE_CONFIG_DIR`). A fresh clone of someone else's repo has none, so it shows no drones and every commit as unknown.
-- Shallow clones are refused with exit code 3. Run `git fetch --unshallow` first.
-- `commet open --no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port.
+- Hooks installed from an npx run call npx's copy of Commet. If npx's cache is cleared they do nothing (commits are never blocked) until you run `commet hook install` again.
+
+To work on Commet itself, run it from a checkout:
+
+```sh
+git clone https://github.com/ephemerallyCaden/qodo-2026.git commet
+cd commet
+npm ci                 # also builds dist/
+alias commet="node $PWD/dist/cli.js"
+```
+
+`commet scan` and `commet open` still run the two halves on their own.
 
 Nothing leaves your machine. Commet reads local git history and agent logs, writes only to `.git/commet/` (and to your hooks, if you install them), and has no telemetry ([Privacy](#privacy)).
 
@@ -88,6 +97,7 @@ https://github.com/user-attachments/assets/dc3eb9dd-2d00-4539-a404-69b487d5cfdb
 
 | Command | What it does |
 |---|---|
+| `commet [--yes] [--port <n>] [--no-open]` | The guided start: checks the repo, scans, asks its two questions once, and opens the map. Also takes the scan's options. |
 | `commet scan [--window <months>] [--with-qodo] [--root <dir>] [--out <file>]` | Reads git history and agent logs, writes `snapshot.json` and `layout.json` to `.git/commet/`. The same repo and logs always give byte-identical output. |
 | `commet open [--port <n>] [--no-open]` | Serves the view on 127.0.0.1 and rescans after each commit, checkout, merge, rebase or fetch. |
 | `commet chart status` | Lists each planet's files by fog level, with its mastery %. |
