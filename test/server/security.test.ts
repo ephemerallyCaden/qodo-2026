@@ -266,6 +266,7 @@ describe('R14 server on a real socket', () => {
         ['POST', API.debris, 405], ['PUT', API.debris, 405], ['DELETE', API.debris, 405], ['POST', API.debrisDetail, 405], ['DELETE', API.debrisDetail, 405],
         ['GET', `${API.debrisDetail}/`, 404], ['GET', `${API.debris}/x_0123456789ab`, 404],
         ['POST', API.tour, 405], ['DELETE', API.tour, 405], ['GET', API.tourSeen, 405], ['PUT', API.tourSeen, 405], ['GET', `${API.tour}/`, 404],
+        ['POST', API.notices, 405], ['DELETE', API.notices, 405], ['GET', API.noticesSet, 405], ['PUT', API.noticesSet, 405], ['GET', `${API.notices}/`, 404],
       ];
       for (const [method, path, status] of cases) expect((await api(path, {}, method)).status, `${method} ${path}`).toBe(status);
       // Every registered route takes exactly its one method.

@@ -98,6 +98,19 @@ describe('the notice (#213 AC 2)', () => {
     expect(el.hidden).toBe(true);
   });
 
+  it('offers "don\'t offer again" where the switch can be kept, which closes it and turns the offers off (#213 AC 2: "you can turn it off")', () => {
+    const n = new DebriefNotice();
+    let asked = 0, off = 0;
+    n.onDebrief = () => { asked++; };
+    n.show('x', { onOff: () => { off++; } });
+    const el = n.element as unknown as FakeEl;
+    expect(el.all().filter((c) => c.tag === 'button').map((b) => b.textContent)).toEqual(['debrief it', 'not now', "don't offer again"]);
+    el.button("don't offer again")!.click();
+    expect([n.open, asked, off]).toEqual([false, 0, 1]);
+    n.show('x'); // a page that can't keep it: no switch
+    expect(el.all().filter((c) => c.tag === 'button').map((b) => b.textContent)).toEqual(['debrief it', 'not now']);
+  });
+
   it('"not now" only closes it, starting nothing', () => {
     const n = new DebriefNotice();
     let asked = 0;

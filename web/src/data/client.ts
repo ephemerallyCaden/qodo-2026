@@ -13,6 +13,7 @@ import type { CrewDetailResult, CrewView } from '../../../src/core/contract/crew
 import type { DebrisDetailResult, DebrisId, DebrisView } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
+import type { NoticesView } from '../../../src/core/contract/notices.js';
 import type { TourView } from '../../../src/core/contract/tour.js';
 import type { ChainAnswerBody, ChainAnswerResult, ChainStartBody, ChainStartResult } from '../../../src/core/contract/chain.js';
 import type { QuizAnswerBody, QuizAnswerResult, QuizFileResult, QuizFlagBody, QuizFlagResult, QuizStartBody, QuizStartResult } from '../../../src/core/contract/quiz.js';
@@ -22,7 +23,7 @@ import { checkCoChange } from '../cochange/check.js';
 import { checkImports } from '../connections/check.js';
 import { checkCrew, checkCrewDetail, checkSummaryResult } from '../crew/check.js';
 import { checkDebris, checkDebrisDetail } from '../debris/check.js';
-import { checkDroneDetail, checkDrones } from '../drones/check.js';
+import { checkDroneDetail, checkDrones, checkNotices, checkNoticesResult } from '../drones/check.js';
 import { checkDaily, checkQuizAnswer, checkQuizFile, checkQuizFlag, checkQuizStart } from '../mission/check.js';
 import { checkBeaconResult, checkBeacons } from '../model/beacons.js';
 import { checkChartResult, checkDiff, checkFog, checkLayout, checkTreeSource, checkUnseen, type Checked } from '../model/validate.js';
@@ -113,6 +114,10 @@ export interface DataClient {
   tour?(): Promise<TourView | null>;
   /** Onboarding O5: records that the tour was seen (it ended, finished or skipped); null as for `tour`, a refusal thrown. */
   tourSeen?(): Promise<TourView | null>;
+  /** #213 AC 2: whether new agent sessions are offered for a debrief; null from a server that keeps no such switch (501). */
+  notices?(): Promise<NoticesView | null>;
+  /** #213 AC 2: switches that offer on or off (kept in notices.json); null as for `notices`, a refusal thrown. */
+  setNotices?(debrief: boolean): Promise<NoticesView | null>;
   /** #203: missions. Absent where there is no quiz (the dev fixtures): the view says missions need `commet open`. */
   quiz?: QuizClient;
   /** #206: incident drills. Absent where there are none (the dev fixtures). */
@@ -250,6 +255,21 @@ export function serverClient(token: string): DataClient {
       const r = parseChecked(got.text, 'tour answer', API.tourSeen, checkTourResult);
       if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
       return r.tour;
+    },
+    // #213 AC 2: the debrief notice's switch, time-boxed like the tour's flag; a server without it (501) answers null
+    notices: async () => {
+      const got = await tourRequest(API.notices);
+      if (!got || got.status === 501) return null;
+      if (got.status !== 200) throw httpError(API.notices, got.status, got.text);
+      return parseChecked(got.text, 'notice settings', API.notices, checkNotices);
+    },
+    setNotices: async (debrief) => {
+      const got = await tourRequest(API.noticesSet, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ debrief }) });
+      if (!got || got.status === 501) return null;
+      if (got.status !== 200 && got.status !== 400) throw httpError(API.noticesSet, got.status, got.text);
+      const r = parseChecked(got.text, 'notice settings answer', API.noticesSet, checkNoticesResult);
+      if (!r.ok) throw new ViewError(`${API.noticesSet} refused the write.`, [r.error]);
+      return r.notices;
     },
     daily: async () => parseChecked(await get(DAILY_API), 'daily mission', DAILY_API, checkDaily),
     drill: {

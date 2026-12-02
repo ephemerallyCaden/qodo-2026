@@ -95,3 +95,28 @@ describe('serverClient: the first-run tour\'s flag (onboarding O5)', () => {
     await expect(c.tourSeen!()).rejects.toMatchObject({ detail: ['state error: .git/commet/tour.json is unreadable (not JSON)'] });
   });
 });
+
+describe('serverClient: the debrief notice\'s switch (#213 AC 2)', () => {
+  it('reads the switch and turns it off with exactly {"debrief":false}; a 501 answers null, its body read', async () => {
+    const calls = fakeFetch((url) => (url === API.notices ? new Response(JSON.stringify({ schemaVersion: 'notices.1', debrief: true }), { status: 200 })
+      : new Response(JSON.stringify({ ok: true, notices: { schemaVersion: 'notices.1', debrief: false } }), { status: 200 })));
+    const c = serverClient(TOKEN);
+    expect(await c.notices!()).toEqual({ schemaVersion: 'notices.1', debrief: true });
+    expect(await c.setNotices!(false)).toEqual({ schemaVersion: 'notices.1', debrief: false });
+    expect(calls.map((x) => [x.url, x.init.method ?? 'GET', x.init.body ?? null])).toEqual([[API.notices, 'GET', null], [API.noticesSet, 'POST', '{"debrief":false}']]);
+    const answers: Response[] = [];
+    fakeFetch(() => { const r = new Response(JSON.stringify({ error: 'notices state not available' }), { status: 501 }); answers.push(r); return r; });
+    const off = serverClient(TOKEN);
+    expect(await off.notices!()).toBeNull();
+    expect(await off.setNotices!(false)).toBeNull();
+    expect(answers.map((r) => r.bodyUsed)).toEqual([true, true]);
+  });
+
+  it('refuses an answer of another shape, and says a refused write or a failure', async () => {
+    fakeFetch((url) => (url === API.notices ? new Response(JSON.stringify({ schemaVersion: 'notices.1', debrief: 'no' }), { status: 200 })
+      : new Response(JSON.stringify({ ok: false, error: 'not a notices action' }), { status: 400 })));
+    const c = serverClient(TOKEN);
+    await expect(c.notices!()).rejects.toBeInstanceOf(ViewError);
+    await expect(c.setNotices!(false)).rejects.toMatchObject({ detail: ['not a notices action'] });
+  });
+});

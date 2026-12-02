@@ -87,7 +87,7 @@ function deferred<T>() {
 }
 
 /** runLive against fakes: `layouts` and `fogs` answer each request in turn (a function may wait or throw). */
-async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
+async function live(first: { layout: LayoutV1; fog: FogView | Error; client?: Partial<DataClient> }) {
   let head: string = first.layout.source.head;
   const layouts: (() => Promise<LayoutV1>)[] = [async () => first.layout];
   /** Answers for the drone view, in turn; with none queued, an empty one of the layout's head. */
@@ -122,6 +122,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     cochange: () => { coCalls++; return (coAnswers.shift() ?? (async () => coAt(head)))(); },
     files: async () => ({ head, dirs: [], files: [] }),
     imports: async () => ({ schemaVersion: 'imports.1', head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
+    ...first.client,
   };
   let model: SystemModel | null = null;
   const view = {
@@ -534,7 +535,7 @@ describe('drones in live mode (#80)', () => {
 describe('the debrief notice waits out the help legend and the tour, which it would cover (#213)', () => {
   const [a] = miniLayout.planets.map((p) => p.dirId);
   /** The notice's element as DebriefNotice finds it by id; its text and buttons are made with document.createElement. */
-  type Fake = { textContent: string; hidden: boolean; children: Fake[] };
+  type Fake = { textContent: string; className: string; hidden: boolean; children: Fake[] };
   let notice: Fake;
   beforeEach(() => {
     const el = () => ({ textContent: '', className: '', type: '', hidden: true, children: [] as Fake[],
@@ -546,8 +547,8 @@ describe('the debrief notice waits out the help legend and the tour, which it wo
   });
   const offered = () => !notice.hidden && notice.children[0]?.textContent.startsWith('A new claude-code session changed files on ');
   /** Live mode whose next drone refresh brings a session it hasn't drawn (the first load drew none). */
-  const withNewSession = async () => {
-    const l = await live({ layout: miniLayout, fog: fogAt(HEAD) });
+  const withNewSession = async (client: Partial<DataClient> = {}) => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), client });
     // what the tour's card avoids reads the label canvas: none laid out here
     Object.assign(l.view.labels, { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } });
     const arrive = async () => {
@@ -558,6 +559,17 @@ describe('the debrief notice waits out the help legend and the tour, which it wo
     };
     return { l, arrive, legend: onboarding.legends.at(-1)!, card: () => onboarding.cards.at(-1)! };
   };
+
+  it("offers nothing when the repo's stored switch says off, and offers \"don't offer again\" only where the switch is kept (#213 AC 2)", async () => {
+    const off = await withNewSession({ notices: async () => ({ schemaVersion: 'notices.1', debrief: false }), setNotices: async () => null });
+    await off.arrive();
+    expect(offered()).toBe(false);
+    expect(off.l.status.some((t) => t.startsWith('A new'))).toBe(false);
+    const on = await withNewSession({ notices: async () => ({ schemaVersion: 'notices.1', debrief: true }), setNotices: async () => ({ schemaVersion: 'notices.1', debrief: false }) });
+    await on.arrive();
+    expect(offered()).toBe(true);
+    expect(notice.children.find((c) => c.className === 'actions')?.children.map((b) => b.textContent)).toEqual(['debrief it', 'not now', "don't offer again"]);
+  });
 
   it('holds it while the legend is open and shows it once the legend closes', async () => {
     const { l, arrive, legend } = await withNewSession();

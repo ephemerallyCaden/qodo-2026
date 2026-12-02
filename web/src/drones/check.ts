@@ -3,6 +3,7 @@
 // a session's detail (#148).
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import { droneDetailProblems } from '../../../src/core/drone-detail-check.js';
+import { asNoticesView, type NoticesResult, type NoticesView } from '../../../src/core/contract/notices.js';
 import type { Checked } from '../model/validate.js';
 import { isSha } from '../../../src/core/sha.js';
 
@@ -74,4 +75,22 @@ export function checkDrones(v: unknown): Checked<DroneView> {
   if (typeof v['needsRescan'] !== 'boolean') errors.push('needsRescan must be a boolean');
   else if (v['needsRescan'] && homed > 0) errors.push('needsRescan means no session has a home');
   return errors.length === 0 ? { ok: true, value: v as unknown as DroneView } : refused(errors);
+}
+
+/** #213 AC 2: the debrief notice's switch as the server answers it (contract/notices.ts), exactly its keys. */
+export function checkNotices(v: unknown): Checked<NoticesView> {
+  const n = asNoticesView(v);
+  return n ? { ok: true, value: n } : { ok: false, errors: ['expected { schemaVersion: "notices.1", debrief: true or false }'] };
+}
+
+/** #213 AC 2: the answer to switching it: the stored view, or a fixed refusal. */
+export function checkNoticesResult(v: unknown): Checked<NoticesResult> {
+  if (!isObj(v)) return { ok: false, errors: ['expected an object'] };
+  const keys = Object.keys(v).sort().join(',');
+  if (v['ok'] === true && keys === 'notices,ok') {
+    const n = asNoticesView(v['notices']);
+    return n ? { ok: true, value: { ok: true, notices: n } } : { ok: false, errors: ['notices: expected { schemaVersion: "notices.1", debrief: true or false }'] };
+  }
+  if (v['ok'] === false && keys === 'error,ok' && typeof v['error'] === 'string') return { ok: true, value: { ok: false, error: v['error'] } };
+  return { ok: false, errors: ['expected { ok: true, notices } or { ok: false, error }'] };
 }

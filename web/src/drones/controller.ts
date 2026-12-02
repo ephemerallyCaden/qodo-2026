@@ -43,6 +43,11 @@ export interface DronesHost {
   helpOpen(): boolean;
   /** #213: whether a tour card (`#tour`) is open; the notice never covers it. */
   tourOpen(): boolean;
+  /**
+   * #213 AC 2: keeps "don't offer again" for the next launches (`POST /api/notices-set`): true once it's kept. Absent
+   * where nothing can keep it (the demo, the dev fixtures): the notice then has no such button.
+   */
+  turnOffNotices?(): Promise<boolean>;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -81,6 +86,8 @@ export class Drones {
   private pending: DroneSession | null = null;
   /** #213: the session the notice on show offers (stale once it's dismissed: the notice is then not open). */
   private offered: DroneSession | null = null;
+  /** #213 AC 2: whether new sessions are offered at all (the stored switch, `setNoticesOn`; "don't offer again"). */
+  private noticesOn = true;
   private readonly notice: DebriefNotice;
 
   constructor(private readonly host: DronesHost, notice?: DebriefNotice) {
@@ -176,17 +183,34 @@ export class Drones {
     this.marksChanged();
   }
 
+  /** #213 AC 2: the stored switch (`GET /api/notices`): off, no new session is offered. */
+  setNoticesOn(on: boolean): void {
+    this.noticesOn = on;
+    if (!on) this.pending = null;
+  }
+
+  /** #213 AC 2: "don't offer again": off at once for this visit, and kept by the host for the next launches. */
+  private async turnOffNotices(): Promise<void> {
+    this.setNoticesOn(false);
+    this.offered = null;
+    let kept = false;
+    try { kept = (await this.host.turnOffNotices?.()) === true; } catch { kept = false; }
+    this.host.announce(kept ? 'new agent sessions are no longer offered for a debrief; each drone\'s panel still has its debrief'
+      : 'new sessions won\'t be offered for a debrief this visit, but the choice couldn\'t be kept for the next launch');
+  }
+
   /** #213: shows a held notice once no mission, help legend or tour card is open (call it when one closes). */
   offerHeld(): void {
     const s = this.pending;
     if (!s) return;
+    if (!this.noticesOn) { this.pending = null; return; }
     if (!noticeAllowed({ missionOpen: this.host.missionOpen(), helpOpen: this.host.helpOpen(), tourOpen: this.host.tourOpen() })) return;
     this.pending = null;
     if (!this.data?.sessions.some((x) => x.key === s.key)) return; // gone with a rescan meanwhile
     const text = noticeText(s, this.homeName(s));
     this.notice.onDebrief = () => this.debriefOffered(s.key);
     try {
-      this.notice.show(text);
+      this.notice.show(text, this.host.turnOffNotices ? { onOff: () => void this.turnOffNotices() } : {});
     } catch {
       return; // a page that can't show it (no document): the offer is just not made, and never blocks the drones
     }

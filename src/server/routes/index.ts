@@ -14,6 +14,7 @@ import { drill } from './drill.js';
 import { drones } from './drones.js';
 import { events } from './events.js';
 import { imports } from './imports.js';
+import { notices } from './notices.js';
 import { quiz } from './quiz.js';
 import type { Feature, Route, ServerParts, WireContext } from './route.js';
 import { state } from './state.js';
@@ -34,6 +35,7 @@ export const FEATURES = [
   diff,
   agent,
   tour,
+  notices,
   quiz,
   chain,
   drill,

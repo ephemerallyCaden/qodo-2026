@@ -1,9 +1,10 @@
 // The debrief notice (#213 AC 2): a small, dismissable offer to debrief a new agent session of yours, shown
 // at most once per session (only one first drawn after a rescan) and never while a mission, the help legend or
 // a tour card is open (it's held, and shown once they close: it would cover the last two). It never
-// takes the keyboard (it's said once instead). There's no "don't offer again": `commet open` serves each launch
-// on a new port, so a browser-kept switch wouldn't hold for the repo, and the offer is rare enough without one
-// (the lead, 2026-12-02). Crisp DOM outside the pixel pass, every string set with textContent.
+// takes the keyboard (it's said once instead). "don't offer again" turns the offers off (#213 AC 2: "you can turn
+// it off"): `commet open` serves each launch on a new port, so the switch is kept in the repo's own state
+// (`notices.json`, as the tour's seen flag), and offered only where the page can keep it. Crisp DOM outside the
+// pixel pass, every string set with textContent.
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -42,14 +43,18 @@ export class DebriefNotice {
   get element(): HTMLElement { return this.root; }
   get open(): boolean { return this.el !== null && !this.el.hidden; }
 
-  show(text: string): void {
+  /** `onOff`: told on "don't offer again" (only where the switch can be kept; without it, no such button). */
+  show(text: string, o: { onOff?: () => void } = {}): void {
     const go = el('button', 'debrief it', 'yes');
     const later = el('button', 'not now');
-    for (const b of [go, later]) b.type = 'button';
+    const never = o.onOff ? el('button', "don't offer again") : null;
+    for (const b of [go, later, never]) if (b) b.type = 'button';
     go.addEventListener('click', () => { this.hide(); this.onDebrief(); });
     later.addEventListener('click', () => this.hide());
+    const off = o.onOff;
+    if (never && off) never.addEventListener('click', () => { this.hide(); off(); });
     const actions = el('div', undefined, 'actions');
-    actions.append(go, later);
+    actions.append(go, later, ...(never ? [never] : []));
     this.root.replaceChildren(el('p', text), actions);
     this.root.hidden = false;
   }

@@ -47,12 +47,13 @@ const [F1, F2] = miniFog.files.map((f) => f.fileId) as [FileId, FileId];
 const fogWith = (levels: Partial<Record<FileId, 'fogged' | 'haze' | 'clear'>>): FogView =>
   ({ ...miniFog, files: miniFog.files.map((f) => ({ ...f, state: levels[f.fileId] ?? 'fogged' })) });
 
-/** A notice that records what it was asked to show. */
+/** A notice that records what it was asked to show, and the "don't offer again" it was given. */
 class FakeNotice {
   shownText: string[] = [];
   open = false;
   onDebrief = () => {};
-  show(t: string) { this.shownText.push(t); this.open = true; }
+  onOff: (() => void) | null = null;
+  show(t: string, o: { onOff?: () => void } = {}) { this.shownText.push(t); this.open = true; this.onOff = o.onOff ?? null; }
   hide() { this.open = false; }
 }
 
@@ -74,6 +75,9 @@ describe('the debrief through the drone controller', () => {
   let detailHold: Promise<void>[];
   let detailAsked: string[];
   let said: string[];
+  /** The switch's writes (#213 AC 2), and what the next one answers. */
+  let switched: boolean[];
+  let switchAnswer: () => Promise<boolean>;
   const refresh = async (v: DroneView) => { current = v; await ctl.refresh(head); };
   const open = (s: DroneSession) => { view.selectedDrone = s.key; (ctl as unknown as { showPanel(s: DroneSession): void }).showPanel(s); };
   const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -90,6 +94,8 @@ describe('the debrief through the drone controller', () => {
     detailHold = [];
     detailAsked = [];
     said = [];
+    switched = [];
+    switchAnswer = async () => true;
     missionOpen = false;
     helpOpen = false;
     tourOpen = false;
@@ -107,7 +113,8 @@ describe('the debrief through the drone controller', () => {
       },
     };
     ctl = new Drones({ view, client: client as never, announce: (t) => said.push(t), redraw: () => {}, release: () => {}, others: () => [], hudBottom: () => 0,
-      debrief: (t) => started.push(t), fog: () => fog, missionOpen: () => missionOpen, helpOpen: () => helpOpen, tourOpen: () => tourOpen }, notice as never);
+      debrief: (t) => started.push(t), fog: () => fog, missionOpen: () => missionOpen, helpOpen: () => helpOpen, tourOpen: () => tourOpen,
+      turnOffNotices: () => { switched.push(false); return switchAnswer(); } }, notice as never);
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -183,6 +190,42 @@ describe('the debrief through the drone controller', () => {
     ctl.holdNotice();
     ctl.offerHeld();
     expect(notice.open).toBe(false); // a dismissed offer never comes back
+  });
+
+  it('"don\'t offer again" turns the offers off, kept by the host; a later new session is never offered (#213 AC 2, Qodo fbd14162)', async () => {
+    await refresh(miniDrones);
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    expect(notice.onOff).not.toBeNull();
+    notice.onOff!();
+    await settle();
+    expect(switched).toEqual([false]);
+    expect(said.at(-1)).toBe('new agent sessions are no longer offered for a debrief; each drone\'s panel still has its debrief');
+    const NEWER = { ...NEW, key: 's_eeeeeeeeeeee' as DroneSession['key'], endedAt: '2026-10-06T10:00:00Z' };
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW, NEWER] });
+    expect(notice.shownText).toHaveLength(1);
+  });
+
+  it('offers nothing once the stored switch says off, and offers again once it says on', async () => {
+    ctl.setNoticesOn(false);
+    await refresh(miniDrones);
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    expect(notice.shownText).toEqual([]);
+    ctl.setNoticesOn(true);
+    const NEWER = { ...NEW, key: 's_eeeeeeeeeeee' as DroneSession['key'], endedAt: '2026-10-06T10:00:00Z' };
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW, NEWER] });
+    expect(notice.shownText).toHaveLength(1);
+  });
+
+  it('says so when the switch could not be kept, and stops offering for this visit anyway', async () => {
+    switchAnswer = async () => { throw new Error('disk full'); };
+    await refresh(miniDrones);
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW] });
+    notice.onOff!();
+    await settle();
+    expect(said.at(-1)).toBe('new sessions won\'t be offered for a debrief this visit, but the choice couldn\'t be kept for the next launch');
+    const NEWER = { ...NEW, key: 's_eeeeeeeeeeee' as DroneSession['key'], endedAt: '2026-10-06T10:00:00Z' };
+    await refresh({ ...miniDrones, sessions: [...miniDrones.sessions, NEW, NEWER] });
+    expect(notice.shownText).toHaveLength(1);
   });
 
   it('"debrief it" re-checks that the session is still drawn, and a rescan without it takes the notice down (Qodo da8f0243)', async () => {

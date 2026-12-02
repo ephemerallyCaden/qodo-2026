@@ -19,7 +19,8 @@ import type { LayoutV1 } from './layout.js';
  * CrewDetailQuery. `debris` (R13) is the debris view (GET) and `debrisDetail` one piece's panel: see
  * DebrisDetailQuery. `imports` (#212, U14) is the import view behind the connections panel (GET). `tour`
  * (onboarding O5) says whether this repo's first-run tour was seen (GET), and `tourSeen` records that it was
- * (POST a TourSeenAction, JSON body; contract/tour.ts).
+ * (POST a TourSeenAction, JSON body; contract/tour.ts). `notices` (#213) says whether the debrief notice is offered
+ * (GET), and `noticesSet` switches it on or off (POST a NoticesAction, JSON body; contract/notices.ts).
  */
 export const API = {
   snapshot: '/api/snapshot',
@@ -41,6 +42,8 @@ export const API = {
   diff: '/api/diff',
   tour: '/api/tour',
   tourSeen: '/api/tour-seen',
+  notices: '/api/notices',
+  noticesSet: '/api/notices-set',
 } as const;
 
 /** The per-launch secret goes in this header. The opened URL carries it in the fragment (`#t=<token>`), which browsers never send to the server. */
