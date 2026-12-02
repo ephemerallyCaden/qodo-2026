@@ -107,10 +107,11 @@ function fakeQuiz(start?: QuizStartResult) {
 
 function hostWith(quiz: QuizClient | undefined, consent = true) {
   const said: string[] = [];
-  const host: MissionHost & { said: string[]; refreshed: number; released: number } = {
-    quiz, said, refreshed: 0, released: 0,
+  const host: MissionHost & { said: string[]; refreshed: number; released: number; passes: unknown[][]; closes: number } = {
+    quiz, said, refreshed: 0, released: 0, passes: [], closes: 0,
     head: () => HEAD, ensureConsent: async () => consent,
     refreshFog: async () => { host.refreshed++; }, announce: (t) => { said.push(t); }, release: () => { host.released++; },
+    passed: (t, cleared) => { host.passes.push([t, cleared]); }, closed: () => { host.closes++; },
   };
   return host;
 }
@@ -156,10 +157,13 @@ describe('the mission panel (#203)', () => {
     }
     expect(root.byClass('win')[0]!.textContent).toBe('Fog cleared over aa/one.ts');
     expect(host.refreshed).toBe(1); // the fog is refetched once, on the pass
+    // #213: told once of the pass, with what it started on and what it cleared (a debrief's drone takes its mark)
+    expect(host.passes).toEqual([[{ mode: 'file', fileId: FILE, path: PATH }, [FILE]]]);
     expect(dots('right')).toBeGreaterThanOrEqual(3);
     // Close hands focus back to what started it.
     button('done')!.fire('click');
     expect(root.hidden).toBe(true);
+    expect(host.closes).toBe(1); // #213: a held debrief notice may show now
     expect(doc.activeElement).toBe(opener);
     expect(f.calls.filter((c) => c === 'file')).toHaveLength(1); // the file is fetched once per mission
   });

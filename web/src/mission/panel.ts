@@ -27,6 +27,10 @@ export interface MissionHost {
   announce(text: string): void;
   /** Hands keyboard focus back to the 3D view when what started the mission is gone. */
   release(): void;
+  /** #213: told once a mission passes, after the fog is refetched (a debrief's drone takes its mark). */
+  passed?(target: MissionTarget, cleared: readonly FileId[]): void;
+  /** #213: told when the panel closes (a held debrief notice may show then: it never interrupts a mission). */
+  closed?(): void;
 }
 
 interface Feedback { r: Extract<QuizAnswerResult, { ok: true }>; q: QuestionView }
@@ -184,6 +188,7 @@ export class MissionPanel {
     this.openerAt = null;
     if (back) back.focus({ preventScroll: true });
     else this.host.release();
+    this.host.closed?.();
   }
 
   private async answer(q: QuestionView, response: { choice: number } | { line: number }): Promise<void> {
@@ -209,6 +214,7 @@ export class MissionPanel {
       if (r.done?.passed) {
         await this.host.refreshFog();
         if (gen !== this.gen) return;
+        if (this.target) this.host.passed?.(this.target, r.done.cleared);
       }
       this.host.announce(`${r.correct ? 'Right.' : 'Not quite.'} ${r.explanation}`);
       this.show({ kind: 'question', q, feedback: { r, q } });
