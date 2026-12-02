@@ -8,6 +8,8 @@ import './demo.css';
 import '../agent/consent.css';
 import '../mission/mission.css';
 import type { RenderInput } from '../../../src/core/contract/api.js';
+import { recordedAgentClient } from '../agent/client.js';
+import { setAgentClient } from '../agent/consent.js';
 import { ViewError } from '../data/client.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
