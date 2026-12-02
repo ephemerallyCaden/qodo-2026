@@ -80,4 +80,6 @@ export function sectionTitle(s: DiffView['sections'][number]): string {
 export const fogKey = (fog: FogView): string => [fog.head, fog.baseline ?? '', String(fog.charted),
   fog.files.map((f) => `${f.fileId}:${f.state}:${f.since ?? ''}:${f.reasons.join('+')}`).join(','),
   fog.planets.map((p) => `${p.dirId}:${p.fogged}/${p.haze}/${p.clear}/${p.total}`).join(','),
-  `${fog.star.fogged}/${fog.star.haze}/${fog.star.clear}/${fog.star.total}`].join('|');
+  `${fog.star.fogged}/${fog.star.haze}/${fog.star.clear}/${fog.star.total}`,
+  // #210: the "start here" lists the panel shows (within one head they follow the levels; this keeps the key exact)
+  [...fog.mastery.planets, fog.mastery.star].map((b) => `${b.weight}/${b.clearWeight}:${b.start.map((f) => f.fileId).join('+')}`).join(',')].join('|');

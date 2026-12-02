@@ -4,6 +4,7 @@
 import type { ChartResult, DiffResult, UnseenResult } from '../../../src/core/contract/api.js';
 import { FOG_LEVELS, type FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
+import { MASTERY } from '../../../src/core/mastery.js';
 import type { TreeSource } from '../tree/model.js';
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -204,7 +205,51 @@ export function checkFog(v: unknown): Checked<FogView> {
   });
   const star = c.obj(f['star'], 'fog.star');
   if (star) c.counts(star, 'fog.star');
+  mastery(c, f);
   return c.result(v);
+}
+
+/** #210: a body's mastery by weight: its weights, the clear files' share at most the whole, and its "start here" files. */
+function bodyMastery(c: Checker, v: unknown, at: string): void {
+  const o = c.obj(v, at);
+  if (!o) return;
+  c.int(o['weight'], `${at}.weight`);
+  c.int(o['clearWeight'], `${at}.clearWeight`);
+  if (typeof o['weight'] === 'number' && typeof o['clearWeight'] === 'number' && o['clearWeight'] > o['weight']) c.fail(`${at}.clearWeight`, 'must not exceed weight');
+  const start = c.arr(o['start'], `${at}.start`);
+  if (start.length > MASTERY.start) c.fail(`${at}.start`, `must hold at most ${MASTERY.start} files`);
+  start.forEach((x, i) => {
+    const s = c.obj(x, `${at}.start[${i}]`);
+    if (!s) return;
+    c.str(s['fileId'], `${at}.start[${i}].fileId`, 'f_');
+    c.str(s['path'], `${at}.start[${i}].path`);
+    c.oneOf(s['state'], `${at}.start[${i}].state`, ['fogged', 'haze']);
+    c.int(s['weight'], `${at}.start[${i}].weight`, 1);
+  });
+}
+
+/** #210: the fog's mastery block: one weight per file of `files` and one body per planet of `planets`, each in the same order, and the star's. */
+function mastery(c: Checker, f: Obj): void {
+  const m = c.obj(f['mastery'], 'fog.mastery');
+  if (!m) return;
+  const files = Array.isArray(f['files']) ? f['files'] : [];
+  const weights = c.arr(m['files'], 'fog.mastery.files');
+  if (weights.length !== files.length) c.fail('fog.mastery.files', 'must hold one weight per file of fog.files');
+  weights.forEach((x, i) => {
+    const o = c.obj(x, `fog.mastery.files[${i}]`);
+    if (!o) return;
+    if (o['fileId'] !== (isObj(files[i]) ? files[i]['fileId'] : undefined)) c.fail(`fog.mastery.files[${i}].fileId`, 'must be fog.files\' file at the same place');
+    c.int(o['weight'], `fog.mastery.files[${i}].weight`, 1);
+  });
+  const planets = Array.isArray(f['planets']) ? f['planets'] : [];
+  const bodies = c.arr(m['planets'], 'fog.mastery.planets');
+  if (bodies.length !== planets.length) c.fail('fog.mastery.planets', 'must hold one entry per planet of fog.planets');
+  bodies.forEach((x, i) => {
+    const at = `fog.mastery.planets[${i}]`;
+    if (isObj(x) && x['dirId'] !== (isObj(planets[i]) ? planets[i]['dirId'] : undefined)) c.fail(`${at}.dirId`, 'must be fog.planets\' planet at the same place');
+    bodyMastery(c, x, at);
+  });
+  bodyMastery(c, m['star'], 'fog.mastery.star');
 }
 
 // ---- #75: the unseen list, the diff and chart write results ----

@@ -233,10 +233,10 @@ describe('the planet-clear pulse (F5\'s landing moment)', () => {
 
 describe('fog counts in words (F2, exact)', () => {
   it('reads each planet\'s and the whole repo\'s counts by level from the view, and nothing without one', () => {
-    expect(planetTally(miniFog, 'd_00000000000c')).toEqual({ fogged: 1, haze: 0, clear: 24, total: 25 });
-    expect(planetTally(miniFog, 'd_00000000000d')).toEqual({ fogged: 0, haze: 1, clear: 2, total: 3 });
+    expect(planetTally(miniFog, 'd_00000000000c')).toEqual({ fogged: 1, haze: 0, clear: 24, total: 25, weight: 126, clearWeight: 96 }); // #210: with its weights
+    expect(planetTally(miniFog, 'd_00000000000d')).toEqual({ fogged: 0, haze: 1, clear: 2, total: 3, weight: 26, clearWeight: 20 });
     expect(planetTally(miniFog, 'd_ffffffffffff')).toBeNull();
-    expect(systemTally(miniFog)).toEqual({ fogged: 2, haze: 2, clear: 33, total: 37 });
+    expect(systemTally(miniFog)).toEqual({ fogged: 2, haze: 2, clear: 33, total: 37, weight: 256, clearWeight: 208 });
     expect(systemTally(null)).toBeNull();
   });
 });

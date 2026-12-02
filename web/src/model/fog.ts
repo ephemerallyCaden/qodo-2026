@@ -9,7 +9,7 @@
 //   mist, #224) and clear (understood: nothing over it), one number per file (Level);
 // - without evidence a file is fogged (AGENTS.md Rule 1): a file the fog view doesn't list, a state
 //   it doesn't know, or every file when there is no usable fog view.
-import type { FogLevel, FogView } from '../../../src/core/contract/fog.js';
+import type { BodyMastery, FogCounts, FogLevel, FogView, StartFile } from '../../../src/core/contract/fog.js';
 import { FPS } from './motion.js';
 import { centresOf, searchWindow, territories, type Territory } from './territory.js';
 
@@ -158,18 +158,40 @@ export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEv
   return { cell, progress: (frame - end) / FOG_EVENT_FRAMES.pulse };
 }
 
-/** A planet's (or the star's) fog counts by level from the view, or null when there is no usable view or no entry. */
-export interface FogTally { fogged: number; haze: number; clear: number; total: number }
-const tallyOf = (c: FogTally): FogTally => ({ fogged: c.fogged, haze: c.haze, clear: c.clear, total: c.total });
+/**
+ * A planet's (or the star's) fog counts by level from the view, and (#210) its weight and its clear
+ * files' weight, so mastery is `clearWeight / weight`; null when there is no usable view or no entry.
+ */
+export interface FogTally { fogged: number; haze: number; clear: number; total: number; weight: number; clearWeight: number }
+const tallyOf = (c: FogCounts, m: BodyMastery): FogTally => ({ fogged: c.fogged, haze: c.haze, clear: c.clear, total: c.total, weight: m.weight, clearWeight: m.clearWeight });
 export function planetTally(fog: FogView | null, dirId: string): FogTally | null {
-  const p = fog?.planets.find((x) => x.dirId === dirId);
-  return p ? tallyOf(p) : null;
+  const i = fog ? fog.planets.findIndex((x) => x.dirId === dirId) : -1;
+  return i < 0 ? null : tallyOf(fog!.planets[i]!, fog!.mastery.planets[i]!);
 }
 /** The whole repo's counts: every planet plus the star (root files, unmatched tests, test data). */
 export function systemTally(fog: FogView | null): FogTally | null {
   if (!fog) return null;
-  return [...fog.planets, fog.star].reduce((a, p) => ({ fogged: a.fogged + p.fogged, haze: a.haze + p.haze, clear: a.clear + p.clear, total: a.total + p.total }),
-    { fogged: 0, haze: 0, clear: 0, total: 0 });
+  const bodies = [...fog.planets.map((p, i) => tallyOf(p, fog.mastery.planets[i]!)), tallyOf(fog.star, fog.mastery.star)];
+  return bodies.reduce((a, p) => ({ fogged: a.fogged + p.fogged, haze: a.haze + p.haze, clear: a.clear + p.clear, total: a.total + p.total,
+    weight: a.weight + p.weight, clearWeight: a.clearWeight + p.clearWeight }), { fogged: 0, haze: 0, clear: 0, total: 0, weight: 0, clearWeight: 0 });
+}
+
+/**
+ * #210: each file's weight under a fog view. A file the view doesn't list weighs 1, as the lightest file
+ * does, so it still counts against mastery while it is drawn fogged (Rule 1); with no usable view, every file does.
+ */
+export function weightBy(fog: FogView | null): (fileId: string) => number {
+  if (!fog) return () => 1;
+  const weight = new Map<string, number>(fog.mastery.files.map((f) => [f.fileId, f.weight]));
+  return (fileId) => weight.get(fileId) ?? 1;
+}
+
+/** #210: a planet's "start here" files (null: the star's), heaviest first, from the view; none without a usable view or an entry. */
+export function startFiles(fog: FogView | null, dirId: string | null): readonly StartFile[] {
+  if (!fog) return [];
+  if (dirId === null) return fog.mastery.star.start;
+  const i = fog.planets.findIndex((x) => x.dirId === dirId);
+  return i < 0 ? [] : fog.mastery.planets[i]!.start;
 }
 
 /**

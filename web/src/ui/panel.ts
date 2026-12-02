@@ -3,14 +3,16 @@
 // pass: titles and buttons in the bitmap font with their names in DOM text, diff lines and notes in
 // plain monospace in palette colours (principle 4). Text only ever goes in through textContent. A
 // diff lives in memory while it's shown, and nowhere else (Rule 2). Charting can leave a one-line
-// captain's log note (#79), which becomes a beacon on the planet.
+// captain's log note (#79), which becomes a beacon on the planet. Above the list, the body's "start
+// here" order (#210, U12): its heaviest files not yet understood, each of which focuses it on the map.
 import type { DiffView, UnseenFile } from '../../../src/core/contract/api.js';
 import { beaconTextProblem, cleanBeaconText } from '../../../src/core/beacon-text.js';
 import { BEACON_TEXT_MAX, type BeaconView } from '../../../src/core/contract/beacons.js';
-import type { ChartAction, FogView } from '../../../src/core/contract/fog.js';
+import type { ChartAction, FogView, StartFile } from '../../../src/core/contract/fog.js';
 import type { DirId } from '../../../src/core/snapshot/types.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import { textCanvas } from '../labels/overlay.js';
+import { startFiles } from '../model/fog.js';
 import { baselineState, diffFreshness, diffNotes, fogKey, gitDiffCommand, lineKind, sectionTitle, seenOnOpen, shortSha } from '../model/review.js';
 import { UI_COLOURS } from './colours.js';
 import { byId } from './dom.js';
@@ -29,6 +31,8 @@ export interface PanelHost {
   applyBeacons(view: BeaconView, ticket: number): void;
   /** #211: the file whose diff is open (null: none) changed: the map draws its constellation. */
   focusFile?(fileId: string | null): void;
+  /** #210: a "start here" file was opened: the map focuses it on its body (`home`, null: the star). */
+  openStart?(file: StartFile, home: DirId | null): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -414,6 +418,30 @@ export class Panel {
     return box;
   }
 
+  /**
+   * #210 (U12): the body's "start here" order, the fog view's own list (learningOrder: its heaviest files
+   * not yet clear, trivial ones left out), each a button that focuses the file on the map. None: no box.
+   */
+  private startBox(fog: FogView): HTMLElement | null {
+    const start = startFiles(fog, this.home.id);
+    if (start.length === 0 || !this.host.openStart) return null;
+    const box = document.createElement('div');
+    box.className = 'start';
+    box.dataset['tour'] = 'start-here'; // the first-run tour's last step points here (onboarding O4)
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Start here: the heaviest files not yet understood, in order');
+    box.append(this.bitmap('start here (heaviest not yet understood)', UI_COLOURS.dim));
+    // Rows, not list items: the unseen list's `li button`s stay the panel's first file to fall back to (render).
+    start.forEach((f, k) => {
+      const row = document.createElement('div');
+      const level = f.state === 'haze' ? 'misted' : 'fogged';
+      row.append(this.button(`start:${f.fileId}`, `${k + 1}. ${f.path}`, `Start here, ${k + 1} of ${start.length}: ${f.path}, ${level}, weight ${f.weight}. Focus it on the map.`,
+        () => this.host.openStart?.(f, this.home.id)), this.text(`${level} · weight ${f.weight}`, 'note dim'));
+      box.append(row);
+    });
+    return box;
+  }
+
   private listBox(): HTMLElement {
     const box = document.createElement('div');
     const n = this.files.length;
@@ -526,6 +554,8 @@ export class Panel {
     top.className = 'top';
     top.append(this.heading(this.home.name, 'h2'), this.button('close', 'close', 'Close the review panel', () => this.close()));
     const parts: HTMLElement[] = [top];
+    const start = this.open ? null : this.startBox(fog); // #210: first under the title
+    if (start) parts.push(start);
     const b = this.baselineBox(fog);
     if (b) parts.push(b);
     parts.push(this.open ? this.diffBox(this.open, fog) : this.listBox());

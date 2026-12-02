@@ -1,6 +1,7 @@
 // The view's input boundary (#30): layout/fog checks, the token, the event stream, the label font,
 // and the CPU noise port the cloud placement relies on.
 import { describe, expect, it } from 'vitest';
+import type { FogView } from '../../src/core/contract/fog.js';
 import { FONT_HEIGHT, MISSING, glyph, hasGlyph, rasterText } from '../../web/src/labels/font.js';
 import { EventStreamParser, parseLiveEvent } from '../../web/src/data/sse.js';
 import { tokenFromHash } from '../../web/src/data/token.js';
@@ -98,7 +99,7 @@ describe('checkFog', () => {
       'fog.planets[0].haze must be an integer',
       'fog.planets[0].clear must be an integer',
       'fog.star.total must be an integer',
-      '…and 3 more', // the star's fogged, haze and clear: the list stays short (MAX_ERRORS)
+      '…and 4 more', // the star's fogged, haze and clear, and the missing mastery (#210): the list stays short (MAX_ERRORS)
     ]);
     const counts = checkFog({ ...structuredClone(miniFog), star: { total: 1, fogged: 2, haze: 0, clear: 0 } });
     expect(counts.ok ? [] : counts.errors).toEqual(['fog.star fogged, haze and clear must add up to total']);
@@ -111,13 +112,46 @@ describe('checkFog', () => {
 
   it('accepts the contract fixture and refuses a broken one', () => {
     expect(checkFog(structuredClone(miniFog)).ok).toBe(true);
-    const c = checkFog({ ...structuredClone(miniFog), files: [{ fileId: 'x', state: 'charted' }] });
+    const c = checkFog({ ...structuredClone(miniFog), files: [{ fileId: 'x', state: 'charted' }], mastery: { ...structuredClone(miniFog.mastery), files: [{ fileId: 'x', weight: 1 }] } });
     expect(c.ok ? [] : c.errors).toEqual([
       'fog.files[0].fileId must start with "f_"',
       'fog.files[0].state must be one of fogged, haze, clear',
       'fog.files[0].reasons must be an array',
       'fog.files[0].since must be a non-empty string',
     ]);
+  });
+});
+
+describe('checkFog: mastery by weight (#210)', () => {
+  const errors = (patch: (m: typeof miniFog.mastery) => unknown) => {
+    const c = checkFog({ ...structuredClone(miniFog), mastery: patch(structuredClone(miniFog.mastery)) });
+    return c.ok ? [] : c.errors;
+  };
+
+  it('refuses a fog view without its mastery, so the view draws everything fogged until a whole one arrives (Rule 1)', () => {
+    const rest: Partial<FogView> = structuredClone(miniFog);
+    delete rest.mastery;
+    const c = checkFog(rest);
+    expect(c.ok ? [] : c.errors).toEqual(['fog.mastery must be an object']);
+  });
+
+  it('needs one positive whole weight per file, in the fog\'s file order', () => {
+    expect(errors((m) => ({ ...m, files: m.files.slice(1) }))[0]).toBe('fog.mastery.files must hold one weight per file of fog.files');
+    expect(errors((m) => ({ ...m, files: [m.files[1], m.files[0], ...m.files.slice(2)] }))).toEqual([
+      'fog.mastery.files[0].fileId must be fog.files\' file at the same place', 'fog.mastery.files[1].fileId must be fog.files\' file at the same place']);
+    expect(errors((m) => ({ ...m, files: m.files.map((f, i) => (i === 0 ? { ...f, weight: 0 } : f)) }))).toEqual(['fog.mastery.files[0].weight must be between 1 and 9007199254740991']);
+    expect(errors((m) => ({ ...m, files: m.files.map((f, i) => (i === 0 ? { ...f, weight: 1.5 } : f)) }))).toEqual(['fog.mastery.files[0].weight must be an integer']);
+  });
+
+  it('needs each body\'s weights, the clear share at most the whole, and at most MASTERY.start well-formed start files', () => {
+    expect(errors((m) => ({ ...m, star: { ...m.star, clearWeight: m.star.weight + 1 } }))).toEqual(['fog.mastery.star.clearWeight must not exceed weight']);
+    expect(errors((m) => ({ ...m, planets: m.planets.slice(1) }))[0]).toBe('fog.mastery.planets must hold one entry per planet of fog.planets');
+    expect(errors((m) => ({ ...m, planets: [{ ...m.planets[0]!, dirId: 'd_ffffffffffff' }, ...m.planets.slice(1)] }))).toEqual(['fog.mastery.planets[0].dirId must be fog.planets\' planet at the same place']);
+    const s = miniFog.mastery.star.start[0]!;
+    expect(errors((m) => ({ ...m, star: { ...m.star, start: Array.from({ length: 6 }, () => s) } }))).toEqual(['fog.mastery.star.start must hold at most 5 files']);
+    expect(errors((m) => ({ ...m, star: { ...m.star, start: [{ ...s, state: 'clear', path: '', weight: 0 }] } }))).toEqual([
+      'fog.mastery.star.start[0].path must be a non-empty string', 'fog.mastery.star.start[0].state must be one of fogged, haze',
+      'fog.mastery.star.start[0].weight must be between 1 and 9007199254740991']);
   });
 });
 

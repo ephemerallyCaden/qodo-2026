@@ -8,7 +8,7 @@ import { API, type ChartResult, type DiffResult, type DiffView, type LiveEvent, 
 import { beaconTextProblem } from '../../../src/core/beacon-text.js';
 import type { Beacon, BeaconAction, BeaconResult, BeaconView } from '../../../src/core/contract/beacons.js';
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
-import type { ChartAction, FogCounts, FogView } from '../../../src/core/contract/fog.js';
+import type { BodyMastery, ChartAction, FogCounts, FogView } from '../../../src/core/contract/fog.js';
 import type { CrewDetailResult } from '../../../src/core/contract/crew.js';
 import type { DebrisDetailResult } from '../../../src/core/contract/debris.js';
 import type { DroneDetailResult } from '../../../src/core/contract/drones.js';
@@ -86,6 +86,8 @@ export function demoClient(source: DemoSource): DemoClient {
         c.haze++;
       }
     }
+    // #210: charting moves no weight (only a quiz clears), but a start file it saw reads misted now
+    const startNow = <T extends BodyMastery>(m: T): T => ({ ...m, start: m.start.map((f) => (f.state === 'fogged' && seen(f.fileId) ? { ...f, state: 'haze' } : f)) });
     return {
       ...base,
       baseline: baselines.at(-1) ?? base.baseline, // the visit's newest, else the dataset's own
@@ -93,6 +95,7 @@ export function demoClient(source: DemoSource): DemoClient {
       files: base.files.map((f) => (f.state === 'fogged' && seen(f.fileId) ? { fileId: f.fileId, state: 'haze', reasons: [], since: null } : f)),
       planets,
       star,
+      mastery: { ...base.mastery, planets: base.mastery.planets.map(startNow), star: startNow(base.mastery.star) },
     };
   };
 
