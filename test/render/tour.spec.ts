@@ -137,6 +137,11 @@ test.describe('the first-run tour', () => {
     await expect.poll(() => focusIn(page), STEP).toMatch(/^tour:/);
     await page.keyboard.press(']');
     await expect(page.locator('#status')).not.toContainText('focused');
+    // nor the accessibility settings' O, a key of the map's: no dialog opens over the card, which keeps the keyboard,
+    // so its Escape below still skips the tour (PR #305)
+    await page.keyboard.press('o');
+    await expect(page.getByRole('dialog', { name: 'Accessibility settings' })).toBeHidden();
+    expect(await focusIn(page)).toMatch(/^tour:/);
     expect(await title(page)).toBe('welcome aboard, captain');
     await page.keyboard.press('Enter'); // on to the fog card
     await expect.poll(() => title(page), STEP).toBe('fog of war');
