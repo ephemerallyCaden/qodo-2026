@@ -97,8 +97,10 @@ describe("a teammate's summary through the crew controller", () => {
   it('asks for the opt-in, then the summary of the person and head drawn, and shows it', async () => {
     open(mate);
     press();
-    expect(last()).toEqual({ kind: 'loading' });
+    expect(last()).toEqual({ kind: 'idle' }); // the opt-in first, with no wait line under it
+    press(); // a second press while the card is open asks nothing more
     await until(() => asked.length === 1);
+    expect(last()).toEqual({ kind: 'loading' });
     expect(consentAsked).toBe(1);
     expect(asked[0]).toMatchObject({ person: mate.person, at: head });
     press(); // a second press while it's out asks nothing more
@@ -126,6 +128,16 @@ describe("a teammate's summary through the crew controller", () => {
     press();
     await until(() => asked.length === 1);
     expect(consentAsked).toBe(2);
+  });
+
+  it('says an opt-in that could not be checked as a failed request, and sends nothing', async () => {
+    open(mate);
+    const ctlHost = ctl as unknown as { host: { ensureConsent(): Promise<boolean> } };
+    ctlHost.host.ensureConsent = async () => { throw new Error('the status answered 500'); };
+    press();
+    await until(() => last()?.kind === 'failed');
+    expect(last()).toEqual({ kind: 'failed', text: 'something went wrong', retry: true });
+    expect(asked).toEqual([]);
   });
 
   it("says a refusal plainly, and a failed request as one that can be retried", async () => {

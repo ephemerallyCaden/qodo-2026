@@ -63,6 +63,8 @@ export class Crew {
   /** #208: each teammate's summary this visit, by person: of which head, what it shows, and the request (gen) behind it. */
   private readonly summaries = new Map<string, { head: string; state: SummaryState; gen: number }>();
   private summaryGen = 0;
+  /** The opt-in card is open for a press: another press waits for it rather than asking twice. */
+  private consenting = false;
 
   constructor(private readonly host: CrewHost) {
     this.panel.onClose = () => { this.deselect(); host.release(); };
@@ -138,23 +140,28 @@ export class Crew {
   private async summarise(): Promise<void> {
     const m = this.selected();
     const head = this.data?.head;
-    if (!m || m.captain || head === undefined) return;
+    if (!m || m.captain || head === undefined || this.consenting) return;
     if (this.summaries.get(m.person)?.state.kind === 'loading') return;
-    const gen = ++this.summaryGen;
-    const show = (state: SummaryState) => {
+    const show = (state: SummaryState, gen: number) => {
       this.summaries.set(m.person, { head, state, gen });
       if (this.host.view.selectedPerson === m.person) this.panel.showSummary(state);
     };
-    show(SUMMARY_LOADING);
+    // The opt-in comes first, while the panel still shows its button: no wait line under the card.
+    this.consenting = true;
+    let allowed: boolean | Error;
+    try { allowed = await this.host.ensureConsent(); } catch (e) { allowed = e instanceof Error ? e : new Error(String(e)); } finally { this.consenting = false; }
+    if (this.data?.head !== head) return; // rescanned while the card was open: the panel offers the button again
+    const gen = ++this.summaryGen;
     let got: Parameters<typeof summaryState>[0];
-    try {
-      got = (await this.host.ensureConsent())
-        ? await this.host.client.summary(m.person as PersonId, head)
-        : { ok: false, error: 'unavailable', reason: 'unasked' }; // no opt-in (closed or "Not now"): nothing is sent
-    } catch (e) { got = e instanceof Error ? e : new Error(String(e)); }
-    if (this.summaries.get(m.person)?.gen !== gen || this.data?.head !== head) return;
+    if (allowed instanceof Error) got = allowed; // the opt-in couldn't be checked: said as a failed request, nothing sent
+    else if (!allowed) got = { ok: false, error: 'unavailable', reason: 'unasked' }; // no opt-in (closed or "Not now"): nothing is sent
+    else {
+      show(SUMMARY_LOADING, gen);
+      try { got = await this.host.client.summary(m.person as PersonId, head); } catch (e) { got = e instanceof Error ? e : new Error(String(e)); }
+      if (this.summaries.get(m.person)?.gen !== gen || this.data?.head !== head) return;
+    }
     const state = summaryState(got);
-    show(state);
+    show(state, gen);
     const line = summaryAnnouncement(state);
     if (line !== null && this.host.view.selectedPerson === m.person) this.host.announce(line);
   }

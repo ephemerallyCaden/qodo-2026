@@ -2,12 +2,13 @@
 // server over the crew fixture repo, with the real summary reader and a fake agent (no agent runs in a test).
 // From the start view, a teammate's porthole opens their panel; it offers the button and asks for nothing
 // until it's pressed; pressing it shows the wait line, then the agent's bullets as plain text and the range
-// footer, all inside the docked panel and the window, with the planets and files still below. The captain's
-// own panel has no summary. Reduced motion, so the view's clock holds at frame 0.
+// footer, all inside the docked panel and the window, with the planets and files still below. The first press
+// opens the one-time opt-in card (#202); nothing is asked of the agent until "Turn on". The captain's own panel
+// has no summary. Reduced motion, so the view's clock holds at frame 0.
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import type { SummaryInput, SummaryOutcome } from '../../src/core/contract/agent.js';
+import type { AgentConsent, AgentStatus, SummaryInput, SummaryOutcome } from '../../src/core/contract/agent.js';
 import { WEB_DIST } from '../../src/core/contract/api.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { newToken } from '../../src/server/guard.js';
@@ -47,10 +48,14 @@ async function serve(): Promise<{ server: CommetServer; layout: LayoutV1; asked:
     await gate;
     return { ok: true, bullets: BULLETS, range: input.range, cached: false, model: 'haiku' };
   };
+  // AI starts unasked in this repo; the card's answer is what the status says next
+  let consent: AgentStatus['consent'] = 'unasked';
+  const status = (): AgentStatus => ({ ok: true, consent, available: consent === 'granted', ...(consent === 'granted' ? {} : { reason: consent }), capLeft: 40, dailyCap: 40, model: 'haiku', recorded: false });
   const server = await startServer({
     stateDir: join(dir, '.git', 'commet'), webRoot: WEB, port: 0, token: newToken(), pollMs: 100,
     fog: () => readFog(dir), chart: (a) => applyChart(dir, a), crew: () => readCrew(dir), crewDetail: (q) => readCrewDetail(dir, q),
     summary: (b) => readTeammateSummary(dir, b, ask),
+    agent: { status: async () => status(), consent: async (c: AgentConsent) => { consent = c; return status(); } },
   });
   servers.push(server);
   return { server, layout: JSON.parse(readFileSync(join(dir, '.git', 'commet', 'layout.json'), 'utf8')) as LayoutV1, asked, release };
@@ -92,6 +97,11 @@ test("a teammate's panel summarises their recent work on demand, inside the pane
   expect(await panelText(page)).toContain(SUMMARY_BUTTON);
   expect(asked).toEqual([]);
   await page.click('#crew-panel button.summarise');
+  // the one-time opt-in first: nothing is asked of the agent until it's turned on
+  await page.waitForSelector('.agent-consent[role="dialog"]', { timeout: 10_000 });
+  expect(await panelText(page)).not.toContain(SUMMARY_WAIT); // no wait line under the card
+  expect(asked).toEqual([]);
+  await page.click('.agent-consent button.yes');
   await expect.poll(() => panelText(page), { timeout: 10_000 }).toContain(SUMMARY_WAIT);
   await expect.poll(() => asked.length, { timeout: 10_000 }).toBe(1);
   expect(asked[0]!.rendered).toContain('=== ui/menu.ts');
