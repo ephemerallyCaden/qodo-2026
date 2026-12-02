@@ -8,6 +8,8 @@
 //                            fixture, test/fixtures/showcase, when it's in the tree; else the mini fixture)
 //   DEMO_BASE=/qodo-2026/    the path Pages serves it at
 //   DEMO_OUT=dist/demo       the folder it writes (removed first, so a failed build leaves none)
+//   DEMO_PLACEHOLDERS=allow  builds a site whose recorded AI answers are still placeholders (#208): the render
+//                            tests' own build only, never one to publish
 //
 // Dev server: `npx vite --config web/vite.demo.config.ts`, then open http://127.0.0.1:5184/qodo-2026/demo/
 import { rmSync } from 'node:fs';
@@ -15,7 +17,7 @@ import { join } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 import { MANIFEST_FILE } from './src/demo/source.js';
 import { paletteCss } from './vite.config.js';
-import { dataFile, dataset, faviconSvg, ROOT, siteBase, siteHits, siteOut, type Dataset } from './demo/site.js';
+import { dataFile, dataset, faviconSvg, placeholderProblem, ROOT, siteBase, siteHits, siteOut, type Dataset } from './demo/site.js';
 
 /** Serves (dev) and emits (build) the dataset under `<base>data/` and the site's icon, plus `.nojekyll` so Pages serves the site as built. */
 function demoData(d: Dataset, base: string): Plugin {
@@ -103,6 +105,9 @@ export default defineConfig(({ command }) => {
   if (command === 'build') rmSync(outDir, { recursive: true, force: true });
   const base = siteBase(process.env['DEMO_BASE']);
   const data = dataset(process.env['DEMO_DATA']);
+  // #208: a placeholder recording is never published as an agent's answer
+  const placeholders = command === 'build' ? placeholderProblem(data, process.env['DEMO_PLACEHOLDERS']) : null;
+  if (placeholders !== null) throw new Error(placeholders);
   const port = Number(process.env['PORT'] ?? 5184);
   return {
     root: join(ROOT, 'web'),

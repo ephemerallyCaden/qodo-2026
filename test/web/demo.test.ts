@@ -5,14 +5,15 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AGENT_API } from '../../src/core/contract/agent.js';
 import { API, type DiffView, type LiveEvent, type UnseenList } from '../../src/core/contract/api.js';
 import type { CoChangeView } from '../../src/core/contract/cochange.js';
 import { DETAIL_BUCKETS, type DroneDetail } from '../../src/core/contract/drones.js';
 import type { FogView } from '../../src/core/contract/fog.js';
 import { ViewError } from '../../web/src/data/client.js';
 import { demoClient } from '../../web/src/demo/client.js';
-import { checkManifest, MANIFEST_SCHEMA, memorySource, routeKey, staticSource, unseenKey, type DemoManifest } from '../../web/src/demo/source.js';
-import { dataFile as siteDataFile, dataset as siteDataset, SHOWCASE_DIR, SHOWCASE_INDEX } from '../../web/demo/site.js';
+import { checkManifest, MANIFEST_SCHEMA, memorySource, RECORDING_PLACEHOLDER, routeKey, staticSource, unseenKey, type DemoManifest } from '../../web/src/demo/source.js';
+import { placeholderProblem, placeholderRoutes, dataFile as siteDataFile, dataset as siteDataset, SHOWCASE_DIR, SHOWCASE_INDEX } from '../../web/demo/site.js';
 import { miniCrew, miniDebris, miniDrones, miniFog, miniLayout } from '../fixtures/contract/mini.js';
 import { DEBRIS_WARNINGS, type DebrisDetail } from '../../src/core/contract/debris.js';
 
@@ -350,6 +351,16 @@ describe('demo build boundaries', () => {
 // its manifest names answers through the client, and every fogged file can be reviewed and charted.
 const SHOWCASE = process.env['DEMO_DATA'] ?? (existsSync(join(ROOT, SHOWCASE_DIR, SHOWCASE_INDEX)) ? SHOWCASE_DIR : undefined);
 describe.skipIf(SHOWCASE === undefined)('the showcase dataset, through the demo client', () => {
+  it('names the recorded summaries that are still placeholders, which a build to publish refuses (#208)', () => {
+    const d = siteDataset(SHOWCASE);
+    const marked = Object.entries(d.manifest.routes).filter(([route, file]) => route.startsWith(`${AGENT_API.summary}?`)
+      && (JSON.parse(readFileSync(join(d.dir, file), 'utf8')) as { bullets: string[] }).bullets.some((b) => b.startsWith(RECORDING_PLACEHOLDER))).map(([route]) => route);
+    expect(placeholderRoutes(d)).toEqual(marked);
+    expect(placeholderProblem(d, 'allow')).toBeNull();
+    if (marked.length === 0) expect(placeholderProblem(d, undefined)).toBeNull();
+    else expect(placeholderProblem(d, undefined)).toContain('npm run demo:record-summaries');
+  });
+
   it('answers every route it names, and can chart every fogged file', async () => {
     const d = siteDataset(SHOWCASE);
     const files = Object.fromEntries([...new Set(Object.values(d.manifest.routes))].map((f) => [f, siteDataFile(d, f)])); // #203: recorded quizzes live beside data/
@@ -360,6 +371,15 @@ describe.skipIf(SHOWCASE === undefined)('the showcase dataset, through the demo 
     const item = (path: string) => Object.keys(d.manifest.routes).filter((k) => k.startsWith(`${path}?`)).map((k) => [...new URLSearchParams(k.slice(path.length + 1)).values()][0]!);
     for (const key of item(API.droneDetail)) expect(await c.droneDetail(key as `s_${string}`, fog.head), key).toMatchObject({ ok: true });
     for (const person of item(API.crewDetail)) expect(await c.crewDetail(person as `p_${string}`, fog.head), person).toMatchObject({ ok: true });
+    // #208: every teammate (never the captain) has a recorded summary, served labelled recorded
+    const crew = await c.crew();
+    expect(item(AGENT_API.summary).sort()).toEqual(crew.members.filter((m) => !m.captain).map((m) => m.person).sort());
+    for (const m of crew.members) {
+      const got = await c.summary(m.person, fog.head);
+      if (m.captain) expect(got, m.person).toEqual({ ok: false, error: 'not-found' });
+      else expect(got, m.person).toMatchObject({ ok: true, recorded: true, bullets: expect.any(Array) });
+    }
+    expect(await c.summary(crew.members[0]!.person, OTHER)).toEqual({ ok: false, error: 'unknown-head', head: fog.head });
     // R13: every piece of the showcase's debris has its panel
     const pieces = (await c.debris()).pieces.map((p) => p.id);
     expect(item(API.debrisDetail).sort()).toEqual([...pieces].sort());

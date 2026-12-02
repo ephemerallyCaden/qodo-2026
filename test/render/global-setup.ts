@@ -8,5 +8,7 @@ import { build } from 'vite';
 
 export default async function globalSetup(): Promise<void> {
   await build({ configFile: join(import.meta.dirname, '../../web/vite.config.ts'), logLevel: 'warn' });
+  // A test build, never published: it may carry placeholder recordings (#208, vite.demo.config.ts).
+  process.env['DEMO_PLACEHOLDERS'] = 'allow';
   await build({ configFile: join(import.meta.dirname, '../../web/vite.demo.config.ts'), logLevel: 'warn' });
 }

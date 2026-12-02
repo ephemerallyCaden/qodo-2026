@@ -15,7 +15,9 @@ export const SHOWCASE_MANIFEST = 'showcase.manifest.json';
  * - `crewDetail`: `GET /api/crew-detail?person=<PersonId>&at=<head>`, by person id (every crew member);
  * - `unseen`: `GET /api/unseen?home=<DirId>|star&at=<head>`, by planet id or `star` (every planet in the layout, and the star);
  * - `diff`: `GET /api/diff?fileId=<FileId>&at=<head>`, by file id (every file an `unseen` list names: the review panel's files);
- * - `debrisDetail`: `GET /api/debris-detail?id=<DebrisId>&at=<head>`, by debris id (every piece of `/api/debris`).
+ * - `debrisDetail`: `GET /api/debris-detail?id=<DebrisId>&at=<head>`, by debris id (every piece of `/api/debris`);
+ * - `summary` (#208, optional): `POST /api/summary {person, at: head}`, by person id (every teammate with a
+ *   recorded summary, `recorded-summaries.json`), a recorded answer (agent bridge §10), never a live agent's.
  * A key that isn't listed is the server's 404 (`no-such-session`, `no-such-person`, `no-such-home`, `no-such-file`,
  * `no-such-item`).
  * Writes (`POST /api/chart`, `POST /api/beacon`) and `GET /api/events` have no file: the demo answers them itself.
@@ -40,6 +42,7 @@ export interface ShowcaseManifest {
   unseen: Record<DirId | 'star', string>;
   diff: Record<FileId, string>;
   debrisDetail: Record<DebrisId, string>;
+  summary?: Record<PersonId, string>;
 }
 
 /** The file name of each response: `showcase.<route>[.<key>].json`. */

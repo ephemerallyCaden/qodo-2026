@@ -5,6 +5,11 @@ import { AGENT_API } from '../../../src/core/contract/agent.js';
 import { API, STAR_HOME } from '../../../src/core/contract/api.js';
 
 export const MANIFEST_SCHEMA = 'commet-demo.1';
+/**
+ * #208: a recorded AI answer's text starts with this until a real agent run replaces it (`npm run
+ * demo:record-summaries`); the demo build refuses to publish a site with one (web/vite.demo.config.ts).
+ */
+export const RECORDING_PLACEHOLDER = '[placeholder]';
 /** The manifest's own file, beside the data files under the site's `data/`. */
 export const MANIFEST_FILE = 'manifest.json';
 

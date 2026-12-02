@@ -12,11 +12,11 @@ import { AGENT_API } from '../../src/core/contract/agent.js';
 import { API } from '../../src/core/contract/api.js';
 import { fileIdOf } from '../../src/core/fog/index.js';
 import { palette } from '../../src/core/palette.js';
-import { checkCrewDetail } from '../src/crew/check.js';
+import { checkCrewDetail, checkSummaryResult } from '../src/crew/check.js';
 import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, parseTreeSource } from '../src/data/client.js';
 import { checkDebrisDetail } from '../src/debris/check.js';
 import { checkDemoQuiz } from '../src/demo/quiz.js';
-import { checkManifest, MANIFEST_SCHEMA, routeKey, type DemoManifest } from '../src/demo/source.js';
+import { checkManifest, MANIFEST_SCHEMA, RECORDING_PLACEHOLDER, routeKey, type DemoManifest } from '../src/demo/source.js';
 import { checkDroneDetail } from '../src/drones/check.js';
 import { checkDiff, checkUnseen } from '../src/model/validate.js';
 
@@ -91,6 +91,8 @@ export function fromShowcase(v: unknown): { head: string; manifest: DemoManifest
   }
   // R13, added to showcase.1 later: an index from before debris has none
   if (o['debrisDetail'] !== undefined) for (const [id, file] of Object.entries(map('debrisDetail'))) routes[routeKey(API.debrisDetail, id)] = file;
+  // #208, added later still: recorded teammate summaries
+  if (o['summary'] !== undefined) for (const [id, file] of Object.entries(map('summary'))) routes[routeKey(AGENT_API.summary, id)] = file;
   return { head: o['head'], manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }) };
 }
 
@@ -185,9 +187,31 @@ export function datasetProblems(d: Dataset): string[] {
       const v = read(route, (t) => parseChecked(t, 'debris detail', SOURCE, checkDebrisDetail));
       success(route, 'debris detail', v);
       if (v?.ok) same(route, v.head);
+    } else if (path === AGENT_API.summary) {
+      // #208: a summary has no head of its own; it was recorded at the showcase's (test/fixtures/showcase/build.ts)
+      const v = read(route, (t) => parseChecked(t, 'summary', SOURCE, checkSummaryResult));
+      success(route, 'summary', v);
+      if (v?.ok && v.recorded !== true) problems.push(`${route}: a demo summary must be marked recorded`);
     }
   }
   return problems;
+}
+
+/**
+ * The routes whose answer is still a placeholder recording (#208). The build refuses to write a site that has
+ * any (vite.demo.config.ts), unless `DEMO_PLACEHOLDERS=allow`: the render tests' own build, which is never published.
+ */
+export function placeholderRoutes(d: Dataset): string[] {
+  return Object.keys(d.manifest.routes).filter((route) => route.split('?', 1)[0] === AGENT_API.summary
+    && dataFile(d, d.manifest.routes[route]!).includes(`"${RECORDING_PLACEHOLDER}`));
+}
+
+/** Why a build of `d` mustn't write a site (placeholder recordings), or null. `allow` is `DEMO_PLACEHOLDERS`. */
+export function placeholderProblem(d: Dataset, allow: string | undefined): string | null {
+  const routes = placeholderRoutes(d);
+  if (routes.length === 0 || allow === 'allow') return null;
+  return `demo data: ${routes.length} recorded AI ${routes.length === 1 ? 'answer is' : 'answers are'} still placeholders (${routes.join(', ')}); `
+    + 'run `npm run demo:record-summaries`, or set DEMO_PLACEHOLDERS=allow for a build that is never published';
 }
 
 /** What a built site holds at its top, and in its two folders: the only things a folder the build removes may hold. */

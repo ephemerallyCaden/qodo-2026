@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "bullets": [
+    "[placeholder] This teammate's summary has not been recorded from a real agent run yet.",
+    "[placeholder] The public demo refuses to build until a real recording replaces it."
+  ],
+  "range": {
+    "from": "a3375d4c50eea35ff1ca5ce2d3819c5b6b6bf611",
+    "to": "bfc296837450a831c2704205437ecc4406e1e3b3",
+    "commits": 5
+  },
+  "cached": false,
+  "recorded": true
+}

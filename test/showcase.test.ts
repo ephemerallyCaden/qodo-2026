@@ -135,16 +135,21 @@ describe('showcase fixture data', () => {
 
   it('the manifest names every file once, and every file answers at its head', () => {
     const named = [...Object.values(manifest.routes), ...Object.values(manifest.droneDetail), ...Object.values(manifest.crewDetail),
-      ...Object.values(manifest.unseen), ...Object.values(manifest.diff), ...Object.values(manifest.debrisDetail), SHOWCASE_MANIFEST].sort();
+      ...Object.values(manifest.unseen), ...Object.values(manifest.diff), ...Object.values(manifest.debrisDetail), ...Object.values(manifest.summary ?? {}), SHOWCASE_MANIFEST].sort();
     expect(named).toEqual([...committed().keys()]);
     expect(layout.source.head).toBe(manifest.head);
-    for (const name of named.filter((n) => n !== SHOWCASE_MANIFEST && n !== manifest.routes['/api/layout'] && n !== manifest.routes['/api/snapshot'])) {
+    // #208: a recorded summary has no head of its own (its range ends at the person's newest commit)
+    const summaries = new Set(Object.values(manifest.summary ?? {}));
+    for (const name of named.filter((n) => n !== SHOWCASE_MANIFEST && n !== manifest.routes['/api/layout'] && n !== manifest.routes['/api/snapshot'] && !summaries.has(n))) {
       const v = read<{ head?: string; at?: string }>(name);
       expect(v.head ?? v.at, name).toBe(manifest.head);
     }
     const drones = read<DroneView>(manifest.routes['/api/drones']);
     expect(Object.keys(manifest.droneDetail).sort()).toEqual(drones.sessions.filter((s) => !s.inferred).map((s) => s.key).sort());
     expect(Object.keys(manifest.crewDetail).sort()).toEqual(read<CrewView>(manifest.routes['/api/crew']).members.map((m) => m.person).sort());
+    // #208: every teammate, never the captain, has a recorded summary, labelled recorded
+    expect(Object.keys(manifest.summary ?? {}).sort()).toEqual(read<CrewView>(manifest.routes['/api/crew']).members.filter((m) => !m.captain).map((m) => m.person).sort());
+    for (const name of summaries) expect(read<{ ok: boolean; recorded?: boolean }>(name), name).toMatchObject({ ok: true, recorded: true });
     expect(Object.keys(manifest.unseen).sort()).toEqual([...layout.planets.map((p) => p.dirId), 'star'].sort());
     const listed = Object.values(manifest.unseen).flatMap((n) => read<UnseenList>(n).files.map((f) => f.fileId));
     expect(Object.keys(manifest.diff).sort()).toEqual([...listed].sort());

@@ -16,7 +16,9 @@ import { readDebrisDetail, readDebrisView } from '../../../src/state/debris.js';
 import { readDiff, readUnseen } from '../../../src/state/diff.js';
 import { readImportView } from '../../../src/state/imports.js';
 import { readStateBytes, stateDir } from '../../../src/state/io.js';
+import { readTeammateSummary } from '../../../src/state/teammate-summary.js';
 import { SHOWCASE_MANIFEST, showcaseFile, type ShowcaseManifest } from './manifest.js';
+import { readRecordedSummaries, recordedAsk } from './recorded.js';
 import { buildShowcaseRepo, ROOT } from './repo.js';
 
 /** Files you charted (read their whole diff): misted. */
@@ -120,6 +122,7 @@ async function build(work: string): Promise<{ files: Map<string, string>; repoDi
     unseen: {} as ShowcaseManifest['unseen'],
     diff: {},
     debrisDetail: {},
+    summary: {},
   };
   for (const s of drones.sessions) {
     if (s.inferred) continue;
@@ -135,6 +138,13 @@ async function build(work: string): Promise<{ files: Map<string, string>; repoDi
   }
   for (const p of debris.pieces) {
     manifest.debrisDetail[p.id] = put(showcaseFile('debris-detail', p.id), okOrThrow(`debris ${p.id}`, await readDebrisDetail(repo.dir, { id: p.id, at: head })));
+  }
+  // #208: every teammate's summary, through the real reader with the recorded answers in the agent's place
+  const ask = recordedAsk(readRecordedSummaries());
+  for (const m of crew.members) {
+    if (m.captain) continue;
+    const got = okOrThrow(`summary ${m.person}`, await readTeammateSummary(repo.dir, { person: m.person, at: head }, ask));
+    manifest.summary![m.person] = put(showcaseFile('summary', m.person), { ...got, recorded: true });
   }
   out.set(SHOWCASE_MANIFEST, text(manifest));
   return { files: out, repoDir: repo.dir };
