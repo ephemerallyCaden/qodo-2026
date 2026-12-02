@@ -2,28 +2,15 @@
 import { spawn } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentStatus, chainHops, debriefQuestions, drillPlan, localDay, quizQuestions, setAgentConsent, teammateSummary } from '../agent/bridge.js';
-import { headBlob } from '../agent/send.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { refreshKey } from '../hooks/refresh.js';
 import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { NO_SNAPSHOT, packageWebRoot, STATE_FILES } from '../server/files.js';
 import { newToken } from '../server/guard.js';
 import { watchRefs } from '../server/refs.js';
-import { drillRoutes } from '../server/drill.js';
-import { quizRoutes } from '../server/quiz.js';
+import { wireAll } from '../server/routes/index.js';
 import { startServer, type CommetServer, type ServerOptions } from '../server/server.js';
-import { applyBeacon, readBeacons } from '../state/beacons.js';
-import { readCoChange } from '../state/cochange.js';
-import { readImportView } from '../state/imports.js';
-import { applyChart, readDroneDetail, readDrones, readFog } from '../state/chart.js';
-import { readCrew, readCrewDetail } from '../state/crew.js';
-import { readDebrisDetail, readDebrisView } from '../state/debris.js';
-import { readDaily } from '../state/daily.js';
-import { readDiff, readUnseen } from '../state/diff.js';
-import { readTeammateSummary } from '../state/teammate-summary.js';
 import { readStateBytes } from '../state/io.js';
-import { markTourSeen, readTour } from '../state/tour.js';
 import { defaultPaths } from './hook.js';
 import type { Io } from './main.js';
 import { startRescans, type RescanCommand, type RescanResult } from './rescan.js';
@@ -71,37 +58,9 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
   try {
     const git = gitRunner(io.cwd);
     const { dir, commonDir } = await scannedStateDir(git);
-    const opts: ServerOptions = { stateDir: dir, webRoot: ctl.webRoot ?? packageWebRoot(), port: args.port, token: newToken(),
-      // R5 (#33, #58): the fog view and chart writes, through the same module `commet chart` uses.
-      fog: () => readFog(io.cwd), chart: (action) => applyChart(io.cwd, action),
-      // #80: the drone view, from the same pair as the fog; #148: one session's own files and timeline.
-      drones: () => readDrones(io.cwd), droneDetail: (q) => readDroneDetail(io.cwd, q),
-      // #79 (R10): beacons, in .git/commet/beacons.json, through the module `commet beacon` uses.
-      beacons: () => readBeacons(io.cwd), beacon: (action) => applyBeacon(io.cwd, action),
-      // #211 (R9): co-change pairs and the missing-pair flags still standing after the chart state.
-      cochange: () => readCoChange(io.cwd),
-      // #212 (U14): import edges for the connections panel.
-      imports: () => readImportView(io.cwd),
-      // #207: the crew (human authors in the window) and one member's own panel.
-      crew: () => readCrew(io.cwd), crewDetail: (q) => readCrewDetail(io.cwd, q),
-      // R13: the stale work and one piece's own panel.
-      debris: () => readDebrisView(io.cwd), debrisDetail: (q) => readDebrisDetail(io.cwd, q),
-      // #75: reviewing from the view. Diffs come from local git on demand and are never stored.
-      unseen: (q) => readUnseen(io.cwd, q), diff: (q, signal) => readDiff(io.cwd, q, signal),
-      // #202 (U11): the agent bridge's status and the one-time opt-in, in .git/commet/agent.json.
-      agent: { status: () => agentStatus(dir), consent: (c) => setAgentConsent(dir, c) },
-      // Onboarding O5: the first-run tour's "seen" flag, in the state dir (src/state/tour.ts).
-      tour: () => readTour(dir), tourSeen: () => markTourSeen(dir),
-      // #203: missions. Questions from the bridge over the file at HEAD as it may be sent (§9), quizzes in memory.
-      quiz: quizRoutes({ repoDir: io.cwd, stateDir: dir, readFile: (path, at) => headBlob(io.cwd, path, at),
-        bridge: { quizQuestions: (input) => quizQuestions({ repoDir: io.cwd, stateDir: dir }, input), debriefQuestions: (input) => debriefQuestions({ repoDir: io.cwd, stateDir: dir }, input),
-          chainHops: (input) => chainHops({ repoDir: io.cwd, stateDir: dir }, input) } }), // #204
-      // #206: incident drills: the planted bug lives in this server's memory only.
-      drill: drillRoutes({ repoDir: io.cwd, readFile: (path, at) => headBlob(io.cwd, path, at), plan: (input) => drillPlan({ repoDir: io.cwd, stateDir: dir }, input) }),
-      // #205: today's mission, for the server's local date (the view never reads a clock).
-      daily: () => readDaily(io.cwd, localDay()),
-      // #208 (U9): a teammate's summary, on demand: their window diffs, rendered, through the bridge.
-      summary: (b, signal) => readTeammateSummary(io.cwd, b, (input) => teammateSummary(dir, input), signal) };
+    // Every feature's slice (src/server/routes/index.ts), each wired by its own module to the state and
+    // modules `commet` itself uses: fog and chart writes, drones, beacons, the agent bridge, missions, …
+    const opts: ServerOptions = { ...wireAll({ repoDir: io.cwd, stateDir: dir }), webRoot: ctl.webRoot ?? packageWebRoot(), port: args.port, token: newToken() };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
