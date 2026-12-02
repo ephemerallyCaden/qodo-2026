@@ -3,9 +3,11 @@
 // principle 1's understanding-mode exception), and every other feature works without it. The consent
 // lives in the agent bridge's `agent.json` (#202, docs/contracts/agent-bridge.md §3–4). While it is
 // unset and a real terminal can answer, this asks once ([y/N]: Enter is no) and records the answer;
-// under --yes or with no terminal it never asks and never records anything, and says how to turn the
-// features on later. Nothing here runs the agent.
+// under --yes or with no terminal it doesn't read, ask or record anything, and says how to turn the
+// features on later. Like the hooks step, it never stops the map: AI state that can't be read or saved
+// is one line, and the start goes on (Qodo 8aee7f85). Nothing here runs the agent.
 import { agentStatus, setAgentConsent } from '../agent/bridge.js';
+import { CommetError } from '../core/errors.js';
 import type { AgentConsent, AgentStatus } from '../core/contract/agent.js';
 import { REASON_TEXT } from './agent.js';
 import type { Ask } from './roots.js';
@@ -36,20 +38,33 @@ export const aiExplanation = (s: Pick<AgentStatus, 'model' | 'dailyCap'>): strin
 const onLine = (s: AgentStatus) => `${LABEL}: on, through your own agent CLI (model ${s.model}, at most ${s.dailyCap} calls a day)`
   + `${s.available || !s.reason ? '' : `; not ready: ${REASON_TEXT[s.reason]}`}; \`commet agent off\` turns them off`;
 
-/** Says where the AI opt-in stands, asking first when it is unset and a real terminal can answer. */
+/** What --yes and no terminal say: nothing is read, so nothing is claimed about whether they are on. */
+export const NOT_ASKED = `${LABEL}: not asked here; \`commet agent status\` says whether they're on, and ${HOW_ON}`;
+
+/** One plain line for AI state that couldn't be read or saved: a CommetError's own text (no paths), else nothing more. */
+const unusable = (e: unknown) => (e instanceof CommetError
+  ? `AI settings couldn't be read: ${e.message}; the map opens without them`
+  : "AI settings couldn't be read or saved; the map opens without them (`COMMET_DEBUG=1 commet agent status` shows why)");
+
+/** Says where the AI opt-in stands, asking first when it is unset and a real terminal can answer. Never throws. */
 export async function offerAi(step: AiStep): Promise<void> {
+  if (!step.ask) return step.say(NOT_ASKED);
+  const ask = step.ask;
   const bridge = step.bridge ?? { agentStatus, setAgentConsent };
-  const s = await bridge.agentStatus(step.dir);
-  if (s.consent === 'granted') return step.say(onLine(s));
-  if (s.consent === 'declined') return step.say(`${LABEL}: off, as you chose; ${HOW_ON}`);
-  if (!step.ask) return step.say(`${LABEL}: off, and nothing is asked here; ${HOW_ON}`);
-  for (const line of aiExplanation(s)) step.say(line);
-  const answer = await step.ask(AI_QUESTION);
-  // End of input is no answer: nothing is recorded, so the next start asks again.
-  if (answer === null) return step.say(`${LABEL}: off for now; ${HOW_ON}`);
-  if (!/^y(?:es)?$/i.test(answer.trim())) {
-    await bridge.setAgentConsent(step.dir, 'declined');
-    return step.say(`${LABEL}: off; ${HOW_ON}`);
+  try {
+    const s = await bridge.agentStatus(step.dir);
+    if (s.consent === 'granted') return step.say(onLine(s));
+    if (s.consent === 'declined') return step.say(`${LABEL}: off, as you chose; ${HOW_ON}`);
+    for (const line of aiExplanation(s)) step.say(line);
+    const answer = await ask(AI_QUESTION);
+    // End of input is no answer: nothing is recorded, so the next start asks again.
+    if (answer === null) return step.say(`${LABEL}: off for now; ${HOW_ON}`);
+    if (!/^y(?:es)?$/i.test(answer.trim())) {
+      await bridge.setAgentConsent(step.dir, 'declined');
+      return step.say(`${LABEL}: off; ${HOW_ON}`);
+    }
+    step.say(onLine(await bridge.setAgentConsent(step.dir, 'granted')));
+  } catch (e) {
+    step.say(unusable(e));
   }
-  step.say(onLine(await bridge.setAgentConsent(step.dir, 'granted')));
 }

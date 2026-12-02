@@ -9,10 +9,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { HookPaths } from '../src/cli/hook.js';
 import type { Ask } from '../src/cli/roots.js';
-import { AI_QUESTION, offerAi } from '../src/cli/start-ai.js';
+import { AI_QUESTION, NOT_ASKED, offerAi } from '../src/cli/start-ai.js';
 import { runStart } from '../src/cli/start.js';
 import type { AgentConsent, AgentStatus } from '../src/core/contract/agent.js';
-import { EXIT } from '../src/core/errors.js';
+import { CommetError, EXIT } from '../src/core/errors.js';
 import { HOOK_MARK } from '../src/hooks/git-hooks.js';
 import { cli, scripted } from './fixtures/cli.js';
 import { fakeCli, git, hook, tree } from './fixtures/hooks.js';
@@ -322,7 +322,7 @@ describe('the AI step (#202, U11): asked once at a real terminal, never under --
     expect([eof.asked, eof.recorded]).toEqual([[AI_QUESTION], []]);
     expect(eof.lines.at(-1)).toBe('AI features (quizzes, summaries): off for now; turn them on with `commet agent on`, or in the view');
     const none = await offer(status(), undefined);
-    expect([none.asked, none.recorded, none.lines]).toEqual([[], [], ['AI features (quizzes, summaries): off, and nothing is asked here; turn them on with `commet agent on`, or in the view']]);
+    expect([none.asked, none.recorded, none.lines]).toEqual([[], [], [NOT_ASKED]]);
   });
 
   it('already answered: never asked again; on says whether it is ready', async () => {
@@ -333,8 +333,49 @@ describe('the AI step (#202, U11): asked once at a real terminal, never under --
     const ready = await offer(on, ['n']);
     expect([ready.asked, ready.recorded]).toEqual([[], []]);
     expect(ready.lines).toEqual(['AI features (quizzes, summaries): on, through your own agent CLI (model haiku, at most 40 calls a day); `commet agent off` turns them off']);
-    const notReady = await offer(status({ consent: 'granted', available: false, reason: 'not-logged-in' }), undefined);
+    const notReady = await offer(status({ consent: 'granted', available: false, reason: 'not-logged-in' }), []);
     expect(notReady.text).toContain('; not ready: your agent CLI is not logged in: run `claude` and log in;');
+  });
+
+  it('Qodo 8aee7f85: without someone to answer, the AI state is never read; when it is read and fails, one line, and the step goes on', async () => {
+    const throwing = { agentStatus: async (): Promise<AgentStatus> => { throw new CommetError('state error: .git/commet/agent.json is unreadable (not JSON)', 5); },
+      setAgentConsent: async (): Promise<AgentStatus> => { throw new Error('not reached'); } };
+    let reads = 0;
+    const counted = { ...throwing, agentStatus: () => (reads++, throwing.agentStatus()) };
+    const lines: string[] = [];
+    await offerAi({ dir: '/state', ask: undefined, say: (l) => lines.push(l), bridge: counted });
+    expect(reads).toBe(0);
+    expect(lines).toEqual([NOT_ASKED]);
+    // Nothing was read, so it claims neither on nor off.
+    expect(NOT_ASKED).toBe("AI features (quizzes, summaries): not asked here; `commet agent status` says whether they're on, and turn them on with `commet agent on`, or in the view");
+    const asked: string[] = [];
+    const seen: string[] = [];
+    await offerAi({ dir: '/state', ask: async (q) => (asked.push(q), 'y'), say: (l) => seen.push(l), bridge: throwing });
+    expect(asked).toEqual([]);
+    expect(seen).toEqual(["AI settings couldn't be read: state error: .git/commet/agent.json is unreadable (not JSON); the map opens without them"]);
+    // A failed write after the answer is said the same way; anything that isn't a CommetError says no more than that.
+    const said: string[] = [];
+    await offerAi({ dir: '/state', ask: async () => 'y', say: (l) => said.push(l),
+      bridge: { agentStatus: async () => status(), setAgentConsent: async () => { throw new Error('EACCES: /Users/someone/.git/commet/agent.json'); } } });
+    expect(said.at(-1)).toBe("AI settings couldn't be read or saved; the map opens without them (`COMMET_DEBUG=1 commet agent status` shows why)");
+  });
+
+  it('Qodo 8aee7f85: a damaged agent.json never stops the start: --yes, no terminal, or a terminal all open the map', async () => {
+    const { dir } = appRepo();
+    mkdirSync(join(dir, '.git', 'commet'), { recursive: true });
+    writeFileSync(state(dir, 'agent.json'), '{damaged');
+    for (const [args, ask] of [[['--yes'], scripted([])], [[], undefined]] as const) {
+      const r = await start(dir, ['--no-root', ...args], ask);
+      expect([r.code, r.err, r.opened]).toEqual([0, '', true]);
+      expect(r.out).toContain(`${NOT_ASKED}\n`);
+    }
+    const ask = scripted(['y']);
+    const r = await start(dir, ['--no-root'], ask);
+    expect([r.code, r.err, r.opened, ask.asked]).toEqual([0, '', true, []]);
+    expect(r.out).toContain("AI settings couldn't be read: state error: .git/commet/agent.json is unreadable (not JSON); fix or delete it");
+    expect(r.out).toContain('; the map opens without them\n');
+    expectNoPaths(dir, r.out, r.err);
+    expect(read(dir, 'agent.json')).toBe('{damaged');
   });
 
   it('the start: yes at a terminal records granted in agent.json; --yes and no terminal write nothing', async () => {
@@ -342,7 +383,7 @@ describe('the AI step (#202, U11): asked once at a real terminal, never under --
     for (const [args, ask] of [[['--yes'], scripted([])], [[], undefined]] as const) {
       const r = await start(dir, ['--no-root', ...args], ask);
       expect(r.code).toBe(0);
-      expect(r.out).toContain('AI features (quizzes, summaries): off, and nothing is asked here; turn them on with `commet agent on`, or in the view\n');
+      expect(r.out).toContain(`${NOT_ASKED}\n`);
       expect(r.out).not.toContain(AI_QUESTION);
       expect(existsSync(state(dir, 'agent.json'))).toBe(false);
     }
