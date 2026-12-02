@@ -199,6 +199,24 @@ export interface CoChange {
   missing: MissingPair[];
 }
 
+/** #212 (U14): `from` imports `to` (two files at HEAD, never the same) in `statements` of its import statements. */
+export interface ImportEdge { from: FileId; to: FileId; statements: number }
+
+/**
+ * #212 (U14): the import, require and use lines of HEAD's source files (text patterns per language, no
+ * parser), resolved to files at HEAD by file id (docs/contracts/phase2.md "Imports"). `settings` are the
+ * contract's `IMPORTS`. `read` files of a listed language were read; `unread` (sorted ids) weren't, so
+ * their own imports are unknown (Rule 1). `edges` are sorted by `from`, then `to`; `external` counts, per
+ * file (sorted), the distinct specifiers that resolve to no single file at HEAD, never naming them.
+ */
+export interface Imports {
+  settings: { version: number; maxFileBytes: number; maxReadBytes: number };
+  read: number;
+  unread: FileId[];
+  edges: ImportEdge[];
+  external: { fileId: FileId; count: number }[];
+}
+
 /**
  * One author in the window, aliases merged (#207): `.mailmap` first (git's `--use-mailmap`), then emails
  * whose commits share an exact author name, and every email that is yours (`user.email`, `commet.selfEmail`).
@@ -304,4 +322,6 @@ export interface SnapshotV02 {
   cochange?: CoChange;
   /** R13: absent in a snapshot scanned before it. */
   debris?: Debris;
+  /** #212: absent in a snapshot scanned before it. */
+  imports?: Imports;
 }

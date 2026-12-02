@@ -17,7 +17,7 @@ import type { LayoutV1 } from './layout.js';
  * UnseenQuery and DiffQuery. So does `droneDetail` (#148): see DroneDetailQuery. `cochange` (#211, R9) is
  * the co-change view (GET). `crew` (#207) is the crew view (GET) and `crewDetail` one member's panel: see
  * CrewDetailQuery. `debris` (R13) is the debris view (GET) and `debrisDetail` one piece's panel: see
- * DebrisDetailQuery.
+ * DebrisDetailQuery. `imports` (#212, U14) is the import view behind the connections panel (GET).
  */
 export const API = {
   snapshot: '/api/snapshot',
@@ -33,6 +33,7 @@ export const API = {
   crewDetail: '/api/crew-detail',
   debris: '/api/debris',
   debrisDetail: '/api/debris-detail',
+  imports: '/api/imports',
   events: '/api/events',
   unseen: '/api/unseen',
   diff: '/api/diff',
