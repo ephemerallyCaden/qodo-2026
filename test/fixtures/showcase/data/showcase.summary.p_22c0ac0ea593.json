@@ -1,11 +1,11 @@
 {
   "ok": true,
   "bullets": [
-    "Added new `src/ui/components/button.ts`, `modal.ts` and `src/ui/theme.ts` with load and save stores for each state.",
-    "Added `src/ui/components/table.ts` and `src/ui/pages/home.ts` with the same per-state store pattern, including shared and cached states.",
-    "Added `src/ui/pages/settings.ts` with the same per-state store pattern, covering draft through shared states.",
-    "Added `src/ui/components/table.test.ts` with six tests covering draft and pending load, save and limit.",
-    "Changed `buttonPendingLimit` to 32 and `homeCardDraftLimit` to 12, and added `saveButtonShared` and `saveHomeCardCached` functions."
+    "Added draft, pending, active, and archived store helpers in `src/ui/components/button.ts`, `modal.ts`, and `src/ui/theme.ts`.",
+    "Added table and home-page store helpers in `src/ui/components/table.ts` and `src/ui/pages/home.ts`, including shared and cached stores.",
+    "Added `settings.ts` store helpers in `src/ui/pages/settings.ts` covering draft, pending, active, archived, and shared.",
+    "Added six tests in `src/ui/components/table.test.ts` for table draft and pending lookup, save, and limit.",
+    "Changed `buttonPendingLimit` to 32 and `homeCardDraftLimit` to 12, and added `buttonShared` and `paletteArchived` stores."
   ],
   "range": {
     "from": "a3375d4c50eea35ff1ca5ce2d3819c5b6b6bf611",

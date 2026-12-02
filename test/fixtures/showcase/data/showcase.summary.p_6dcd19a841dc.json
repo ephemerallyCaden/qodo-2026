@@ -1,11 +1,11 @@
 {
   "ok": true,
   "bullets": [
-    "Added load and save helpers for user route stores in `src/api/routes/users.ts`, covering eight entry states.",
-    "Added matching user shape stores in `src/api/schema/users.ts` for draft, pending, active, archived, and shared entries.",
+    "Added `src/api/routes/users.ts`, `src/api/schema/users.ts`, and `src/api/server.ts` with draft, pending, active, and archived in-memory stores.",
+    "Added order route and schema modules in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, plus `test/fixtures/orders.json`.",
+    "Added `Shared`, `Cached`, `Batch`, and `Remote` store tiers to `src/api/routes/users.ts`, with limits.",
     "Changed `userRouteDraftLimit` from 10 to 25 and `userRouteActiveLimit` from 24 to 40 in `src/api/routes/users.ts`.",
-    "Added endpoint draft, pending, active, archived, and shared stores to `src/api/server.ts`, mirroring the user route stores.",
-    "Added order route and shape stores in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, with a `test/fixtures/orders.json` fixture."
+    "Added tests in `src/api/routes/users.test.ts` for draft, pending, and active load, save, and limit behavior."
   ],
   "range": {
     "from": "a6dbc4cc775f665dd0eb84c116f8ef124d79557e",

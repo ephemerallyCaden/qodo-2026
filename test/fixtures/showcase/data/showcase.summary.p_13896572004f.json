@@ -1,10 +1,10 @@
 {
   "ok": true,
   "bullets": [
-    "Added `src/legacy/export.ts` and `src/legacy/importer.ts` with load, save and limit exports for each row type.",
-    "Added `src/legacy/xml.ts` with load, save and limit exports for XmlNode types, plus a FIXME comment about dropped namespaces.",
-    "Added `ImportRowPrimary` to `importer.ts` and `ExportRowPrimary` to `export.ts`, each with load, save and limit exports.",
-    "Changed `exportRowArchivedLimit` in `src/legacy/export.ts` from 31 to 80 and added a skip-rows HACK comment."
+    "Added `src/legacy/export.ts` and `src/legacy/importer.ts`, each with load and save store functions per row type.",
+    "Added `src/legacy/xml.ts` with XmlNode load and save functions and a namespace-dropping FIXME note.",
+    "Added `ImportRowPrimary` functions and limit to `src/legacy/importer.ts`, and `ExportRowRetry` and `ExportRowExpired` to `src/legacy/export.ts`.",
+    "Changed `exportRowArchivedLimit` from 31 to 80, added `ExportRowPrimary` functions, and a skip-rows HACK note in `export.ts`."
   ],
   "range": {
     "from": "69be735a7fdd1ca97ec710f0827831ed60bfa770",
