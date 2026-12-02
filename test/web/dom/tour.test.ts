@@ -329,6 +329,23 @@ describe('the tour\'s state machine', () => {
     expect(stillClear(c.card.at!, { w: 1280, h: 720 }, h.host.avoid())).toBe(true);
   });
 
+  it('keeps pointing at its target when the page rebuilds it under the open card (the review panel re-renders its start-here list once its files load)', () => {
+    const h = fakeHost();
+    const el = () => ({ classList: { set: new Set<string>(), add(c: string) { this.set.add(c); }, remove(c: string) { this.set.delete(c); } } });
+    let now = el();
+    h.host.target = (p) => (p === 'review' ? (now as unknown as HTMLElement) : null);
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    tour.start();
+    while (tour.step?.point !== 'review') c.press().next();
+    expect(now.classList.set.has(TARGET_CLASS)).toBe(true);
+    const old = now;
+    now = el(); // rebuilt: a new element in its place
+    tour.relayout(); // the next drawn frame
+    expect(now.classList.set.has(TARGET_CLASS)).toBe(true);
+    expect(old.classList.set.has(TARGET_CLASS)).toBe(false);
+  });
+
   it('keeps off what the host would rather it didn\'t cover (the info lines, a planet\'s disc) when a spot clear of both exists', () => {
     const h = fakeHost();
     h.host.prefer = () => [{ x: 600, y: 600, w: 80, h: 80 }]; // a disc under the bottom centre

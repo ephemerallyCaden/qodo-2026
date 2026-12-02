@@ -183,6 +183,10 @@ export class Tour {
   /** The card stays put while its spot is clear; a panel that opened or docked over it moves it. Call it with every drawn frame and on resize. */
   relayout(): void {
     if (!this.running || !this.card.open) return;
+    // What it points at may have been rebuilt under it (the review panel re-renders its start-here list once its
+    // files load): point at the one on the page now, so the outline is never left on a gone element.
+    const point = this.step?.point ?? null;
+    if (point !== null && this.host.target(point) !== this.pointed) this.point(point);
     const at = this.card.at;
     const win = this.host.window();
     const size = this.card.size();
