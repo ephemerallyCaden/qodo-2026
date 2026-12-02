@@ -38,7 +38,10 @@ export interface TourHost {
   seen?(): Promise<boolean | null>;
   /** O5: records that it was. */
   markSeen?(): Promise<void>;
-  /** Settles once the drones, crew and debris of the first map are in, so `has` says what the scan holds. */
+  /**
+   * Settles once the drones, crew and debris of the map drawn are in, so `has` says what the scan holds. A
+   * reload replaces it (a new promise), so the tour waits until it stops changing.
+   */
   ready?(): Promise<unknown>;
   /** Whether the user hasn't started exploring yet: the camera still where the first map put it, nothing selected. */
   idle?(): boolean;
@@ -46,6 +49,9 @@ export interface TourHost {
 
 /** The class a pointed-at element wears while its card shows (style.css). */
 export const TARGET_CLASS = 'tour-target';
+
+/** Reloads an automatic start waits through before it goes ahead with what's drawn. */
+const READY_RELOADS = 20;
 
 const describe = (e: unknown) => (e instanceof ViewError ? e.title : e instanceof Error ? e.message : 'something went wrong');
 
@@ -55,6 +61,8 @@ export class Tour {
   private index = -1;
   /** The flag was written this launch (or is being): never twice. */
   private marked = false;
+  /** Bumped by every start and end: an automatic start still waiting when one happens is dropped (Qodo c6598487). */
+  private epoch = 0;
   private pointed: HTMLElement | null = null;
 
   constructor(private readonly host: TourHost, makeCard: (on: CardActions) => CardLike = (on) => new TourCard(on)) {
@@ -72,16 +80,26 @@ export class Tour {
    */
   async autoStart(): Promise<void> {
     if (!this.host.seen) return;
+    const epoch = this.epoch;
     let seen: boolean | null;
     try {
       seen = await this.host.seen();
     } catch (e) {
-      this.host.announce(`first-run tour not shown: ${describe(e)}; the help button replays it`);
+      if (epoch === this.epoch) this.host.announce(`first-run tour not shown: ${describe(e)}; the help button replays it`);
       return;
     }
-    if (seen !== false) return;
-    await this.host.ready?.().catch(() => {});
-    if (this.running || (this.host.idle && !this.host.idle())) return;
+    if (seen !== false || epoch !== this.epoch) return;
+    // The latest map's things: a reload while they load replaces the promise, so wait until it holds (Qodo
+    // 6ea4fbb4), a bounded number of reloads.
+    let p = this.host.ready?.();
+    for (let n = 0; p !== undefined && n < READY_RELOADS; n++) {
+      await p.catch(() => {});
+      const now = this.host.ready!();
+      if (now === p) break;
+      p = now;
+    }
+    // a replay opened, or a tour ended, while this waited: that one counts, and none is opened over or after it
+    if (epoch !== this.epoch || this.running || (this.host.idle && !this.host.idle())) return;
     this.start();
   }
 
@@ -91,6 +109,7 @@ export class Tour {
     if (!facts) { this.host.announce('the tour starts once the map is drawn'); return; }
     this.steps = tourSteps(facts);
     this.index = 0;
+    this.epoch++;
     this.show();
   }
 
@@ -152,6 +171,7 @@ export class Tour {
 
   private end(how: 'finished' | 'skipped'): void {
     if (!this.running) return;
+    this.epoch++;
     this.index = -1;
     this.steps = [];
     this.point(null);

@@ -6,7 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FogView } from '../../../src/core/contract/fog.js';
 import { systemModel, type SystemModel } from '../../../web/src/model/system.js';
+import type { View } from '../../../web/src/view.js';
+import { PARKED_POSE } from '../../../web/src/camera/pose.js';
 import { cardKey, TourCard, type CardActions, type CardLike } from '../../../web/src/tour/card.js';
+import { liveTourHost } from '../../../web/src/tour/host.js';
 import { cardSpots, CARD_MARGIN, placeCard, stillClear, type Box } from '../../../web/src/tour/place.js';
 import { fogPlanet, tourSteps, type Stop, type TourFacts } from '../../../web/src/tour/steps.js';
 import { TARGET_CLASS, Tour, type TourHost } from '../../../web/src/tour/tour.js';
@@ -251,7 +254,8 @@ describe('the tour\'s state machine', () => {
     for (const seen of [true, false]) {
       const h = fakeHost({ seen: async () => seen });
       let ready = false;
-      h.host.ready = async () => { await Promise.resolve(); ready = true; };
+      const loaded = (async () => { await Promise.resolve(); ready = true; })();
+      h.host.ready = () => loaded; // the same promise until a reload replaces it, as live.ts's
       const c = fakeCard();
       const tour = new Tour(h.host, c.make);
       await tour.autoStart();
@@ -270,6 +274,61 @@ describe('the tour\'s state machine', () => {
     const quiet = new Tour(unwired.host, fakeCard().make);
     await quiet.autoStart();
     expect([quiet.running, unwired.said]).toEqual([false, []]);
+  });
+
+  it('waits for the latest map\'s things: a reload while the first ones load means waiting for the new ones too (Qodo 6ea4fbb4)', async () => {
+    const has = { drones: false, crew: false, debris: false };
+    const h = fakeHost({ seen: async () => false, has });
+    let resolveFirst!: () => void, resolveSecond!: () => void;
+    const first = new Promise<void>((r) => { resolveFirst = r; });
+    const second = new Promise<void>((r) => { resolveSecond = r; });
+    let extras: Promise<unknown> = first; // live.ts replaces it on every layout apply
+    h.host.ready = () => extras;
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    const started = tour.autoStart();
+    await Promise.resolve();
+    extras = second; // a reload while the first drones, crew and debris are still out
+    resolveFirst();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tour.running).toBe(false); // the new map's things aren't in yet
+    Object.assign(has, { drones: true, crew: true, debris: true });
+    resolveSecond();
+    await started;
+    expect(c.shown.map((s) => s.id)).toEqual(['welcome']);
+    expect(tour.count).toBe(7); // every stop the new scene draws
+  });
+
+  it('a replay opened while the automatic start waits cancels it: one tour, never a second after the replay ends (Qodo c6598487)', async () => {
+    let answer!: (v: boolean) => void;
+    const h = fakeHost({ seen: () => new Promise<boolean>((r) => { answer = r; }) });
+    const c = fakeCard();
+    const tour = new Tour(h.host, c.make);
+    const started = tour.autoStart();
+    tour.start(); // the help button's replay
+    c.press().skip();
+    answer(false);
+    await started;
+    expect(tour.running).toBe(false);
+    expect(c.shown).toHaveLength(1);
+    // and one ended before the flag is read, by finishing it, too
+    let answer2!: (v: boolean) => void;
+    const h2 = fakeHost({ seen: () => new Promise<boolean>((r) => { answer2 = r; }) });
+    let ready!: () => void;
+    const loading = new Promise<void>((r) => { ready = r; });
+    h2.host.ready = () => loading;
+    const c2 = fakeCard();
+    const t2 = new Tour(h2.host, c2.make);
+    const s2 = t2.autoStart();
+    answer2(false);
+    await vi.waitFor(() => expect(ready).toBeDefined());
+    t2.start();
+    for (let i = 0; i < 7; i++) c2.press().next();
+    ready();
+    await s2;
+    expect(t2.running).toBe(false);
+    expect(c2.shown.filter((x) => x.id === 'welcome')).toHaveLength(1);
   });
 
   it('a failed read never starts it and says why once (Rule 6: no nag); a failed write says it may show again', async () => {
@@ -292,6 +351,62 @@ describe('the tour\'s state machine', () => {
     expect(tour.running).toBe(false);
     expect(c.shown).toEqual([]);
     expect(h.said).toEqual(['the tour starts once the map is drawn']);
+  });
+});
+
+describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)', () => {
+  /** A page element: shown or hidden, and laid out with a size when shown. */
+  class Box {
+    hidden = true;
+    getBoundingClientRect() { return this.hidden ? { left: 0, top: 0, width: 0, height: 0 } : { left: 8, top: 400, width: 300, height: 200 }; }
+    closest() { return null; }
+  }
+  const page = { 'help-panel': new Box(), tree: new Box() } as Record<string, Box>;
+  beforeEach(() => {
+    for (const b of Object.values(page)) b.hidden = true;
+    vi.stubGlobal('HTMLElement', Box);
+    vi.stubGlobal('document', { getElementById: (id: string) => page[id] ?? null, querySelector: () => null });
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 720);
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  function host(still = true) {
+    const view = { model: systemModel(miniLayout), fog: miniFog, selectedDrone: null as string | null, selectedPerson: null as string | null, debris: { selected: null as string | null },
+      labels: { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } } };
+    const h = liveTourHost({
+      view: view as unknown as View, client: {}, announce: () => {}, release: () => {}, redraw: () => {}, home: () => {}, focus: () => {}, deselect: () => {},
+      drones: { drawn: 0, selectFirst: () => null }, crew: { aboard: false, selectFirst: () => false }, debris: { drawn: 0, selectFirst: () => null },
+      ready: async () => {}, still: () => still, hudBottom: () => 0, frame: () => 0, pose: () => PARKED_POSE, focused: () => null,
+    });
+    return { h, view };
+  }
+
+  it('is idle only while the camera is still, nothing is selected, and neither the legend nor the directory view is open', () => {
+    expect(host().h.idle!()).toBe(true);
+    page['help-panel']!.hidden = false; // the legend, opened from the help button
+    expect(host().h.idle!()).toBe(false);
+    page['help-panel']!.hidden = true;
+    page['tree']!.hidden = false; // the directory view
+    expect(host().h.idle!()).toBe(false);
+    page['tree']!.hidden = true;
+    expect(host(false).h.idle!()).toBe(false); // the camera moved
+    const { h, view } = host();
+    view.selectedDrone = 's_0123456789abcd';
+    expect(h.idle!()).toBe(false);
+  });
+
+  it('so an automatic start waiting on the flag doesn\'t open over the legend', async () => {
+    const { h } = host();
+    h.seen = async () => false;
+    page['help-panel']!.hidden = false;
+    const c = fakeCard();
+    const tour = new Tour(h, c.make);
+    await tour.autoStart();
+    expect([tour.running, c.shown]).toEqual([false, []]);
+    page['help-panel']!.hidden = true; // closed: the next launch's start goes ahead
+    await tour.autoStart();
+    expect(tour.running).toBe(true);
   });
 });
 
