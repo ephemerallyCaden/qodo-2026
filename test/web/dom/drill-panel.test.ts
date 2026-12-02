@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DrillAnswerBody, DrillDone } from '../../../src/core/contract/drill.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import type { DrillClient } from '../../../web/src/data/client.js';
-import { checkDrillFile } from '../../../web/src/drill/check.js';
+import { checkDrillAnswer, checkDrillFile } from '../../../web/src/drill/check.js';
 import { DrillPanel, type DrillHost } from '../../../web/src/drill/panel.js';
 
 type Listener = (e: { key: string; preventDefault(): void }) => void;
@@ -63,6 +63,8 @@ const HOME = 'd_00000000000b' as DirId;
 const LINES = ['export function sum(xs) {', '  return xs.reduce((a, b) => a + b, 1);', '}'];
 const DONE: DrillDone = { found: true, fileId: FILE, path: 'aa/sum.ts', bug: { startLine: 2, endLine: 2 }, explanation: 'It starts at 1.', cleared: [FILE],
   change: { startLine: 2, before: ['  return xs.reduce((a, b) => a + b, 0);'], after: [LINES[1]!] } };
+/** The server's file step: the files on the right planet in the scan the drill started from. */
+const CHOICES = [{ fileId: 'f_00000000000c' as FileId, path: 'aa/other.ts' }, { fileId: FILE, path: 'aa/sum.ts' }];
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const button = (key: string) => root.querySelector(`[data-key="${key}"]`);
 
@@ -78,7 +80,7 @@ function setup(focused: { home: DirId | null; name: string } = { home: null, nam
       if (!right) return { ok: true, correct: false, step };
       if (b.step === 'line') return { ok: true, correct: true, step, done: DONE };
       step = b.step === 'planet' ? 'file' : 'line';
-      return { ok: true, correct: true, step };
+      return step === 'file' ? { ok: true, correct: true, step, files: CHOICES } : { ok: true, correct: true, step };
     },
     hint: async () => ({ ok: true, step, hint: `about the ${step}`, hintsUsed: 1 }),
     file: async () => ({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: LINES }),
@@ -86,7 +88,7 @@ function setup(focused: { home: DirId | null; name: string } = { home: null, nam
   const host: DrillHost & { at: typeof focused; refreshed: number } = {
     drill, at: focused, refreshed: 0, head: () => 'a'.repeat(40), ensureConsent: async () => true,
     refreshFog: async () => { host.refreshed++; }, announce: () => {}, release: () => {},
-    focused: () => host.at, filesOn: async () => [{ fileId: 'f_00000000000c' as FileId, path: 'aa/other.ts' }, { fileId: FILE, path: 'aa/sum.ts' }],
+    focused: () => host.at,
   };
   return { host, sent, panel: new DrillPanel(host, root as unknown as HTMLElement) };
 }
@@ -115,7 +117,8 @@ describe('the incident drill panel (#206)', () => {
     expect(doc.activeElement).toBe(outside);
     button('here')!.fire('click');
     await flush();
-    expect(button(`file:${FILE}`)).not.toBeNull();
+    // The file step offers the server's choices for the drill's own scan, in its order.
+    expect(root.byClass('choices')[0]!.children.map((b) => b.dataset['key'])).toEqual(CHOICES.map((c) => `file:${c.fileId}`));
     button(`file:${FILE}`)!.fire('click');
     await flush();
     const list = button('file')!;
@@ -193,5 +196,16 @@ describe('the incident drill panel (#206)', () => {
     expect(text.endsWith('…')).toBe(true);
     expect(text.length).toBeLessThan(long.length);
     expect(checkDrillFile({ ok: true, fileId: FILE, path: 'aa/sum.ts', lines: [long] }).ok).toBe(true);
+  });
+});
+
+describe('the drill answers the view takes (#206)', () => {
+  it('takes a file step\'s choices with the right planet only, each an id and a path (Qodo 3e8785be)', () => {
+    expect(checkDrillAnswer({ ok: true, correct: true, step: 'file', files: CHOICES }).ok).toBe(true);
+    expect(checkDrillAnswer({ ok: true, correct: true, step: 'file' }).ok).toBe(false);
+    expect(checkDrillAnswer({ ok: true, correct: false, step: 'planet', files: CHOICES }).ok).toBe(false);
+    expect(checkDrillAnswer({ ok: true, correct: true, step: 'line', files: CHOICES }).ok).toBe(false);
+    expect(checkDrillAnswer({ ok: true, correct: true, step: 'file', files: [{ fileId: '../x', path: 'a' }] }).ok).toBe(false);
+    expect(checkDrillAnswer({ ok: true, correct: true, step: 'file', files: [{ ...CHOICES[0], extra: 1 }] }).ok).toBe(false);
   });
 });

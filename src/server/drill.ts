@@ -7,11 +7,12 @@
 import { randomBytes } from 'node:crypto';
 import { bugged } from '../core/agent-check.js';
 import type { AgentDrill, DrillInput, DrillResult } from '../core/contract/agent.js';
-import type { DrillAnswerBody, DrillAnswerResult, DrillDone, DrillFileResult, DrillHintBody, DrillHintResult, DrillStartBody, DrillStartResult, DrillStep } from '../core/contract/drill.js';
+import type { DrillAnswerBody, DrillAnswerResult, DrillChoice, DrillDone, DrillFileResult, DrillHintBody, DrillHintResult, DrillStartBody, DrillStartResult, DrillStep } from '../core/contract/drill.js';
+import type { FogBase } from '../core/fog/index.js';
 import { u32 } from '../core/hash.js';
 import type { DirId, FileId, Sha } from '../core/snapshot/types.js';
 import type { HeadBlob } from '../agent/send.js';
-import { openFogSource, readFog } from '../state/chart.js';
+import { currentFog, openFogSource } from '../state/chart.js';
 import { recordPasses } from './quiz.js';
 
 export interface DrillDeps {
@@ -42,6 +43,8 @@ interface Drill {
   fileId: FileId;
   path: string;
   home: DirId | null;
+  /** The files drawn on `home` in the scan the drill started from: the file step's choices (Qodo 3e8785be). */
+  choices: DrillChoice[];
   /** HEAD's lines and the planted bug: the bugged copy is derived, never stored anywhere but here. */
   lines: string[];
   plan: AgentDrill;
@@ -50,6 +53,13 @@ interface Drill {
 }
 
 const STEP_INDEX: Record<DrillStep, number> = { planet: 0, file: 1, line: 2 };
+
+/** The files the map draws on a body (a planet, or the star: null), by path: the file step's choices. */
+function choicesOn(base: FogBase, home: DirId | null): DrillChoice[] {
+  return base.files.filter((f, i) => base.startable[i] && (base.home.get(f.id) ?? null) === home)
+    .map((f) => ({ fileId: f.id, path: f.path }))
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
 
 export function drillRoutes(deps: DrillDeps): DrillRoutes {
   const drills = new Map<string, Drill>();
@@ -64,11 +74,13 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
 
   return {
     async start(body) {
+      // One scan throughout (Qodo 3e8785be): the head, the candidates, the target's body and the file step's
+      // choices all come from this one fog source, never a second read that a scan may publish between.
       const src = await openFogSource(deps.repoDir);
       const head = src.base.snapshot.repo.head;
       if (body.at !== head) return { ok: false, error: 'unknown-head', head };
       // The candidates: every body's "start here" files (#210, learningOrder: drawn, not clear, not trivial).
-      const fog = await readFog(deps.repoDir);
+      const fog = await currentFog(src);
       const candidates = [...fog.mastery.planets.flatMap((p) => p.start), ...fog.mastery.star.start];
       if (candidates.length === 0) return { ok: false, error: 'no-target' };
       const round = rounds.get(head) ?? 0;
@@ -82,7 +94,8 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
         const got = await deps.plan({ fileId: f.fileId, path: f.path, blobSha: sent.blobSha, lines: sent.lines, round });
         if (!got.ok) return got.reason === 'not-sendable' ? { ok: false, error: 'not-sendable', why: 'excluded' } : { ok: false, error: 'unavailable', reason: got.reason, ...(got.detail ? { detail: got.detail } : {}) };
         const drillId = newId();
-        const d: Drill = { at: head, fileId: f.fileId, path: f.path, home: src.base.home.get(f.fileId) ?? null, lines: sent.lines, plan: got.drill, step: 'planet', hints: 0 };
+        const home = src.base.home.get(f.fileId) ?? null;
+        const d: Drill = { at: head, fileId: f.fileId, path: f.path, home, choices: choicesOn(src.base, home), lines: sent.lines, plan: got.drill, step: 'planet', hints: 0 };
         drills.set(drillId, d);
         while (drills.size > MAX_DRILLS) drills.delete(drills.keys().next().value!);
         return { ok: true, drillId, symptom: got.drill.symptom, error: got.drill.error, step: 'planet', hintsUsed: 0 };
@@ -104,9 +117,13 @@ export function drillRoutes(deps: DrillDeps): DrillRoutes {
       else if (body.step === 'file') correct = body.fileId === d.fileId;
       else correct = Number.isInteger(body.line) && body.line >= d.plan.bug.startLine && body.line <= d.plan.bug.endLine;
       if (!correct) return { ok: true, correct, step: d.step };
-      if (d.step !== 'line') {
-        d.step = d.step === 'planet' ? 'file' : 'line';
-        return { ok: true, correct, step: d.step };
+      if (d.step === 'planet') {
+        d.step = 'file';
+        return { ok: true, correct, step: 'file', files: d.choices.map((c) => ({ ...c })) };
+      }
+      if (d.step === 'file') {
+        d.step = 'line';
+        return { ok: true, correct, step: 'line' };
       }
       // Found: the drill is over before anything is awaited, so a second answer can't clear it twice.
       drills.delete(body.drillId);

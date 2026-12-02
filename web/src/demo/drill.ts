@@ -1,7 +1,7 @@
 // The demo's incident drill (#206, bridge §10): the drill routes answered in the page from one recorded
 // bug the real bridge planted in a showcase file (DemoDrill), labelled "recorded". The bugged copy is
 // derived here and never stored; a find clears the file for this visit only (the demo client's fog).
-import type { DemoDrill, DrillDone, DrillStep } from '../../../src/core/contract/drill.js';
+import type { DemoDrill, DrillChoice, DrillDone, DrillStep } from '../../../src/core/contract/drill.js';
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
 import type { DrillClient } from '../data/client.js';
 import type { Checked } from '../model/validate.js';
@@ -25,9 +25,9 @@ export function checkDemoDrill(v: unknown): Checked<DemoDrill> {
 
 interface Running { rec: DemoDrill; home: DirId | null; step: DrillStep; hints: number }
 
-/** A DrillClient over the recorded drill; `homeOf` places its file, `passed` records a find. */
-export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fileId: FileId) => Promise<DirId | 'star' | null>, head: () => Promise<Sha>,
-  passed: (fileId: FileId) => Promise<void>): DrillClient {
+/** A DrillClient over the recorded drill; `homeOf` places its file, `filesOn` lists a body's files for the file step, `passed` records a find. */
+export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fileId: FileId) => Promise<DirId | 'star' | null>,
+  filesOn: (home: DirId | null) => Promise<DrillChoice[]>, head: () => Promise<Sha>, passed: (fileId: FileId) => Promise<void>): DrillClient {
   const drills = new Map<string, Running>();
   let n = 0;
   const bugged = (r: DemoDrill) => [...r.lines.slice(0, r.drill.patch.startLine - 1), ...r.drill.patch.lines, ...r.lines.slice(r.drill.patch.endLine)];
@@ -55,7 +55,8 @@ export function demoDrill(recorded: () => Promise<DemoDrill | null>, homeOf: (fi
         : body.step === 'file' ? body.fileId === r.rec.fileId
           : body.line >= r.rec.drill.bug.startLine && body.line <= r.rec.drill.bug.endLine;
       if (!correct) return { ok: true, correct, step: r.step };
-      if (r.step !== 'line') { r.step = r.step === 'planet' ? 'file' : 'line'; return { ok: true, correct, step: r.step }; }
+      if (r.step === 'planet') { r.step = 'file'; return { ok: true, correct, step: 'file', files: await filesOn(r.home) }; }
+      if (r.step === 'file') { r.step = 'line'; return { ok: true, correct, step: 'line' }; }
       drills.delete(body.drillId);
       await passed(r.rec.fileId);
       return { ok: true, correct, step: 'line', done: done(r, true) };

@@ -60,8 +60,15 @@ export interface DrillDone {
   cleared: FileId[];
 }
 
+/** A file to pick at the file step. */
+export interface DrillChoice { fileId: FileId; path: string }
+
+/**
+ * `files`, only on the right planet: the files drawn on it in the scan the drill started from, by path (the
+ * file step's choices, never a later scan's). `done`, once found or given up.
+ */
 export type DrillAnswerResult =
-  | { ok: true; correct: boolean; step: DrillStep; done?: DrillDone }
+  | { ok: true; correct: boolean; step: DrillStep; files?: DrillChoice[]; done?: DrillDone }
   | ChartUnknownHead | AgentNotFound;
 
 /** `POST /api/drill/hint`: the current step's hint. */

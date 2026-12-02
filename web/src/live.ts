@@ -153,27 +153,12 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   };
   // A new day while the page sits open: asked again on waking and every few minutes (Qodo 598579be).
   if (client.daily) refreshOnWake(() => void refreshDaily(), { doc: document, win: window, every: (fn, ms) => setInterval(fn, ms), stop: (h) => clearInterval(h as ReturnType<typeof setInterval>) });
-  /** File paths by id at the drawn head (the directory view's source), fetched when a drill first needs them. */
-  let pathsAt: { head: string; paths: Map<FileId, string> } | null = null;
   // #206: incident drills. The map stays live for the planet step; a find refetches the fog so its front clears the file.
   const drill = new DrillPanel({ drill: client.drill, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
     refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
     focused: () => {
       const p = focus === null ? undefined : view.model?.planets[focus];
       return p ? { home: p.dirId as DirId, name: p.path } : { home: null, name: 'the star' };
-    },
-    filesOn: async (home) => {
-      const m = view.model;
-      if (!m) return [];
-      if (pathsAt?.head !== drawnHead) {
-        const t = await client.files().catch(() => null);
-        if (!t) return [];
-        pathsAt = { head: t.head, paths: new Map(t.files.map((f) => [f.id, f.path])) };
-      }
-      const p = home === null ? null : m.planets.find((x) => x.dirId === home);
-      const ids = (p ? [...p.surface.settlements.map((x) => x.fileId), ...p.moons.map((x) => x.fileId)] : m.star.moonlets.map((x) => x.fileId)) as FileId[];
-      return ids.flatMap((fileId) => { const path = pathsAt!.paths.get(fileId); return path ? [{ fileId, path }] : []; })
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
     } });
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
   const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {

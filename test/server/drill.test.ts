@@ -27,9 +27,10 @@ import { realTempDir } from '../fixtures/tmp.js';
 
 vi.mock('../../src/state/chart.js', async (orig) => {
   const real = await orig<typeof import('../../src/state/chart.js')>();
-  return { ...real, writeQuizPass: vi.fn(real.writeQuizPass) };
+  return { ...real, writeQuizPass: vi.fn(real.writeQuizPass), openFogSource: vi.fn(real.openFogSource) };
 });
 const passes = vi.mocked(chart.writeQuizPass);
+const opened = vi.mocked(chart.openFogSource);
 
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude-206') };
 const MARK = 'drill-canary-6f1e';
@@ -139,7 +140,12 @@ describe('#206 incident drills', () => {
     const wrongHome = home === 'star' ? fog.planets[0]!.dirId : 'star';
     expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home: wrongHome })).body).toEqual({ ok: true, correct: false, step: 'planet' });
     expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'file', fileId: target.fileId })).status).toBe(404); // not this step yet
-    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home })).body).toEqual({ ok: true, correct: true, step: 'file' });
+    // The right planet comes with its files: the ones drawn on it, by path, the target among them.
+    const src = await chart.openFogSource(r.dir);
+    const files = src.base.files.filter((x, i) => src.base.startable[i] && (src.base.home.get(x.id) ?? 'star') === home).map((x) => ({ fileId: x.id, path: x.path }))
+      .sort((a, b) => (a.path < b.path ? -1 : 1));
+    expect(files.map((x) => x.fileId)).toContain(target.fileId);
+    expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'planet', home })).body).toEqual({ ok: true, correct: true, step: 'file', files });
     const h = await post<DrillHintResult>(DRILL_API.hint, { drillId: id });
     expect(h.body).toEqual({ ok: true, step: 'file', hint: plan.hints[1], hintsUsed: 1 });
     expect((await post<DrillAnswerResult>(DRILL_API.answer, { drillId: id, step: 'file', fileId: target.fileId })).body).toEqual({ ok: true, correct: true, step: 'line' });
@@ -194,6 +200,40 @@ describe('#206 a drill is planted in the version it was started at', () => {
     expect((await drill.start({ at })).ok).toBe(true);
     expect(asked[0]!.lines.join('\n')).not.toContain('moved');
     expect(asked[0]!.blobSha).toBe(r.git('rev-parse', `${at}:${asked[0]!.path}`));
+  });
+});
+
+describe('#206 a drill starts from one scan (Qodo 3e8785be)', () => {
+  it('picks its target and the file step\'s choices from the scan it opened, though another scan publishes right after', async () => {
+    const r = repo();
+    expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+    const first = await chart.openFogSource(r.dir);
+    const at = first.base.snapshot.repo.head;
+    const old = new Set(first.base.files.map((f) => f.id));
+    // A scan publishes just after the drill opened its fog source: every file moved to a new planet at a new head.
+    opened.mockImplementationOnce(async (dir) => {
+      const src = await (await vi.importActual<typeof import('../../src/state/chart.js')>('../../src/state/chart.js')).openFogSource(dir);
+      r.git('rm', '-rq', '.');
+      mkdirSync(join(r.dir, 'zz'), { recursive: true });
+      writeFileSync(join(r.dir, 'zz', 'moved.ts'), 'export function moved(): number {\n  return 1;\n}\n');
+      r.git('add', '-A');
+      execFileSync('git', ['commit', '-qm', 'moved'], { cwd: r.dir, env: { ...process.env, GIT_AUTHOR_DATE: '2026-10-10T10:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T10:00:00Z' } });
+      expect((await cli(['scan', '--no-ingest', '--no-root'], r.dir, env)).code).toBe(0);
+      return src;
+    });
+    const asked: DrillInput[] = [];
+    const drill = drillRoutes({ repoDir: r.dir, readFile: (path, rev) => headBlob(r.dir, path, rev), plan: async (i) => { asked.push(i); return { ok: true, drill: plant(i), cached: false, model: 'haiku' }; } });
+    const s = await drill.start({ at });
+    if (!s.ok) throw new Error(JSON.stringify(s));
+    expect((await chart.readFog(r.dir)).head).not.toBe(at); // the newer scan is the one on disk
+    const target = asked[0]!;
+    expect(old.has(target.fileId)).toBe(true);
+    // The file step's choices are the starting scan's, the target among them, though the scan on disk moved everything.
+    const right = await drill.answer({ drillId: s.drillId, step: 'planet', home: first.base.home.get(target.fileId) ?? 'star' });
+    expect(right).toMatchObject({ ok: true, correct: true, step: 'file' });
+    const files = right.ok ? right.files ?? [] : [];
+    expect(files.map((f) => f.fileId)).toContain(target.fileId);
+    expect(files.every((f) => old.has(f.fileId))).toBe(true);
   });
 });
 

@@ -16,6 +16,8 @@ const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'n
 const lines = (v: unknown, max: number) => Array.isArray(v) && v.length <= max && v.every((l) => str(l, SEND_LIMITS.bytes, true));
 const step = (v: unknown) => DRILL_STEPS.includes(v as never);
 const done = <T>(e: string[], v: unknown): Checked<T> => (e.length === 0 ? { ok: true, value: v as T } : { ok: false, errors: e.slice(0, 8) });
+/** The file step's choices at most: every file one body draws. */
+const MAX_CHOICES = 10_000;
 const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && typeof v['head'] === 'string' && SHA.test(v['head']);
 
 export function checkDrillStart(v: unknown): Checked<DrillStartResult> {
@@ -40,6 +42,13 @@ export function checkDrillAnswer(v: unknown): Checked<DrillAnswerResult> {
   if (v['ok'] !== true) return done(unknownHead(v) || v['error'] === 'not-found' ? [] : ['an unknown refusal'], v);
   const e: string[] = [];
   if (typeof v['correct'] !== 'boolean' || !step(v['step'])) e.push('an answer says whether it was right and the step it is on');
+  // The file step's choices come with the right planet, and only then.
+  const files = v['files'];
+  if (v['correct'] === true && v['step'] === 'file') {
+    if (!Array.isArray(files) || files.length > MAX_CHOICES || !files.every((f) => isObj(f) && Object.keys(f).length === 2 && typeof f['fileId'] === 'string' && FILE_ID.test(f['fileId']) && str(f['path'], 4096))) {
+      e.push('the right planet comes with its files, each an id and a path');
+    }
+  } else if (files !== undefined) e.push('only the right planet comes with files');
   const d = v['done'];
   if (d !== undefined) {
     const c = isObj(d) ? d['change'] : null;

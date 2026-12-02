@@ -5,8 +5,8 @@
 // during the drill only, never stored, and nothing is timed or scored. Afterwards: the real file's lines and
 // the planted change as a diff, and why. Finding it clears the file (the fog is refetched). Crisp DOM,
 // textContent only (the agent wrote the text); Escape ends it and focus goes back to what started it.
-import { DRILL_STEPS, type DrillAnswerResult, type DrillDone, type DrillStep, type DrillView } from '../../../src/core/contract/drill.js';
-import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
+import { DRILL_STEPS, type DrillAnswerResult, type DrillChoice, type DrillDone, type DrillStep, type DrillView } from '../../../src/core/contract/drill.js';
+import type { DirId } from '../../../src/core/snapshot/types.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError, type DrillClient } from '../data/client.js';
 import { SHOWN_LINE } from '../mission/panel.js';
@@ -20,8 +20,6 @@ export interface DrillHost {
   release(): void;
   /** The body the map is focused on: a planet, or the star (null) in free flight. */
   focused(): { home: DirId | null; name: string };
-  /** The files drawn on a body, by path, for the file step. */
-  filesOn(home: DirId | null): Promise<{ fileId: FileId; path: string }[]>;
 }
 
 type Screen =
@@ -44,8 +42,7 @@ export class DrillPanel {
   private readonly root: HTMLElement;
   private view: DrillView | null = null;
   private screen: Screen = { kind: 'loading' };
-  private home: DirId | null = null;
-  private files: { fileId: FileId; path: string }[] = [];
+  private files: DrillChoice[] = [];
   private lines: string[] | null = null;
   private active = 1;
   private gen = 0;
@@ -167,7 +164,8 @@ export class DrillPanel {
       }
       v.step = r.step;
       if (r.step === 'file') {
-        this.files = await this.host.filesOn(this.home);
+        // The server's choices: the files on that planet in the scan the drill started from (Qodo 3e8785be).
+        this.files = r.files ?? [];
         this.host.announce(`Right planet. Now the file: ${this.files.length} files here.`);
       } else if (r.step === 'line') {
         const f = await drill.file(v.drillId);
@@ -222,8 +220,7 @@ export class DrillPanel {
       const f = this.host.focused();
       out.push(el('p', 'Fly to the planet you think it\'s on: click it in the map, or use the bracket keys. Free flight means the root files (the star).', 'note dim'));
       out.push(this.button('here', f.home === null ? 'it\'s in the root files (the star)' : `it's on ${f.name}`, () => {
-        this.home = this.host.focused().home;
-        void this.send({ drillId: v.drillId, step: 'planet', home: this.home ?? 'star' });
+        void this.send({ drillId: v.drillId, step: 'planet', home: this.host.focused().home ?? 'star' });
       }));
     } else if (v.step === 'file') {
       const list = el('div', undefined, 'choices');

@@ -22,7 +22,7 @@ import { checkDroneDetail } from '../drones/check.js';
 import { checkDiff, checkUnseen } from '../model/validate.js';
 import { checkDemoDrill, demoDrill } from './drill.js';
 import { checkDemoQuiz, demoQuiz } from './quiz.js';
-import { DRILL_API } from '../../../src/core/contract/drill.js';
+import { DRILL_API, type DrillChoice } from '../../../src/core/contract/drill.js';
 import { routeKey, unseenKey, type DemoSource } from './source.js';
 
 /** How the demo names its data in errors: it has no server to blame. */
@@ -273,9 +273,18 @@ export function demoClient(source: DemoSource): DemoClient {
     writes++;
     raise({ type: 'fog', head: await headNow() });
   };
+  /** The files the baked layout draws on a body (null: the star), by path: the drill's file step (one head, one layout). */
+  const filesOn = async (home: DirId | null): Promise<DrillChoice[]> => {
+    const layout = await layoutOf();
+    const p = home === null ? null : layout.planets.find((x) => x.dirId === home);
+    const ids = p ? [...p.surface.settlements.map((x) => x.fileId), ...p.moons.map((x) => x.fileId)] : home === null ? layout.star.moonlets.map((x) => x.fileId) : [];
+    const paths = has(API.snapshot) ? new Map((await filesOf()).files.map((f) => [f.id, f.path])) : new Map<string, string>();
+    return ids.flatMap((fileId) => { const path = paths.get(fileId); return path ? [{ fileId: fileId as FileId, path }] : []; })
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  };
   const drill = drillRoutes.length === 0 ? undefined : demoDrill(
     async () => baked(drillRoutes[0]!, (t) => parseChecked(t, 'recorded drill', SOURCE, checkDemoDrill)),
-    homeOf, headNow, clearFile);
+    homeOf, filesOn, headNow, clearFile);
 
   return {
     wrote: () => writes > 0,
