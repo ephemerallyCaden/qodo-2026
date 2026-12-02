@@ -1,8 +1,11 @@
 {
   "ok": true,
   "bullets": [
-    "[placeholder] This teammate's summary has not been recorded from a real agent run yet.",
-    "[placeholder] The public demo refuses to build until a real recording replaces it."
+    "Added new `src/ui/components/button.ts`, `modal.ts` and `src/ui/theme.ts` with load and save stores for each state.",
+    "Added `src/ui/components/table.ts` and `src/ui/pages/home.ts` with the same per-state store pattern, including shared and cached states.",
+    "Added `src/ui/pages/settings.ts` with the same per-state store pattern, covering draft through shared states.",
+    "Added `src/ui/components/table.test.ts` with six tests covering draft and pending load, save and limit.",
+    "Changed `buttonPendingLimit` to 32 and `homeCardDraftLimit` to 12, and added `saveButtonShared` and `saveHomeCardCached` functions."
   ],
   "range": {
     "from": "a3375d4c50eea35ff1ca5ce2d3819c5b6b6bf611",

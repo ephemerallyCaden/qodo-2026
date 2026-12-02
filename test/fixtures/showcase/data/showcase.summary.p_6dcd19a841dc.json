@@ -1,8 +1,11 @@
 {
   "ok": true,
   "bullets": [
-    "[placeholder] This teammate's summary has not been recorded from a real agent run yet.",
-    "[placeholder] The public demo refuses to build until a real recording replaces it."
+    "Added load and save helpers for user route stores in `src/api/routes/users.ts`, covering eight entry states.",
+    "Added matching user shape stores in `src/api/schema/users.ts` for draft, pending, active, archived, and shared entries.",
+    "Changed `userRouteDraftLimit` from 10 to 25 and `userRouteActiveLimit` from 24 to 40 in `src/api/routes/users.ts`.",
+    "Added endpoint draft, pending, active, archived, and shared stores to `src/api/server.ts`, mirroring the user route stores.",
+    "Added order route and shape stores in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, with a `test/fixtures/orders.json` fixture."
   ],
   "range": {
     "from": "a6dbc4cc775f665dd0eb84c116f8ef124d79557e",

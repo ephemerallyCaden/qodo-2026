@@ -1,8 +1,10 @@
 {
   "ok": true,
   "bullets": [
-    "[placeholder] This teammate's summary has not been recorded from a real agent run yet.",
-    "[placeholder] The public demo refuses to build until a real recording replaces it."
+    "Added `src/legacy/export.ts` and `src/legacy/importer.ts` with load, save and limit exports for each row type.",
+    "Added `src/legacy/xml.ts` with load, save and limit exports for XmlNode types, plus a FIXME comment about dropped namespaces.",
+    "Added `ImportRowPrimary` to `importer.ts` and `ExportRowPrimary` to `export.ts`, each with load, save and limit exports.",
+    "Changed `exportRowArchivedLimit` in `src/legacy/export.ts` from 31 to 80 and added a skip-rows HACK comment."
   ],
   "range": {
     "from": "69be735a7fdd1ca97ec710f0827831ed60bfa770",

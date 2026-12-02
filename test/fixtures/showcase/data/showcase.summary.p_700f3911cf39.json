@@ -1,8 +1,11 @@
 {
   "ok": true,
   "bullets": [
-    "[placeholder] This teammate's summary has not been recorded from a real agent run yet.",
-    "[placeholder] The public demo refuses to build until a real recording replaces it."
+    "Added `scripts/release.ts` with in-memory load and save functions for draft, pending and active release records.",
+    "Added `scripts/seed.ts` with in-memory load and save functions for seed draft and pending records.",
+    "Added `docs/architecture.md`, `docs/guide.md` and `docs/changelog.md` with status-based sections for modules, guides and releases.",
+    "Added a `Layout` section to `README.md` and shared and cached module sections to `docs/architecture.md`.",
+    "Added archived release section to `docs/changelog.md` and shared guide section to `docs/guide.md`."
   ],
   "range": {
     "from": "706aabe45c63e1b3e85747066add3226335d0bf7",
