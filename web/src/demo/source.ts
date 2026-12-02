@@ -34,7 +34,9 @@ const ITEMS: Readonly<Record<string, string>> = { [API.unseen]: 'home', [API.dif
   // #203: a recorded quiz pool per file (DemoQuiz), keyed by the route a mission starts with; #206: a recorded drill (DemoDrill)
   [AGENT_API.quizStart]: 'fileId', [DRILL_API.start]: 'fileId',
   // #208: a teammate's recorded AI summary (agent bridge §10), served with `recorded: true`.
-  [AGENT_API.summary]: 'person' };
+  [AGENT_API.summary]: 'person',
+  // #204: a recorded call chain per start file (DemoChain)
+  [AGENT_API.chainStart]: 'fileId' };
 /** A data file: a plain name in the data folder, so a manifest can't point outside it. */
 const FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json$/;
 /** An item id as the contract writes them (f_…, d_…, s_…, p_…, x_…), or the star's home. */

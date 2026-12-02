@@ -12,6 +12,8 @@ import { privacyHits, servedTexts } from '../.claude/skills/visual-proof/scripts
 import type { CoChangeView } from '../src/core/contract/cochange.js';
 import type { ImportView } from '../src/core/contract/imports.js';
 import type { DemoQuiz } from '../src/core/contract/quiz.js';
+import type { DemoChain } from '../src/core/contract/chain.js';
+import { chainProblem } from '../src/core/agent-check.js';
 import type { CrewDetail, CrewView } from '../src/core/contract/crew.js';
 import type { DroneDetail, DroneView } from '../src/core/contract/drones.js';
 import type { BeaconView } from '../src/core/contract/beacons.js';
@@ -100,6 +102,20 @@ describe('showcase fixture build', () => {
     const recs = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoQuiz);
     expect(recs.length).toBeGreaterThanOrEqual(2);
     for (const r of recs) expect(git(repoDir, 'rev-parse', `HEAD:${r.path}`), `${r.path}: run \`npm run demo:record-quiz\``).toEqual([r.blobSha]);
+  });
+
+  it('the demo\'s recorded call chain is of the files at its HEAD, in their bodies, so a code change records it again (#204)', () => {
+    const dir = join(import.meta.dirname, 'fixtures/showcase/chain');
+    const recs = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8')) as DemoChain);
+    expect(recs.length).toBeGreaterThanOrEqual(1);
+    const fog = JSON.parse(readFileSync(join(DATA, 'showcase.fog.json'), 'utf8')) as FogView;
+    const layoutHomes = new Map(read<LayoutV1>('showcase.layout.json').planets.map((p) => [p.dirId, p.path]));
+    for (const r of recs) {
+      for (const f of r.files) expect(git(repoDir, 'rev-parse', `HEAD:${f.path}`), `${f.path}: run \`npm run demo:record-chain -- --yes\``).toEqual([f.blobSha]);
+      expect(r.files.every((f) => f.home === 'star' || layoutHomes.has(f.home)), 'every body is a planet of the map').toBe(true);
+      expect(fog.files.some((f) => f.fileId === r.fileId), 'its start is a file of the fog').toBe(true);
+      expect(chainProblem(r.chain, r.files)).toBeNull();
+    }
   });
 
   it('makes SHA-1 commits whatever init.defaultObjectFormat says', () => {

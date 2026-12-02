@@ -3,12 +3,13 @@
 // from dist/demo by interception; one to any other origin is refused and fails the test. It opens on the
 // title screen, frozen; Play starts the real view, which draws a frame that isn't blank and moves; focusing
 // a planet shows its name and file count (the Checkly check's journey, L7).
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import type { DiffView, UnseenFile, UnseenList } from '../../src/core/contract/api.js';
 import type { FogCounts, FogView } from '../../src/core/contract/fog.js';
 import type { ImportView } from '../../src/core/contract/imports.js';
+import type { DemoChain } from '../../src/core/contract/chain.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { DEFAULT_BASE, DEMO_DIST, ROOT, siteHits } from '../../web/demo/site.js';
 import type { CrewView } from '../../src/core/contract/crew.js';
@@ -319,6 +320,36 @@ test.describe('demo site', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#connections')).toBeHidden();
     await expect(page.locator('#tree')).toBeVisible();
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
+  });
+
+  test('traces the recorded call chain from a diff: where the flow goes next, found in the directory view, the chain drawn (#204)', async ({ page }) => {
+    const chain = readdirSync(join(SITE, 'data')).find((f) => /^showcase\.chain\..*\.json$/.test(f));
+    test.skip(!chain, 'the dataset has no recorded chain');
+    const rec = JSON.parse(readFileSync(join(SITE, 'data', chain!), 'utf8')) as DemoChain;
+    const layout = bakedLayout();
+    const index = layout.planets.findIndex((p) => p.dirId === rec.files[0]!.home);
+    test.skip(index < 0 || !baked(`/api/diff?fileId=${rec.fileId}`), 'the chain\'s start has no planet or baked diff');
+    const v = await visit(page);
+    await play(v);
+    await page.keyboard.press('Escape'); // the legend
+    for (let i = 0; i <= index; i++) await page.locator('#view').press(']');
+    const panel = page.locator('#panel');
+    await panel.locator(`button[data-key="file:${rec.fileId}"]`).click();
+    await panel.locator('button[data-key="chain"]').click();
+    const box = page.locator('#chain');
+    await expect(box).toContainText(`The flow is at ${rec.chain.start.symbol} in ${rec.path}.`, { timeout: 15_000 });
+    // the next hop's file, opened in the directory view, answers it
+    const next = rec.chain.hops[0]!.path.split('/');
+    await page.click('#tree-toggle');
+    for (const [i, dir] of next.slice(0, -1).entries()) {
+      await page.locator(`#tree .row.dir[aria-level="${i + 1}"]`, { has: page.locator('.name', { hasText: new RegExp(`^${dir}/$`) }) }).click();
+    }
+    await page.locator(`#tree .row.file[aria-level="${next.length}"]`, { has: page.locator('.name', { hasText: next.at(-1)! }) }).first().click();
+    await expect(box).toContainText('Right.');
+    await expect(box).toContainText(`${rec.chain.hops[0]!.symbol}`);
+    await expect(box).toContainText(`Hop 2 of ${rec.chain.hops.length}`);
     expect(v.offsite).toEqual([]);
     expect(v.errors).toEqual([]);
   });

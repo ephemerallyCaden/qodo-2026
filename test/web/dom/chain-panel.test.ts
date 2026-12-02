@@ -114,6 +114,13 @@ describe('the chain panel (#204)', () => {
     expect(none.p.awaiting).toBe(false);
   });
 
+  it('a recorded chain (the demo) runs no agent, so it asks for no opt-in', async () => {
+    const h = panel([], undefined, false);
+    (h.p as unknown as { host: { chain: { recorded?: true } } }).host.chain.recorded = true;
+    await h.p.start({ fileId: APP.fileId, path: APP.path });
+    expect(root.text()).toContain('The flow is at handle in api/app.ts.');
+  });
+
   it('puts every agent-written string in through textContent, and Escape ends it', async () => {
     const evil = { ...ROUTER, symbol: '<img src=x onerror=alert(1)>', why: '<script>x</script>' };
     const h = panel([{ ok: true, correct: true, step: evil, next: hop(2, evil) }]);

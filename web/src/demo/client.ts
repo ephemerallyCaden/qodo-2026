@@ -23,6 +23,7 @@ import { checkDiff, checkUnseen } from '../model/validate.js';
 import { checkDemoDrill, demoDrill } from './drill.js';
 import { checkDemoQuiz, demoQuiz } from './quiz.js';
 import { DRILL_API, type DrillChoice } from '../../../src/core/contract/drill.js';
+import { checkDemoChain, demoChain } from './chain.js';
 import { routeKey, unseenKey, type DemoSource } from './source.js';
 
 /** How the demo names its data in errors: it has no server to blame. */
@@ -285,11 +286,31 @@ export function demoClient(source: DemoSource): DemoClient {
   const drill = drillRoutes.length === 0 ? undefined : demoDrill(
     async () => baked(drillRoutes[0]!, (t) => parseChecked(t, 'recorded drill', SOURCE, checkDemoDrill)),
     homeOf, filesOn, headNow, clearFile);
+  // #204: a call chain from the recorded file, graded by the same engine in the page.
+  const chainRoutes = source.routes.filter((r) => r.startsWith(`${AGENT_API.chainStart}?`));
+  const planetNames = new Map<string, string>();
+  const chain = chainRoutes.length === 0 ? undefined : demoChain(
+    async (fileId) => {
+      for (const p of (await layoutOf()).planets) planetNames.set(p.dirId, p.path); // the hints name the planets as the map does
+      const route = routeKey(AGENT_API.chainStart, fileId);
+      return has(route) ? baked(route, (t) => parseChecked(t, 'recorded chain', SOURCE, checkDemoChain)) : null;
+    },
+    headNow,
+    (h) => (h === 'star' ? 'the star' : planetNames.get(h) ?? 'its planet'),
+    async (fileIds) => {
+      for (const fileId of fileIds) {
+        const home = await homeOf(fileId);
+        if (home !== null) cleared.set(fileId, home);
+      }
+      writes++;
+      raise({ type: 'fog', head: await headNow() });
+    });
 
   return {
     wrote: () => writes > 0,
     ...(quiz ? { quiz } : {}),
     ...(drill ? { drill } : {}),
+    ...(chain ? { chain } : {}),
     layout: layoutOf,
     fog: fogNow,
     drones: async () => {

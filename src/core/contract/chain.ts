@@ -67,3 +67,19 @@ export type ChainAnswerResult =
     done?: ChainDone;
   }
   | ChartUnknownHead | AgentNotFound;
+
+/**
+ * A recorded chain for the public demo (#204, bridge §10): what the real bridge wrote for one showcase file at
+ * its head (`npm run demo:record-chain`), with the files it was sent (their blob ids, lines and bodies) and
+ * their import edges, so the demo build can check it holds on them. The demo serves it as `POST
+ * /api/chain/start` would, and runs the same engine in the page, labelled "recorded".
+ */
+export interface DemoChain {
+  schemaVersion: 'demo-chain.1';
+  fileId: FileId;
+  path: string;
+  files: { fileId: FileId; path: string; blobSha: string; lines: string[]; home: Home }[];
+  edges: [number, number][];
+  model: string;
+  chain: import('./agent.js').AgentChain;
+}

@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleHits, privacyHits, servedTexts, tokenRuns, type Hit } from '../../.claude/skills/visual-proof/scripts/privacy.js';
 import { createHash } from 'node:crypto';
-import { checkDrill, questionProblem } from '../../src/core/agent-check.js';
+import { chainProblem, checkDrill, questionProblem } from '../../src/core/agent-check.js';
 import { hasSecret } from '../../src/agent/send.js';
 import { DRILL_API } from '../../src/core/contract/drill.js';
 import { startQuiz } from '../../src/core/quiz.js';
@@ -19,6 +19,7 @@ import { parseBeacons, parseChecked, parseCoChange, parseCrew, parseDebris, pars
 import { checkDebrisDetail } from '../src/debris/check.js';
 import { checkDemoDrill } from '../src/demo/drill.js';
 import { checkDemoQuiz } from '../src/demo/quiz.js';
+import { checkDemoChain } from '../src/demo/chain.js';
 import { checkManifest, MANIFEST_SCHEMA, RECORDING_PLACEHOLDER, routeKey, type DemoManifest } from '../src/demo/source.js';
 import { checkDroneDetail } from '../src/drones/check.js';
 import { checkDiff, checkUnseen } from '../src/model/validate.js';
@@ -41,19 +42,26 @@ export const SHOWCASE_QUIZ_DIR = 'test/fixtures/showcase/quiz';
 const QUIZ_FILE = /^showcase\.quiz\.(f_[0-9a-f]{12,64})\.json$/;
 /** #206: the one recorded incident drill (DemoDrill), beside the quiz pools. */
 const DRILL_FILE = /^showcase\.drill\.(f_[0-9a-f]{12,64})\.json$/;
+/** #204: the showcase's recorded call chains (DemoChain, `npm run demo:record-chain`), one per start file, served as its `POST /api/chain/start`. */
+export const SHOWCASE_CHAIN_DIR = 'test/fixtures/showcase/chain';
+const CHAIN_FILE = /^showcase\.chain\.(f_[0-9a-f]{12,64})\.json$/;
 
 /** `d` with the recorded quizzes in `dir` (none when it doesn't exist) added to its manifest. */
-function withQuizzes(d: Dataset, dir: string): Dataset {
-  if (!existsSync(dir)) return d;
+function withQuizzes(d: Dataset, dir: string, chainDir?: string): Dataset {
   const routes: Record<string, string> = { ...d.manifest.routes };
   const extra: Record<string, string> = { ...d.extra };
-  for (const name of readdirSync(dir).sort()) {
-    const m = QUIZ_FILE.exec(name);
-    const dm = DRILL_FILE.exec(name);
-    if (!m && !dm) continue;
-    routes[m ? routeKey(AGENT_API.quizStart, m[1]) : routeKey(DRILL_API.start, dm![1])] = name;
-    extra[name] = join(dir, name);
-  }
+  const add = (from: string, pattern: RegExp, route: string) => {
+    if (!existsSync(from)) return;
+    for (const name of readdirSync(from).sort()) {
+      const m = pattern.exec(name);
+      if (!m) continue;
+      routes[routeKey(route, m[1])] = name;
+      extra[name] = join(from, name);
+    }
+  };
+  add(dir, QUIZ_FILE, AGENT_API.quizStart);
+  add(dir, DRILL_FILE, DRILL_API.start); // #206
+  if (chainDir) add(chainDir, CHAIN_FILE, AGENT_API.chainStart); // #204
   return { ...d, manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }), extra };
 }
 
@@ -111,7 +119,7 @@ export function fromShowcase(v: unknown): { head: string; manifest: DemoManifest
 export function dataset(dir?: string): Dataset {
   const showcase = (at: string): Dataset => {
     const { head, manifest } = fromShowcase(JSON.parse(readFileSync(join(at, SHOWCASE_INDEX), 'utf8')));
-    const d = withQuizzes({ name: relative(ROOT, at) || at, dir: at, manifest }, resolve(at, '..', 'quiz'));
+    const d = withQuizzes({ name: relative(ROOT, at) || at, dir: at, manifest }, resolve(at, '..', 'quiz'), resolve(at, '..', 'chain'));
     const fogHead = (JSON.parse(dataFile(d, manifest.routes[API.fog]!)) as { head?: unknown }).head;
     if (fogHead !== head) throw new Error(`demo data: the showcase's fog is of ${String(fogHead)}, but its index says ${head}`);
     return d;
@@ -196,6 +204,14 @@ export function datasetProblems(d: Dataset): string[] {
       if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId)) problems.push(`${route}: the recorded drill is of ${v.path}, not this file`);
       if (v && blobId(v.lines) !== v.blobSha) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
       if (v && checkDrill(v.drill, { lines: v.lines }, hasSecret) === null) problems.push(`${route}: its planted bug doesn't hold on the recorded lines`);
+    } else if (path === AGENT_API.chainStart) {
+      // #204: a recorded chain must be of the file its key names, its files' lines their blobs, and hold on them by the server's own rule.
+      const v = read(route, (t) => parseChecked(t, 'recorded chain', SOURCE, checkDemoChain));
+      const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
+      if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId || v.files[0]?.fileId !== v.fileId)) problems.push(`${route}: the recorded chain is of ${v.path}, not this file`);
+      v?.files.forEach((f) => { if (blobId(f.lines) !== f.blobSha || fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`); });
+      const why = v && chainProblem(v.chain, v.files);
+      if (why) problems.push(`${route}: the chain doesn't hold on its recorded files (${why})`);
     } else if (path === API.debrisDetail) {
       const v = read(route, (t) => parseChecked(t, 'debris detail', SOURCE, checkDebrisDetail));
       success(route, 'debris detail', v);

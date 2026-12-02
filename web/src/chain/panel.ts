@@ -102,7 +102,8 @@ export class ChainPanel {
     this.host.announce(`Trace a chain from ${file.path}. ${CHAIN_LOADING}`);
     let consent = false;
     try {
-      consent = await this.host.ensureConsent();
+      // a recorded chain (the demo) runs no agent: nothing to opt in to
+      consent = chain.recorded === true || await this.host.ensureConsent();
     } catch (e) {
       if (gen === this.gen) this.show({ kind: 'problem', text: `The agent's status couldn't be read: ${say(e)}`, retry: true });
       return;
