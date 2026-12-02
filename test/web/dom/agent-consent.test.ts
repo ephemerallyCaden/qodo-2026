@@ -2,6 +2,8 @@
 // sent, never sent, where, the model and the cap, that the rest works without it), that "Not now" has the
 // focus first, Tab stays inside, Escape records nothing, each answer is posted once, and text only goes in
 // through textContent. Vitest has no DOM, so the fake records what is built.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_REASONS, type AgentConsent, type AgentStatus } from '../../../src/core/contract/agent.js';
 import { checkAgentStatus } from '../../../web/src/agent/check.js';
@@ -199,6 +201,16 @@ describe('the consent card', () => {
     setAgentClient(recordedAgentClient());
     expect(await ensureAgentConsent()).toBe(true);
     expect(body.children).toHaveLength(0);
+  });
+});
+
+describe('the entries', () => {
+  it('the demo uses the recorded client, never the server routes; the live view uses the server', () => {
+    const read = (f: string) => readFileSync(join(import.meta.dirname, '../../../web/src', f), 'utf8');
+    const demo = read('demo/main.ts');
+    expect(demo).toContain('setAgentClient(recordedAgentClient());');
+    expect(demo).not.toMatch(/\bagentClient\(/);
+    expect(read('main.ts')).toContain('setAgentClient(agentClient(token));');
   });
 });
 

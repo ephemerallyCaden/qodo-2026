@@ -6,6 +6,8 @@ import 'virtual:commet-palette.css';
 import '../style.css';
 import './demo.css';
 import type { RenderInput } from '../../../src/core/contract/api.js';
+import { recordedAgentClient } from '../agent/client.js';
+import { setAgentClient } from '../agent/consent.js';
 import { ViewError } from '../data/client.js';
 import { renderHook } from '../hook.js';
 import { runLive } from '../live.js';
@@ -53,6 +55,9 @@ async function main(): Promise<void> {
     hud.error('The demo data could not load.', [e instanceof Error ? e.message : String(e)]);
     return;
   }
+  // #202: the demo's AI features are recorded responses and nothing is sent anywhere, so no opt-in is
+  // asked; the status says `recorded`, and the quiz and summary UIs label what they show so.
+  setAgentClient(recordedAgentClient());
 
   // The still: frame 0 from the start pose, as Play will start it, drawn once (and again on a resize).
   // The info lines stay off under the title card; the planets' names stay.
