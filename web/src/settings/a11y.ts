@@ -11,7 +11,8 @@ export { CONTRASTS, SPACINGS, TEXT_SIZES, type Contrast, type Spacing, type Text
 /** One key of the prefs record: its value now, a change (applied, saved, told), and a listener for its changes. */
 export interface Pref<T> { get(): T; set(v: T): boolean; subscribe(fn: (v: T) => void): () => void }
 
-function pref<K extends PrefKey>(key: K): Pref<Prefs[K]> {
+/** One key of the record as a Pref (a tier 2 section's module makes its own with it). */
+export function pref<K extends PrefKey>(key: K): Pref<Prefs[K]> {
   return {
     get: () => getPref(key),
     set: (v) => setPref(key, v),

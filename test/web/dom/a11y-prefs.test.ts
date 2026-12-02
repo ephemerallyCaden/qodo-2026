@@ -27,7 +27,8 @@ afterEach(() => {
 
 describe('the accessibility keys (S11)', () => {
   it('default to the page as it was: 100% text, normal spacing and contrast, motion as the system says, nothing paused, flashes on', () => {
-    expect(DEFAULT_PREFS).toEqual({ font: 'pixel', textSize: '100', spacing: 'normal', contrast: 'normal', reduceMotion: null, pauseAnimation: false, noFlashes: false });
+    // tier 2's keys have their own tests, beside their own modules' (camera-speed, reader, click-only)
+    expect(DEFAULT_PREFS).toMatchObject({ font: 'pixel', textSize: '100', spacing: 'normal', contrast: 'normal', reduceMotion: null, pauseAnimation: false, noFlashes: false });
   });
 
   it('take every allowed value', () => {

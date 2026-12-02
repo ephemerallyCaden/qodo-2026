@@ -13,6 +13,8 @@ import { setPref, subscribe } from '../ui/prefs.js';
 import {
   contrast, noFlashes, pauseAnimation, reduceMotion, spacing, SPACINGS, textPx, textSize, TEXT_SIZES, type Spacing, type TextSize,
 } from './a11y.js';
+import { checkbox, el, radios } from './controls.js';
+import { SECTIONS, type Report } from './sections.js';
 
 /** The key on the map that opens the dialog (S2): no other key of the view, the tour or the panels uses it. */
 export const SETTINGS_KEY: KeyBinding & { value: string } = { value: 'o', keys: ['O'], does: 'open these accessibility settings' };
@@ -25,58 +27,6 @@ const SIZE_NAMES: Readonly<Record<TextSize, string>> = { 100: '100%', 150: '150%
 const FACE_PX = 2;
 const SPACING_NAMES: Readonly<Record<Spacing, string>> = { normal: 'normal', wide: 'wide' };
 const KEPT_NOT = 'for this page only: this browser didn\'t let it be remembered';
-
-let ids = 0;
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-
-/** A hint under a control, which names it in full for assistive tech too (aria-describedby). */
-function hint(text: string): HTMLParagraphElement {
-  const p = el('p', 'hint', text);
-  p.id = `settings-hint-${++ids}`;
-  return p;
-}
-
-/** One radio group as a fieldset; returns the inputs in `values` order. Each option's name is `label`'s, in a span. */
-function radios<T extends string>(box: HTMLElement, title: string, name: string, values: readonly T[], label: (v: T) => string, about?: string): HTMLInputElement[] {
-  const set = el('fieldset');
-  set.append(el('legend', undefined, title));
-  const row = el('div', 'choices');
-  const inputs = values.map((v) => {
-    const l = el('label');
-    const i = el('input');
-    i.type = 'radio';
-    i.name = name;
-    i.value = String(v);
-    l.append(i, el('span', 'name', label(v)));
-    row.append(l);
-    return i;
-  });
-  set.append(row);
-  if (about) {
-    const h = hint(about);
-    set.setAttribute('aria-describedby', h.id);
-    set.append(h);
-  }
-  box.append(set);
-  return inputs;
-}
-
-/** One checkbox with its hint. */
-function checkbox(box: HTMLElement, label: string, about: string): HTMLInputElement {
-  const l = el('label', 'check');
-  const i = el('input');
-  i.type = 'checkbox';
-  const h = hint(about);
-  i.setAttribute('aria-describedby', h.id);
-  l.append(i, el('span', undefined, label));
-  box.append(l, h);
-  return i;
-}
 
 /** The keyboard list (S9), generated from the bindings themselves: read-only, no remapping. */
 function keyList(keys: readonly KeyBinding[]): HTMLTableElement {
@@ -160,6 +110,7 @@ export class SettingsDialog {
     this.calm = checkbox(motion, 'No flashes',
       'Fog and debris changes appear at once, with no fog front, flash or sweep. Everything else keeps moving.');
     body.append(look, motion);
+    for (const section of SECTIONS) body.append(section.build((kept, what) => this.saved(kept, what)));
 
     const keys = el('section', 'keys');
     const keysTitle = el('h3', undefined, 'Keys on the map');
@@ -216,9 +167,12 @@ export class SettingsDialog {
     trigger.addEventListener('click', (e) => { e.preventDefault(); this.open(trigger); });
   }
 
+  /** Says a write the browser refused, once (it still applies to this page); a kept one clears what was said. */
+  private saved(kept: boolean, what: string): void { this.status.textContent = kept ? '' : `${what} ${KEPT_NOT}`; }
+
   /** Each control sets its key at once (S3); a write the browser refused is said once, and still applies to this page. */
   private wire(): void {
-    const saved = (kept: boolean, what: string) => { this.status.textContent = kept ? '' : `${what} ${KEPT_NOT}`; };
+    const saved: Report = (kept, what) => this.saved(kept, what);
     for (const i of this.fonts) i.addEventListener('change', () => { if (i.checked) saved(setPref('font', i.value as UiFont), `the font ${FONT_NAMES[i.value as UiFont]}`); });
     for (const i of this.sizes) i.addEventListener('change', () => { if (i.checked) saved(textSize.set(i.value as TextSize), `text size ${i.value}%`); });
     for (const i of this.spacings) i.addEventListener('change', () => { if (i.checked) saved(spacing.set(i.value as Spacing), `${i.value} spacing`); });
@@ -237,11 +191,13 @@ export class SettingsDialog {
     this.reduce.checked = reduceMotion.get() ?? this.media.matches;
     this.pause.checked = pauseAnimation.get();
     this.calm.checked = noFlashes.get();
+    for (const section of SECTIONS) section.sync();
   }
 
   /** Every setting back to its default (reduce motion follows the system again), shown at once. */
   private reset(): void {
-    const kept = [setPref('font', 'pixel'), textSize.set('100'), spacing.set('normal'), contrast.set('normal'), reduceMotion.set(null), pauseAnimation.set(false), noFlashes.set(false)];
+    const kept = [setPref('font', 'pixel'), textSize.set('100'), spacing.set('normal'), contrast.set('normal'), reduceMotion.set(null), pauseAnimation.set(false), noFlashes.set(false),
+      ...SECTIONS.flatMap((section) => section.reset())];
     this.sync();
     this.status.textContent = kept.every(Boolean) ? 'every setting is back to its default' : `the defaults are back ${KEPT_NOT}`;
   }

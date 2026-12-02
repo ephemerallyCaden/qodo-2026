@@ -3,64 +3,10 @@
 // refused and failing the test. The demo has the product's HUD, panels and live mode, plus the title card, so one
 // site covers the gear, the O key and the title card's link. It drives the dialog by keyboard and pointer and
 // measures the page's own layout and computed styles.
-import { existsSync, readFileSync } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { DEFAULT_BASE, DEMO_DIST, ROOT } from '../../web/demo/site.js';
+import { expect, test } from '@playwright/test';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
-import { PREFS_KEY } from '../../web/src/ui/prefs.js';
-
-const ORIGIN = 'http://demo.commet.test';
-const SITE = join(ROOT, DEMO_DIST);
-const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
-const VIEWPORTS: readonly (readonly [number, number])[] = [[1280, 720], [1024, 768]];
-
-interface Visit { page: Page; offsite: string[]; errors: string[] }
-
-/** Opens the site at its base path, answering from dist/demo; an off-origin request is refused and recorded. */
-async function visit(page: Page, query = ''): Promise<Visit> {
-  const v: Visit = { page, offsite: [], errors: [] };
-  page.on('pageerror', (e) => v.errors.push(`page error: ${e.message}`));
-  page.on('console', (m) => { if (m.type() === 'error') v.errors.push(`console.error: ${m.text()}`); });
-  await page.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== ORIGIN) { v.offsite.push(url.origin); return route.abort('blockedbyclient'); }
-    if (!url.pathname.startsWith(DEFAULT_BASE)) return route.fulfill({ status: 404, body: 'not found' });
-    const file = resolve(SITE, decodeURIComponent(url.pathname.slice(DEFAULT_BASE.length)) || 'index.html');
-    if (!file.startsWith(SITE + sep) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
-    return route.fulfill({ contentType: MIME[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
-  });
-  await page.goto(`${ORIGIN}${DEFAULT_BASE}${query}`);
-  return v;
-}
-
-/** Presses Play, waits for the system, and closes the legend that opens after it, so the map has the keyboard. */
-async function play(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Play' }).click();
-  await expect(page.locator('#summary')).toContainText('planets:', { timeout: 60_000 });
-  await expect(page.locator('#demo-legend')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.locator('#view')).toBeFocused();
-}
-
-const dialog = (page: Page) => page.getByRole('dialog', { name: 'Accessibility settings' });
-const focusedIn = (page: Page, sel: string) => page.evaluate((s) => document.querySelector(s)?.contains(document.activeElement) ?? false, sel);
-const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
-const style = (page: Page, sel: string, prop: string) => page.locator(sel).first().evaluate((e, p) => getComputedStyle(e).getPropertyValue(p), prop);
-/** Two looks at the map, `ms` apart: whether the view canvas changed (the map moving). */
-async function moves(page: Page, ms = 700): Promise<boolean> {
-  const a = await page.locator('#view').screenshot({ animations: 'disabled' });
-  await page.waitForTimeout(ms);
-  const b = await page.locator('#view').screenshot({ animations: 'disabled' });
-  return !a.equals(b);
-}
-/** Opens the dialog from the gear (after Play) or the title card's link (before). */
-async function openSettings(page: Page): Promise<void> {
-  const gear = page.getByRole('button', { name: 'Accessibility settings', exact: true });
-  await (await gear.isVisible() ? gear : page.getByRole('button', { name: 'accessibility settings', exact: true })).click();
-  await expect(dialog(page)).toBeVisible();
-}
-const box = (page: Page, sel: string) => page.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, right: r.right }; });
+import { DEFAULT_PREFS, PREFS_KEY } from '../../web/src/ui/prefs.js';
+import { box, dialog, focusedIn, moves, openSettings, play, rgb, style, VIEWPORTS, visit } from './settings-helpers.js';
 
 test.describe('accessibility settings', () => {
   test('the title card link opens the dialog before Play without starting the demo; Esc shuts it and focus goes back to the link', async ({ page }) => {
@@ -269,7 +215,7 @@ test.describe('accessibility settings', () => {
     await dialog(page).getByRole('checkbox', { name: 'Reduce motion' }).check();
     await dialog(page).getByRole('checkbox', { name: 'Pause all animation' }).check();
     await dialog(page).getByRole('checkbox', { name: 'No flashes' }).check();
-    const kept = { v: 1, font: 'plain', textSize: '150', spacing: 'wide', contrast: 'high', reduceMotion: true, pauseAnimation: true, noFlashes: true };
+    const kept = { v: 1, ...DEFAULT_PREFS, font: 'plain', textSize: '150', spacing: 'wide', contrast: 'high', reduceMotion: true, pauseAnimation: true, noFlashes: true };
     expect(JSON.parse((await page.evaluate((k) => localStorage.getItem(k), PREFS_KEY))!)).toEqual(kept);
     expect(await page.evaluate(() => Object.keys(localStorage)), 'one namespaced record').toEqual([PREFS_KEY]);
     await page.reload();

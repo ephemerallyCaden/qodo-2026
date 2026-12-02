@@ -48,7 +48,11 @@ const pauseAnimation: Spec<boolean> = { initial: false, valid: isBool, apply: no
 const noFlashes: Spec<boolean> = { initial: false, valid: isBool, apply: none };
 
 /** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
-const SPECS = { font, textSize, spacing, contrast, reduceMotion, pauseAnimation, noFlashes };
+const SPECS = {
+  font,
+  textSize, spacing, contrast,
+  reduceMotion, pauseAnimation, noFlashes,
+};
 
 export type Prefs = { [K in keyof typeof SPECS]: (typeof SPECS)[K] extends Spec<infer T> ? T : never };
 export type PrefKey = keyof Prefs;
