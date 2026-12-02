@@ -2,10 +2,13 @@
 # https://docs.qodo.ai/configuration/configuration-and-command-reference
 # Qodo ignores unknown keys without saying so, so add only keys that are listed there.
 #
-# Where this applies: Qodo reads the repo-root file from the default branch, and it takes effect for PRs
-# opened after it merges (https://docs.qodo.ai/configuration/configuration-file). The repo wiki's
-# `.pr_agent.toml` page outranks this file key by key (https://docs.qodo.ai/configuration, "Configuration
-# precedence"), and both outrank the portal.
+# Where this applies:
+# - Qodo reads this repo-root file only from the default branch (main), for PRs opened after it merges
+#   (https://docs.qodo.ai/configuration/configuration-file, "Repository root configuration";
+#   https://docs.qodo.ai/configuration).
+# - The repo wiki's `.pr_agent.toml` page outranks this file key by key, and both outrank the portal
+#   (https://docs.qodo.ai/configuration, "Configuration precedence"). The wiki also sets `ignore_bot_pr` and
+#   `publish_blast_radius_labels`, so the copies of those two keys here only matter if the wiki drops them.
 
 [github_app]
 # This project is built by an agent software factory: most PRs are opened by
@@ -21,25 +24,27 @@ ignore_bot_pr = false
 # https://docs.qodo.ai/governance/use-review-md#set-using-pr_agent-toml
 enable_review_md = true
 
+# Inline comments for High and Medium only (3 = High, 2 = High and Medium, 1 = all). A finding below the
+# threshold still appears in the summary; none is dropped. Human decision, 2026-12-02, staying on the Recall
+# preset. https://docs.qodo.ai/code-review/severity-thresholds
+inline_comments_severity_threshold = 2
+
+# One-click committable fixes on eligible inline findings: one file, at most 5 lines. There is no severity
+# filter. Suggestions attach only to inline findings, and with the threshold above Lows aren't inline, so
+# expect suggestions on High and Medium findings only. (That is inferred from the two pages; neither states
+# it.) Human decision, 2026-12-02. https://docs.qodo.ai/code-review/commitable-code-suggestions
+enable_commitable_suggestions = true
+
 # The legacy blast radius label (Large/Medium/Small). The reference still lists the key, but Merge Risk replaced
 # the feature in Qodo 3.3, with blast radius as one of its three factors, and the key's own page now redirects
-# to Merge Risk. It's kept until the gate reads only the Merge Risk label. The wiki page sets it too.
+# to Merge Risk. It's kept until the gate reads only the Merge Risk label.
 # https://docs.qodo.ai/code-review/assess-pull-request-merge-risk
 publish_blast_radius_labels = true
 
-# Not set here, because no documented key does what was decided ("Auto fix for informational (Low) findings
-# only, plus committable suggestions; our fix loop owns High and Medium"):
-# - [fixer_agent] action_level_threshold is a minimum severity, inclusive upward (3 = High only, 2 = High and
-#   Medium, 1 = all findings). Auto fix for Lows would also auto-fix every High and Medium.
-#   https://docs.qodo.ai/code-review/remediate-findings-in-prs
-# - [review_agent] enable_commitable_suggestions has no severity filter. It attaches a one-click fix to any
-#   eligible inline finding (one file, at most 5 lines), High and Medium included.
-#   https://docs.qodo.ai/code-review/commitable-code-suggestions
-
 [pr_risk]
 # Merge Risk (Qodo 3.3): an overall Low/Medium/High rating from blast radius, behavioral complexity and potential
-# damage. The approve/escalate gate reads it. The portal and the TOML give different defaults for these keys,
-# so all three are set explicitly.
+# damage. The approve/escalate gate reads its label. The portal and the TOML give different defaults for these
+# keys, so all three are set explicitly.
 # https://docs.qodo.ai/code-review/assess-pull-request-merge-risk
 # Assess each PR when it opens. `/risk` runs it on demand.
 enabled = true
@@ -48,9 +53,33 @@ assess_every_push = true
 # Publish the overall rating as a native label. The reference's example is "Risk: High", and the Merge Risk page
 # shows "Merge Risk: High".
 publish_labels = true
+# publish_factor_labels is left at its default ([]): the gate reads only the overall label, and factor labels
+# would add up to three more labels per PR.
 
-# Rule extraction instructions (Qodo 3.3) are set only in the portal. No key in this file sets them. The text to
-# paste there (Configurations > Context > Review standards > Rule import > Rule extraction instructions):
+[qodo_describe_agent]
+# Show the Merge Risk badge and its factor sections in the PR summary comment when Merge Risk runs. This is
+# already the default; it is set explicitly so the summary always carries the reasons for the label.
+# https://docs.qodo.ai/configuration/configuration-and-command-reference ("PR summary")
+include_risk_analysis = true
+
+[chat_agent]
+# Turns on the Remediation agent (Research Preview), which Auto fix needs. In a hand-written file,
+# [fixer_agent] enable must be set as well. https://docs.qodo.ai/code-review/remediate-findings-in-prs
+enable_fixer_agent = true
+
+[fixer_agent]
+# Auto fix at every severity: human decision, 2026-12-02. action_level_threshold is "at or above" (3 = High
+# only, the default; 2 = High and Medium; 1 = all findings). open_new_pr and close_fix_pr stay at their
+# defaults (true): fixes come as a separate PR, which closes when the fixing loop concludes, and never as a push
+# to the PR's own branch. https://docs.qodo.ai/code-review/remediate-findings-in-prs and
+# https://docs.qodo.ai/configuration/remediation
+# The flag the engine checks before it runs /fix. The portal computes it; a hand-written file must set it.
+enable = true
+enable_auto_fix = true
+action_level_threshold = 1
+
+# Rule extraction instructions and Rule Miner are set only in the portal. No key in this file sets them.
+# The text to paste (Configurations > Context > Review standards > Rule import > Rule extraction instructions):
 # https://docs.qodo.ai/governance/rule-enforcement/configure-rule-import-sources-and-instructions
 #   From AGENTS.md, extract the art and design rules one bullet at a time. Rule 4 (Pixel honesty) and Rule 5
 #   (Palette consistency): each bullet under "Rule:" is its own rule, scoped to web/**, mockups/** and
