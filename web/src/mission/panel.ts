@@ -58,6 +58,8 @@ export class MissionPanel {
   private gen = 0;
   private busy = false;
   private opener: HTMLElement | null = null;
+  /** Where the opener was, to find it again when its panel was rebuilt meanwhile: its panel's id and its own key. */
+  private openerAt: { panel: string; key: string } | null = null;
   /** The quiz's files at its head, by id, for pointing at a line (fetched once per mission). */
   private lines = new Map<string, Promise<string[] | string>>();
   /** The file view's active line, per file. */
@@ -93,6 +95,9 @@ export class MissionPanel {
     if (!this.open) {
       const a = document.activeElement;
       this.opener = a instanceof HTMLElement && !this.root.contains(a) ? a : null;
+      const panel = this.opener?.closest?.('[id]')?.id;
+      const key = this.opener?.dataset['key'];
+      this.openerAt = panel && key ? { panel, key } : null;
     }
     this.target = target;
     this.run = null;
@@ -141,9 +146,14 @@ export class MissionPanel {
     this.root.replaceChildren();
     this.run = null;
     this.target = null;
-    const back = this.opener;
+    // The panel that started it may have been rebuilt meanwhile (a fog event redraws the review panel):
+    // the control with the same key in the same panel then takes the focus back.
+    const at = this.openerAt;
+    const back = this.opener?.isConnected ? this.opener
+      : at ? document.getElementById(at.panel)?.querySelector<HTMLElement>(`[data-key="${CSS.escape(at.key)}"]`) ?? null : null;
     this.opener = null;
-    if (back?.isConnected) back.focus({ preventScroll: true });
+    this.openerAt = null;
+    if (back) back.focus({ preventScroll: true });
     else this.host.release();
   }
 
