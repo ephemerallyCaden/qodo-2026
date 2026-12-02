@@ -41,13 +41,18 @@ const OVERLAYS: Overlay[] = [
 
 test.describe('an overlay set while the same scan\'s layout reloads (#231, #255)', () => {
   for (const o of OVERLAYS) {
-    test(`${o.kind}: what the setter reports drawn is drawn once the reload has swapped its scene in`, async ({ page }) => {
+    // Either way races/main.ts sets b, it lands before the swap: an async setter (drones, crew) is called just before
+    // the reload starts, and its compileAsync resolves before the reload's (three resolves them in call order on
+    // SwiftShader); a sync one (debris, beacons) is called while the reload compiles and finishes at once. So it must
+    // report b drawn, and b must be what the swapped-in scene draws.
+    test(`${o.kind}: set while the reload compiles, the setter reports b drawn and the scene swapped in draws b`, async ({ page }) => {
       const view = await openView(page, races(), { testMode: false });
       await page.waitForFunction(() => window.__races !== undefined);
       const r = await page.evaluate(([l, f, ov]) => window.__races.race(l, f, ov), [MINI, MINI_FOG, o] as const);
       console.log(`${o.kind}: setter ${r.applied ? 'reported b drawn' : 'refused b (stale)'}; frame after the reload vs b drawn: ${r.racedVsB} px differ, vs a drawn: ${r.racedVsA} px (a vs b: ${r.aVsB} px)`);
       expect(r.aVsB, 'b draws differently from a, so the check is not empty').toBeGreaterThan(0);
-      if (r.applied) expect(r.racedVsB, `the setter reported b drawn, but the frame after the reload is ${r.racedVsA === 0 ? 'exactly a\'s' : 'not b\'s'}`).toBe(0);
+      expect(r.applied, 'the setter, landing before the swap, reports b drawn').toBe(true);
+      expect(r.racedVsB, `the frame after the reload is ${r.racedVsA === 0 ? 'exactly a\'s' : 'not b\'s'}`).toBe(0);
       expect(view.errors).toEqual([]);
     });
   }

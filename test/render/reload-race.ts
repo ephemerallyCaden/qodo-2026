@@ -6,17 +6,29 @@
 // swap dropped the overlay the HUD had just reported, until that refresh drew it again (seconds on SwiftShader).
 import type { Page } from '@playwright/test';
 
-/** Overlay draws and HUD lines in the order the page met them (an init script: no closures over test code). */
-type Entry = ['frame', number, number] | ['hud', string] | ['req', string];
+/** What the page met, in order (an init script: no closures over test code). */
+type Entry = ['frame', number, number] | ['hud', string] | ['req', string] | ['res', string];
+interface Race { log: Entry[]; release(): void }
 
 /**
- * Test seam, as an init script after any that replaces requestAnimationFrame: each animation-frame tick that draws
- * logs ['frame', draws by a program whose shader source holds `mark`, all draws]; each change of the HUD line `hud`
- * logs ['hud', text]; each fetch logs ['req', path] (the path only, no query, never a header).
+ * Test seam, as an init script after any that replaces requestAnimationFrame. It sets the race up in the page's own
+ * fetch, in the order a loaded runner meets it, whatever the timing:
+ * - the first `api` answer is held until the reload's layout and fog answers (the second of each) are in the page;
+ * - the reload's layout is then held until the overlay's setter starts compiling (a program whose shader source holds
+ *   `mark` links), so the reload builds its scene while that compile is under way. Three's compileAsync, without
+ *   KHR_parallel_shader_compile on SwiftShader, resolves in call order: the setter lands first, on the scene the
+ *   reload replaces, and the HUD says so before the swap;
+ * - the reload's own refresh of `api` (its second answer) is held until the test calls `release()`.
+ * It logs ['frame', draws by a `mark` program, all draws] for each animation frame that draws, ['hud', text] for each
+ * change of the HUD line `hud`, ['req', path] for each fetch and ['res', path] for each held answer handed to the view
+ * (the path only, no query, never a header).
  */
-export function overlaySeam(a: { mark: string; hud: string }): void {
+export function raceSeam(a: { mark: string; hud: string; api: string }): void {
   const log: Entry[] = [];
-  (window as unknown as { __overlay: Entry[] }).__overlay = log;
+  const latch = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+  const layoutIn = latch(), fogIn = latch(), linked = latch(), released = latch();
+  let overlayOut = false;
+  (window as unknown as { __race: Race }).__race = { log, release: () => released.open() };
   const gl = WebGL2RenderingContext.prototype as unknown as Record<string, (...x: unknown[]) => unknown>;
   const sources = new WeakMap<object, string>(), marked = new WeakSet<object>();
   let current: object | null = null, tally = { marked: 0, all: 0 };
@@ -26,6 +38,7 @@ export function overlaySeam(a: { mark: string; hud: string }): void {
   };
   wrap('shaderSource', (x) => { sources.set(x[0] as object, x[1] as string); });
   wrap('attachShader', (x) => { if ((sources.get(x[1] as object) ?? '').includes(a.mark)) marked.add(x[0] as object); });
+  wrap('linkProgram', (x) => { if (overlayOut && marked.has(x[0] as object)) linked.open(); });
   wrap('useProgram', (x) => { current = (x[0] as object | null) ?? null; });
   for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) {
     wrap(name, () => { tally.all++; if (current !== null && marked.has(current)) tally.marked++; });
@@ -37,9 +50,32 @@ export function overlaySeam(a: { mark: string; hud: string }): void {
     if (tally.all > 0) log.push(['frame', tally.marked, tally.all]);
   });
   const realFetch = window.fetch.bind(window);
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+  /** The answer read in full, so the view has it the moment it's let go. */
+  const inHand = async (res: Response) => new Response(await res.text(), { status: res.status, statusText: res.statusText, headers: res.headers });
+  const calls = new Map<string, number>();
+  window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    log.push(['req', new URL(raw, location.href).pathname]);
+    const path = new URL(raw, location.href).pathname;
+    const n = (calls.get(path) ?? 0) + 1;
+    calls.set(path, n);
+    log.push(['req', path]);
+    if (path === a.api && n <= 2) {
+      const res = await inHand(await realFetch(input, init));
+      if (n === 1) {
+        await Promise.all([layoutIn.p, fogIn.p]);
+        await new Promise((r) => setTimeout(r, 0)); // the reload's fog is parsed first, so its layout needn't wait for it
+        overlayOut = true;
+      } else await released.p;
+      log.push(['res', path]);
+      return res;
+    }
+    if ((path === '/api/layout' || path === '/api/fog') && n === 2) {
+      const res = await inHand(await realFetch(input, init));
+      if (path === '/api/fog') { fogIn.open(); return res; }
+      layoutIn.open();
+      await linked.p;
+      return res;
+    }
     return realFetch(input, init);
   };
   document.addEventListener('DOMContentLoaded', () => {
@@ -49,50 +85,32 @@ export function overlaySeam(a: { mark: string; hud: string }): void {
 }
 
 /**
- * The frames drawn since the HUD line first held `ready`: how many, how many of them without the overlay, and how
- * many came after the reload's own refresh of `api` was sent (its scene swapped in). Null before that line.
+ * What the page met since the HUD line first held `ready`: the frames drawn, those without the overlay, those after
+ * the reload's own refresh of `api` was sent (its scene swapped in), and whether it was sent; and how many `api`
+ * answers the view has had in all (1 while the reload's refresh is held). Null before that line.
  */
-export async function sinceReady(page: Page, ready: string, api: string): Promise<{ frames: number; without: number; afterSwap: number } | null> {
-  const log = await page.evaluate(() => (window as unknown as { __overlay: Entry[] }).__overlay);
+export async function sinceReady(page: Page, ready: string, api: string):
+  Promise<{ frames: number; without: number; afterSwap: number; swapped: boolean; answers: number } | null> {
+  const log = await page.evaluate(() => (window as unknown as { __race: Race }).__race.log);
   const at = log.findIndex((e) => e[0] === 'hud' && e[1].includes(ready));
   if (at < 0) return null;
-  const swap = log.map((e, i) => (e[0] === 'req' && e[1] === api ? i : -1)).filter((i) => i >= 0)[1] ?? Infinity;
+  const swap = log.map((e, i) => (e[0] === 'req' && e[1] === api ? i : -1)).filter((i) => i >= 0)[1];
   const frames = log.flatMap((e, i) => (e[0] === 'frame' && i > at ? [{ i, marked: e[1] }] : []));
-  return { frames: frames.length, without: frames.filter((f) => f.marked === 0).length, afterSwap: frames.filter((f) => f.i > swap).length };
+  return {
+    frames: frames.length, without: frames.filter((f) => f.marked === 0).length,
+    afterSwap: swap === undefined ? 0 : frames.filter((f) => f.i > swap).length, swapped: swap !== undefined,
+    answers: log.filter((e) => e[0] === 'res' && e[1] === api).length,
+  };
 }
 
-/**
- * Routes `api` and /api/layout so the race happens as on a loaded runner: the first `api` answer and the second
- * layout answer (the event stream's reload) are held until both are in hand, then given to the page together, the
- * overlay's first; the reload's own refresh of `api` (its second request) is answered `holdMs` later. `refreshed`
- * resolves when that refresh is sent, `released` once its answer is let go.
- */
-export async function raceReload(page: Page, api: string, holdMs: number): Promise<{ refreshed: Promise<void>; released: () => boolean }> {
-  const latch = <T>() => { let open!: (v: T) => void; const p = new Promise<T>((r) => { open = r; }); return { p, open }; };
-  const layoutIn = latch<void>(), overlayOut = latch<void>(), refreshed = latch<void>();
-  let calls = 0, layouts = 0, released = false;
-  await page.route(`**${api}`, async (route) => {
-    const n = ++calls;
-    if (n === 1) {
-      const response = await route.fetch();
-      await layoutIn.p;
-      await route.fulfill({ response });
-      overlayOut.open();
-      return;
-    }
-    if (n === 2) {
-      refreshed.open();
-      await new Promise((r) => setTimeout(r, holdMs));
-      released = true;
-    }
-    await route.continue();
-  });
-  await page.route('**/api/layout', async (route) => {
-    if (++layouts !== 2) return route.continue();
-    const response = await route.fetch();
-    layoutIn.open();
-    await overlayOut.p;
-    await route.fulfill({ response });
-  });
-  return { refreshed: refreshed.p, released: () => released };
+/** The fetches, held answers and HUD lines the page met, in order: what a failed race test logs, so it says where it waited. */
+export async function raceTrail(page: Page): Promise<string> {
+  if (page.isClosed()) return 'the page is closed';
+  const log = await page.evaluate(() => (window as unknown as { __race?: Race }).__race?.log ?? []);
+  return log.filter((e) => e[0] !== 'frame').map((e) => e.join(' ')).join('; ');
+}
+
+/** Lets the reload's own refresh of the overlay answer (a closed page has nothing to release). */
+export async function release(page: Page): Promise<void> {
+  if (!page.isClosed()) await page.evaluate(() => (window as unknown as { __race?: Race }).__race?.release());
 }
