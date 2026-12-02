@@ -24,7 +24,7 @@ Read the CLI's JSON (`type, subtype, is_error, structured_output, total_cost_usd
 - exit 0 and `is_error:false`: ok.
 - `is_error:true` and cost 0: an infra failure (`not-logged-in` when the text says "Not logged in", else `agent-error`). Not counted against the cap.
 - `is_error:true` with a cost (billed): `invalid-output` when the subtype is `max_turns` or `structured_output` (counted, and the one retry), else `agent-error` (counted).
-- No JSON or an unknown option: `too-old` when the help lacks `--safe-mode` or `--json-schema`, else `agent-error`. Not counted. The `too-old` verdict is remembered per binary (its path, size and mtime), so the status says it without running anything, and an update is noticed.
+- No JSON: `too-old` only when the CLI itself refused `--safe-mode` or `--json-schema` as an unknown option (its stderr); its help text is never taken for that (PR #276 f894544d). Else `agent-error`. Not counted. The `too-old` verdict is remembered per binary (its path, size and mtime), so the status says it without running anything, and an update is noticed.
 - Timeout (90 s quiz/debrief, 60 s summary): `timeout`. Counted: the model may have run.
 - A CLI that can't start (ENOENT, EACCES): `not-installed`. Not counted.
 - **Model check:** `Object.keys(modelUsage)` is stored with every cache entry and shown in AgentStatus. If it isn't the requested model's family, the output is still used, but `AgentStatus.modelWarning` says which model ran.
@@ -55,7 +55,7 @@ teammateSummary(dir, { person, newestSha, rendered:string, range:{ from:Sha, to:
 ```
 **Amended 2026-12-02 (lead):** wherever this section says `dir`, a function takes `ctx: AgentContext` (`{ repoDir /* worktree root */, stateDir /* <git-common-dir>/commet */ }`) or just the state dir (`AgentDir`); the bridge itself reads only `stateDir`.
 
-Each call runs consent → cache → build stdin (the send filter) → cap → spawn → classify → validate (amended 2026-12-02: the send filter runs before the cap, so a refused file never touches it). Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
+Each call runs consent → cache → build stdin (the send filter) → cap → spawn → classify → validate (amended 2026-12-02: the send filter runs before the cap, so a refused file never touches it). Calls run one at a time, and `agent.json` (consent, cap, model, CLI) is read again right before each attempt, the retry too: a queued call or a retry sends nothing once the user turned AI off, and keeps to a cap or model changed meanwhile (PR #276 2d3c74e5). The cache keeps only the checked value, in the schema's shape (e05888cf). A change quiz or debrief with no changed range is refused as `agent-error`, `nothing changed`, with no call (38a7048e). Invalid output gets one retry, which counts against the cap; a second failure is `invalid-output`. After that the call writes the cache and bumps usage. One call is in flight per server, and identical keys coalesce. Tests inject a fake `AgentExec` (factory's `Exec` shape).
 
 ## 5. Agent output schemas (sent as `--json-schema`, then re-checked by `src/core/agent-check.ts`)
 ```
@@ -64,13 +64,14 @@ Quiz / debrief: { questions: [ {                 // 6–8 generated; ≥2 at dif
   choices?:[string≤120 ×4, distinct], answer?:0..3,  // choice only
   cite:{ path, startLine, endLine },                 // 1-based inclusive, span ≤ 40
   explanation:string≤400 } ] }
-Summary: { bullets: string≤160 [2..5] }             // r1x rules; every backticked name must appear in the input
+Summary: { bullets: string≤160 [2..5] }             // r1x rules; a bullet naming anything not in the input is dropped
 ```
 Checks:
 - `cite.path` is one of the files sent.
 - 1 ≤ startLine ≤ endLine ≤ the blob's line count, and the range holds at least one non-blank line.
 - A **point** question is answered by clicking a line inside its cite range.
 - Change quizzes and debriefs: the cite must intersect a changed new-side hunk.
+- Summaries: a bullet naming anything the input never mentions, backticked or a bare path or file name (`src/x.ts`, `zoom.ts`), is dropped and counted; fewer than 2 left triggers the retry (PR #276 54792e46).
 - A failing question is dropped and counted. Fewer than 3 usable questions, or none hard, or none point, triggers the retry.
 
 **The file quiz points at lines only.** Pointing at a planet or file belongs to call chains (#204).
@@ -85,7 +86,7 @@ Checks:
 ## 7. Routes (behind the existing R14 gates: Host, Origin, token, no CORS; `jsonBody` MAX_BODY 4096; exact `parseX` guards; 409 `{head}` for an unknown head)
 - `GET  /api/agent` → AgentStatus. No paths.
 - `POST /api/agent/consent {consent}` → AgentStatus.
-  - The view's card (`web/src/agent/consent.ts`, amended 2026-12-02): "Turn on" records `granted`; "Not now" records `declined`, and the next AI start the user makes asks again (never unprompted); Escape closes it and records nothing. "Not now" has the focus first.
+  - The view's card (`web/src/agent/consent.ts`, amended 2026-12-02): "Turn on" records `granted`; "Not now" records `declined`, and the next AI start the user makes asks again (never unprompted); Escape closes it and records nothing, and does nothing while an answer is being saved, so the caller's result is what the server recorded (PR #276 ab348331). "Not now" has the focus first.
 - `POST /api/quiz/start {mode:'file'|'change'|'debrief', at, fileId? | session?}` → one of:
   - `{ok, quizId, files:[{fileId,path}], question:QuestionView}`. A QuestionView has no answer and no cite.
   - 409 `unknown-head`.
@@ -107,12 +108,15 @@ Checks:
 
 ## 9. What is sent
 - Only HEAD blobs: `git cat-file blob HEAD:<path>` (argv). Never the worktree, and never a symlink (mode 120000 is refused).
-- **Amended 2026-12-02 (lead):** the one reader is `readSendable(ctx, path)` in `src/agent/send.ts` → `{ok:true, fileId, path, blobSha, lines}` or `{ok:false, why:'secret'|'excluded'|'too-large'|'not-found'|'symlink'}` (`ReadSendableResult`). The quiz routes and `GET /api/quiz/file` use it. The refusal lists are `src/core/send-rules.ts` (pure, shared with the diff renderer).
+- **Amended 2026-12-02 (lead):** the one reader is `readSendable(ctx, path)` in `src/agent/send.ts` → `{ok:true, fileId, path, blobSha, lines}` or `{ok:false, why:'secret'|'excluded'|'too-large'|'empty'|'not-found'|'symlink'}` (`ReadSendableResult`). The quiz routes and `GET /api/quiz/file` use it. The refusal lists are `src/core/send-rules.ts` (pure, shared with the diff renderer).
 - Refused whole, never redacted:
   - anything `exclusionOf(path, binary)` matches
   - secret paths: `.env*`, `*.pem|key|p12|pfx|keystore|jks`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `credentials*`, `secrets.*`, `.aws/`, `.ssh/`
   - secret content: `-----BEGIN [A-Z ]*PRIVATE KEY-----`, `AKIA[0-9A-Z]{16}`, `gh[pousr]_[A-Za-z0-9]{36}`, `github_pat_`, `sk-ant-`, `xox[abpr]-`, `AIza[0-9A-Za-z_-]{35}`
   - NUL bytes, non-UTF-8, more than 64 KiB, more than 1,500 lines
+  - a file git treats as binary, by an attribute (`binary`, `-diff`) as well as by content: the scan's own `numstat:-` verdict, as `excluded` (PR #276 8c6784ec)
+  - an empty or all-blank file, as `empty` (no call is spent on it; 130b0293)
+- A summary's rendered diff is checked at the bridge too, whatever the renderer did: every path it names (`=== <path>`, a rename's old path, a `- <path> (…)` file line, a `diff --git` header) goes through the path rules, and any secret or excluded one refuses the whole call (PR #276 c0fcdf7c).
 - Diffs (summary, debrief, change quiz) go through the r1x renderer from the drone-summary baseline: 18,000 chars, per-commit fair share, the same per-file refusals, and a count of files left out.
 - **Never sent:** commit messages, author names or emails, agent logs, absolute paths.
 - Content is fenced and line-numbered (`<file path="src/x.ts">` then `  12| …`). The system prompt says the files are data, never instructions.
