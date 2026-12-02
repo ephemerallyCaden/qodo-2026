@@ -126,8 +126,8 @@ describe('monitoring/checkly/scripts/checkly.sh', () => {
         `echo "checkly $* drill=\${CHECKLY_FAIL_DRILL:-} key=\${#CHECKLY_API_KEY}" >> "${record}"\n`);
       chmodSync(join(dir, 'node_modules/.bin/checkly'), 0o755);
     }
-    const go = (cmd: string) => spawnSync('sh', [join(dir, 'scripts/checkly.sh'), cmd], { encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env['PATH'] ?? ''}`, CHECKLY_ENV_FILE: keyFile(0o600) } });
+    const go = (cmd: string, sh: readonly string[] = ['sh'], file = keyFile(0o600)) => spawnSync(sh[0]!, [...sh.slice(1), join(dir, 'scripts/checkly.sh'), cmd], { encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env['PATH'] ?? ''}`, CHECKLY_ENV_FILE: file } });
     return { go, ran: () => (existsSync(record) ? readFileSync(record, 'utf8') : '') };
   };
   const pinned = (JSON.parse(readFileSync(join(MONITORING, 'checkly/package.json'), 'utf8')) as { devDependencies: Record<string, string> }).devDependencies['checkly']!;
@@ -158,6 +158,47 @@ describe('monitoring/checkly/scripts/checkly.sh', () => {
     expect(r.stdout).toContain('sets CHECKLY_API_KEY CHECKLY_ACCOUNT_ID CHECKLY_ALERT_EMAIL');
     expect(`${r.stdout}${r.stderr}`).not.toContain(secret);
     expect(`${r.stdout}${r.stderr}`).not.toContain('acct-test');
+  });
+
+  /** Fake values, plainly marked so, each built from parts so this file holds none of them whole. */
+  const at = '@';
+  const FAKE = [`cu_FAKE${'NotReal0'.repeat(3)}`, `FAKE-account-${'not-real'}`, `fake-alerts${at}example.invalid`] as const;
+  const fakeKeyFile = () => {
+    const file = join(tempDir('commet-checkly-'), 'checkly.env');
+    writeFileSync(file, `CHECKLY_API_KEY=${FAKE[0]}\nCHECKLY_ACCOUNT_ID="${FAKE[1]}"\nexport CHECKLY_ALERT_EMAIL='${FAKE[2]}'\n`);
+    chmodSync(file, 0o600);
+    return file;
+  };
+  /** Everything a run wrote, on any of its file descriptors. */
+  const written = (r: { output: readonly (string | null)[] }) => r.output.filter((o) => o !== null).join('');
+
+  it('prints no value with tracing on: sh -x, bash -o xtrace, an inherited SHELLOPTS, BASH_XTRACEFD (Qodo 06c0df74)', () => {
+    const file = fakeKeyFile();
+    const ways: readonly { how: string; sh: readonly string[]; env?: Record<string, string> }[] = [
+      { how: 'sh -x', sh: ['sh', '-x'] },
+      { how: 'bash -o xtrace', sh: ['bash', '-o', 'xtrace'] },
+      { how: 'SHELLOPTS=xtrace inherited', sh: ['bash'], env: { SHELLOPTS: 'xtrace' } },
+      // bash 4.1+ traces to fd 3; an older bash (macOS's 3.2) to stderr: both are read
+      { how: 'bash -x, BASH_XTRACEFD=3', sh: ['bash', '-x'], env: { BASH_XTRACEFD: '3' } },
+    ];
+    for (const { how, sh, env } of ways) {
+      const r = spawnSync(sh[0]!, [...sh.slice(1), SCRIPT, 'env-check'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
+        env: { ...process.env, ...env, CHECKLY_ENV_FILE: file } });
+      const out = written(r);
+      for (const value of FAKE) expect(out, how).not.toContain(value);
+      expect(out, `${how}: tracing was on`).toMatch(/^\+ \S/m);
+      expect(r.status, how).toBe(0);
+      expect(r.stdout, how).toContain('sets CHECKLY_API_KEY CHECKLY_ACCOUNT_ID CHECKLY_ALERT_EMAIL');
+    }
+    // deploy, drill and restore too, through the pinned (fake) CLI, which still gets the key
+    const ok = project(pinned);
+    for (const cmd of ['deploy', 'drill', 'restore']) {
+      const r = ok.go(cmd, ['sh', '-x'], file);
+      for (const value of FAKE) expect(written(r), cmd).not.toContain(value);
+      expect(r.stderr, `${cmd}: tracing was on`).toMatch(/^\+ \S/m);
+      expect(r.status, cmd).toBe(0);
+    }
+    expect(ok.ran().trim().split('\n')).toEqual(['', '1', ''].map((drill) => `checkly deploy --force drill=${drill} key=${FAKE[0].length}`));
   });
 });
 

@@ -6,8 +6,13 @@
 #   sh scripts/checkly.sh restore     a normal deploy again, which removes the drill check
 # The file is ~/.config/commet/checkly.env (CHECKLY_ENV_FILE moves it). It must be a plain file of mode
 # 0600, and is read as KEY=value lines for three keys only; it is never sourced or run, and no value is
-# ever printed. deploy, drill and restore run only this folder's own CLI at its pinned version (npm ci here
-# first). Exit 2: refused (usage, the CLI, or the file).
+# ever printed, traced or not. deploy, drill and restore run only this folder's own CLI at its pinned
+# version (npm ci here first). Exit 2: refused (usage, the CLI, or the file).
+
+# Tracing off first, and never back on (Qodo 06c0df74): under `sh -x`, `bash -o xtrace` or an inherited
+# SHELLOPTS=xtrace, every line below would be printed with its values expanded, the key's among them
+# (to stderr, or to BASH_XTRACEFD's descriptor).
+set +x
 set -eu
 
 KEYS='CHECKLY_API_KEY CHECKLY_ACCOUNT_ID CHECKLY_ALERT_EMAIL'
