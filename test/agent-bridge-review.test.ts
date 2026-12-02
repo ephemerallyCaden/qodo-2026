@@ -6,7 +6,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createBridge } from '../src/agent/bridge.js';
-import { readSendable } from '../src/agent/send.js';
+import { MAX_SEND_TOTAL, readSendable } from '../src/agent/send.js';
 import { checkSummary } from '../src/core/agent-check.js';
 import type { AgentExecResult, QuizInput } from '../src/core/contract/agent.js';
 import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
@@ -209,6 +209,27 @@ describe('38a7048e: an empty change is invalid input, never a call', () => {
     const files = [{ fileId: 'f_0123456789ab' as const, path: SAMPLE_PATH, blobSha: BLOB, lines: SAMPLE_LINES, ranges: [] as [number, number][] }];
     expect(await s.bridge.debriefQuestions(s.dir, { sessionKey: 's_0123456789abcd', files })).toEqual({ ok: false, reason: 'agent-error', detail: 'nothing changed' });
     expect(s.fake.calls).toHaveLength(0);
+  });
+});
+
+describe('83f8dc58 (#331): a debrief\'s total send cap counts UTF-8 bytes, as each file\'s cap does', () => {
+  // 200 lines of 100 three-byte characters: 60,199 bytes a file (under the 64 KiB file cap), but 20,199 characters
+  const wide = Array.from({ length: 200 }, () => '\u20ac'.repeat(100));
+  const files = (n: number) => Array.from({ length: n }, (_, i) => ({ fileId: `f_00000000000${i}` as const, path: `src/wide${i}.ts`, blobSha: String(i).repeat(40), lines: wide, ranges: [[1, 2]] as [number, number][] }));
+
+  it('refuses one past MAX_SEND_TOTAL in bytes, though its characters fit, with no call', async () => {
+    expect(Buffer.byteLength(wide.join('\n'), 'utf8') * 4).toBeGreaterThan(MAX_SEND_TOTAL);
+    expect(wide.join('\n').length * 4).toBeLessThan(MAX_SEND_TOTAL);
+    const s = await setup(['quiz-ok']);
+    expect(await s.bridge.debriefQuestions(s.dir, { sessionKey: 's_0123456789abcd', files: files(4) })).toEqual({ ok: false, reason: 'not-sendable', detail: 'too-large' });
+    expect(s.fake.calls).toHaveLength(0);
+  });
+
+  it('sends one within it', async () => {
+    expect(Buffer.byteLength(wide.join('\n'), 'utf8') * 3).toBeLessThan(MAX_SEND_TOTAL);
+    const s = await setup(['quiz-ok']);
+    await s.bridge.debriefQuestions(s.dir, { sessionKey: 's_0123456789abcd', files: files(3) });
+    expect(s.fake.calls[0]!.opts.input).toContain('<file path="src/wide2.ts"'); // all three went out (the recorded answer cites another file, so it retries)
   });
 });
 

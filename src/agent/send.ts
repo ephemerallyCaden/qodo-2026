@@ -14,10 +14,10 @@ import { emptyTreeFor } from '../scan/repo.js';
 
 export const MAX_SEND_BYTES = SEND_LIMITS.bytes;
 export const MAX_SEND_LINES = SEND_LIMITS.lines;
-/** All files of one call together (a debrief sends several). */
+/** All files of one call together (a debrief sends several), in UTF-8 bytes as each file's own cap. */
 export const MAX_SEND_TOTAL = 192 * 1024;
-/** A file's share of MAX_SEND_TOTAL, as the bridge counts it: its text's length. */
-export const sendLength = (lines: readonly string[]): number => lines.join('\n').length;
+/** A file's share of MAX_SEND_TOTAL: its text's UTF-8 bytes, the measure each file's cap uses too (#331). */
+export const sendLength = (lines: readonly string[]): number => Buffer.byteLength(lines.join('\n'), 'utf8');
 
 /**
  * Why a path may never be sent, or null: the rule for every name the agent is shown (src/core/send-rules.ts

@@ -17,7 +17,7 @@ import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache, type CacheEntry } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
 import { findAgentCli, refusesRequiredFlag, tooOldMemo } from './find.js';
-import { fenceFile, hasSecret, MAX_SEND_TOTAL, pathRefusal, sendableLines } from './send.js';
+import { fenceFile, hasSecret, MAX_SEND_TOTAL, pathRefusal, sendableLines, sendLength } from './send.js';
 
 // ---- Prompts ----
 
@@ -440,7 +440,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
     for (const f of files) {
       const s = sendableLines(f.path, f.lines);
       if (!s.ok) return fail('not-sendable', s.why);
-      total += s.text.length;
+      // Bytes, as each file's own cap counts them (#331, Qodo 83f8dc58): characters let multibyte text past it.
+      total += sendLength(f.lines);
       if (total > MAX_SEND_TOTAL) return fail('not-sendable', 'too-large');
       parts.push(fenceFile(f));
     }
