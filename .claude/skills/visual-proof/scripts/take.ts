@@ -19,6 +19,7 @@ import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
 import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
 import { installEventTee } from './events.js';
+import { ReadBack } from './readback.js';
 import { opened } from './lifetime.js';
 import { partDrones, readersOf, readServed } from './served.js';
 
@@ -157,7 +158,8 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   const done = (u: string) => { if (counted(u)) { inflight--; lastNet = Date.now(); } };
   page.on('requestfinished', (r) => done(r.url()));
   page.on('requestfailed', (r) => done(r.url()));
-  const bodies: Promise<void>[] = [];
+  // every body the view was given, read back for the scans; one that can't be read stops the take (readback.ts)
+  const readBack = new ReadBack();
   page.on('response', (r) => {
     const u = new URL(r.url());
     if (u.pathname === '/api/events') return;
@@ -165,10 +167,10 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
     const path = u.pathname + u.search;
     // A static file the server answered: its request and its bytes' hash, for the privacy scan and the check against the bundle scan (Qodo 968ff513, f3aa696b)
     if (!u.pathname.startsWith('/api/')) {
-      bodies.push(r.body().then((b) => { log.assets.push({ path, status: r.status(), sha256: createHash('sha256').update(b).digest('hex') }); }, () => {}));
+      readBack.track('file', r.body(), (b) => { log.assets.push({ path, status: r.status(), sha256: createHash('sha256').update(b).digest('hex') }); });
       return;
     }
-    bodies.push(r.text().then((body) => { log.served.push({ path, status: r.status(), body }); }, () => {}));
+    readBack.track('response', r.text(), (body) => { log.served.push({ path, status: r.status(), body }); });
   });
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -363,11 +365,12 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   reached();
   if (!log.stills.length) ctx.fail('it marked no still');
   await settle();
-  await Promise.all(bodies);
-  // The privacy scan reads this log: only once it holds every byte the view was handed, which stops growing
-  // first, and read in the same call (Qodo ae7bfb49, #341; 49072407)
-  const events = await page.evaluate(() => window.__vpCloseEvents ? window.__vpCloseEvents(5000) : { ok: false, handed: -1, logged: -1, text: '' });
-  if (!events.ok) throw new Stop('privacy', `the event stream's log holds ${events.logged} of the ${events.handed} bytes the view was handed, so the privacy scan can't read them all; nothing was composed or kept from this run`);
+  const missed = await readBack.settled();
+  if (missed) throw missed;
+  // The privacy scan reads this log: it holds every byte the view was handed, which stops growing first, read in
+  // the same call (Qodo ae7bfb49, #341; 49072407; f27692e2)
+  const events = await page.evaluate(() => window.__vpCloseEvents ? window.__vpCloseEvents() : { ok: false, handed: -1, logged: -1, text: '' });
+  if (!events.ok) throw new Stop('privacy', `the event stream's log can't be shown to hold every byte the view was handed (${events.logged} of ${events.handed} logged, or a reloaded page's log couldn't be carried over), so the privacy scan can't read them all; nothing was composed or kept from this run`);
   log.events = events.text;
   log.served.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.body < b.body ? -1 : a.body > b.body ? 1 : 0));
   log.assets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.status - b.status || (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0)));

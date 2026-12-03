@@ -122,8 +122,9 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    (text nodes, attributes, input values), every API response and request path, every static file
    request (its path and query, decoded, placed by the take alone) and every static file the page was
    served (each 200's bytes must be a file step 3 scanned: the take serves the build's own tree, which a
-   process the build left can change after the scan), the event stream (the take stops handing the view
-   events, then waits until its log holds every byte the view was handed, else `privacy`), the state files, the
+   process the build left can change after the scan; a response or file whose bytes couldn't be read
+   back stops the run as `privacy`), the event stream (logged as the view is handed each byte, across
+   a reload too, and closed in the call that reads it, else `privacy`), the state files, the
    page errors, the scene's notes and still names, and both commit subjects (those before the record is
    even created), for absolute paths, `~/`, `file:` URLs, the launch URL or token, token-like strings
    (three's WebGL names too: step 3's exemption is the bundle scan's alone), secret prefixes,
