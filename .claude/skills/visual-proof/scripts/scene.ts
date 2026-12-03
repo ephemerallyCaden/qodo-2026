@@ -22,8 +22,12 @@ export interface FixtureCommit { files: Readonly<Record<string, string>>; at: st
 export interface Served { crew: CrewView | null; debris: DebrisView | null }
 export const NOTHING_SERVED: Served = { crew: null, debris: null };
 
-/** What every take of a run sees: the clone's layout and its files at the pinned commit, and what its server serves (none when not given). */
-export interface SceneData { layout: LayoutV1; files: readonly string[]; served?: Served }
+/**
+ * What every take of a run sees: the clone's layout and its files at the pinned commit, and what its server serves
+ * (NOTHING_SERVED for a build without those routes). `served` is required: a drone pick without it would be made
+ * from another Home than the take's (Qodo efca26c0, #374).
+ */
+export interface SceneData { layout: LayoutV1; files: readonly string[]; served: Served }
 
 export interface SetupContext {
   /** Runs the base build's own CLI in the data clone (no shell); returns its stdout. Throws on a nonzero exit. */

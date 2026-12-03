@@ -98,7 +98,10 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    commits at theirs, the same SHA every run),
    scanned once with `--no-ingest` and an empty `CLAUDE_CONFIG_DIR` (0 sessions, or `data-change`), then
    the scene's setup (a beacon, a chart). Every take starts from a copy of that state. Drones come only from the
-   scene's script, through the server's hooks: no agent log is read (R12). The data repo's commit
+   scene's script, through the server's hooks: no agent log is read (R12). Each build's own readers say what it
+   serves that moves Home (the crew's ship, the debris shells; `main.js served`, under the sandbox, as its takes
+   read it), and the scene's drones are placed from each build's own Home before any take: one it can't place
+   stops with `scene-unreachable`, naming the build (Qodo efca26c0, #374). The data repo's commit
    subject, the layout's roots and the start state's file names are privacy-scanned before the record
    names them.
 6. **Takes**: four, each in its own process and browser: before twice, after twice. Each build serves

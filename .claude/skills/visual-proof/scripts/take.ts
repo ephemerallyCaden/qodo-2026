@@ -18,6 +18,7 @@ import { Stop } from './rules.js';
 import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
 import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
+import { partDrones, readersOf, readServed } from './served.js';
 
 /** dt is clamped like this in web/src/loop.ts (MAX_TICK_MS). */
 const MAX_TICK_MS = 100;
@@ -403,8 +404,6 @@ type ChartModule = typeof import('../../../../src/state/chart.js');
 type BeaconsModule = typeof import('../../../../src/state/beacons.js');
 type DiffModule = typeof import('../../../../src/state/diff.js');
 type CoChangeModule = typeof import('../../../../src/state/cochange.js');
-type CrewModule = typeof import('../../../../src/state/crew.js');
-type DebrisModule = typeof import('../../../../src/state/debris.js');
 
 /** The build's own module (its dist/), so each side is served by its own code. */
 async function fromBuild<T>(build: string, rel: string): Promise<T> {
@@ -428,10 +427,8 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
   ]);
   // #211: the co-change route, as `commet open` serves it, for a build that has it (an older one answers 501, as its own server would)
   const cochange = existsSync(join(cfg.build, 'dist', 'state', 'cochange.js')) ? await fromBuild<CoChangeModule>(cfg.build, 'state/cochange.js') : null;
-  // #207: the crew routes, as `commet open` serves them, for a build that has them (an older one answers 501)
-  const crew = existsSync(join(cfg.build, 'dist', 'state', 'crew.js')) ? await fromBuild<CrewModule>(cfg.build, 'state/crew.js') : null;
-  // R13: the debris routes, as `commet open` serves them, for a build that has them (an older one answers 501)
-  const debris = existsSync(join(cfg.build, 'dist', 'state', 'debris.js')) ? await fromBuild<DebrisModule>(cfg.build, 'state/debris.js') : null;
+  // #207 and R13: the crew and debris routes, as `commet open` serves them, for a build that has them (an older one answers 501)
+  const readers = await readersOf(cfg.build), { crew, debris } = readers;
   const files = JSON.parse(readFileSync(cfg.filesJson, 'utf8')) as string[];
   const repo = cfg.clone;
   const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg.claudeDir };
@@ -443,17 +440,10 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
     const parts = partsOf(scene);
     for (const [index, part] of parts.entries()) {
       if (index > 0) restore(); // every part starts from the scene's start state
-      // what the server below serves that moves Home, read as it reads it: the scene places its drones and clicks from there
-      const served: Served = {
-        crew: crew ? await crew.readCrew(repo).catch(() => null) : null,
-        debris: debris ? await debris.readDebrisView(repo).catch(() => null) : null,
-      };
-      let scripted: ReturnType<NonNullable<Scene['drones']>> | undefined;
-      try {
-        scripted = (part.drones ?? scene.drones)?.({ layout, files, served });
-      } catch (e) {
-        throw new Stop('scene-unreachable', `scene ${scene.name}${part.name ? ` ${part.name}` : ''} drones: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      // what the server below serves that moves Home, read as it reads it (and as the run's preflight read it,
+      // `main.js served`): the scene places its drones and clicks from there
+      const served = await readServed(readers, repo);
+      const scripted = partDrones(scene, part, { layout, files, served });
       const token = guard.newToken();
       tokens.push(token);
       const serverErrors: string[] = [];

@@ -18,7 +18,8 @@ import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTre
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
 import { RunRecord, redact, uniqueName, type Literal } from './record.js';
 import { DATA_PATHS, dataPathsTouched, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
-import { partsOf, type Scene, type ScenePart, type TakeLog } from './scene.js';
+import { partsOf, type Scene, type ScenePart, type Served, type TakeLog } from './scene.js';
+import { preflightDrones, readersOf, readServed } from './served.js';
 import { summaryText, type RunSummary } from './summary.js';
 import { takeMain, type TakeConfig } from './take.js';
 
@@ -48,6 +49,17 @@ function parseRun(argv: string[], mode: RunArgs['mode']): RunArgs | string {
 }
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+/** What one build serves that moves Home, read by its own readers under the sandbox (`main.js served`), as its takes read it. */
+function sandboxedServed(self: string, build: string, clone: string, side: string, profile: string, claudeDir: string): Served {
+  const c = contained(process.execPath, [self, 'served', build, clone], profile);
+  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+  if (r.status === 0) return JSON.parse(r.stdout) as Served;
+  throw new Stop('build-failed', `the ${side} build's crew and debris readers couldn't run under the sandbox (exit ${r.status ?? r.signal})`, `${r.stderr ?? ''}`.trimEnd().split('\n').slice(-5));
+}
+
+/** Counts only: never a name (the crew view holds the authors' names). */
+const servedWords = (x: Served) => `${x.crew ? `a crew of ${x.crew.total}` : 'no crew'}, ${x.debris ? `${x.debris.placed} debris pieces placed` : 'no debris'}`;
 const block = (lines: readonly string[]) => ['```', ...lines, '```'];
 
 async function run(a: RunArgs): Promise<number> {
@@ -190,13 +202,17 @@ async function run(a: RunArgs): Promise<number> {
     const filesJson = join(scratch, 'files.json');
     writeFileSync(filesJson, JSON.stringify(files));
     const parts = sceneStep('parts', () => partsOf(scene));
-    const drones = sceneStep('drones', () => Math.max(0, ...parts.map((p) => (p.drones ?? scene.drones)?.({ layout, files }).view.sessions.length ?? 0)));
+    // What each build serves that moves Home (the crew's ship, the debris shells), read by its own readers under the
+    // sandbox as its takes will read it: the scene's drones are placed from each build's own Home (Qodo efca26c0, #374)
+    const served = Object.fromEntries(sides.map((side) => [side, sandboxedServed(self, trees[side], clone, side, profile, claudeDir)]));
+    const drones = sceneStep('drones', () => preflightDrones(scene, parts, { layout, files }, served));
     // The repo's subject, and the roots and state files the base build's scan wrote: scanned before the record names them (Qodo 878c1941)
     const roots = JSON.stringify(layout.source.roots), startState = stateDigest(stateStart);
     refuse(privacyHits(dataTexts({ subject: repoAt.subject, roots, state: startState }), { literals: [...machinePaths, { name: 'the data clone path', value: clone }] }));
     record.step('The data (R12)', [...block(screened([...dataCmds, ...setupCmds], 'the data step')),
       `${scene.fixture || scene.repo ? "the scene's own repo" : 'clone'} at \`${repoAt.sha}\` ${repoAt.subject}; ${layout.planets.length} planets; roots ${roots}; ${files.length} files`,
       `snapshot sessions: ${sessions} (--no-ingest, CLAUDE_CONFIG_DIR empty); scripted drones: ${drones}`,
+      `what moves Home, as each build serves it: ${Object.entries(served).map(([side, x]) => `${side}: ${servedWords(x)}`).join('; ')}`,
       'state every take starts from:', ...block(startState)]);
     if (sessions) throw new Stop('data-change', `the scan read ${sessions} agent sessions; it must read none (--no-ingest)`);
 
@@ -379,6 +395,11 @@ async function cliMain(argv: string[]): Promise<number> {
       if (e instanceof Stop) { process.stdout.write(`STOP ${e.code}: ${e.message}\n`); return 3; }
       throw e;
     }
+  }
+  // what one build serves that moves Home, read by its own readers inside the sandbox the run starts this in (sandboxedServed)
+  if (cmd === 'served' && rest.length === 2) {
+    process.stdout.write(JSON.stringify(await readServed(await readersOf(rest[0]!), rest[1]!)));
+    return 0;
   }
   if (cmd === 'take' && rest.length === 1) {
     try {
