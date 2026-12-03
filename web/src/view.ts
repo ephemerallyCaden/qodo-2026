@@ -13,7 +13,7 @@ import { focusedNotes, infoLines, HELP, type BeaconInfo } from './model/describe
 import { systemModel, type SystemModel } from './model/system.js';
 import { LabelLayer, labelBox, lineHeight, type Label } from './labels/overlay.js';
 import { textWidth } from './labels/font.js';
-import { clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
+import { clearEach, clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
 import { coChangeIndex, coChangeLines, focusFor, shortName, type CoIndex, type Focus } from './cochange/model.js';
 import { OVERLAY_COLOURS, planChain, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
 import { FPS, LOOP_SECONDS, loopPhase } from './model/motion.js';
@@ -463,8 +463,11 @@ export class View {
     if (this.showInfo) infoLines(s.model, focus, this.fogs.fog, beacons).forEach((text, k) => out.push({ text, x: 2 * px, y: 2 * px + k * lh, align: 'left', colour: k === 0 && focus !== null ? mark : ink }));
     if (this.showHelp) out.push({ text: HELP, x: 2 * px, y: H - lh, align: 'left', colour: dim });
     out.push(...this.clear(this.noteLabels(s, frame, pose, focus, beacons, H, lh), covers, W, H));
-    // drone labels come first in the budget (a few at most), so a busy system never drops a selected drone's name
-    const drones = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS).map((l) => this.clear([l], covers, W, H)[0]!);
+    // drone labels come first in the budget (a few at most), so a busy system never drops a selected drone's name;
+    // one moved clear of a panel moves clear of the other drone labels too (#186)
+    const lone = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS);
+    const moves = clearEach(lone.map((l) => labelBox(l, px)), covers, W, H, 2 * px);
+    const drones = lone.map((l, k) => ({ ...l, x: l.x + moves[k]!.dx, y: l.y + moves[k]!.dy }));
     // a planet label under an open panel moves clear of it too (#198), and the constellation names stacked under it follow;
     // one clear of every panel stays exactly where placeLabels put it
     const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
