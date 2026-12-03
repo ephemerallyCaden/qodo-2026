@@ -139,3 +139,7 @@ html[data-click-only] #card-resize .step { display: block; padding: 4px 0; backg
 html[data-contrast=high] #card-resize { border-left-color: var(--ink); }
 /* The drone card's debrief (#213): a full-width ghost under REVIEW ITS FILES, its mark under it. */
 #drone-panel .debrief { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+/* The docked cards' rows (behind "details"): both columns may shrink, so at a large text size in a wide reading font a
+   long value wraps inside the card rather than running past its edge (fonts.spec, #440). */
+:is(#drone-panel, #crew-panel, #debris-panel) dl { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+:is(#drone-panel, #crew-panel, #debris-panel) :is(dt, dd) { min-width: 0; overflow-wrap: anywhere; }
