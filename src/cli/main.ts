@@ -1,4 +1,4 @@
-import { realpathSync, renameSync, rmSync } from 'node:fs';
+import { lstatSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -154,6 +154,10 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   // place, never making it, with the saved key or one for this run only, and publishes without its lock.
   const experiment = args.out !== undefined;
   const state = (commonDir: string) => (experiment ? join(commonDir, 'commet') : stateDir(commonDir));
+  const out = args.out ? resolve(io.cwd, args.out) : null;
+  // Refused before the scan (Rule 14). Outside a repo git names no dirs, and the scan says what's wrong (exit 4).
+  const owned = out ? await gitDirs(io.cwd) : null;
+  if (out && owned) refuseOut(out, owned);
   const result = await scan({
     repoDir: io.cwd, windowMonths: args.window, ingest: args.ingest,
     claudeProjectsDir: join(claudeDir, 'projects'), keyFor: (dir) => (experiment ? runKey(state(dir)) : loadOrCreateKey(stateDir(dir))),
@@ -162,15 +166,8 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
     roots: (head) => chooseRoots(args.roots, head, io.stdout, io.ask, { save: !args.out }),
   });
   const { json, layoutJson, commonDir } = result;
-  const out = args.out ? resolve(io.cwd, args.out) : null;
-  // Nothing in the state dir is an output: the Qodo cache, chart, key or locks would be overwritten (#318).
-  if (out && inside(out, state(commonDir))) {
-    throw new CommetError("--out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it", EXIT.usage);
-  }
-  // Nor is anything else of git's: `--out .git/config` or `.git/HEAD` would replace the repository's own files.
-  if (out && (await gitOwned(io.cwd, commonDir)).some((dir) => inside(out, dir))) {
-    throw new CommetError("--out can't be in the git dir, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it", EXIT.usage);
-  }
+  // A repo the scan read but git named no dirs for: never an unchecked --out (Rule 8).
+  if (out && !owned) throw new Error("git didn't name the repository's git dirs");
   // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
   const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
   // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
@@ -181,19 +178,51 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   return { ...result, out, layoutOut };
 }
 
+/** The common dir and this worktree's own git dir (a linked one's is `<common>/worktrees/<id>`), or null outside a repo. */
+async function gitDirs(cwd: string): Promise<{ commonDir: string; gitDir: string } | null> {
+  const named = await tryGit(gitRunner(cwd), ['rev-parse', '--path-format=absolute', '--git-common-dir', '--git-dir']);
+  const [commonDir, gitDir] = (named ?? '').split('\n');
+  return commonDir && gitDir ? { commonDir, gitDir } : null;
+}
+
 /**
- * What git owns for the worktree at `cwd`: the common dir, this worktree's own git dir (a linked one's is
- * `<common>/worktrees/<id>`, or wherever `GIT_DIR` points) and its `.git` entry (a linked worktree's is a
- * file pointing at its git dir). A bare repo has no work tree, so only its git dir. A git dir git can't
- * name is an internal error, never an unchecked --out (Rule 8).
+ * Throws (exit 2) for an --out that would replace Commet's state or git's own files. Nothing in the state dir
+ * is an output: the Qodo cache, chart, key or locks would be overwritten (#318). Nor is anything of git's:
+ * the common or this worktree's git dir (`--out .git/config` or `.git/HEAD`), or any path with a `.git`
+ * component, compared in any case (APFS folds it): another worktree's or a submodule's `.git` file, or a
+ * folder in another repo's git dir. Both the path as named and its real path are checked.
  */
-async function gitOwned(cwd: string, commonDir: string): Promise<string[]> {
-  const git = gitRunner(cwd);
-  const named = await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir', '--show-toplevel'])
-    ?? await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir']);
-  const [gitDir, top] = (named ?? '').split('\n');
-  if (!gitDir) throw new Error("git didn't name the repository's git dir");
-  return [commonDir, gitDir, ...(top ? [join(top, '.git')] : [])];
+function refuseOut(out: string, { commonDir, gitDir }: { commonDir: string; gitDir: string }): void {
+  if (inside(out, join(realpathSync.native(commonDir), 'commet'))) {
+    throw new CommetError("--out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it", EXIT.usage);
+  }
+  const dotGit = (path: string) => path.split(sep).some((c) => c.toLowerCase() === '.git');
+  if (dotGit(out) || dotGit(realTarget(out)) || inside(out, commonDir) || inside(out, gitDir)) {
+    throw new CommetError("--out can't be in a git dir or at a .git file, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it", EXIT.usage);
+  }
+}
+
+/**
+ * The real path `file` would be written at: its own when it is there and not a link (so `.GIT` on a
+ * case-folding disk is `.git`); else the nearest folder on the way that exists, by real path, then the rest
+ * as named, as a write replaces a link itself, not what it points at (Qodo 04e61ff5: a folder not made yet
+ * under .git/commet is still in it); `file` as named when no folder on the way exists.
+ */
+function realTarget(file: string): string {
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === false) {
+    try {
+      return realpathSync.native(file);
+    } catch {
+      // Gone since: from the nearest folder that is there.
+    }
+  }
+  for (let at = dirname(file), rest = basename(file); ; rest = join(basename(at), rest), at = dirname(at)) {
+    try {
+      return join(realpathSync.native(at), rest);
+    } catch {
+      if (dirname(at) === at) return file;
+    }
+  }
 }
 
 /**
@@ -201,16 +230,7 @@ async function gitOwned(cwd: string, commonDir: string): Promise<string[]> {
  * on the way counts (Rule 10).
  */
 function inside(file: string, dir: string): boolean {
-  // The nearest folder on the way that exists, by real path, then the rest as named (Qodo 04e61ff5: a
-  // folder not made yet under .git/commet is still in it).
-  let target: string | null = null;
-  for (let at = dirname(file), rest = basename(file); target === null; rest = join(basename(at), rest), at = dirname(at)) {
-    try {
-      target = join(realpathSync.native(at), rest);
-    } catch {
-      if (dirname(at) === at) return false;
-    }
-  }
+  const target = realTarget(file);
   let real = dir;
   try {
     real = realpathSync.native(dir);

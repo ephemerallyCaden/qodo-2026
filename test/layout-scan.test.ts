@@ -206,42 +206,88 @@ describe('Qodo PR51 r1', () => {
 });
 
 describe('scan --out never writes in the git dir (Rule 10)', () => {
-  const GIT_DIR_REFUSAL = "commet: --out can't be in the git dir, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it\n";
+  const GIT_DIR_REFUSAL = "commet: --out can't be in a git dir or at a .git file, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it\n";
   /** Each folder's entries with their bytes (folders as `dir/`), so a write, a staged file or a `.layout.json` beside a target shows. */
   const contents = (dirs: string[]) => dirs.map((d) => readdirSync(d).sort().map((e) => {
     const p = join(d, e);
     return `${p}: ${lstatSync(p).isDirectory() ? 'dir/' : readFileSync(p, 'latin1')}`;
   }));
-
-  it('refuses .git/config, .git/HEAD and other paths in the git dir, by real path, exit 2, writing nothing', async () => {
-    const r = miniRepo([{ id: 'one', at: '2026-10-01T10:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
-    const git = join(r.dir, '.git');
-    const link = join(realTempDir('commet-out-gitlink-'), 'g');
-    symlinkSync(git, link);
-    const before = contents([git, join(git, 'refs/heads')]);
-    for (const out of ['.git/config', '.git/HEAD', '.git', '.git/refs/heads/main', '.git/objects/new/x.json', join(git, 'description'), join(link, 'config'), 'src/../.git/HEAD']) {
-      const res = await cli(['scan', '--no-ingest', '--out', out], r.dir, { CLAUDE_CONFIG_DIR: NO_LOGS });
-      expect([res.code, res.err], out).toEqual([2, GIT_DIR_REFUSAL]);
-    }
-    expect(contents([git, join(git, 'refs/heads')])).toEqual(before);
-    expect(existsSync(join(git, 'objects/new'))).toBe(false);
-    // Beside the git dir is still fine.
-    expect((await cli(['scan', '--no-ingest', '--out', 'snap.json'], r.dir, { CLAUDE_CONFIG_DIR: NO_LOGS })).code).toBe(0);
-  }, 120_000); // nine scans: each refusal comes after its scan
-
-  it('in a linked worktree, refuses its own git dir and its .git file as well as the common dir', async () => {
-    const r = miniRepo([{ id: 'one', at: '2026-10-01T10:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
+  /** Whether this disk folds case (APFS by default), where `.GIT` names `.git`. */
+  const FOLDS = (() => {
+    const d = realTempDir('commet-out-case-');
+    writeFileSync(join(d, 'a'), '');
+    return existsSync(join(d, 'A'));
+  })();
+  const scanOut = (out: string, cwd: string) => cli(['scan', '--no-ingest', '--out', out], cwd, { CLAUDE_CONFIG_DIR: NO_LOGS });
+  const oneCommit = () => miniRepo([{ id: 'one', at: '2026-10-01T10:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
+  /** A linked worktree of a fresh repo, with its own git dir and the submodule-style `.git` file of `sub/`. */
+  const withWorktree = () => {
+    const r = oneCommit();
     const wt = join(realTempDir('commet-out-wt-'), 'wt');
     execFileSync('git', ['worktree', 'add', '-q', '-b', 'side', wt], { cwd: r.dir });
     const own = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: wt, encoding: 'utf8' }).trim();
     expect(own).not.toBe(join(r.dir, '.git'));
-    const before = { own: contents([own]), wt: contents([wt]), common: contents([join(r.dir, '.git')]) };
-    for (const out of [join(own, 'HEAD'), join(own, 'gitdir'), '.git', join(r.dir, '.git/config')]) {
-      const res = await cli(['scan', '--no-ingest', '--out', out], wt, { CLAUDE_CONFIG_DIR: NO_LOGS });
+    mkdirSync(join(r.dir, 'sub'));
+    writeFileSync(join(r.dir, 'sub/.git'), 'gitdir: ../.git/modules/sub\n');
+    const state = () => ({ own: contents([own]), wt: contents([wt]), common: contents([join(r.dir, '.git'), join(r.dir, '.git/refs/heads')]), sub: contents([join(r.dir, 'sub')]) });
+    return { dir: r.dir, wt, own, state };
+  };
+
+  it('refuses .git/config, .git/HEAD and other paths in the git dir, by real path, exit 2, writing nothing', async () => {
+    const r = oneCommit();
+    const git = join(r.dir, '.git');
+    const outside = realTempDir('commet-out-gitlink-');
+    const link = join(outside, 'g');
+    symlinkSync(git, link);
+    // A link in the git dir to a file outside it: writing at it replaces the link, which is git's.
+    writeFileSync(join(outside, 'elsewhere.json'), 'outside');
+    symlinkSync(join(outside, 'elsewhere.json'), join(git, 'linked'));
+    const before = contents([git, join(git, 'refs/heads')]);
+    for (const out of ['.git/config', '.git/HEAD', '.git', '.git/refs/heads/main', '.git/objects/new/x.json', join(git, 'description'), join(link, 'config'), 'src/../.git/HEAD', join(link, 'linked')]) {
+      const res = await scanOut(out, r.dir);
       expect([res.code, res.err], out).toEqual([2, GIT_DIR_REFUSAL]);
     }
-    expect({ own: contents([own]), wt: contents([wt]), common: contents([join(r.dir, '.git')]) }).toEqual(before);
-  }, 120_000);
+    expect(contents([git, join(git, 'refs/heads')])).toEqual(before);
+    expect(lstatSync(join(git, 'linked')).isSymbolicLink()).toBe(true);
+    expect(existsSync(join(git, 'objects/new'))).toBe(false);
+    // Beside the git dir is still fine.
+    expect((await scanOut('snap.json', r.dir)).code).toBe(0);
+  });
+
+  it('refuses every worktree\'s and submodule\'s .git file, from any checkout, and a linked worktree\'s own git dir', async () => {
+    const { dir, wt, own, state } = withWorktree();
+    const before = state();
+    for (const [out, cwd] of [[join(own, 'HEAD'), wt], [join(own, 'gitdir'), wt], ['.git', wt], [join(dir, '.git/config'), wt], [join(dir, 'sub/.git'), wt],
+      [join(wt, '.git'), dir], ['sub/.git', dir], [join(wt, '.git'), wt]] as const) {
+      const res = await scanOut(out, cwd);
+      expect([res.code, res.err], `${out} from ${cwd === wt ? 'the worktree' : 'the main checkout'}`).toEqual([2, GIT_DIR_REFUSAL]);
+    }
+    expect(state()).toEqual(before);
+  });
+
+  it.skipIf(!FOLDS)('on a case-folding disk, refuses .GIT and a git dir named in another case (APFS)', async () => {
+    const { dir, wt, state } = withWorktree();
+    const sepDir = realTempDir('commet-out-sep-');
+    execFileSync('git', ['init', '-q', '--separate-git-dir', join(sepDir, 'repo.git'), join(sepDir, 'work')]);
+    const before = { ...state(), sepDir: contents([join(sepDir, 'repo.git'), join(sepDir, 'work')]) };
+    for (const [out, cwd] of [['.GIT', wt], ['.GIT', dir], ['.Git/config', dir], ['sub/.GIT', dir], [join(sepDir, 'REPO.GIT'), join(sepDir, 'work')]] as const) {
+      const res = await scanOut(out, cwd);
+      expect([res.code, res.err], `${out} in ${cwd}`).toEqual([2, GIT_DIR_REFUSAL]);
+    }
+    expect({ ...state(), sepDir: contents([join(sepDir, 'repo.git'), join(sepDir, 'work')]) }).toEqual(before);
+  });
+
+  it('refuses before the scan (Rule 14): a repo with no commits, which the scan would refuse with exit 4, still says exit 2', async () => {
+    const dir = realTempDir('commet-out-empty-');
+    execFileSync('git', ['init', '-q', dir]);
+    const sepDir = realTempDir('commet-out-sep-');
+    execFileSync('git', ['init', '-q', '--separate-git-dir', join(sepDir, 'repo.git'), join(sepDir, 'work')]);
+    for (const [out, cwd] of [['.git/config', dir], [join(sepDir, 'repo.git/config'), join(sepDir, 'work')], ['.git', join(sepDir, 'work')]] as const) {
+      const res = await scanOut(out, cwd);
+      expect([res.code, res.err], out).toEqual([2, GIT_DIR_REFUSAL]);
+    }
+    expect((await scanOut('snap.json', dir)).code).toBe(4);
+  });
 });
 
 /**
