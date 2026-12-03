@@ -694,9 +694,11 @@ const SKILL_CODE = /^\.claude\/skills\/[^/]+\/(scenes|scripts)\//;
 
 /** The governance file `abs` (a real path) is, as its checkout or ~/.claude names it, or null. Case-blind, as macOS is. */
 function governance(abs) {
-  for (const dir of [join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR].filter(Boolean).map((d) => real(resolve(d)))) {
+  // Case-blind here too: realpath keeps the case it was given, so `~/.CLAUDE/x` is ~/.claude/x on macOS (Qodo e37f8c68).
+  const lower = abs.toLowerCase();
+  for (const dir of [join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR].filter(Boolean).map((d) => real(resolve(d))?.toLowerCase())) {
     // Claude Code's own session data and memory under projects/ stay open.
-    if (dir && within(abs, dir) && !within(abs, join(dir, 'projects'))) return `~/.claude${abs.slice(dir.length)}`;
+    if (dir && within(lower, dir) && !within(lower, join(dir, 'projects'))) return `~/.claude${abs.slice(dir.length)}`;
   }
   const repo = repoRoot(abs);
   if (repo === null || abs === repo) return null;

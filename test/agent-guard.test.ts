@@ -361,6 +361,8 @@ describe('feature role: no Edit or Write to governance files (#328, Qodo 173fe85
       join(repo, 'src/CLAUDE.md'), join(repo, 'docs/AGENTS.md'), join(repo, 'docs/../AGENTS.md'), join(repo, 'docs/rules.md'), join(repo, 'test/ghlink/workflows/ci.yml'),
       'AGENTS.md', '.claude/agents/x.md', join(sandbox, 'AGENTS.md'), join(sandbox, '.claude/settings.json'),
       join(home, '.claude/settings.json'), join(home, '.claude/agents/x.md'), join(home, '.claude/CLAUDE.md'), join(home, '.claude/hooks/h.sh'),
+      // The same config in another case: one file on a case-blind volume (macOS), so blocked everywhere (Qodo e37f8c68).
+      join(home, '.CLAUDE/settings.json'), join(home, '.Claude/agents/x.md'),
     ];
     expect(statuses(blocked)).toEqual(blocked.flatMap((path) => ['Write', 'Edit', 'MultiEdit'].map((tool) => ({ path, tool, status: 2 }))));
     expect(as(join(repo, 'AGENTS.md')).stderr).toContain('feature-agent never edits governance files (AGENTS.md)');
