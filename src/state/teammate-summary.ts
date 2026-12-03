@@ -13,9 +13,8 @@ import { diffRefusal } from '../core/send-rules.js';
 import type { Commit, SnapshotV02 } from '../core/snapshot/types.js';
 import { SUMMARY_COMMITS } from '../core/summary-limits.js';
 import { checkedBullets } from '../core/teammate-summary.js';
-import { commitDiff, type CommitDiff } from '../scan/diff.js';
+import { commitDiff, isMissingBlob, type CommitDiff } from '../scan/diff.js';
 import { exclusionOf } from '../scan/exclusions.js';
-import { isPartialClone } from '../scan/repo.js';
 import { gitRunner, type Git } from '../scan/git.js';
 import { openFogSource } from './chart.js';
 
@@ -33,8 +32,11 @@ const GENERATED_DIRS = ['test/golden/'];
 
 const STATUS: Record<DiffSection['status'], R1xStatus> = { added: 'new', modified: 'modified', mode: 'modified', deleted: 'deleted', renamed: 'renamed' };
 
-/** One commit's sendable files, how many it left out (whether any were secrets), and whether git couldn't read it at all. */
-interface ReadCommit { commit: R1xCommit; leftOut: number; secret: boolean; failed: boolean }
+/**
+ * One commit's sendable files, how many it left out (whether any were secrets), and whether git couldn't read it at
+ * all: `missing-blob` when it needs a blob this partial clone doesn't store (#415), else `unreadable`.
+ */
+interface ReadCommit { commit: R1xCommit; leftOut: number; secret: boolean; failed: false | 'missing-blob' | 'unreadable' }
 
 /** git file modes whose "content" isn't a file's text: a symlink's is its target (maybe an absolute path), a submodule's a commit id. */
 const NOT_TEXT: ReadonlySet<string> = new Set(['120000', '160000']);
@@ -84,9 +86,9 @@ async function readCommits(git: Git, commits: readonly Commit[], signal?: AbortS
     await Promise.all(commits.slice(i, i + PARALLEL).map(async (c, j) => {
       try {
         out[i + j] = readSections(c, await commitDiff(git, c.sha, signal));
-      } catch {
+      } catch (e) {
         signal?.throwIfAborted(); // dropped, not unreadable
-        out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false, failed: true };
+        out[i + j] = { commit: { merge: false, files: [] }, leftOut: c.files.length, secret: false, failed: isMissingBlob(e) ? 'missing-blob' : 'unreadable' };
       }
     }));
   }
@@ -112,11 +114,12 @@ export async function summaryInput(repoDir: string, q: SummaryBody, signal?: Abo
   const shown = mine.slice(-SUMMARY_COMMITS);
   // Each commit's own read says whether it's a merge, so a commit git can't read is only that commit left out (Qodo 11a4767f).
   const got = await readCommits(gitRunner(repoDir), shown, signal);
-  // Nothing read at all is git failing, not their files being refused: said as what it is (Qodo 7ec2ff90). In a
-  // partial clone it is their blobs not being here (never fetched, #353): nothing of theirs can be sent, which
-  // the view says as unreadable files, never a 500 (#415).
+  // Nothing read at all is git failing, not their files being refused: said as what it is (Qodo 7ec2ff90). When
+  // every commit needs a blob this partial clone doesn't store (never fetched, #353), nothing of theirs can be
+  // sent, which the view says as unreadable files, never a 500 (#415). Any other cause among them stays git
+  // failing (Qodo 95a62a8e).
   if (got.every((r) => r.failed)) {
-    if (await isPartialClone(gitRunner(repoDir))) return { ok: false, error: 'not-sendable', why: 'excluded' };
+    if (got.every((r) => r.failed === 'missing-blob')) return { ok: false, error: 'not-sendable', why: 'excluded' };
     throw new CommetError(UNREADABLE, EXIT.internal);
   }
   const commits = got.map((r) => r.commit);

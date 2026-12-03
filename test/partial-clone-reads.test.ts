@@ -13,17 +13,17 @@ import { gitRunner, type Git } from '../src/scan/git.js';
 import { readDiff } from '../src/state/diff.js';
 import { summaryInput } from '../src/state/teammate-summary.js';
 import { cli } from './fixtures/cli.js';
-import { ADA, buildCrewRepo, type CrewRepo } from './fixtures/crew/repo.js';
+import { ADA, buildCrewRepo, CLEO, type CrewRepo } from './fixtures/crew/repo.js';
 import { realTempDir } from './fixtures/tmp.js';
 
-/** A failure that isn't a missing blob (a parser bug, malformed output), thrown by every file diff while set. */
-const broken = vi.hoisted(() => ({ fileDiff: false }));
+/** A failure that isn't a missing blob (a parser bug, malformed output): thrown by every file diff while set, and by these commits' diffs. */
+const broken = vi.hoisted(() => ({ fileDiff: false, commits: new Set<string>() }));
 vi.mock('../src/scan/diff.js', async (original) => {
   const real = await original<typeof import('../src/scan/diff.js')>();
-  return { ...real, fileDiff: (...args: Parameters<typeof real.fileDiff>) => {
-    if (broken.fileDiff) return Promise.reject(new Error('the patch and the listing disagree'));
-    return real.fileDiff(...args);
-  } };
+  const disagree = () => Promise.reject(new Error('the patch and the listing disagree'));
+  return { ...real,
+    fileDiff: (...args: Parameters<typeof real.fileDiff>) => (broken.fileDiff ? disagree() : real.fileDiff(...args)),
+    commitDiff: (...args: Parameters<typeof real.commitDiff>) => (broken.commits.has(args[1]) ? disagree() : real.commitDiff(...args)) };
 });
 
 const git = (cwd: string, args: string[], env: Record<string, string> = {}) =>
@@ -110,5 +110,18 @@ describe('POST /api/summary in a partial clone', () => {
     const got = await summaryInput(clone, { person: personId(ADA.email), at: snap.repo.head });
     expect(got).toEqual({ ok: false, error: 'not-sendable', why: 'excluded' });
     expect(missing(clone)).toEqual(before);
+  });
+
+  it("says git couldn't read them when any failure isn't a missing blob, never that nothing can be sent (Qodo 95a62a8e)", async () => {
+    const q = { person: personId(CLEO.email), at: snap.repo.head };
+    const [c5, c13] = [crew.shas[4]!, crew.shas[12]!]; // all of Cleo's
+    try {
+      broken.commits = new Set([c5]); // c13 still fails on its missing blobs
+      await expect(summaryInput(clone, q)).rejects.toThrow("git couldn't read this teammate's commits");
+      broken.commits = new Set([c5, c13]);
+      await expect(summaryInput(clone, q)).rejects.toThrow("git couldn't read this teammate's commits");
+    } finally {
+      broken.commits = new Set();
+    }
   });
 });
