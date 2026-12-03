@@ -27,7 +27,7 @@ Requires Node 20.19+, npm, git and a browser with WebGL. In any git clone with f
 npx github:ephemerallyCaden/qodo-2026
 ```
 
-npx fetches Commet from this repository and builds it (about a minute the first time). Then the guided start checks the repo, scans it, asks three questions and opens the map. A first run on a small repo looks like this:
+npx fetches Commet from this repository and builds it (under a minute the first time; npm first asks "Ok to proceed? (y)", or pass `npx --yes`). Then the guided start checks the repo, scans it, asks three questions and opens the map. A first run on a small repo looks like this:
 
 ```text
 Commet maps this repo from its local git history and your agents' session logs; nothing leaves this machine.
@@ -58,11 +58,14 @@ Serving on 127.0.0.1 only. Press Ctrl+C to stop.
 
 - **The three questions.** The main code folder: its subfolders become the inner planets. The agent hooks: git hooks that rescan after each commit and merge, and a Claude Code hook that records edit hashes. `show` prints the hooks' exact text first. AI features: whether your own agent CLI may write quiz questions and summaries (Enter is no). The answers are saved in `.git/commet/`, so the next run skips straight to the map.
 - `--yes` takes every default: the suggested folder, and no hooks; it never turns AI features on, and records nothing for them. Without a terminal nothing is asked, and each line says what was used and how to change it.
+- If your global git config sets `core.hooksPath` outside the repo, the git hooks are skipped and only the Claude Code hook is offered (`commet hook install --claude-only`); a manual `commet scan` still works.
 - `--no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port. Ctrl+C stops the server.
 - Outside a repo, in a repo with no commits, or in a shallow clone (exit 3: run `git fetch --unshallow`), it says what to do and writes nothing.
 - A first run fogs every change you didn't provably write. `commet chart baseline` marks everything up to HEAD as read, so only later changes are fogged; `commet chart baseline --undo` takes it back.
 - Drones come from the Claude Code session logs on this machine (`~/.claude`, or `CLAUDE_CONFIG_DIR`). A fresh clone of someone else's repo has none, so it shows no drones and every commit as unknown.
 - Hooks installed from an npx run call npx's copy of Commet. If npx's cache is cleared they do nothing (commits are never blocked) until you run `commet hook install` again.
+
+To try it without installing anything, there's a [live demo](https://ephemerallycaden.github.io/qodo-2026/) on invented data that runs entirely in your browser.
 
 To work on Commet itself, run it from a checkout:
 
@@ -104,14 +107,15 @@ https://github.com/user-attachments/assets/dc3eb9dd-2d00-4539-a404-69b487d5cfdb
 
 | Command | What it does |
 |---|---|
-| `commet [--yes] [--port <n>] [--no-open]` | The guided start: checks the repo, scans, asks its two questions once, and opens the map. Also takes the scan's options. |
-| `commet scan [--window <months>] [--with-qodo] [--root <dir>] [--out <file>]` | Reads git history and agent logs, writes `snapshot.json` and `layout.json` to `.git/commet/`. The same repo and logs always give byte-identical output. |
+| `commet [--yes] [--port <n>] [--no-open]` | The guided start: checks the repo, scans, asks its three questions once, and opens the map. Also takes the scan's options. |
+| `commet scan [--window <months>] [--no-ingest] [--with-qodo] [--root <dir>]... [--no-root] [--ask] [--out <file>]` | Reads git history and agent logs, writes `snapshot.json` and `layout.json` to `.git/commet/`. The same repo and logs always give byte-identical output. |
 | `commet open [--port <n>] [--no-open]` | Serves the view on 127.0.0.1 and rescans after each commit, checkout, merge, rebase or fetch. |
 | `commet chart status` | Lists each planet's files by fog level, with its mastery %. |
 | `commet chart [--note <text>] <file>` | Marks a file as read (misted), optionally with a captain's log note. |
 | `commet chart baseline [--undo]` | Marks everything up to HEAD as read, or undoes that. |
 | `commet beacon [list]`, `commet beacon <file> <note>` | Lists, adds or removes captain's log notes. |
-| `commet hook install [--yes]`, `commet hook remove` | Adds git hooks that refresh the snapshot and a Claude Code hook that records edit hashes. Asks first and chains any existing hook. |
+| `commet hook install [--yes] [--git-only \| --claude-only]`, `commet hook remove [--git-only \| --claude-only]` | Adds git hooks that refresh the snapshot and a Claude Code hook that records edit hashes. Asks first and chains any existing hook. |
+| `commet agent on\|off [--cap <n>] [--model <name>] [--cli <path>]`, `commet agent status` | The one-time, per-repo opt-in for the AI features (quizzes, missions, summaries), run by your own agent CLI with no tools. Off by default. |
 
 Exit codes: 0 ok, 1 internal error, 2 usage, 3 shallow clone, 4 not a repo or no HEAD, 5 state error, 6 the server couldn't bind, 7 hook install not confirmed.
 
@@ -124,11 +128,16 @@ Exit codes: 0 ok, 1 internal error, 2 usage, 3 shallow clone, 4 not a repo or no
 
 ## Status
 
-Active hackathon project, built solo for Qodo's "Build a Software Factory in 30 Days" (Nov 2 – Dec 2, 2026). Work lands on the `session/week1` branch through reviewed task PRs and reaches `main` in daily PRs.
+Built solo for Qodo's "Build a Software Factory in 30 Days" (Nov 2 – Dec 2, 2026). Work lands on the `session/week1` branch through reviewed task PRs and reaches `main` through PRs the human merges.
 
-Works today: the scanner and agent attribution, the 3D view with health looks and orbits, fog with the review panel and mastery % (fogged and misted; clear needs the quizzes), per-session drones, the crew spaceship, co-change constellations, the directory view, captain's log notes, live rescans and the optional hooks. Agent attribution reads Claude Code logs only.
+Works today:
+- **The map:** the scanner and agent attribution (Claude Code logs only); the 3D view with health looks and orbits; per-session drones, the crew spaceship and space debris (stale branches and worktrees); co-change constellations and a connections panel (line-level imports); and the directory view.
+- **Understanding:** fog of war with the review panel and mastery %; file and change quizzes and daily missions that clear fog, plus call-chain quizzes and incident drills; on-demand teammate summaries. AI features are a one-time per-repo opt-in that runs your own agent CLI (`commet agent on`).
+- **Getting going:** the one-command guided start (`npx github:ephemerallyCaden/qodo-2026`), a first-run tour and a help panel, captain's log notes, live rescans and the optional hooks.
+- **Accessibility settings:** a reading font (OpenDyslexic or plain), text size, spacing, high contrast, motion controls, a shortcut list, camera speed, screen-reader detail and a click-only mode.
+- **A public demo on GitHub Pages:** invented data, watched hourly by a [Checkly browser check](monitoring/checkly).
 
-Next, from [understanding mode](docs/features/understanding-mode.md): quizzes that clear fog ([#203](https://github.com/ephemerallyCaden/qodo-2026/issues/203)), written by your own coding agent after a one-time opt-in ([#202](https://github.com/ephemerallyCaden/qodo-2026/issues/202)), call-chain quizzes ([#204](https://github.com/ephemerallyCaden/qodo-2026/issues/204)) and on-demand summaries of a teammate's work ([#208](https://github.com/ephemerallyCaden/qodo-2026/issues/208)).
+Open findings and follow-ups are tracked as issues, including Qodo findings deferred from merged PRs ([`qodo-deferred`](https://github.com/ephemerallyCaden/qodo-2026/issues?q=label%3Aqodo-deferred)).
 
 ## The software factory
 
@@ -178,6 +187,9 @@ flowchart LR
 | 16 | Scan your repo with Arnica | [Getting Arnica to see my repo](https://github.com/orgs/qodo-hackathon/discussions/18#discussioncomment-19837727) |
 | 17 | What did your agent decide? | [Fog and mist now signal levels of understanding](https://github.com/orgs/qodo-hackathon/discussions/19#discussioncomment-19906838) |
 | 18 | Turn a red build into useful feedback | [The spaceship's first red build](https://github.com/orgs/qodo-hackathon/discussions/20#discussioncomment-19915277) |
+| 19 | What is your factory learning? | [Do our command-guard findings point to one gap?](https://github.com/orgs/qodo-hackathon/discussions/21#discussioncomment-20011062) |
+| 20 | Monitor your factory’s output | [Checkly watching the live demo](https://github.com/orgs/qodo-hackathon/discussions/22#discussioncomment-20011022) |
+| 21–23 | Finalize your software factory | [Final submission](https://github.com/orgs/qodo-hackathon/discussions/23#discussioncomment-20093669) |
 
 ## Who wrote what
 
@@ -193,4 +205,4 @@ The code is written by AI coding agents under the factory's gates above, with th
 
 ## License
 
-This repository has no license file, so default copyright applies: ask the author before reusing the code. The bundled OpenDyslexic font (`web/src/fonts/`, unmodified) is under the SIL Open Font License 1.1 (`web/src/fonts/OFL.txt`).
+MIT, see [LICENSE](LICENSE). The bundled OpenDyslexic font (`web/src/fonts/`, unmodified) is under the SIL Open Font License 1.1 (`web/src/fonts/OFL.txt`).
