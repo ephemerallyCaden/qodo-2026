@@ -286,7 +286,8 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * Adds a read's findings to the ledger: a new id gets an entry, a known id gains the origin (a
  * later poll, a re-listed id, a local id carried into the PR is the same finding, R2). Returns the
  * new ids. Title and description stay as first seen; dismissal follows the latest read. A finding
- * reviewed at or before the seed cutoff is history (R9).
+ * reviewed at or before the seed cutoff is history (R9); one first seen with no time takes the
+ * first time a later read gives it.
  */
 export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null): string[] {
   const added: string[] = [];
@@ -297,6 +298,14 @@ export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedA
       if (!known.origins.includes(origin)) known.origins.push(origin);
       // Dismissals live on the PR; a local export never carries one, so it can't undo it (PR #99 30ccac80).
       known.falsePositive = origin.startsWith('pr:') ? falsePositive : known.falsePositive || falsePositive;
+      // First seen undated, it was history for want of a time; a read that dates it decides (#329). A known time stays.
+      if (known.reviewedAt === null) {
+        const at = reviewedAt(f);
+        if (at !== null) {
+          known.reviewedAt = at;
+          known.seed = isHistory(l, at);
+        }
+      }
       continue;
     }
     const at = reviewedAt(f);

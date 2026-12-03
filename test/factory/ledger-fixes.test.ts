@@ -133,3 +133,26 @@ describe('a damaged ledger (#357)', () => {
     expect(readFileSync(ledgerFile(w.config()), 'utf8')).toBe(text);
   });
 });
+
+describe('dating (#329)', () => {
+  it('a finding first seen undated takes the time a later read gives it, and stops being history', () => {
+    const l = emptyLedger('2026-11-05T00:00:00.000Z');
+    ingest(l, 'file:t16-local-r1.json', [finding('u1'), finding('old')], () => null);
+    expect([l.findings['u1']!.seed, l.findings['old']!.seed]).toEqual([true, true]);
+    ingest(l, 'pr:20', [finding('u1'), finding('old')], (f) => (f.id === 'u1' ? '2026-11-08T00:00:00.000Z' : '2026-11-01T00:00:00.000Z'));
+    expect(l.findings['u1']).toMatchObject({ reviewedAt: '2026-11-08T00:00:00.000Z', seed: false });
+    expect(l.findings['old']).toMatchObject({ reviewedAt: '2026-11-01T00:00:00.000Z', seed: true });
+    // A known time is never moved.
+    ingest(l, 'pr:21', [finding('u1')], () => '2026-11-30T00:00:00.000Z');
+    expect(l.findings['u1']!.reviewedAt).toBe('2026-11-08T00:00:00.000Z');
+  });
+
+  it('a group made only of findings first seen undated can be proposed once PR reads date them', async () => {
+    const w = world();
+    w.startLedger();
+    for (const [t, id] of [[16, 'a1'], [17, 'a2'], [18, 'a3']] as const) w.writeExport(`t${t}-local-r1.json`, [kinded(id, 'framing')], { undated: true });
+    expect((await w.sweep()).proposed).toEqual([]);
+    for (const [n, t, id] of [[20, 16, 'a1'], [21, 17, 'a2'], [22, 18, 'a3']] as const) w.addOwnerPr(n, [kinded(id, 'framing')], { ticket: t, startedAt: '2026-11-08T00:00:00Z' });
+    expect((await w.sweep()).proposed).toEqual([200]);
+  });
+});

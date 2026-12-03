@@ -354,13 +354,13 @@ export class World {
   }
 
   /** A local \`qodo review --json\` export under the evidence folder. */
-  writeExport(rel: string, findings: Finding[], o: { startedAt?: string; complete?: boolean; error?: boolean } = {}): void {
+  writeExport(rel: string, findings: Finding[], o: { startedAt?: string; undated?: boolean; complete?: boolean; error?: boolean } = {}): void {
     const file = join(this.evidenceDir, rel);
     mkdirSync(join(file, '..'), { recursive: true });
     writeFileSync(file, JSON.stringify(o.error ? { error: { message: 'review failed' } } : {
       findings, finding_state: { complete: o.complete ?? true, introduced: findings.map((f) => f.id), resolved: [], still_open: [], dismissed: [] },
       review_agent_comment: 'x',
-      meta: { coverage: { complete: true }, run: { effort: { effective: 'standard' }, timing: { started_at: o.startedAt ?? '2026-11-07T00:00:00.000000+00:00' } } },
+      meta: { coverage: { complete: true }, run: { effort: { effective: 'standard' }, timing: o.undated ? {} : { started_at: o.startedAt ?? '2026-11-07T00:00:00.000000+00:00' } } },
     }));
   }
 
