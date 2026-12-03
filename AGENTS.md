@@ -333,7 +333,7 @@ Source of truth: `docs/design/art-direction.md`. These rules summarise it and ch
 
 - Feature, fix and design PRs reach `main` inside that day's Day PR. One type per PR.
 - Every PR body lists `Fixes #N` for each issue it fixes (the runner's `Closes #N` is the same keyword), with the ticket's acceptance criteria so Qodo checks ticket compliance. A PR that only partly fixes an issue says `Part of #N` and leaves it open.
-- GitHub closes those issues only on a default-branch merge, so when a PR merges into a session branch, whoever merges it closes each listed issue with a comment naming the PR and its merge SHA. Checked by: not automated yet; tracked in #418 (factory).
+- GitHub closes those issues only on a default-branch merge, so when a PR merges into a session branch, `.github/workflows/close-fixed.yml` closes each issue its body names (fixes, closes or resolves #N) with a comment linking the PR; a `rule-proposal` issue stays open until the merge lead closes it when the rule lands. Checked by: `test/close-fixed.test.ts`.
 - After a Day PR lands on `main`, merge `main` back into the session branch, so agents branching from it see the same rules (AGENTS.md was once missing from `session/week1`).
 - Conventional commits (`feat`, `fix`, `design`, `docs`, `test`, `chore`), small and focused. Stage explicit paths; never `git add -A` (other sessions share this checkout).
 - Never merge into or push `main`; the human merges.
