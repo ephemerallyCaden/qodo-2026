@@ -54,7 +54,35 @@ const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went 
  * once (they never depend on the text scale, and a rebuild must keep what the user typed). `seen`
  * (#201): opening it charted the file at the diff's head, so it is haze now.
  */
-interface OpenDiff { file: UnseenFile; view: DiffView; pre: HTMLPreElement; log: HTMLInputElement; seen: boolean }
+interface OpenDiff { file: UnseenFile; view: DiffView; pre: HTMLPreElement; log: HTMLInputElement; seen: boolean; anchor: LineAnchor | null }
+
+/**
+ * #196: where an open diff is scrolled, as a line rather than a pixel offset: the first line in view (each is
+ * one span of the diff), how far into it the view starts (0–1), and the diff's scrollHeight when read.
+ */
+interface LineAnchor { line: number; frac: number; height: number }
+
+/** The first line in view of a scrolled diff, read from its layout; null at the top. */
+function anchorOf(pre: HTMLElement): LineAnchor | null {
+  if (pre.scrollTop <= 0) return null;
+  const lines = pre.children, top = pre.getBoundingClientRect().top + pre.clientTop;
+  let lo = 0, hi = lines.length - 1, at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid]!.getBoundingClientRect().bottom > top) { at = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  if (at < 0) return null;
+  const r = lines[at]!.getBoundingClientRect();
+  return { line: at, frac: r.height > 0 ? Math.min(1, Math.max(0, (top - r.top) / r.height)) : 0, height: pre.scrollHeight };
+}
+
+/** Scrolls `pre` so the anchor's line is first in view again, as far into it as before. */
+function scrollToLine(pre: HTMLElement, a: LineAnchor): void {
+  const line = pre.children[a.line];
+  if (!line) return;
+  const r = line.getBoundingClientRect();
+  pre.scrollTop += r.top + a.frac * r.height - (pre.getBoundingClientRect().top + pre.clientTop);
+}
 
 export class Panel {
   private readonly root = byId<HTMLElement>('panel');
@@ -219,7 +247,8 @@ export class Panel {
       const r = await this.host.client.diff(file.fileId, fog.head);
       if (gen !== this.diffGen) return;
       if (r.ok) {
-        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(file.fileId), seen: false };
+        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(file.fileId), seen: false, anchor: null };
+        o.pre.addEventListener('scroll', () => { o.anchor = anchorOf(o.pre); }, { passive: true }); // read before any reflow (#196)
         this.open = o;
         this.note = '';
         this.render('chart');
@@ -613,7 +642,7 @@ export class Panel {
     const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('#panel') ? document.activeElement : null;
     // Moving the diff's lines into the new box resets their scroll offsets, so a redraw (a refused
     // note, a newer fog, a new text scale) would put the reader back at the top (#170). Read them
-    // first, while the lines are still shown.
+    // first, while the lines are still shown; a reflow goes back by line instead (#196).
     const pre = this.open?.pre;
     const kept = pre?.isConnected ? { pre, top: pre.scrollTop, left: pre.scrollLeft } : null;
     const top = document.createElement('div');
@@ -632,7 +661,10 @@ export class Panel {
     if (this.note) parts.push(this.text(this.note));
     this.root.replaceChildren(...parts);
     if (kept) {
-      kept.pre.scrollTop = kept.top;
+      // #196: a new text size reflows the lines, so the same pixel offset would show others: the same line then.
+      const a = this.open?.pre === kept.pre ? this.open.anchor : null;
+      if (a && kept.pre.scrollHeight !== a.height) scrollToLine(kept.pre, a);
+      else kept.pre.scrollTop = kept.top;
       kept.pre.scrollLeft = kept.left;
     }
     // Focus inside the panel never drops to the page: a control without a key (the diff text, after

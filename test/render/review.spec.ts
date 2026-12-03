@@ -30,6 +30,7 @@ import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { droneView, session } from '../fixtures/drones.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { dialog, openSettings } from './settings-helpers.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const STAR = 'the star: root files and unmatched tests';
@@ -136,6 +137,12 @@ async function longDiff(f: Fixture): Promise<void> {
 }
 const panelText = (page: Page) => page.$eval('#panel', (p) => p.textContent ?? '');
 const diffScroll = (page: Page) => page.$eval('#panel pre.diff', (p) => [p.scrollTop, p.scrollLeft]);
+/** #196: the open diff's first line in view (the first whose middle is below the diff's top edge), as its text. */
+const firstLine = (page: Page) => page.$eval('#panel pre.diff', (p) => {
+  const top = p.getBoundingClientRect().top + p.clientTop;
+  const line = [...p.children].find((s) => { const r = s.getBoundingClientRect(); return r.top + r.height / 2 > top; });
+  return line?.textContent?.slice(0, 14) ?? '';
+});
 /** Scrolls the open diff to where the issue's reader was (scrollTop 1310), and some way right. */
 async function scrollDiff(page: Page): Promise<void> {
   await page.$eval('#panel pre.diff', (p) => { p.scrollTop = 1310; p.scrollLeft = 240; });
@@ -302,6 +309,28 @@ test.describe('#75 review panel', () => {
     await f.scan();
     await expect.poll(() => panelText(page), { timeout: 10_000 }).toContain('Newer commits arrived.');
     expect(await diffScroll(page)).toEqual([1310, 240]);
+  });
+
+  test('a text-size change while a diff is read keeps the same first line in view (#196)', async ({ page }) => {
+    const f = await fixture();
+    await longDiff(f);
+    await open(page, f, 'aa');
+    await openFile(page, 'aa/one.ts');
+    await page.waitForSelector('#panel pre.diff');
+    await scrollDiff(page);
+    const size = () => page.$eval('#panel pre.diff', (p) => getComputedStyle(p).fontSize);
+    expect(await size()).toBe('12px');
+    const before = await firstLine(page);
+    expect(before, 'well into the diff').toMatch(/^\+\/\/ line [1-9]\d+ /);
+    await openSettings(page);
+    await dialog(page).getByRole('radio', { name: '200%' }).check();
+    await expect.poll(size).toBe('24px');
+    await expect.poll(() => firstLine(page), { timeout: 5000 }).toBe(before);
+    await page.waitForTimeout(300); // and it stays there after the redraws a new size brings
+    expect(await firstLine(page)).toBe(before);
+    await dialog(page).getByRole('radio', { name: '100%' }).check();
+    await expect.poll(size).toBe('12px');
+    await expect.poll(() => firstLine(page), { timeout: 5000 }).toBe(before);
   });
 
   test('a planet renamed under its id gets its new name in the panel (PR #108 r1 #9)', async ({ page }) => {
