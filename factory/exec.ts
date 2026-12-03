@@ -19,6 +19,8 @@ export interface ExecResult {
   timedOut: boolean;
   /** Set when the process couldn't start (e.g. ENOENT). */
   error?: string;
+  /** Set when stdout ran past the capture cap and the rest was dropped: the output is incomplete. */
+  truncated?: true;
 }
 
 /** Runs one command. The runner reaches gh, git, npm, claude, qodo and lockf only through this. */
@@ -55,9 +57,12 @@ export function killAllChildren(signal: NodeJS.Signals): void {
  * that left the group (its own session) can hold the output pipes open forever (#201's
  * `npm test` ran 55 min past a 15 min timer), so a timed-out command always returns.
  */
-export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule): Exec {
+export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule, maxOutput = MAX_OUTPUT): Exec {
   return (cmd, args, opts) => new Promise<ExecResult>((resolve) => {
     let stdout = '';
+    // Output past the cap is dropped, and says so (Qodo PR #417 c2f98084): a NUL-framed list cut at
+    // a NUL would otherwise read as whole.
+    let truncated = false;
     let stderr = '';
     let timedOut = false;
     let cancelHardKill: (() => void) | undefined;
@@ -86,8 +91,14 @@ export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule)
         }, killGraceMs);
       }, killGraceMs);
     }, opts.timeoutMs);
-    child.stdout?.setEncoding('utf8').on('data', (d: string) => { if (stdout.length < MAX_OUTPUT) stdout += d; });
-    child.stderr?.setEncoding('utf8').on('data', (d: string) => { if (stderr.length < MAX_OUTPUT) stderr += d; });
+    child.stdout?.setEncoding('utf8').on('data', (d: string) => {
+      if (stdout.length + d.length <= maxOutput) stdout += d;
+      else {
+        stdout += d.slice(0, Math.max(0, maxOutput - stdout.length));
+        truncated = true;
+      }
+    });
+    child.stderr?.setEncoding('utf8').on('data', (d: string) => { if (stderr.length < maxOutput) stderr += d; });
     let done = false;
     const finish = (code: number | null, error?: string) => {
       if (done) return;
@@ -100,7 +111,7 @@ export function realExec(killGraceMs = 5_000, schedule: Schedule = realSchedule)
         killGroup(pid, 'SIGKILL');
         live.delete(pid);
       }
-      resolve(error === undefined ? { code, stdout, stderr, timedOut } : { code, stdout, stderr, timedOut, error });
+      resolve({ code, stdout, stderr, timedOut, ...(error === undefined ? {} : { error }), ...(truncated ? { truncated: true as const } : {}) });
     };
     child.on('error', (e) => finish(null, e.message));
     child.on('close', (code) => finish(timedOut ? null : code));

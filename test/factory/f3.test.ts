@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS, sameLogin } from '../../factory/config.js';
+import { realExec } from '../../factory/exec.js';
 import { qodoState, type QodoOutput } from '../../factory/review.js';
 import { nulList } from '../../factory/runner.js';
 import { assertGuardrails, cQuote, finding, fixDone, implementDone, World } from './world.js';
@@ -85,13 +86,29 @@ describe('#323: done is only reported for a PR still open on the reviewed head',
 });
 
 describe('#325: claimed tickets can\'t hide a ready one', () => {
-  it('over 100 older agent-working tickets: the oldest ready ticket is still picked', async () => {
+  it('over 100 older agent-working tickets: once the sweeps have handed them back, the oldest ready ticket is picked', async () => {
     const w = world();
     // Numbered clear of the fake's PR numbers (100 up).
     for (let n = 1001; n <= 1101; n++) w.addIssue(n, { labels: new Set([LABELS.working]), createdAt: `2026-10-01T00:00:${String(n % 60).padStart(2, '0')}Z` });
     w.addIssue(500, { createdAt: '2026-11-01T00:00:00Z' });
     w.claude.push(implementDone());
+    // A full page of claimed tickets: sweep them, claim nothing (PR #417 2b157fbd).
+    expect(await w.tick()).toEqual({ state: 'idle' });
+    expect(w.callsTo('claude')).toHaveLength(0);
+    w.now += 15 * MIN;
     expect(await w.tick()).toMatchObject({ state: 'done', issue: 500 });
+  });
+
+  it('PR #417 2b157fbd: a live run past a full page of claimed tickets is never run beside', async () => {
+    const w = world();
+    for (let n = 1001; n <= 1100; n++) w.addIssue(n, { labels: new Set([LABELS.working]), createdAt: '2026-10-01T00:00:00Z' });
+    // The live run's ticket sorts after the page.
+    w.addIssue(1200, { labels: new Set([LABELS.working]), createdAt: '2026-10-02T00:00:00Z' });
+    w.addIssue(500, { createdAt: '2026-11-01T00:00:00Z' });
+    expect(await w.tick()).toEqual({ state: 'idle' });
+    expect(labels(w, 500)).toEqual([LABELS.ready]);
+    expect(labels(w, 1200)).toEqual([LABELS.working]);
+    expect(w.callsTo('claude')).toHaveLength(0);
   });
 
   it('asks for ready tickets without agent-working, oldest first, and for claimed ones on their own', async () => {
@@ -99,7 +116,7 @@ describe('#325: claimed tickets can\'t hide a ready one', () => {
     w.addIssue(5, { labels: new Set() });
     expect(await w.tick()).toEqual({ state: 'idle' });
     const lists = w.callsTo('gh').filter((c) => c.args[1] === 'list').map((c) => c.args[c.args.indexOf('--search') + 1]);
-    expect(lists).toEqual([`label:${LABELS.working}`, `sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`]);
+    expect(lists).toEqual([`sort:created-asc label:${LABELS.working}`, `sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`]);
   });
 });
 
@@ -207,5 +224,56 @@ describe('#420: changed paths are read NUL-framed, so a quoted protected path is
     expect(nulList('a\0 b \0.github/x\ny\0')).toEqual(['a', ' b ', '.github/x\ny']);
     expect(nulList('a\0b')).toBeNull();
     expect(nulList('a\0\0')).toBeNull();
+  });
+});
+
+describe('PR #417 r1 c2f98084: output past the capture cap is never read as whole', () => {
+  it('realExec says when it dropped stdout past its cap, and only then', async () => {
+    const capped = realExec(5_000, undefined, 4);
+    expect(await capped('/bin/sh', ['-c', 'printf "aaaa\\0bbbb\\0"'], { timeoutMs: 5_000 })).toMatchObject({ stdout: 'aaaa', truncated: true });
+    expect(await capped('/bin/sh', ['-c', 'printf "aa\\0"'], { timeoutMs: 5_000 })).toEqual({ code: 0, stdout: 'aa\0', stderr: '', timedOut: false });
+  });
+
+  it('a changed-path list cut off at a NUL stops the run: nothing pushed', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.truncate.add('diff');
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'needs-help', reason: 'git diff printed more than the runner captures, so its output is incomplete' });
+    expect(w.gitCalls('push')).toHaveLength(0);
+  });
+});
+
+describe('PR #417 r1 1fbe938e: an undated completed run never hides a newer unfinished one', () => {
+  const head = 'c'.repeat(40);
+  const out = (runs: QodoOutput['runs']): QodoOutput => ({ runs, findings: [], truncated: false });
+  const T = Date.parse('2026-11-09T12:00:00Z');
+
+  it('an undated completed run beside a dated pending run is pending, in either order', () => {
+    const done = { run_id: 1, commit_sha: head, status: 'completed', review_effort: 'standard' };
+    const pending = { run_id: 2, commit_sha: head, status: 'in_progress', started_at: '2026-11-09T11:00:00Z' };
+    expect(qodoState(out([done, pending]), head, head, [], T, T - 60 * MIN, 0)).toMatchObject({ kind: 'pending', why: 'run status in_progress' });
+    expect(qodoState(out([pending, done]), head, head, [], T, T - 60 * MIN, 0)).toMatchObject({ kind: 'pending' });
+  });
+
+  it('a skipped newest run is still "skipped", and an undated completed run alone is complete', () => {
+    const skip = { run_id: 3, commit_sha: head, status: 'completed', review_effort: 'skip', started_at: '2026-11-09T11:30:00Z' };
+    const older = { run_id: 2, commit_sha: head, status: 'completed', review_effort: 'standard', started_at: '2026-11-09T11:00:00Z' };
+    expect(qodoState(out([older, skip]), head, head, [], T, T - 60 * MIN, 0)).toMatchObject({ kind: 'skipped' });
+    const alone = { run_id: 1, commit_sha: head, status: 'completed', review_effort: 'standard' };
+    expect(qodoState(out([alone]), head, head, [], T, T - 60 * MIN, 0)).toMatchObject({ kind: 'complete' });
+  });
+});
+
+describe('PR #417 r1 1e899929: records written before modes were set are closed off too', () => {
+  it('a tick, however it is started, makes the state dir 0700, so an old 0644 run record is out of reach', async () => {
+    const w = world();
+    const state = join(w.commonDir, 'factory');
+    const old = join(state, 'runs/20261101T000000Z-issue9');
+    mkdirSync(old, { recursive: true, mode: 0o755 });
+    chmodSync(state, 0o755);
+    writeFileSync(join(old, 'log.jsonl'), '{}\n', { mode: 0o644 });
+    expect(await w.tick()).toEqual({ state: 'idle' }); // runTick directly, as COMMET_FACTORY_LOCKED=1 does
+    expect(statSync(state).mode & 0o777).toBe(0o700);
   });
 });

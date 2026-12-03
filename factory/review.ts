@@ -129,18 +129,29 @@ export function qodoState(
   if (!q) return { kind: 'pending', why: 'qodo output unreadable' };
   const onHead = q.runs.filter((r) => r.commit_sha === head);
   if (!onHead.length) return { kind: 'pending', why: 'no review run on head yet' };
-  // The latest run decides. One with no usable started_at can't be shown older than any other, so
-  // it counts as the newest, and among runs tied for newest an unfinished one wins (Qodo PR #93
-  // 6475fa12): an undated pending run never loses to an older completed one.
+  // Order by started_at; a run without a usable one can't be placed. The newest run (an undated one
+  // counting as newest, an unfinished one winning a tie) says whether the review was skipped. The
+  // review is the newest completed run, and it counts only if every unfinished run on the head is
+  // shown older than it, both dated (Qodo PR #93 6475fa12, PR #417 1fbe938e): an undated pending run
+  // never loses to a completed one, nor a dated pending run to an undated completed one.
   const at = (r: ReviewRun) => {
     const t = Date.parse(r.started_at ?? '');
-    return Number.isFinite(t) ? t : Infinity;
+    return Number.isFinite(t) ? t : null;
   };
-  const newest = Math.max(...onHead.map(at));
-  const tied = onHead.filter((r) => at(r) === newest);
-  const run = tied.find((r) => r.status !== 'completed') ?? tied[0]!;
-  if (run.review_effort === 'skip') return { kind: 'skipped', run };
-  if (run.status !== 'completed') return { kind: 'pending', why: `run status ${run.status}` };
+  const rank = (r: ReviewRun) => at(r) ?? Infinity;
+  const newest = (rs: ReviewRun[]) => {
+    const top = Math.max(...rs.map(rank));
+    const tied = rs.filter((r) => rank(r) === top);
+    return tied.find((r) => r.status !== 'completed') ?? tied[0]!;
+  };
+  const latest = newest(onHead);
+  if (latest.review_effort === 'skip') return { kind: 'skipped', run: latest };
+  const done = onHead.filter((r) => r.status === 'completed');
+  if (!done.length) return { kind: 'pending', why: `run status ${latest.status}` };
+  const run = newest(done);
+  const older = (u: ReviewRun) => at(u) !== null && at(run) !== null && at(u)! < at(run)!;
+  const open = onHead.find((r) => r.status !== 'completed' && !older(r));
+  if (open) return { kind: 'pending', why: `run status ${open.status}` };
   if (q.truncated) return { kind: 'pending', why: 'qodo output truncated' };
   if (marker !== head) return { kind: 'pending', why: `comment marker on ${marker ? shortSha(marker) : 'none'}` };
   const ids = q.findings.map((f) => f.id).sort();

@@ -1,7 +1,7 @@
 // One tick of the agent runner (docs/features/agent-runner.md R1–R13): pick the oldest
 // owner-labelled ticket, refuse it or claim it, run the headless agent in a fresh worktree,
 // publish its branch as a PR, then loop on CI and Qodo with at most two fix rounds.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import {
@@ -179,6 +179,9 @@ class Tick {
 
   constructor(private cfg: Config, private deps: Deps) {
     this.log = new RunLog(cfg.dryRun ? null : ticksFile(cfg), deps.clock, deps.print, machinePaths(cfg));
+    // Every tick, however it was started, closes the whole state dir to other users, so records from
+    // before modes were set (Qodo PR #417 1e899929) are unreachable too.
+    if (!cfg.dryRun) chmodSync(cfg.stateDir, PRIVATE_DIR.mode);
     this.shell = new Shell(cfg, deps.exec, deps.clock, () => this.log, deps.env);
     this.env = this.shell.env;
     this.sandbox = { home: cfg.home, stateDir: cfg.stateDir, env: deps.env, denyReads: localDenies(cfg) };
@@ -225,9 +228,15 @@ class Tick {
     const list = async (search: string, what: string) => this.json<Listed[]>(await this.ghOk(['issue', 'list', '--repo', this.cfg.slug, '--state', 'open',
       '--search', search, '--limit', '100', '--json', 'number,createdAt'], `list ${what}`), what);
     let live = false;
-    for (const claimed of await list(`label:${LABELS.working}`, 'claimed issues')) live = (await this.sweep(claimed.number)) || live;
+    const claimed = await list(`sort:created-asc label:${LABELS.working}`, 'claimed issues');
+    for (const c of claimed) live = (await this.sweep(c.number)) || live;
     // One run at a time (R1): a live run outside the lock (its lockf gone) still owns the machine.
     if (live) return null;
+    // A full page may hide a live run past it (Qodo PR #417 2b157fbd): claim nothing until the sweeps empty it.
+    if (claimed.length >= 100) {
+      this.log.event('idle', { reason: 'claimed tickets fill a page', claimed: claimed.length });
+      return null;
+    }
     const ready = await list(`sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`, 'ready issues');
     if (!ready.length) return null;
     ready.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.number - b.number));
@@ -1070,6 +1079,7 @@ class Tick {
   private async ghOk(args: string[], what: string): Promise<string> {
     const res = await this.gh(args);
     if (res.code !== 0) throw new Stop(`${what} failed (gh exit ${res.code}${res.timedOut ? ', timed out' : ''}): ${firstLine(res.stderr)}`);
+    if (res.truncated) throw new Stop(`${what}: gh printed more than the runner captures, so its output is incomplete`);
     return res.stdout;
   }
 
@@ -1104,6 +1114,8 @@ class Tick {
   private async git(cwd: string, args: string[]): Promise<string> {
     const res = await this.gitTry(cwd, args);
     if (res.code !== 0) throw new Stop(`git ${args[0]} failed${res.timedOut ? ' (timed out)' : ''}: ${firstLine(res.stderr)}`);
+    // Never half a list (Qodo PR #417 c2f98084): output past the capture cap is no answer.
+    if (res.truncated) throw new Stop(`git ${args[0]} printed more than the runner captures, so its output is incomplete`);
     return res.stdout;
   }
 

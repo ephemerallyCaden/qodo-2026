@@ -279,6 +279,8 @@ export class World {
   editFailures = 0;
   /** `gh pr view` works. */
   prViewOk = true;
+  /** git subcommands whose output ran past the exec's capture cap. */
+  truncate = new Set<string>();
   readonly evidenceDir = join(this.repoDir, '.archive/docs/hackathon/evidence');
   /** How the probe fares under claude's sandbox and under sandbox-exec: 'on' refuses what it should. */
   claudeSandbox: SandboxMode = 'on';
@@ -394,14 +396,14 @@ export class World {
     switch (cmd) {
       case 'lockf': return this.lockBusy ? fail(75, '') : { ...ok(), code: await this.inner!() };
       case 'gh': return this.gh(args);
-      case 'git': return this.git(args, opts);
+      case 'git': return this.truncate.has(args[0]!) ? { ...this.git(args, opts), truncated: true } : this.git(args, opts);
       case 'npm': return this.npm(args);
       case 'sandbox-exec': {
         const [, , inner, ...rest] = args;
         if (inner === 'npm') return this.npm(rest);
         // `lockf -k <lock> npm …`: the timed-out test's retry under the machine's full-suite lock.
         if (inner === '/usr/bin/lockf' && rest[2] === 'npm') return this.npm(rest.slice(3));
-        if (inner === 'git') return this.git(rest, opts);
+        if (inner === 'git') return this.truncate.has(rest[0]!) ? { ...this.git(rest, opts), truncated: true } : this.git(rest, opts);
         if (inner === '/bin/sh' && rest[0] === PROBE) return this.probe(opts.cwd!, this.seatbelt);
         throw new Error(`unexpected sandbox-exec ${inner}`);
       }
