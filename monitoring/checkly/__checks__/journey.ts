@@ -58,11 +58,17 @@ export function dataUrl(file: string, site: string = DEMO_URL): string {
   return url.href;
 }
 
-/** The planet a visitor reaches with one `]` from the start: the layout's first, its path and its surface file count. */
-export async function firstPlanet(page: Page): Promise<{ path: string; files: number }> {
+/**
+ * The planet a visitor reaches with one `]` from the start: the layout's first, its path and its surface file
+ * count. Its data requests bypass the page's routes, so a redirect is never followed (#346): it fails the check,
+ * naming the origin it pointed at, and nothing is sent there.
+ */
+export async function firstPlanet(page: Page, site: string = DEMO_URL): Promise<{ path: string; files: number }> {
   const get = async (file: string) => {
-    const res = await page.request.get(dataUrl(file));
-    expect(res.status(), `data/${file}`).toBe(200);
+    const url = dataUrl(file, site);
+    const res = await page.request.get(url, { maxRedirects: 0 });
+    const to = res.headers()['location'];
+    expect(res.status(), to === undefined ? `data/${file}` : `data/${file}: redirected to ${new URL(to, url).origin}, never followed`).toBe(200);
     return res.json() as Promise<unknown>;
   };
   const manifest = await get('manifest.json') as { routes?: Record<string, string> };

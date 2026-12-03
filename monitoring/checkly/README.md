@@ -12,7 +12,7 @@ A Checkly browser check, as code, of the public demo at https://ephemerallycaden
 2. Play starts the live view: the screen-reader summary describes the system, and the badge says `Demo: invented data`;
 3. the canvas isn't blank: at least 12 colours, and at least 0.5% of it off the space colour (the render tests' floors);
 4. `]` focuses the first planet: the status line says `focused <path>`, and the summary gives its path and its exact `N files on the surface`. Both values come from the site's own baked data (`data/manifest.json`, then the layout it names), never from numbers written here;
-5. no page or console errors, and no request to any origin but the site's own: one is stopped before it leaves the browser, and fails the check. The data it reads is only the site's own `data/*.json`.
+5. no page or console errors, and no request to any origin but the site's own: one is stopped before it leaves the browser, and fails the check. The data it reads is only the site's own `data/*.json`, and a redirect there is never followed: it fails the check, naming the origin it pointed at (`tests/journey.spec.ts`).
 
 **Schedule:** hourly, from one location (`us-east-1`). That's about 730 browser-check runs a month. Check it against the browser-run quota of the Checkly plan in use; the Hobby plan was the target. Checkly's runtime `2025.04` fixes the Playwright and browser versions it runs with.
 
