@@ -264,8 +264,11 @@ export class Panel {
         return;
       }
       // #383 (Qodo 54137ee5): the diff shown before (a reload's) goes with the file, and the list comes back.
+      // #415: a partial clone lacks a version of the file the diff needs, and Commet never fetches it.
       this.open = null;
-      this.note = `${file.path} is no longer in the repository at this head.`;
+      this.note = r.error === 'unreadable'
+        ? `${file.path}'s unseen diff needs file versions this partial clone doesn't store; Commet never fetches them. Fetch them with git, then open it again.`
+        : `${file.path} is no longer in the repository at this head.`;
       if (this.listStale) void this.loadList();
     } catch (e) {
       if (gen === this.diffGen) this.note = say(e);

@@ -131,8 +131,12 @@ export interface DiffView {
   shownLines: number;
 }
 
-/** 200, `ChartUnknownHead` (409: refetch the fog), or 404 for a file that isn't in the snapshot at the current head. */
-export type DiffResult = DiffView | ChartUnknownHead | { ok: false; error: 'no-such-file'; head?: undefined };
+/**
+ * 200, `ChartUnknownHead` (409: refetch the fog), or 404 for a file that isn't in the snapshot at the current head,
+ * or (`unreadable`, #415, also 404) for a diff that needs a blob this partial clone doesn't store: Commet never
+ * fetches it, and shows no diff rather than an empty one.
+ */
+export type DiffResult = DiffView | ChartUnknownHead | { ok: false; error: 'no-such-file' | 'unreadable'; head?: undefined };
 
 // ---- Deterministic render hook (R8) ----
 

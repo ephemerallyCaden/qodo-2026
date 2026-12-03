@@ -7,7 +7,7 @@ import { unseenFiles, unseenRange, type RangeStart } from '../core/fog/index.js'
 import type { Sha } from '../core/snapshot/types.js';
 import { fileDiff, firstParent } from '../scan/diff.js';
 import { gitRunner, type Git } from '../scan/git.js';
-import { emptyTreeFor } from '../scan/repo.js';
+import { emptyTreeFor, isPartialClone } from '../scan/repo.js';
 import { openFogSource, readChart } from './chart.js';
 
 /** GET /api/unseen: the fogged files of a planet or the star, at the current head. */
@@ -38,7 +38,14 @@ export async function readDiff(repoDir: string, q: DiffQuery, signal?: AbortSign
   const view = { ok: true, fileId: q.fileId, at: head } as const;
   if (!range.start) return { ...view, since: null, base: null, sections: [], truncated: false, shownLines: 0 };
   const git = gitRunner(repoDir);
-  const base = await startId(git, range.start, head, signal);
-  const diff = await fileDiff(git, base, head, range.oldPath ? [range.path, range.oldPath] : [range.path], signal);
-  return { ...view, since: range.since, base, ...diff };
+  try {
+    const base = await startId(git, range.start, head, signal);
+    const diff = await fileDiff(git, base, head, range.oldPath ? [range.path, range.oldPath] : [range.path], signal);
+    return { ...view, since: range.since, base, ...diff };
+  } catch (e) {
+    // #415: a partial clone's missing blob fails the read (it is never fetched, #353): said as unreadable, never a
+    // 500 or an empty diff. An abort, or a failure in a full clone, is the caller's as before.
+    if (signal?.aborted || !(await isPartialClone(git))) throw e;
+    return { ok: false, error: 'unreadable' };
+  }
 }

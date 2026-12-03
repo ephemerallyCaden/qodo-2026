@@ -81,14 +81,14 @@ export async function readRepo(git: Git): Promise<RepoInfo> {
   }
   const emptyTree = EMPTY_TREE[format];
   if (!emptyTree) throw new CommetError(`unsupported object format ${JSON.stringify(format)}`, EXIT.internal);
-  const [ct, roots, name, emails, extra, worktrees, promisor] = await Promise.all([
+  const [ct, roots, name, emails, extra, worktrees, partial] = await Promise.all([
     git(['show', '-s', '--format=%ct', head]),
     git(['rev-list', '--max-parents=0', head]),
     tryGit(git, ['config', 'user.name']),
     tryGit(git, ['config', '-z', '--get-all', 'user.email']),
     tryGit(git, ['config', '-z', '--get-all', 'commet.selfEmail']),
     git(['worktree', 'list', '--porcelain', '-z']),
-    tryGit(git, ['config', '-z', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$']),
+    isPartialClone(git),
   ]);
   // #349: a date past what a snapshot writes is read as its last second, as in the lineage.
   const headS = commitSeconds(ct.trim());
@@ -103,8 +103,13 @@ export async function readRepo(git: Git): Promise<RepoInfo> {
     selfEmails: await selfEmails(git, name?.trim() ?? '', configValues(emails), configValues(extra)),
     worktreeRoots: worktreePaths(worktrees),
     worktrees: parseWorktrees(worktrees),
-    partial: Boolean(promisor),
+    partial,
   };
+}
+
+/** #353: a promisor remote or `extensions.partialClone` is set, so a blob may be missing here (and is never fetched). */
+export async function isPartialClone(git: Git): Promise<boolean> {
+  return Boolean(await tryGit(git, ['config', '-z', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$']));
 }
 
 /** The values of a `git config -z --get-all` (each NUL-terminated), trimmed, without empty ones; none when unset. */

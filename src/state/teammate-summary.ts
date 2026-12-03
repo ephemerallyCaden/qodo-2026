@@ -15,6 +15,7 @@ import { SUMMARY_COMMITS } from '../core/summary-limits.js';
 import { checkedBullets } from '../core/teammate-summary.js';
 import { commitDiff, type CommitDiff } from '../scan/diff.js';
 import { exclusionOf } from '../scan/exclusions.js';
+import { isPartialClone } from '../scan/repo.js';
 import { gitRunner, type Git } from '../scan/git.js';
 import { openFogSource } from './chart.js';
 
@@ -111,8 +112,13 @@ export async function summaryInput(repoDir: string, q: SummaryBody, signal?: Abo
   const shown = mine.slice(-SUMMARY_COMMITS);
   // Each commit's own read says whether it's a merge, so a commit git can't read is only that commit left out (Qodo 11a4767f).
   const got = await readCommits(gitRunner(repoDir), shown, signal);
-  // Nothing read at all is git failing, not their files being refused: said as what it is (Qodo 7ec2ff90).
-  if (got.every((r) => r.failed)) throw new CommetError(UNREADABLE, EXIT.internal);
+  // Nothing read at all is git failing, not their files being refused: said as what it is (Qodo 7ec2ff90). In a
+  // partial clone it is their blobs not being here (never fetched, #353): nothing of theirs can be sent, which
+  // the view says as unreadable files, never a 500 (#415).
+  if (got.every((r) => r.failed)) {
+    if (await isPartialClone(gitRunner(repoDir))) return { ok: false, error: 'not-sendable', why: 'excluded' };
+    throw new CommetError(UNREADABLE, EXIT.internal);
+  }
   const commits = got.map((r) => r.commit);
   const leftOut = got.reduce((n, r) => n + r.leftOut, 0);
   if (commits.every((c) => c.files.length === 0)) return { ok: false, error: 'not-sendable', why: got.some((r) => r.secret) ? 'secret' : 'excluded' };
