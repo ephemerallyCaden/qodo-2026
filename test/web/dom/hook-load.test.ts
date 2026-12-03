@@ -88,9 +88,9 @@ const MAPS = { [JSON.stringify(systemModel(miniLayout))]: 'FIRST', [JSON.stringi
  * and focus, which input's map is drawn, and how many crew are aboard. Compared by value, so a fix that restores
  * the earlier load by loading it again passes as well as one that never replaces it.
  */
-async function loaded() {
+async function loaded(viewport = () => ({ w: 1280, h: 720, dpr: 1 })) {
   const view = new View({} as HTMLCanvasElement, {} as HTMLCanvasElement);
-  const hook = renderHook(view, () => ({ w: 1280, h: 720, dpr: 1 }));
+  const hook = renderHook(view, viewport);
   await hook.ready;
   await hook.load(FIRST);
   const drawn: { frame: number; pose: OrbitPose; focus: number | null; map: string; crew: number; drones: number }[] = [];
@@ -165,6 +165,13 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
 
   /** Lets every step that can run now run (they chain on promises only). */
   const settle = () => new Promise<void>((r) => { setTimeout(r, 0); });
+  /** How `p` stands once every step that can run has run: 'pending', 'resolved', or its error's message. */
+  const outcome = async (p: Promise<unknown>): Promise<string> => {
+    let out = 'pending';
+    p.then(() => { out = 'resolved'; }, (e: unknown) => { out = e instanceof Error ? e.message : String(e); });
+    await settle();
+    return out;
+  };
   /** Finishes held compile `n`, once the load that makes it has reached it. */
   async function release(n: number): Promise<void> {
     await vi.waitFor(() => expect(gl.held.has(n), `compile ${n} is waiting`).toBe(true));
@@ -192,8 +199,9 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     const newer = hook.load(NEWER);
     newer.catch(() => {});
     await settle();
+    // #412 Qodo 6952b095: overtaken, whatever its own drone compile does after; its shader error is its own
+    await expect(outcome(older), 'settled as overtaken while its drone compile is still out').resolves.toMatch(/overtaken/);
     await release(2);
-    await expect(older).rejects.toThrow(/could not compile the drone shader/);
     await release(4);
     await expect(newer).resolves.toBeUndefined();
     await hook.renderFrame(7);
@@ -253,6 +261,8 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     let drew = false;
     const newer = hook.load(NEWER).then(() => { drew = true; });
     newer.catch(() => {});
+    // #412 Qodo 0aafbde7: the hung load's own caller hears "overtaken" now, not whenever (or if ever) its compile ends
+    await expect(outcome(hung), 'settled as overtaken while its compile is still out').resolves.toMatch(/overtaken/);
     await vi.waitFor(() => expect(drew, 'NEWER loads while the hung compile is still out').toBe(true), { timeout: 2000 });
     await hook.renderFrame(7);
     expect(drawn.at(-1)).toEqual(want);
@@ -260,6 +270,43 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     await expect(hung).rejects.toThrow(/overtaken/);
     await hook.renderFrame(7);
     expect(drawn.at(-1), "still NEWER's frame").toEqual(want);
+  });
+
+  it('an overtaken load\'s shader error, when its compile ends late, is its own: the newer load never reads it (#412 Qodo 44d5e174)', async () => {
+    const want = await alone(NEWER);
+    const { hook, drawn } = await loaded();
+    gl.compiles = 0;
+    gl.failAt = 1;
+    gl.holdAt = new Set([1, 2]); // 1 the older load's scene (it fails, late), 2 NEWER's scene; 3 NEWER's drone probe
+    const older = hook.load({ ...SECOND, drones: null });
+    older.catch(() => {});
+    await settle();
+    const newer = hook.load(NEWER);
+    newer.catch(() => {});
+    await settle(); // NEWER is at its own scene compile
+    await release(1); // the older compile ends with an error, while NEWER's is still out
+    await settle();
+    await release(2);
+    await expect(newer, "NEWER's own compile was clean").resolves.toBeUndefined();
+    await expect(older).rejects.toThrow(/overtaken/);
+    await hook.renderFrame(7);
+    expect(drawn.at(-1)).toEqual(want);
+  });
+
+  it('a load overtaken in its last steps (by a load its viewport callback starts) never becomes the one to roll back to (#412 Qodo abccd4e8)', async () => {
+    let onViewport: (() => void) | null = null;
+    const { hook, drawn, before } = await loaded(() => { const f = onViewport; onViewport = null; f?.(); return { w: 1280, h: 720, dpr: 1 }; });
+    gl.compiles = 0;
+    gl.failAt = 3; // 1 the older load's scene; 2 SECOND's scene, 3 its drone probe (fails)
+    let newest: Promise<void> | null = null;
+    onViewport = () => { newest = hook.load(SECOND); newest.catch(() => {}); };
+    const older = hook.load({ ...NEWER, drones: null });
+    older.catch(() => {});
+    await expect(older).rejects.toThrow(/overtaken/);
+    expect(newest, 'the viewport callback began SECOND during the older load\'s last steps').not.toBeNull();
+    await expect(newest!).rejects.toThrow(/could not compile the drone shader/);
+    await hook.renderFrame(7);
+    expect(drawn.at(-1), "SECOND failed and rolled back to FIRST, the last load that finished un-overtaken").toEqual(before);
   });
 
   it('a newer load its checks refuse takes no turn: the older failing load still restores the earlier one (control)', async () => {

@@ -87,6 +87,11 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
    * (the view's load and setters take `current`), so a compile that never ends holds nothing up (Rule 8).
    */
   let tickets = 0;
+  /**
+   * #412 (Qodo 0aafbde7): settles the newest load's caller as overtaken. The next load that passes its checks calls
+   * it, so an overtaken caller hears so at once, whatever its own compile does later, or if it never ends.
+   */
+  let supersede: () => void = () => {};
 
   /**
    * Gives the view everything `c` draws. It can fail after the view took part of it (a drone or crew shader), and it
@@ -113,29 +118,45 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
     view.resize(clampPixelHeight(next.pixelHeight), vp.w, vp.h, vp.dpr);
   }
 
+  /**
+   * One load's steps. Every way an overtaken one ends, a step's own error included, is "overtaken" (#412 Qodo
+   * 6952b095), and it never becomes the load drawn, the one a later failure rolls back to (Qodo abccd4e8).
+   */
+  async function attempt(c: Checked, current: () => boolean): Promise<void> {
+    await Promise.resolve(); // begun on the next microtask: one overtaken before then (a burst of loads) never starts
+    if (!current()) throw overtaken();
+    try {
+      await show(c, current);
+    } catch (e) {
+      if (!current()) throw overtaken();
+      // #177 (Qodo 0aa3823f): a step failed after the view took part of this input. The view gets the last load
+      // back, so the next frame is exactly the one before; if that fails too, nothing is drawn until a load succeeds.
+      // #371: only while no newer load began, which draws its own input over this one or rolls back itself; a
+      // newer one that begins during the rollback stops it, and the last load stays the one to roll back to.
+      const last = loaded;
+      if (last) await show(last.checked, current).catch(() => { if (current()) loaded = null; });
+      throw e;
+    }
+    // Overtaken in its last steps (the viewport callback may begin a newer load): it isn't the load drawn.
+    if (!current()) throw overtaken();
+    // No camera: the start pose of frame 0, held for every frame, as the live view's camera stays put
+    // while the planets orbit (#60), so frame n shows how far they have moved.
+    loaded = { checked: c, pose: c.input.camera ? fromCameraPose(c.input.camera) : view.homePose(0)! }; // the ship framed too when a crew is drawn (#207)
+  }
+
   return {
     // The renderer exists (the caller built the view) and the label font is bitmap data; this also
     // waits for any document font, so `ready` means fonts have loaded.
     ready: document.fonts.ready.then(() => undefined),
     async load(next: RenderInput): Promise<void> {
       const c = check(next);
+      supersede();
       const ticket = ++tickets, current = () => ticket === tickets;
-      await Promise.resolve(); // begun on the next microtask: one overtaken before then (a burst of loads) never starts
-      if (!current()) throw overtaken();
-      try {
-        await show(c, current);
-      } catch (e) {
-        // #177 (Qodo 0aa3823f): a step failed after the view took part of this input. The view gets the last load
-        // back, so the next frame is exactly the one before; if that fails too, nothing is drawn until a load succeeds.
-        // #371: only while no newer load began, which draws its own input over this one or rolls back itself; a
-        // newer one that begins during the rollback stops it, and the last load stays the one to roll back to.
-        const last = loaded;
-        if (current() && last) await show(last.checked, current).catch(() => { if (current()) loaded = null; });
-        throw e;
-      }
-      // No camera: the start pose of frame 0, held for every frame, as the live view's camera stays put
-      // while the planets orbit (#60), so frame n shows how far they have moved.
-      loaded = { checked: c, pose: next.camera ? fromCameraPose(next.camera) : view.homePose(0)! }; // the ship framed too when a crew is drawn (#207)
+      const gone = new Promise<never>((_, reject) => { supersede = () => reject(overtaken()); });
+      gone.catch(() => {}); // heard only by a caller still waiting
+      const run = attempt(c, current);
+      run.catch(() => {}); // an overtaken load's own late outcome is never reported: its caller heard "overtaken"
+      return Promise.race([run, gone]);
     },
     async renderFrame(n: number): Promise<RenderStats> {
       if (!loaded) throw new Error('renderFrame before load');

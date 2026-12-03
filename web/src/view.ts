@@ -234,8 +234,9 @@ export class View {
       next.scene.traverse((o) => { o.visible = true; });
       await this.pass.renderer.compileAsync(next.scene, next.camera);
       // #371: a newer load came while it compiled. Dropped before the error check, which reads every program's
-      // errors, so it never takes the newer load's.
-      if (opts.current && !opts.current()) { next.dispose(); return; }
+      // errors, so it never takes the newer load's; the errors its own compile left are taken with it, so the
+      // newer load never reads them either (#412 Qodo 44d5e174).
+      if (opts.current && !opts.current()) { this.pass.takeShaderErrors(); next.dispose(); return; }
       this.pass.compileOverlay(); // #211: the constellation overlay's one program
       for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
       const failed = this.pass.takeShaderErrors();
@@ -275,7 +276,8 @@ export class View {
   /**
    * Draws these drones (#80), which belong to the scan `head`, compiling their shader first. Returns false,
    * changing nothing, when the drawn layout is of another scan or was replaced while compiling, a newer
-   * setDrones came meanwhile (#229), or `current` says the caller's answer went stale while it compiled.
+   * setDrones came meanwhile (#229), or `current` says the caller's answer went stale while it compiled
+   * (then even a failed compile is just stale: its errors are taken with it, #412).
    * A compile failure throws a ViewError and keeps the old drones.
    */
   async setDrones(entries: readonly FleetEntry[], head: string, current: () => boolean = () => true): Promise<boolean> {
@@ -291,6 +293,7 @@ export class View {
         this.pass.takeShaderErrors();
         probe.group.traverse((o) => { o.visible = true; });
         await this.pass.renderer.compileAsync(probe.group, s.camera);
+        if (!current()) { this.pass.takeShaderErrors(); return false; } // stale: its errors go with it, as View.load's (#412)
         for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
         const failed = this.pass.takeShaderErrors();
         if (failed.length > 0) throw new ViewError('The view could not compile the drone shader.', failed);
@@ -312,7 +315,8 @@ export class View {
    * counted in a "+N" label; they belong to the scan `head`. The ship's shaders are compiled first, on a ship
    * that isn't in the scene. Returns false, changing nothing, when the drawn layout is of another scan or was
    * replaced while compiling, a newer setCrew came meanwhile, or `current` says the caller's answer went stale
-   * while it compiled; a compile failure throws a ViewError and keeps the old crew.
+   * while it compiled (then even a failed compile is just stale, #412); a compile failure throws a ViewError and
+   * keeps the old crew.
    */
   async setCrew(seats: readonly (Rider | null)[], extra: number, head: string, current: () => boolean = () => true): Promise<boolean> {
     const s = this.system, call = ++this.crewCalls;
@@ -326,6 +330,7 @@ export class View {
         this.pass.takeShaderErrors();
         probe.group.traverse((o) => { o.visible = true; });
         await this.pass.renderer.compileAsync(probe.group, s.camera);
+        if (!current()) { this.pass.takeShaderErrors(); return false; } // stale: its errors go with it, as View.load's (#412)
         for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
         const failed = this.pass.takeShaderErrors();
         if (failed.length > 0) throw new ViewError("The view could not compile the crew's ship.", failed);
