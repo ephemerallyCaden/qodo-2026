@@ -5,6 +5,7 @@
 // too, so the server never serves a detail the view refuses. It imports only the contract's constants,
 // as the view and the render stand-ins load it (no package imports; see beacon-text.ts).
 import { DETAIL_BUCKETS } from './contract/drones.js';
+import { isSha } from './sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -12,7 +13,6 @@ const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !
 /** A whole number from `min` to MAX_SAFE_INTEGER: every count and time in a detail (582ea944). */
 const isCount = (n: unknown, min = 0): n is number => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= Number.MAX_SAFE_INTEGER;
 
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
@@ -159,7 +159,7 @@ export function droneDetailProblems(v: unknown): string[] {
   const errors: string[] = [];
   if (v['ok'] !== true) errors.push('ok must be true');
   if (v['schemaVersion'] !== 'drone-detail.1') errors.push('schemaVersion must be "drone-detail.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (typeof v['head'] !== 'string' || !isSha(v['head'])) errors.push('head must be a full commit SHA');
   if (typeof v['key'] !== 'string' || !KEY.test(v['key']) || v['key'].length > DETAIL_LIMITS.text) errors.push('key must be a session key (s_…)');
   const files = Array.isArray(v['files']) ? v['files'] : (errors.push('files must be an array'), []);
   let total: number | null = 0;

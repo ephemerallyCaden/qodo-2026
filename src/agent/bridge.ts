@@ -14,6 +14,7 @@ import {
 import { CommetError } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
 import { renderedPaths } from '../core/r1x.js';
+import { isSha } from '../core/sha.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache, type CacheEntry } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
@@ -242,7 +243,6 @@ interface Job<T> {
   uncached?: true;
 }
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const isRange = (x: unknown): x is LineRange => Array.isArray(x) && x.length === 2
   && Number.isSafeInteger(x[0]) && Number.isSafeInteger(x[1]) && x[0] >= 1 && x[0] <= x[1];
 const isRanges = (r: unknown): r is LineRange[] => Array.isArray(r) && r.every(isRange);
@@ -456,8 +456,8 @@ export function createBridge(deps: BridgeDeps): Bridge {
     setAgentConsent: (d, consent) => setAgentConsent(stateOf(d), consent),
     async quizQuestions(d, i) {
       const dir = stateOf(d);
-      const bad = !SHA.test(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines)
-        || (i.change !== undefined && (!SHA.test(i.change.base) || !isRanges(i.change.ranges)));
+      const bad = !isSha(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines)
+        || (i.change !== undefined && (!isSha(i.change.base) || !isRanges(i.change.ranges)));
       if (bad) return refused(dir, fail('agent-error', 'bad quiz input'));
       if (i.change !== undefined && !isChange(i.change.ranges)) return refused(dir, fail('agent-error', NOTHING_CHANGED));
       const files: CheckFile[] = [{ path: i.path, lines: i.lines, ...(i.change ? { ranges: i.change.ranges } : {}) }];
@@ -470,7 +470,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     },
     async debriefQuestions(d, i) {
       const dir = stateOf(d);
-      if (!Array.isArray(i.files) || i.files.length === 0 || !i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines) && isRanges(f.ranges))) {
+      if (!Array.isArray(i.files) || i.files.length === 0 || !i.files.every((f) => isSha(f.blobSha) && Array.isArray(f.lines) && isRanges(f.ranges))) {
         return refused(dir, fail('agent-error', 'bad debrief input'));
       }
       if (!i.files.every((f) => isChange(f.ranges))) return refused(dir, fail('agent-error', NOTHING_CHANGED));
@@ -481,7 +481,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     },
     async drillPlan(d, i) {
       const dir = stateOf(d);
-      if (!SHA.test(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines) || i.lines.length === 0) {
+      if (!isSha(i.blobSha) || !Number.isSafeInteger(i.round) || i.round < 0 || !Array.isArray(i.lines) || i.lines.length === 0) {
         return refused(dir, fail('agent-error', 'bad drill input'));
       }
       const file: CheckFile = { path: i.path, lines: i.lines };
@@ -501,7 +501,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     async chainHops(d, i) {
       const dir = stateOf(d);
       // a start and MIN_HOPS other files at least: with fewer, no chain could pass checkChain (Qodo f04bc8b3)
-      const ok = Array.isArray(i.files) && i.files.length >= 1 + MIN_HOPS && i.files.every((f) => SHA.test(f.blobSha) && Array.isArray(f.lines))
+      const ok = Array.isArray(i.files) && i.files.length >= 1 + MIN_HOPS && i.files.every((f) => isSha(f.blobSha) && Array.isArray(f.lines))
         && Array.isArray(i.edges) && i.edges.every((e) => Array.isArray(e) && e.length === 2 && e.every((x) => Number.isSafeInteger(x) && x >= 0 && x < i.files.length));
       if (!ok) return refused(dir, fail('agent-error', 'bad chain input'));
       // Every path is named raw in the prompt (its intro and <imports>): one that could forge a line of it, or
@@ -526,7 +526,7 @@ export function createBridge(deps: BridgeDeps): Bridge {
     async teammateSummary(d, i) {
       const dir = stateOf(d);
       const { range } = i;
-      if (!SHA.test(i.newestSha) || !SHA.test(range.from) || !SHA.test(range.to) || !Number.isSafeInteger(range.commits) || typeof i.rendered !== 'string') {
+      if (!isSha(i.newestSha) || !isSha(range.from) || !isSha(range.to) || !Number.isSafeInteger(range.commits) || typeof i.rendered !== 'string') {
         return refused(dir, fail('agent-error', 'bad summary input'));
       }
       // The renderer filters too, but the bridge doesn't trust it: every path the text names is checked (§9).

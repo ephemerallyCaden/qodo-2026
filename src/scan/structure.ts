@@ -1,6 +1,7 @@
 // Git reads for #16 and #18 AC8: the lineage pass, merge sides, debt markers and unmerged branches.
 // The pure logic is in src/core/structure.ts.
 import { byCodepoint } from '../core/canonical-json.js';
+import { isSha } from '../core/sha.js';
 import type { Branch, DebtCounts } from '../core/snapshot/types.js';
 import { DEBT_KEYS, fileHome, zeroDebt, type Change, type Lineage, type LineageCommit, type MergeSides } from '../core/structure.js';
 import { commitSeconds, gitSeconds, isoUtc } from '../core/time.js';
@@ -31,7 +32,6 @@ const exact = (on: boolean) => (on ? ['-M100%'] : []);
  * look whole, as a timestamp cut to its first digits could (#113).
  */
 const HEADER = '--format=%x00%ct%x00%H';
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** Runs a `log --name-status -z` with HEADER and parses it as lineageLog describes. */
 async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
@@ -65,7 +65,7 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
         want = 'sha';
         return;
       case 'sha': {
-        if (!SHA.test(t)) throw new Error('lineage log holds a malformed commit id');
+        if (!isSha(t)) throw new Error('lineage log holds a malformed commit id');
         sha = t;
         if (cur?.sha === sha) into = [];
         else {

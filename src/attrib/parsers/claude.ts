@@ -61,6 +61,7 @@ const PRIVATE_DIRS = [...new Set([homedir(), tmpdir(), realpathSync(tmpdir()), '
   const bare = win && /^[A-Za-z]:$/.test(segs[0] ?? '') ? segs.slice(1) : segs;
   return { segs: win ? bare.map((x) => x.toLowerCase()) : bare, fold: win };
 }).filter((d) => d.segs.length > 0);
+// Not isSha (#270): a commit's id in a tool result may be abbreviated (`git commit` prints `[main 1a2b3c4]`).
 const HEX = /^[0-9a-f]{7,64}$/;
 
 export interface EditEvent {

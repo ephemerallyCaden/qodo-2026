@@ -11,6 +11,7 @@ import {
   type AgentConfig, type AgentConsent, type AgentKind, type AgentUsage, type QuizFlags,
 } from '../core/contract/agent.js';
 import { CommetError, EXIT } from '../core/errors.js';
+import { isSha } from '../core/sha.js';
 import { readStateBytes, writeAtomic } from './io.js';
 import { withLock } from './lock.js';
 
@@ -123,6 +124,7 @@ export async function releaseCall(dir: string, day: string): Promise<void> {
  */
 export interface CacheEntry { schemaVersion: 'agent-cache.1'; output: unknown; model: string; costMicroUsd: number }
 
+// Not isSha (#270): a cache key is a sha256Hex digest of the request (bridge.ts `keyFor`), never a commit id.
 const KEY = /^[0-9a-f]{64}$/;
 const cacheName = (kind: AgentKind, key: string) => `${AGENT_CACHE_DIR}/${kind}/${key}.json`;
 
@@ -161,12 +163,11 @@ export function writeCache(dir: string, kind: AgentKind, key: string, entry: Omi
 // ---- Flagged questions ----
 
 const HASH = /^[0-9a-f]{16}$/;
-const BLOB = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export async function readQuizFlags(dir: string): Promise<QuizFlags> {
   const v = await readJson(dir, QUIZ_FLAGS_FILE);
   if (v === undefined) return {};
-  if (!isObject(v) || !Object.entries(v).every(([k, hs]) => BLOB.test(k) && Array.isArray(hs) && hs.every((h) => typeof h === 'string' && HASH.test(h)))) {
+  if (!isObject(v) || !Object.entries(v).every(([k, hs]) => isSha(k) && Array.isArray(hs) && hs.every((h) => typeof h === 'string' && HASH.test(h)))) {
     throw damaged(QUIZ_FLAGS_FILE, 'expected { blob: [question hash] }');
   }
   return v as QuizFlags;
@@ -174,7 +175,7 @@ export async function readQuizFlags(dir: string): Promise<QuizFlags> {
 
 /** Adds one flagged question (src/core/agent-check.ts `questionHash`), under `agent.lock`. */
 export async function addQuizFlag(dir: string, blobSha: string, hash: string): Promise<void> {
-  if (!BLOB.test(blobSha) || !HASH.test(hash)) throw new Error('bad quiz flag');
+  if (!isSha(blobSha) || !HASH.test(hash)) throw new Error('bad quiz flag');
   const r = await withLock(join(dir, AGENT_LOCK), async () => {
     const flags = await readQuizFlags(dir);
     const list = flags[blobSha] ?? [];

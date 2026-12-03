@@ -8,6 +8,7 @@ import type { Beacon, BeaconAction, BeaconView } from './contract/beacons.js';
 import { MAX_BEACONS } from './contract/beacons.js';
 import type { ChartUnknownHead } from './contract/fog.js';
 import { chartedFileId, type FogBase } from './fog/index.js';
+import { isSha } from './sha.js';
 import type { FileId, Sha } from './snapshot/types.js';
 
 /** One stored note: the file's id as of `at`, the head the user saw when they left it, and the text. */
@@ -24,7 +25,6 @@ export const emptyBeacons = (): BeaconState => ({ schemaVersion: 'beacons.1', be
 export { beaconTextProblem, cleanBeaconText } from './beacon-text.js';
 
 const FILE_ID = /^f_[0-9a-f]{12}$/;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasKeys = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
 
@@ -47,7 +47,7 @@ export function parseBeaconState(json: string): BeaconState {
   for (const b of list as unknown[]) {
     if (!isObject(b) || !hasKeys(b, ['fileId', 'at', 'text'])) throw new Error('bad beacon');
     const { fileId, at, text } = b;
-    if (typeof fileId !== 'string' || !FILE_ID.test(fileId) || typeof at !== 'string' || !SHA.test(at) || beaconTextProblem(text) !== null) {
+    if (typeof fileId !== 'string' || !FILE_ID.test(fileId) || typeof at !== 'string' || !isSha(at) || beaconTextProblem(text) !== null) {
       throw new Error('bad beacon');
     }
     beacons.push({ fileId: fileId as FileId, at, text: text as string });

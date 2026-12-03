@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { WorktreeRow } from '../core/debris.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
+import { isSha } from '../core/sha.js';
 import { commitSeconds } from '../core/time.js';
 import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 
@@ -214,7 +215,6 @@ export interface RawCommit {
   unread: boolean;
 }
 
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const NUMSTAT_ROW = /^(\d+|-)\t(\d+|-)\t/;
 
 /**
@@ -235,7 +235,7 @@ function numstatLog(out: string): Map<string, Map<string, NumstatRow>> {
   let want = 'row' as 'row' | 'first' | 'sha' | 'from' | 'to';
   let renamed: NumstatRow = { added: 0, removed: 0, binary: false };
   const header = (t: string) => {
-    if (!SHA.test(t)) throw bad();
+    if (!isSha(t)) throw bad();
     into = stats.has(t) ? new Map() : stats.set(t, new Map()).get(t)!;
     want = 'first';
   };
@@ -416,7 +416,7 @@ async function patchLog(git: Git, revs: string[], window?: ReadonlySet<string>):
       }
     } else if (l.startsWith('\0')) {
       const key = l.slice(1);
-      if (!SHA.test(key) || (window && !window.has(key))) throw bad();
+      if (!isSha(key) || (window && !window.has(key))) throw bad();
       sha = out.has(key) ? null : key;
       files = sha === null ? new Map() : out.set(key, new Map()).get(key)!;
       cur = null;

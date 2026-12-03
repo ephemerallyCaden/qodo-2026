@@ -1,8 +1,8 @@
 // #185: one full-commit-id check (src/core/sha.ts) for every head Commet takes. The live event
 // stream (server.ts `liveEvent`), the API's `at` (guard.ts) and the snapshot and layout readers
 // (state/chart.ts) must agree on every row, so the view is never told of a head it can't ask about.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { API, TOKEN_HEADER } from '../src/core/contract/api.js';
 import { isSha } from '../src/core/sha.js';
@@ -46,6 +46,45 @@ async function readersTake(head: string): Promise<{ snapshot: boolean; layout: b
   const layout = await readScanPair(dir).then(() => true, (e: Error) => !e.message.includes('layout.json is damaged'));
   return { snapshot, layout };
 }
+
+// #270, Rule 9: src/** checks a full commit or blob id only through isSha. A hex class (any spelling
+// of a-f) quantified at exactly 40 or 64, or from 40 or 64 upwards, is a local copy of its pattern.
+// Abbreviated ids (`{7,64}`) and the f_/d_/s_/p_ ids (`{12,64}`) start lower, so they don't match.
+const LOCAL_SHA = /\[[^\]]*(?:a-f|A-F)[^\]]*\]\{(?:40|64)(?:,\d*)?\}/;
+/** Sites that match on purpose: not a commit id, so isSha is the wrong check. */
+const NOT_A_COMMIT_ID = new Map([
+  // The agent cache's file name is a sha256Hex digest of the request (bridge.ts `keyFor`), always 64.
+  ['src/state/agent.ts', 'const KEY = /^[0-9a-f]{64}$/;'],
+]);
+const SRC = join(import.meta.dirname, '../src');
+const tsFiles = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? tsFiles(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
+
+describe('no local copy of the commit-id pattern under src/ (#270)', () => {
+  it('the detector catches every spelling a copy takes, and not the id patterns that aren\'t commit ids', () => {
+    for (const copy of ['/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/', '/^[0-9a-f]{40}$/', '/^[0-9a-f]{64}$/', '/^[a-f0-9]{40}$/', String.raw`/^[\da-f]{64}$/`,
+      '/^[0-9a-fA-F]{40}$/', '/^[0-9A-F]{40}$/', '/^[0-9a-f]{40,64}$/', '/^[0-9a-f]{40,}$/', '/ ([0-9a-f]{40}|[0-9a-f]{64}) +/']) {
+      expect(LOCAL_SHA.test(copy), copy).toBe(true);
+    }
+    for (const other of ['/^f_[0-9a-f]{12,64}$/', '/^[0-9a-f]{7,64}$/', '/ ([0-9a-f]{7,40})\\]/', '/^[0-9a-f]{16}$/', '/^[A-Za-z]{1,40}$/', '/^[0-9a-f]+$/']) {
+      expect(LOCAL_SHA.test(other), other).toBe(false);
+    }
+  });
+
+  it('src/** checks a full commit id only through src/core/sha.ts isSha (Rule 9)', () => {
+    const files = tsFiles(SRC);
+    expect(files.length).toBeGreaterThan(50); // not vacuous
+    const hits = files.flatMap((f) => {
+      const rel = relative(join(SRC, '..'), f);
+      return readFileSync(f, 'utf8').split('\n').flatMap((line, i) => (LOCAL_SHA.test(line) ? [{ rel, line: line.trim(), at: `${rel}:${i + 1}: ${line.trim()}` }] : []));
+    });
+    // isSha's own pattern is found, so the scan reads the real sources.
+    expect(hits.filter((h) => h.rel === 'src/core/sha.ts')).toHaveLength(1);
+    expect(hits.filter((h) => h.rel !== 'src/core/sha.ts' && NOT_A_COMMIT_ID.get(h.rel) !== h.line).map((h) => h.at)).toEqual([]);
+    // Each exemption is still in place, so a stale entry can't hide a new copy in its file.
+    for (const [rel, line] of NOT_A_COMMIT_ID) expect(hits.some((h) => h.rel === rel && h.line === line), rel).toBe(true);
+  });
+});
 
 describe('one full-commit-id check (#185)', () => {
   it('isSha, the API\'s `at` and the snapshot and layout readers agree on every row', async () => {

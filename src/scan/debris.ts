@@ -5,13 +5,13 @@ import { redactPaths } from '../attrib/parsers/claude.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { DebrisCommit, DebrisGit, DebrisPlan, DebrisRead, RefRow, RemoteRow, WorktreeRow } from '../core/debris.js';
 import { worktreeKeys, worktreeReadKey } from '../core/debris.js';
+import { isSha } from '../core/sha.js';
 import { gitSeconds } from '../core/time.js';
 import { exclusionOf } from './exclusions.js';
 import { tryGit, type Git } from './git.js';
 import type { RefWork } from './structure.js';
 
 const READS = 8;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const CT = /^(?:0|[1-9][0-9]*)$/;
 const HEADS = 'refs/heads/';
 const REMOTES = 'refs/remotes/';
@@ -33,7 +33,7 @@ export async function readDebrisGit(git: Git, head: string, headCt: number, head
   const refs: RefRow[] = all.split('\n').filter(Boolean).map((line) => {
     const f = line.split('\0');
     const [ref, symref, sha, ct, upstream, upstreamRemote, upstreamRemoteRef] = f as [string, string, string, string, string, string, string];
-    if (f.length !== 7 || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES)) || (!symref && (!SHA.test(sha) || !CT.test(ct)))) {
+    if (f.length !== 7 || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES)) || (!symref && (!isSha(sha) || !CT.test(ct)))) {
       throw new Error('for-each-ref listed a malformed ref');
     }
     // #349: a tip dated past what a snapshot writes keeps its place among the refs (its upstream, its group), unread.
@@ -89,7 +89,7 @@ export function parseCommits(out: string, extra = 0): { commits: DebrisCommit[];
   for (let i = 0; i < tokens.length; i += width) {
     // With -z, git ends each record with NUL and starts the next right after it: no newline to drop.
     const [sha, ct, name, email, subject, ...rest] = tokens.slice(i, i + width) as [string, string, string, string, string, ...string[]];
-    if (!SHA.test(sha) || gitSeconds(ct) === null) return null;
+    if (!isSha(sha) || gitSeconds(ct) === null) return null;
     commits.push({ sha, ct: Number(ct), name: redactPaths(name), email: email.toLowerCase(), subject: redactPaths(subject) });
     extras.push(rest);
   }
@@ -120,7 +120,7 @@ async function tipRead(git: Git, sha: string, emptyTree: string): Promise<Omit<D
   const parsed = log === null ? null : parseCommits(log, 1);
   if (!parsed || parsed.commits.length !== 1) return null;
   const parent = parsed.extras[0]![0]!.split(' ')[0] || emptyTree;
-  if (!SHA.test(parent)) return null;
+  if (!isSha(parent)) return null;
   const diff = await tryGit(git, ['diff-tree', '-r', '-z', '--numstat', '--no-renames', '--no-ext-diff', '--no-textconv', parent, sha, '--']);
   const paths = diff === null ? null : numstatPaths(diff);
   return paths && { commits: parsed.commits, lines: 0, paths, cherryMerged: false };
@@ -191,7 +191,7 @@ export async function readDebris(git: Git, plan: DebrisPlan, work: ReadonlyMap<s
   }
   for (const [w, key] of worktreeKeys(plan.worktrees)) {
     jobs.push([worktreeReadKey(key), async () => {
-      if (!SHA.test(w.head)) return null;
+      if (!isSha(w.head)) return null;
       const [r, ahead] = await Promise.all([tipRead(git, w.head, emptyTree),
         w.ref === null ? tryGit(git, ['rev-list', '--count', `${head}..${w.head}`, '--']) : '0']);
       if (!r || ahead === null || !CT.test(ahead.trim())) return null;

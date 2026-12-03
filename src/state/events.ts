@@ -7,6 +7,7 @@
 // agents (Copilot, Devin, Continue) read Claude-format hooks too (agent-providers.md). So the
 // reader keys records by (session key, event id) and counts each event once.
 import { byCodepoint, canonicalJson } from '../core/canonical-json.js';
+import { isSha } from '../core/sha.js';
 import type { IsoUtc, SessionKey, Tool } from '../core/snapshot/types.js';
 import { isoUtc } from '../core/time.js';
 import { appendStateLines, readStateBytes } from './io.js';
@@ -49,7 +50,6 @@ const DROP_REASONS = new Set<string>(['not_claude_code', 'malformed', 'unplaceab
 const HASH = /^[0-9a-f]{16}$/;
 const SESSION_KEY = /^s_[0-9a-f]{14}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const TOKEN = /^[\w.:@+/-]{1,128}$/;
 const EVENT_KEYS = new Set(['schema', 'eventId', 'tool', 'sessionKey', 'parentSessionKey', 'agentType', 'ts', 'repoId', 'branch',
   'headSha', 'path', 'op', 'capture', 'source', 'hunks']);
@@ -78,7 +78,7 @@ function asEvent(v: unknown): AgentEditEvent | null {
   if (!isObj(v) || v['schema'] !== 'commet.edit/1' || !Object.keys(v).every((k) => EVENT_KEYS.has(k))) return null;
   const ok = str(HASH)(v['eventId']) && v['tool'] === 'claude-code' && str(SESSION_KEY)(v['sessionKey'])
     && optional(v['parentSessionKey'], str(SESSION_KEY)) && optional(v['agentType'], str(TOKEN)) && str(ISO)(v['ts'])
-    && str(HASH)(v['repoId']) && optional(v['branch'], str(TOKEN)) && optional(v['headSha'], str(SHA)) && isRepoPath(v['path'])
+    && str(HASH)(v['repoId']) && optional(v['branch'], str(TOKEN)) && optional(v['headSha'], isSha) && isRepoPath(v['path'])
     && (v['op'] === 'create' || v['op'] === 'update') && v['capture'] === 'hook' && v['source'] === 'hook'
     && Array.isArray(v['hunks']) && v['hunks'].every(isHunk);
   return ok ? (v as unknown as AgentEditEvent) : null;

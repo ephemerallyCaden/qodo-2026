@@ -6,10 +6,10 @@
 import { IMPORTS, importLanguage, type UnreadWhy } from '../core/contract/imports.js';
 import { fileId } from '../core/hash.js';
 import { importsOf } from '../core/imports/index.js';
+import { isSha } from '../core/sha.js';
 import type { Imports } from '../core/snapshot/types.js';
 import type { Git } from './git.js';
 
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /**
  * Blobs from `ls-tree -r -z --long`: `<mode> <type> <object> <size>\t<path>`, each entry closed by NUL and
@@ -25,7 +25,7 @@ export function parseLsTreeLong(out: string): Map<string, { oid: string; size: n
     if (tab < 0) return null;
     const [, type, oid, size, ...extra] = entry.slice(0, tab).split(/ +/);
     if (type !== 'blob') continue;
-    if (extra.length > 0 || oid === undefined || !OID.test(oid) || size === undefined || !/^\d+$/.test(size)) return null;
+    if (extra.length > 0 || oid === undefined || !isSha(oid) || size === undefined || !/^\d+$/.test(size)) return null;
     rows.set(entry.slice(tab + 1), { oid, size: Number(size) });
   }
   return rows;

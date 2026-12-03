@@ -55,8 +55,8 @@ export function sendable(path: string, bytes: Uint8Array): Sendable {
 /** The same check for lines a caller already holds (the bridge's own re-check). */
 export const sendableLines = (path: string, lines: readonly string[]): Sendable => sendable(path, Buffer.from(lines.join('\n'), 'utf8'));
 
-/** `<mode> SP <type> SP <sha> SP+ <size> TAB <path>`, NUL-terminated (`ls-tree -z -l`). */
-const TREE_ENTRY = /^(\d{6}) (\w+) ([0-9a-f]{40}|[0-9a-f]{64}) +(\d+|-)\t/;
+/** `<mode> SP <type> SP <sha> SP+ <size> TAB <path>`, NUL-terminated (`ls-tree -z -l`); the sha is checked with isSha. */
+const TREE_ENTRY = /^(\d{6}) (\w+) ([0-9a-f]+) +(\d+|-)\t/;
 
 export type HeadBlob = { ok: true; blobSha: Sha; lines: string[] } | NotSendable | AgentNotFound;
 
@@ -80,7 +80,7 @@ export async function readSendable(ctx: Pick<AgentContext, 'repoDir'>, path: str
   }
   // Records are NUL-terminated; the one whose path is exactly `path` is the file.
   const entry = listing.toString('utf8').split('\0').map((r) => [r, TREE_ENTRY.exec(r)] as const)
-    .find(([r, m]) => m !== null && r.slice(m[0].length) === path)?.[1];
+    .find(([r, m]) => m !== null && isSha(m[3]) && r.slice(m[0].length) === path)?.[1];
   if (!entry) return no('not-found');
   const [, mode, type, sha, size] = entry;
   if (mode === '120000') return no('symlink');

@@ -5,6 +5,7 @@
 // `chart.2`.
 import { byCodepoint } from '../canonical-json.js';
 import type { ChartAction } from '../contract/fog.js';
+import { isSha } from '../sha.js';
 import type { FileId, Sha } from '../snapshot/types.js';
 
 /** You reviewed (charts) or understood (clears) the file that had id `fileId` (its path's id) in commit `at`, as of that commit. */
@@ -26,13 +27,11 @@ export interface ChartState {
 export const emptyChart = (): ChartState => ({ schemaVersion: 'chart.2', charts: [], clears: [], baselines: [] });
 
 const FILE_ID = /^f_[0-9a-f]{12}$/;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const hasKeys = (v: Record<string, unknown>, keys: string[]) =>
   Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
 const isFileId = (v: unknown): v is FileId => typeof v === 'string' && FILE_ID.test(v);
-const isSha = (v: unknown): v is Sha => typeof v === 'string' && SHA.test(v);
 
 /** fileId, then at. */
 export const byEntry = (a: ChartEntry, b: ChartEntry) => byCodepoint(a.fileId, b.fileId) || byCodepoint(a.at, b.at);

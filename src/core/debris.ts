@@ -11,6 +11,7 @@ import {
 import { isAgentAuthor } from './crew.js';
 import { homeOfFiles } from './drones.js';
 import { sha256Hex, u32 } from './hash.js';
+import { isSha } from './sha.js';
 import type { Debris, DebrisId, DebrisItem, DirId, FileId, IsoUtc, Session, SnapshotV02 } from './snapshot/types.js';
 import { isoUtc } from './time.js';
 
@@ -423,7 +424,6 @@ export function debrisCommands(item: DebrisItem): DebrisCommands {
 // ---- Serving: GET /api/debris and GET /api/debris-detail ----
 
 const DEBRIS_ID = /^x_[0-9a-f]{12}$/;
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const SESSION_KEY = /^s_[0-9a-f]{12,64}$/;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
@@ -444,8 +444,8 @@ function itemProblem(v: unknown): string | null {
   if (typeof id !== 'string' || !DEBRIS_ID.test(id) || !CLASSES.has(cls) || typeof worktreeOnly !== 'boolean' || typeof rebased !== 'boolean') return 'an item is damaged';
   if (ref === null ? !worktreeOnly : typeof ref !== 'string' || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES))) return 'an item ref is damaged';
   if (!Array.isArray(remotes) || !remotes.every((r) => isObject(r) && typeof r['name'] === 'string' && typeof r['ref'] === 'string'
-    && typeof r['sha'] === 'string' && SHA.test(r['sha']))) return 'an item remote is damaged';
-  if (typeof tip !== 'string' || !SHA.test(tip) || typeof lastCommitDate !== 'string' || !ISO_UTC.test(lastCommitDate)) return 'an item tip is damaged';
+    && typeof r['sha'] === 'string' && isSha(r['sha']))) return 'an item remote is damaged';
+  if (typeof tip !== 'string' || !isSha(tip) || typeof lastCommitDate !== 'string' || !ISO_UTC.test(lastCommitDate)) return 'an item tip is damaged';
   if (![ageDays, aheadCount, lines, filesOutside].every(count) || !Number.isSafeInteger(seed) || (seed as number) < 0 || (seed as number) > 0xffffffff) return 'an item count is damaged';
   if (!Array.isArray(files) || !files.every((f) => typeof f === 'string' && FILE_ID.test(f)) || !sortedUnique(files)) return 'an item file is damaged';
   if (!Array.isArray(sessions) || !sessions.every((s) => typeof s === 'string' && SESSION_KEY.test(s)) || !sortedUnique(sessions)) return 'an item session is damaged';
