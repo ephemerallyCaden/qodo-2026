@@ -123,7 +123,9 @@ test.describe('accessibility settings', () => {
     const slot100 = await slot();
     await dialog(page).getByRole('radio', { name: '200%' }).check();
     expect(await style(page, '#demo-title .lede', 'font-size')).toBe('24px');
-    expect(await pitch(), 'the bitmap pitch, in whole pixels').toBe(2 * pitch100);
+    // polled: the title rebuilds its slots from a ResizeObserver after the change, so a read in between can find the
+    // slot it just replaced, detached, 0 px high (a first run on CI and here, #300)
+    await expect.poll(pitch, { message: 'the bitmap pitch, in whole pixels' }).toBe(2 * pitch100);
     await dialog(page).getByRole('radio', { name: '100%' }).check();
     expect(await style(page, '#demo-title .lede', 'letter-spacing')).toBe('normal');
     await dialog(page).getByRole('radio', { name: 'wide' }).check();
