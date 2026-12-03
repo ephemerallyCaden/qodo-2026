@@ -567,17 +567,41 @@ async function readLastTs(file: string, size: number): Promise<number | null> {
 const OUTSIDE_AS = { yes: 'foreign', no: 'other', undecided: 'unplaced' } as const;
 
 /** Root paths as they appear inside JSON strings, minus any that another root already contains. */
-function rootNeedles(roots: string[]): Buffer[] {
+/**
+ * The roots as transcripts write them: POSIX roots as exact bytes; Windows roots, whose case NTFS
+ * ignores (as `under` does), lowercased, to find in lowercased text (#28). `longest` is the most bytes
+ * one can take in a transcript.
+ */
+interface Needles { exact: Buffer[]; folded: string[]; longest: number }
+
+function rootNeedles(roots: string[]): Needles {
   const kept: string[] = [];
   for (const r of [...new Set(roots)].sort((a, b) => a.length - b.length)) if (!kept.some((k) => under(r, k))) kept.push(r);
-  // A Windows root appears in transcripts with escaped backslashes.
-  return kept.flatMap((r) => [r, ...(WIN_PATH.test(r) ? [r.replace(/\//g, '\\')] : [])]).map((r) => Buffer.from(JSON.stringify(r).slice(1, -1)));
+  const n: Needles = { exact: [], folded: [], longest: 0 };
+  for (const r of kept) {
+    // A Windows root appears in transcripts with escaped backslashes.
+    const forms = [r, ...(WIN_PATH.test(r) ? [r.replace(/\//g, '\\')] : [])].map((f) => JSON.stringify(f).slice(1, -1));
+    for (const f of forms) {
+      n.longest = Math.max(n.longest, Buffer.byteLength(f));
+      if (WIN_PATH.test(r)) n.folded.push(f.toLowerCase());
+      else n.exact.push(Buffer.from(f));
+    }
+  }
+  return n;
+}
+
+/** Whether `text` (a line or a decoded chunk) holds a needle, a Windows root in any case. */
+function holds(text: string, n: Needles, exact: string[]): boolean {
+  if (exact.some((e) => text.includes(e))) return true;
+  if (n.folded.length === 0) return false;
+  const low = text.toLowerCase();
+  return n.folded.some((f) => low.includes(f));
 }
 
 /** Whether the first `maxBytes` of `file` contain any needle; read in chunks with an overlap. */
-async function mentions(file: string, needles: Buffer[], maxBytes: number): Promise<boolean> {
-  if (needles.length === 0) return false;
-  const overlap = Math.max(...needles.map((n) => n.length)) - 1;
+async function mentions(file: string, needles: Needles, maxBytes: number): Promise<boolean> {
+  if (needles.longest === 0) return false;
+  const overlap = needles.longest - 1;
   const buf = Buffer.alloc((1 << 20) + overlap);
   const fh = await open(file, 'r');
   try {
@@ -586,7 +610,8 @@ async function mentions(file: string, needles: Buffer[], maxBytes: number): Prom
       const { bytesRead } = await fh.read(buf, carry, Math.min(1 << 20, maxBytes - pos), pos);
       if (bytesRead === 0) return false;
       const view = buf.subarray(0, carry + bytesRead);
-      if (needles.some((n) => view.includes(n))) return true;
+      // A needle's bytes are whole characters, so one inside the view decodes intact whatever its edges cut.
+      if (needles.exact.some((n) => view.includes(n)) || (needles.folded.length > 0 && holds(view.toString('utf8'), needles, []))) return true;
       pos += bytesRead;
       carry = Math.min(overlap, view.length);
       view.copy(buf, 0, view.length - carry);
@@ -602,18 +627,18 @@ async function mentions(file: string, needles: Buffer[], maxBytes: number): Prom
  * first; then 'yes' when an allowlisted edit path lies under a root, 'undecided' when a result
  * naming a root can't be parsed, else 'no'.
  */
-async function editsRepo(file: string, roots: string[], needles: Buffer[], maxBytes: number): Promise<'yes' | 'no' | 'undecided'> {
+async function editsRepo(file: string, roots: string[], needles: Needles, maxBytes: number): Promise<'yes' | 'no' | 'undecided'> {
   // Refused now (it passed when its head was read): its uncertainty must not read as 'no' (Qodo PR10 #4).
   if (!readable(file)) return 'undecided';
   // Only the first `maxBytes` are read: past them, finding nothing proves nothing (Qodo PR10 #1).
   const truncated = (fileSize(file) ?? Number.MAX_SAFE_INTEGER) > maxBytes;
   if (!(await mentions(file, needles, maxBytes))) return truncated ? 'undecided' : 'no';
-  const texts = needles.map((n) => n.toString());
+  const texts = needles.exact.map((n) => n.toString());
   let undecided = truncated;
   const input = createReadStream(file, { end: maxBytes - 1, highWaterMark: 64 << 10 });
   try {
     for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-      if (!line.includes('"toolUseResult"') || DENIED_TYPE.test(line) || !texts.some((n) => line.includes(n))) continue;
+      if (!line.includes('"toolUseResult"') || DENIED_TYPE.test(line) || !holds(line, needles, texts)) continue;
       const r = line.length > MAX_LINE ? null : parseLine(line);
       if (!r) {
         undecided = true;
