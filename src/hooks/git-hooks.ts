@@ -247,15 +247,22 @@ export function planRemove(dir: string): RemoveStep[] {
  * treats an empty hooks dir and a missing one alike).
  */
 export function applyRemove(dir: string, steps: RemoveStep[]): void {
+  // The hooks dir must still be the one planned, resolved again before every rename or delete (AGENTS.md
+  // Rule 10, #361): one swapped for a link meanwhile is never followed.
+  const same = () => {
+    if (realpathSync.native(dir) !== dir) throw new CommetError('state error: the hooks folder changed (now a link); nothing more was removed', EXIT.state);
+  };
   let changed = false;
   for (const step of steps) {
     const target = join(dir, step.hook);
+    if (step.action !== 'restore' && step.action !== 'delete') continue;
+    same();
     if (step.action === 'restore') renameSync(target + CHAINED, target);
-    else if (step.action === 'delete') rmSync(target);
-    else continue;
+    else rmSync(target);
     changed = true;
   }
   if (!changed) return;
+  same();
   try {
     rmdirSync(dir);
   } catch {
