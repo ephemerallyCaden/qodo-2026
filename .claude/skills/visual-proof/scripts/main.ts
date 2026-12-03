@@ -102,7 +102,7 @@ async function run(a: RunArgs): Promise<number> {
   // The record's command runs the run again as given, --out and --keep too; the summary's leaves out --out (Qodo be4d46f6, #333)
   const command = commandLine(a, 'summary');
   const record = RunRecord.create(join(evidence, `${id}.md`), trying ? `visual-proof try: ${head.short}, scene ${scene.name}` : `visual-proof: ${base.short} → ${head.short}, scene ${scene.name}`, [
-    `Command: \`${commandLine(a)}\``,
+    `Command: \`${commandLine(a, 'record', top, cwd)}\``,
     ...(trying ? ['A try: one build and one take, to check the scene; no before, no comparison, no GIF.'] : [`Base (before): \`${base.sha}\` ${base.subject}`]),
     `Head (after): ${head.worktree ? `the working tree on \`${head.sha}\` (changes sha256 ${head.diffHash})` : `\`${head.sha}\``} ${head.subject}`,
     `Scene: ${scene.name}: ${scene.summary}`,

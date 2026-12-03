@@ -42,8 +42,9 @@ then runs it. No image tool, no new dependency: the PNG reader, GIF writer and c
 .claude/skills/visual-proof/scripts/vp.sh try --head <ref> --scene <scene>   # one build, one take
 ```
 Add `--keep` to keep the scratch dir (`/tmp/visual-proof-<id>`: both builds, the data clone, the raw
-takes); `--out <dir>` writes the record elsewhere. The record's `Command:` line runs it again as given,
-`--out` and `--keep` included (the summary's leaves out `--out`). Exit codes: 0 done, 3 `STOP <code>: …` (stop and ask),
+takes); `--out <dir>` writes the record elsewhere. The record's `Command:` line runs it again as given, from
+this checkout's top: `--out` and `--keep` included, `--out` named relative to the checkout (one outside it isn't
+named), every value shell-quoted (the summary's leaves out `--out`). Exit codes: 0 done, 3 `STOP <code>: …` (stop and ask),
 2 usage, 1 internal error; the last line printed always says which (`vp.sh: exit <code> (…)`). A run takes
 1 to 5 minutes (`drone-panel`, at 1920x1080, about 5); a negative (no view change) about 20 seconds.
 
