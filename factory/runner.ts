@@ -14,7 +14,7 @@ import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf
 import { guarded, GuardError } from './guard.js';
 import { judgeArgs, readJudge, type JudgeCall, type JudgeResult } from './judge.js';
 import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
-import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, stamp, type Clock } from './log.js';
+import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, scrubPaths, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
 import { dispositionsComment, prBody, summaryComment, type CheckResult } from './report.js';
 import {
@@ -1145,7 +1145,8 @@ class Tick {
   private writeRunFile(name: string, text: string, numbered = true, dir = this.runDir): string {
     mkdirSync(dir, PRIVATE_DIR);
     const file = join(dir, numbered ? `${String(++this.files).padStart(2, '0')}-${name}` : name);
-    writeFileSync(file, redact(text, machinePaths(this.cfg)), PRIVATE_FILE);
+    // Every post's body is this file: this machine's paths redacted, then every other absolute path (#111).
+    writeFileSync(file, scrubPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
     return file;
   }
 }

@@ -5,7 +5,7 @@ import type { Exec } from './exec.js';
 import { gateCommand } from './gate.js';
 import { guarded } from './guard.js';
 import { install, setupLabels, uninstall } from './launchd.js';
-import { PRIVATE_DIR, redact, RunLog, type Clock } from './log.js';
+import { PRIVATE_DIR, redact, RunLog, scrubPaths, type Clock } from './log.js';
 import { listProposals, runSweep, summaryLines } from './repeats.js';
 import { commetFogReader, gatherMetrics, metricsReport } from './report.js';
 import { runTick, type Outcome } from './runner.js';
@@ -188,7 +188,8 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
   // No absolute machine paths in anything the CLI prints (AGENTS.md Rule 2): HOME shows as ~,
   // and the repo as . once it's known.
   let paths: [string, string][] = [[raw.home, '~']];
-  const d: CliDeps = { ...raw, print: (t) => raw.print(redact(t, paths)), printErr: (t) => raw.printErr(redact(t, paths)) };
+  const clean = (t: string) => scrubPaths(redact(t, paths));
+  const d: CliDeps = { ...raw, print: (t) => raw.print(clean(t)), printErr: (t) => raw.printErr(clean(t)) };
   // The qodo gate has its own options and reads only Qodo and GitHub: no lock, no local config.
   if (argv[0] === 'gate') return gateCommand(argv.slice(1), d);
   const a = parse(argv);
@@ -366,7 +367,7 @@ async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
     }
     try {
       ftruncateSync(out.fd, 0);
-      writeSync(out.fd, redact(text, machinePaths(cfg)), 0);
+      writeSync(out.fd, scrubPaths(redact(text, machinePaths(cfg))), 0);
     } catch (e) {
       d.printErr(`agent-runner: can't write the --out file (${(e as NodeJS.ErrnoException).code ?? 'error'})\n`);
       return 1;

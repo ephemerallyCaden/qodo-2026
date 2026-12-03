@@ -513,10 +513,9 @@ describe('factory: a ticket run', () => {
     expect(leaksIn(texts, forbidden, FACTORY_ALLOWED)).toEqual([]);
   });
 
-  // KNOWN LEAK (#121, Qodo a7fb98cb): posts and run files redact only the paths in machinePaths(), so an agent's
-  // or Qodo's text quoting any other absolute path is published as is. Owner: factory/runner.ts and
-  // factory/report.ts (writeRunFile and post build the bodies; off limits to this change).
-  it.fails('the same texts drop a foreign absolute path the agent or Qodo quotes', async () => {
+  // Was a known leak (#121, Qodo a7fb98cb): posts and run files redacted only the paths in machinePaths(), so an
+  // agent's or Qodo's text quoting any other absolute path was published as is. scrubPaths() takes every one (#111).
+  it('the same texts drop a foreign absolute path the agent or Qodo quotes', async () => {
     const { texts, forbidden } = await runQuoting(foreign);
     expect(leaksIn(texts, forbidden, FACTORY_ALLOWED)).toEqual([]);
   });
@@ -565,10 +564,9 @@ describe('factory: the findings sweep', () => {
     expect(leaksIn({ ledger }, forbidden, FACTORY_ALLOWED)).toEqual([]);
   });
 
-  // KNOWN LEAK (#121, Qodo ed0b8e6b, 53ee33c4): scrubLocalPaths() removes only macOS temp and /Users or /home paths,
-  // so a quoted /opt/… or C:\… path reaches the public proposal's title and body. Owner: factory/proposal.ts
-  // and factory/repeats.ts (off limits to this change).
-  it.fails('the proposal drops a foreign absolute path the findings or the draft quote', async () => {
+  // Was a known leak (#121, Qodo ed0b8e6b, 53ee33c4): scrubLocalPaths() removed only macOS temp and /Users or /home
+  // paths, so a quoted /opt/… or C:\… path reached the public proposal's title and body. scrubPaths() takes every one (#111).
+  it('the proposal drops a foreign absolute path the findings or the draft quote', async () => {
     const { texts, forbidden } = await sweepQuoting(foreign);
     expect(leaksIn(texts, forbidden, FACTORY_ALLOWED)).toEqual([]);
   });

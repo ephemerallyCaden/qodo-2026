@@ -8,6 +8,8 @@ import { Garbled, judgeArgs, parseDraft, parseGroupAnswer, readJudge } from '../
 import {
   classifyPrRead, emptyLedger, exportStem, ingest, parseLedger, parseLocalExport, prTickets, sources, type Ledger,
 } from '../../factory/ledger.js';
+import { scrubPaths } from '../../factory/log.js';
+import { proposalBody, proposalComment } from '../../factory/proposal.js';
 import { ledgerFile, runSweep, sweepsLog } from '../../factory/repeats.js';
 import type { Finding, ReviewRun } from '../../factory/review.js';
 import { acceptanceCriteria } from '../../factory/ticket.js';
@@ -272,7 +274,8 @@ describe('the human decides (R6, R7)', () => {
     framing(w);
     w.judge = (wd, call) => (call.schema.properties?.['rule'] ? judgeOut({ ...DRAFT, rule: { ...DRAFT.rule, name: 'Never copy /Users/other/x into /private/var/folders/q/T/y' } }) : kindJudge(wd, call));
     await w.sweep();
-    expect(proposals(w)[0]!.title).toBe('Rule proposal: Never copy <home>/x into <tmp>');
+    // One shared scrub (#111): every absolute path that isn't this machine's checkout or HOME is `<path>`, tail included.
+    expect(proposals(w)[0]!.title).toBe('Rule proposal: Never copy <path> into <path>');
   });
 
   it('a marker quoted in a finding\'s description neither hides in the post nor makes another group adopt the issue (PR #99 28f6b127)', async () => {
@@ -860,13 +863,25 @@ describe('privacy (R8)', () => {
     });
     await w.sweep();
     const posted = proposals(w)[0]!.body;
-    expect(posted).toContain('Reads ./src/x.ts and ~/.claude/projects for @\u200bsomeone; temp <tmp> and <home>/y.');
+    // One shared scrub (#111): another user's home and a temp dir that isn't this machine's are `<path>`, tails included.
+    expect(posted).toContain('Reads ./src/x.ts and ~/.claude/projects for @\u200bsomeone; temp <path> and <path>.');
     expect(posted).not.toContain(w.root);
     expect(posted).not.toContain('CANARY');
     expect(posted).not.toMatch(/@someone/);
     // Other machine-local paths in Qodo's text are scrubbed too (PR #99 a7fb98cb).
     expect(posted).not.toContain('/private/var/folders/');
     expect(readFileSync(ledgerFile(w.config()), 'utf8')).not.toContain('CANARY');
+  });
+
+  it('a finding row\'s text is scrubbed before the table cell\'s escaping, so a share or drive path leaves no doubled backslash (#111, #439)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    Object.assign(reviewOf(w.ownerPrs[1]!).findings[0]!, { title: '[framing] Reads \\\\host\\share\\x and C:\\Users\\alice\\y|z', category: 'Paths from \\\\host\\share' });
+    await w.sweep();
+    const posted = proposals(w)[0]!.body;
+    expect(posted).toContain('| [framing] Reads <path> and <path>\\|z | Paths from <path> |');
+    expect(posted).not.toMatch(/\\host|\\share|alice/);
   });
 });
 
@@ -1066,5 +1081,67 @@ describe('judge answers (R4)', () => {
     for (const flag of ['--mcp-config', '--allowedTools', '--allowed-tools', '--settings', '--add-dir', '--dangerously-skip-permissions', '--resume']) {
       expect(args, flag).not.toContain(flag);
     }
+  });
+});
+
+// ----- #111: follow-ups deferred from #99 -----
+
+describe('#111: the proposal\'s wording, its mentions and the shared path scrub', () => {
+  const score = { score: 5, findings: 3, weighted: 2.5, sources: 2, newest: null };
+  const f = (where: string) => ({ id: 'a1b2c3d4-0000', title: 'T', description: 'D', category: 'Correctness @team', file: 'src/x.ts', where });
+  const body = (where: string) => proposalBody({
+    group: 'g-1', draft: DRAFT as Parameters<typeof proposalBody>[0]['draft'], findings: [f(where)], sources: 2, rules: [], score, nowMs: Date.UTC(2026, 10, 9), halfLifeDays: 14,
+  });
+
+  it('says what happens once the human approves it: the runner never labels it on its own, and then it is a ticket like any other (Qodo 7ca2be36)', () => {
+    const text = body('[PR #3](https://github.com/o/r/pull/3)');
+    expect(text).not.toContain('never labels or closes this issue. Later');
+    expect(text).toContain('The runner never edits AGENTS.md or Qodo rules, and never labels or closes this issue on its own; once you label it `ready-for-agent`, it is a ticket like any other.');
+  });
+
+  it('defuses mentions in every free-text field of a finding row, its "Seen in" included (Qodo 498776b2)', () => {
+    for (const text of [body('a local review of #24 (`t24-@ada-local-r1.json`)'), proposalComment({ findings: [f('local review @ada')], total: 4, sources: 2 })]) {
+      expect(text).not.toMatch(/@(?!\u200b)[A-Za-z0-9]/);
+      expect(text).toContain('@\u200bada');
+      expect(text).toContain('Correctness @\u200bteam');
+    }
+    // A link's own text is left whole.
+    expect(body('[PR #3](https://github.com/o/r/pull/3)')).toContain('| [PR #3](https://github.com/o/r/pull/3) |');
+  });
+
+  it.each([
+    ['a foreign POSIX path', 'copy /opt/alice/secret.txt now', 'copy <path> now'],
+    ['a shared temp file', 'see /tmp/x and /var/tmp/y/z', 'see <path> and <path>'],
+    ['another home', '/Users/alice/x and /home/bob/.ssh/config', '<path> and <path>'],
+    ['a named home', 'in ~alice/notes.md', 'in <path>'],
+    ['a drive path, either slash', 'C:\\Users\\alice\\x.txt or D:/data/y', '<path> or <path>'],
+    ['a UNC share', 'from \\\\host\\share\\dir', 'from <path>'],
+    ['a file URL', 'open file:///Users/alice/x or file://host/c/x', 'open <path> or <path>'],
+    ['a path behind a prefix', '--prefix=/opt/x path:/srv/y fix-/etc/z', '--prefix=<path> path:<path> fix-<path>'],
+    ['a path after a JSON escape', '{"detail":"fatal:\\n/opt/alice/x"}', '{"detail":"fatal:\\n<path>"}'],
+    ['the tail of a temp or unknown placeholder', 'at <tmp>/agent-scratch/x and <path>/private.txt', 'at <tmp> and <path>'],
+  ])('scrubs %s', (_, text, want) => {
+    expect(scrubPaths(text)).toBe(want);
+  });
+
+  it.each([
+    ['devices and the app\'s routes', 'redirect to /dev/null; GET /api/chart and /api/drone-detail?key=x&at=y'],
+    ['links', 'see https://github.com/o/r/pull/3 and [docs](https://example.com/a/b/c)'],
+    ['system tools the runner names', 'ran /bin/sh, /usr/bin/lockf and /opt/homebrew/bin/gh from /usr/bin'],
+    ['the runner\'s own lock and self-test dirs', 'lockf /tmp/commet-fullsuite.lock in /tmp/factory-selftest-AbC123/work'],
+    ['this machine\'s placeholders and relative paths', 'edited ./src/x.ts, ~/.ssh/config, src/a/b.ts, ../lib and <agent-cli-dir>/claude'],
+    ['a regex literal, division and ratios', 'PROTECTED = [/^\\.github\\//]; a / b, 3/4 and and/or'],
+  ])('leaves %s as they are', (_, text) => {
+    expect(scrubPaths(text)).toBe(text);
+  });
+
+  it('keeps sentence punctuation and an escaping backslash outside the path, so a JSON log line stays valid; and is idempotent', () => {
+    expect(scrubPaths('read /opt/x/y. Then C:\\a\\b!')).toBe('read <path>. Then <path>!');
+    const line = JSON.stringify({ msg: 'cp "C:\\Users\\alice\\x" /opt/y', path: 'C:\\Users\\alice\\' });
+    const scrubbed = scrubPaths(line);
+    expect(() => JSON.parse(scrubbed)).not.toThrow();
+    // The quote's escaping backslash stays outside the path; an escaped backslash ending a path is part of it.
+    expect(JSON.parse(scrubbed)).toEqual({ msg: 'cp "<path>" <path>', path: '<path>' });
+    for (const t of [line, 'copy /opt/alice/secret.txt', 'at <tmp>/x', 'file:///x and https://a.b/c']) expect(scrubPaths(scrubPaths(t))).toBe(scrubPaths(t));
   });
 });
