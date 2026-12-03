@@ -1,11 +1,12 @@
 // Deferred findings-sweep fixes (factory-ledger-fixes): what a local export, a ledger or a read
 // can carry into a post, the ledger or a sweep, each pinned by the issue it closes.
-import { readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LABELS, sameLogin } from '../../factory/config.js';
+import { findingsDir, LABELS, sameLogin } from '../../factory/config.js';
 import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
 import { ledgerFile, listProposals, PROPOSAL_LIST_LIMIT, STUCK_AFTER, summaryLines, sweepsLog } from '../../factory/repeats.js';
-import { assertGuardrails, fail, finding, kinded, ok, SLUG, World, type FakeIssue } from './world.js';
+import { assertGuardrails, fail, finding, judgeOut, kinded, kindJudge, ok, SLUG, World, type FakeIssue } from './world.js';
 
 const worlds: World[] = [];
 const world = () => {
@@ -304,5 +305,35 @@ describe('adoption first (#327, fixed by PR #391)', () => {
     const after = w.calls.slice(calls);
     expect(after.filter((c) => c.cmd.endsWith('claude'))).toHaveLength(0);
     expect(after.filter((c) => c.cmd.endsWith('qodo') && c.args[1] === 'rules')).toHaveLength(0);
+  });
+});
+
+describe('the sweep\'s records are private (sibling of #335)', () => {
+  const mode = (path: string) => statSync(path).mode & 0o777;
+
+  it('the findings, posts and garbled folders are 0700 and the ledger, posts and samples 0600, also over folders made before', async () => {
+    const w = world();
+    w.startLedger();
+    const dir = findingsDir(w.config());
+    // Folders a sweep before this change made with the umask's 0755.
+    mkdirSync(join(dir, 'posts'), { recursive: true });
+    chmodSync(dir, 0o755);
+    chmodSync(join(dir, 'posts'), 0o755);
+    w.addOwnerPr(3, [kinded('a1', 'framing')]);
+    w.addOwnerPr(20, [kinded('a2', 'framing'), kinded('a3', 'framing')], { ticket: 16 });
+    // One garbled answer first, so a sample is kept.
+    let first = true;
+    w.judge = (wd, call) => {
+      if (first && !call.schema.properties?.['rule']) {
+        first = false;
+        return judgeOut({ assignments: [] });
+      }
+      return kindJudge(wd, call);
+    };
+    expect((await w.sweep()).proposed).toEqual([200]);
+    for (const d of [dir, join(dir, 'posts'), join(dir, 'garbled')]) expect(mode(d), d).toBe(0o700);
+    const files = [ledgerFile(w.config()), ...['posts', 'garbled'].flatMap((d) => readdirSync(join(dir, d)).map((f) => join(dir, d, f)))];
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    for (const f of files) expect(mode(f), f).toBe(0o600);
   });
 });

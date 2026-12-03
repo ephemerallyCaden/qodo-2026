@@ -7,7 +7,7 @@
 // `reproposeAfter` new findings. Fails closed throughout: an incomplete read is retried, and an
 // unusable judge answer is retried once, logged with the check it failed, and decides nothing.
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
 import { findingsDir, LABELS, machinePaths, sameLogin, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
@@ -20,7 +20,7 @@ import {
   classifyCompactRead, classifyPrRead, COMPACT_UNFINISHED, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, oneLine, parseLedger, parseLocalExport,
   prReviewedAt, prTickets, sources, THRESHOLD, unjudged, unsettled, type Group, type GroupState, type Ledger, type LedgerFinding, type LedgerPr, type Sources,
 } from './ledger.js';
-import { iso, redact, RunLog, stamp, type Clock } from './log.js';
+import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialsExpired, isExecutable } from './preflight.js';
 import {
   bodyEnforce, bodyScore, ENFORCE_NAMES, followsMarker, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle, scrubLocalPaths,
@@ -252,8 +252,8 @@ class Sweep {
     const text = JSON.stringify(this.ledger, null, 1) + '\n';
     if (text === this.saved) return;
     const file = ledgerFile(this.cfg);
-    mkdirSync(findingsDir(this.cfg), { recursive: true });
-    writeFileSync(`${file}.tmp`, text, { mode: 0o600 });
+    privateDir(findingsDir(this.cfg));
+    writeFileSync(`${file}.tmp`, text, PRIVATE_FILE);
     renameSync(`${file}.tmp`, file);
     this.saved = text;
   }
@@ -844,12 +844,12 @@ class Sweep {
   private keepGarbled(kind: string, attempt: number, why: string, out: JudgeResult): void {
     if (this.cfg.dryRun) return;
     const dir = join(findingsDir(this.cfg), 'garbled');
-    mkdirSync(dir, { recursive: true });
+    privateDir(dir);
     const raw = out.ok ? JSON.stringify(out.answer) ?? 'undefined' : null;
     const answer = raw === null ? null : raw.length > 8000 ? `${raw.slice(0, 8000)}…` : JSON.parse(raw) as unknown;
     const text = JSON.stringify({ kind, attempt, why, ...(out.ok ? { answer } : { failure: out.reason }), costUsd: out.costUsd }, null, 1);
     writeFileSync(join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${kind}-a${attempt}.json`),
-      scrubLocalPaths(redact(text, machinePaths(this.cfg))), { mode: 0o600 });
+      scrubLocalPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
   }
 
   private late(what: string): boolean {
@@ -876,9 +876,9 @@ class Sweep {
   /** Post bodies, redacted (R8), beside the ledger. */
   private writePost(name: string, text: string): string {
     const dir = join(findingsDir(this.cfg), 'posts');
-    mkdirSync(dir, { recursive: true });
+    privateDir(dir);
     const file = join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${name}`);
-    writeFileSync(file, scrubLocalPaths(redact(text, machinePaths(this.cfg))));
+    writeFileSync(file, scrubLocalPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
     return file;
   }
 }
@@ -949,6 +949,16 @@ export function readLedgerQuietly(cfg: Config): Ledger | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * A folder of the sweep's records, private to its user whatever the umask (#335's sibling): made
+ * 0700, and one made before this change tightened to it (with the findings folder its ledger,
+ * posts and samples go dark to other users).
+ */
+function privateDir(dir: string): void {
+  mkdirSync(dir, PRIVATE_DIR);
+  chmodSync(dir, PRIVATE_DIR.mode);
 }
 
 /** JSON files up to `depth` folders down, in codepoint order, never following a symlink. */
