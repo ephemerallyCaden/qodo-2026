@@ -876,11 +876,7 @@ class Tick {
       this.assertSnapshot(issue);
       await this.collectAnswers();
       prOk = view.code === 0;
-      if (prOk) {
-        const v = this.json<{ headRefOid: string; state: string }>(view.stdout, 'gh pr view');
-        if (v.headRefOid !== head) throw new Stop(`the PR head moved to ${shortSha(v.headRefOid)}; someone else pushed`);
-        if (v.state !== 'OPEN') throw new Stop(`the PR is ${v.state.toLowerCase()}`);
-      }
+      if (prOk) this.assertPrView(view.stdout, head);
       ci = runs.code === 0 ? ciState(runs.stdout) : { kind: 'pending', why: 'check runs unavailable' };
       const q = qres.code === 0 ? parseQodo(qres.stdout) : null;
       const onHead = q?.runs.filter((r) => r.commit_sha === head) ?? [];
@@ -916,6 +912,13 @@ class Tick {
     const res = await this.gh(['api', '--paginate', `repos/${this.cfg.slug}/issues/${this.pr!.number}/comments`, '--jq', `.[] | select(.user.login == "${QODO_BOT}") | .body`]);
     this.risk = { head, tier: res.code === 0 ? qodoMergeRisk(res.stdout) : null };
     this.log.event('merge-risk', { head, tier: this.risk.tier, ...(res.code === 0 ? {} : { exit: res.code }) });
+  }
+
+  /** The PR must still be open on `head`: nobody else pushed, nobody closed or merged it. */
+  private assertPrView(stdout: string, head: string): void {
+    const v = this.json<{ headRefOid: string; state: string }>(stdout, 'gh pr view');
+    if (v.headRefOid !== head) throw new Stop(`the PR head moved to ${shortSha(v.headRefOid)}; someone else pushed`);
+    if (v.state !== 'OPEN') throw new Stop(`the PR is ${v.state.toLowerCase()}`);
   }
 
   private async failedLog(run: CheckRun): Promise<string> {
@@ -974,8 +977,12 @@ class Tick {
    * the comment fails, the ticket still carries agent-working, which needs-help then replaces.
    */
   private async finish(): Promise<Outcome> {
-    await this.assertNotEdited();
     await this.settleDisputes();
+    await this.assertNotEdited();
+    // A fix round that rejected everything comes here with no poll after it (Qodo PR #93 d8ddd3df).
+    const view = await this.gh(['pr', 'view', this.pr!.url, '--json', 'headRefOid,state']);
+    if (view.code !== 0) throw new Stop('could not re-read the PR before reporting done');
+    this.assertPrView(view.stdout, this.head!);
     const summary = this.summary('done', null);
     await this.post('issue', String(this.ticket!.number), summary);
     await this.prSummary(summary);

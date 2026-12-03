@@ -269,6 +269,8 @@ export class World {
   prListOk = true;
   /** The next this many `gh issue edit` calls fail. */
   editFailures = 0;
+  /** `gh pr view` works. */
+  prViewOk = true;
   readonly evidenceDir = join(this.repoDir, '.archive/docs/hackathon/evidence');
   /** How the probe fares under claude's sandbox and under sandbox-exec: 'on' refuses what it should. */
   claudeSandbox: SandboxMode = 'on';
@@ -481,7 +483,7 @@ export class World {
       this.prs.push({ number, url, base: flag('--base'), branch: flag('--head'), title: flag('--title'), body: readFileSync(flag('--body-file'), 'utf8'), comments: [], state: 'OPEN' });
       return ok(`${url}\n`);
     }
-    if (a === 'pr' && b === 'view') return ok(JSON.stringify({ headRefOid: this.remoteHead, state: this.prs[0]!.state }));
+    if (a === 'pr' && b === 'view') return this.prViewOk ? ok(JSON.stringify({ headRefOid: this.remoteHead, state: this.prs[0]!.state })) : fail();
     if (a === 'pr' && b === 'comment') {
       this.prs.find((p) => p.url === args[2])!.comments.push(readFileSync(flag('--body-file'), 'utf8'));
       return ok();
