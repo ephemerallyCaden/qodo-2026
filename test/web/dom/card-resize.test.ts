@@ -121,4 +121,34 @@ describe('the side card\'s width handle (follow-up D)', () => {
     expect(prefs.readPrefs(store({ v: 1, cardWidth: '720px' })).cardWidth).toBeNull();
     expect(prefs.readPrefs(store({ v: 1, cardWidth: 100 })).cardWidth).toBeNull();
   });
+
+  it('follows a mission, drill or chain card made after it, in the review card\'s place, and comes back to the review card (#440 video capture)', async () => {
+    // ResizeObserver and MutationObserver stand-ins: what each watches, and a way to call them as the page would
+    const sizes: { cb: () => void; els: Set<unknown> }[] = [];
+    const adds: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { private readonly els = new Set<unknown>(); constructor(cb: () => void) { sizes.push({ cb, els: this.els }); } observe(e: unknown) { this.els.add(e); } });
+    vi.stubGlobal('MutationObserver', class { constructor(cb: () => void) { adds.push(cb); } observe() {} });
+    const resized = (e: FakeEl) => { for (const s of sizes) if (s.els.has(e)) s.cb(); };
+    let mission: FakeEl | null = null;
+    (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) => (id === 'panel' ? panel : id === 'mission' ? mission : null);
+    const { h } = await handle();
+    expect(h.style['left']).toBe('826px'); // on the review card
+    // a mission opens for the first time: its card is made now and stands in the review card's place, wider (code open)
+    mission = new FakeEl('aside');
+    mission.rect = { left: 632, top: 56, right: 1272, bottom: 600, width: 640, height: 544 };
+    panel.rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }; // hidden by card.css while the mission shows
+    for (const cb of adds) cb(); // the page gained a card
+    expect(h.style['left'], 'on the mission card\'s own edge, not through its text').toBe('626px');
+    // its file opens: it grows, and the handle follows its edge
+    mission.rect = { ...mission.rect, left: 376, width: 896 };
+    resized(mission);
+    expect(h.style['left']).toBe('370px');
+    expect(h.attrs['aria-valuenow']).toBe('896');
+    // the mission ends: the review card is back, and so is the handle on it
+    mission.hidden = true;
+    panel.rect = { left: 832, top: 56, right: 1272, bottom: 600, width: 440, height: 544 };
+    resized(mission);
+    expect(h.style['left']).toBe('826px');
+    expect(h.hidden).toBe(false);
+  });
 });
