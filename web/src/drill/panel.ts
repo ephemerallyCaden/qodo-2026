@@ -346,7 +346,7 @@ export class DrillPanel {
     kicker.append(el('h2', 'Incident drill'));
     if (this.view?.recorded) kicker.append(el('span', 'recorded', 'tag'));
     const s = this.screen;
-    const title = s.kind === 'done' ? (s.done.found ? 'Bug found' : 'The bug') : s.kind === 'step' && this.view ? `Find the ${STEP_TEXT[this.view.step]}` : 'Find a planted bug';
+    const title = s.kind === 'done' ? (s.done.found ? 'Bug found' : 'The bug') : s.kind === 'step' && this.view ? `Find ${STEP_TEXT[this.view.step]}` : 'Find a planted bug';
     const parts: HTMLElement[] = cardHead({ kicker, title: el('p', title), close: this.button('close', '×', () => this.close(), 'End the drill and close it') });
     let focus = 'close';
     if (s.kind === 'loading') parts.push(el('p', 'Your agent is planting a bug in a copy of one file (never in your repository). This takes about 30 seconds.', 'note'));
