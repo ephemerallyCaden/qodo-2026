@@ -13,8 +13,13 @@ import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { markTourSeen, readTour, TOUR_FILE } from '../../src/state/tour.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { palette } from '../../src/core/palette.js';
+import { frameProblems } from './frame.js';
+import { decodeScreenshot } from './png.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
+/** The space colour as one RGBA pixel: a frame of only this is blank. */
+const SPACE_RGBA = [...(palette.world.space.slice(1).match(/../g) ?? []).map((h) => parseInt(h, 16)), 255];
 const DATA = join(import.meta.dirname, '../fixtures/showcase/data');
 const index = JSON.parse(readFileSync(join(DATA, 'showcase.manifest.json'), 'utf8')) as {
   routes: Record<string, string>; droneDetail: Record<string, string>; crewDetail: Record<string, string>; unseen: Record<string, string>;
@@ -184,5 +189,10 @@ test.describe('the first-run tour', () => {
     await page.waitForTimeout(400);
     const b = await page.locator('#view').screenshot();
     expect(a.equals(b), 'no glide, no motion: the frame holds').toBe(true);
+    // ...and it is a drawn frame, not two blank ones (Qodo 5fafef22, #314; CLAUDE.md: render tests fail on empty output)
+    const frame = decodeScreenshot(a);
+    expect(frameProblems(frame), 'the focused planet is drawn').toEqual([]);
+    const blank = { ...frame, rgba: new Uint8Array(frame.rgba.length).map((_, i) => SPACE_RGBA[i % 4]!) };
+    expect(frameProblems(blank), 'the check fails on a blank frame of the same size (Rule 12)').not.toEqual([]);
   });
 });
