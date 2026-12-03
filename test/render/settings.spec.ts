@@ -63,6 +63,27 @@ test.describe('accessibility settings', () => {
     expect(v.errors).toEqual([]);
   });
 
+  test('focus moved before the dialog\'s close event lands stays where it was moved (#440 CI: O went to the gear)', async ({ page }) => {
+    // the browser gives focus back to the opener as the dialog shuts; the close event comes a task later, and on a
+    // busy page it can come after the reader (or a test) has moved focus on, so it must not pull focus back again
+    const v = await visit(page);
+    await play(page);
+    await openSettings(page);
+    const where = await page.evaluate(async () => {
+      const d = document.getElementById('settings') as HTMLDialogElement;
+      const closed = new Promise((r) => d.addEventListener('close', r, { once: true }));
+      d.close();
+      document.getElementById('view')!.focus(); // before the close event's task (about 46 ms later on this busy page)
+      await closed;
+      await new Promise((r) => setTimeout(r, 0)); // and the dialog's own close handler, which runs before this one's
+      return document.activeElement?.id;
+    });
+    expect(where, 'the map keeps the keyboard').toBe('view');
+    await page.keyboard.press('o');
+    await expect(dialog(page), 'so O opens the settings').toBeVisible();
+    expect(v.errors).toEqual([]);
+  });
+
   test('the shortcut list names every key the map answers, from the view\'s own table, and the O key', async ({ page }) => {
     await visit(page);
     await page.getByRole('button', { name: 'accessibility settings', exact: true }).click();
