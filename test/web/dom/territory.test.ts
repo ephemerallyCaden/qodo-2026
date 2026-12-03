@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import type { DataClient } from '../../../web/src/data/client.js';
 import { runLive } from '../../../web/src/live.js';
+import type { LiveHost } from '../../../web/src/features.js';
+import { liveTerritory } from '../../../web/src/territory/live.js';
 import { startPoseAt } from '../../../web/src/camera/pose.js';
 import { DebrisState } from '../../../web/src/debris/state.js';
 import { systemModel, type SystemModel } from '../../../web/src/model/system.js';
@@ -15,11 +17,13 @@ import { miniFog, miniLayout } from '../../fixtures/contract/mini.js';
 
 // The panels need a DOM and have their own tests: no-ops here, but the review card records what it is told to open.
 const shown = vi.hoisted(() => [] as [string | null, string | null][]); // what the review card is told to open, in turn
+/** Which of the mission, drill and chain cards a test holds open, and how often each was closed (bar-raiser #440). */
+const cards = vi.hoisted(() => ({ open: { mission: false, drill: false, chain: false }, closed: { mission: 0, drill: 0, chain: 0 } }));
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} show(id: string | null = null, path: string | null = null) { shown.push([id, path]); } } }));
-vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } }));
-vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } }));
+vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; get open() { return cards.open.mission; } start() {} close() { cards.closed.mission++; } } }));
+vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; get open() { return cards.open.chain; } awaiting = false; start() {} close() { cards.closed.chain++; } answer() {} } }));
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} }));
-vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } }));
+vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; get open() { return cards.open.drill; } start() {} close() { cards.closed.drill++; } focusChanged() {} } }));
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} showDetail() {} } }));
 vi.mock('../../../web/src/crew/panel.js', () => ({ CrewPanel: class { onClose = () => {}; onSummarise = () => {}; open = false; show() {} hide() {} showDetail() {} showSummary() {} } }));
 vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
@@ -42,6 +46,8 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', () => {});
   els.clear();
   shown.length = 0;
+  cards.open = { mission: false, drill: false, chain: false };
+  cards.closed = { mission: 0, drill: 0, chain: 0 };
   vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: () => false }); return els.get(id); } });
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -110,5 +116,37 @@ describe('a focused planet\'s territories open their files (fu-territory)', () =
     expect(l.last()).toBe('reviewing src/core/territory.ts');
     await l.click();
     expect(l.asked).toEqual(['files']); // once per head
+  });
+
+  // bar-raiser #440: an open quiz, drill or chain card owns a click on the focused planet: it's the planet's (a drill's
+  // planet step, a chain's hop), as before territories opened, and the card stays open
+  for (const card of ['mission', 'drill', 'chain'] as const) {
+    it(`with the ${card} card open, a click on the focused planet's surface opens no territory and leaves the card open`, async () => {
+      const l = await live();
+      await l.click(); // focus src
+      cards.open[card] = true;
+      await l.click(); // on its surface, while the card is open
+      expect(shown).toEqual([]); // no review card on a territory
+      expect(l.view.highlight).toBeNull();
+      expect(l.last()).toMatch(/^focused src/); // the planet's click, as before
+      expect(cards.closed).toEqual({ mission: 0, drill: 0, chain: 0 });
+      cards.open[card] = false; // closed: the surface opens its territory again
+      await l.click();
+      expect(shown).toEqual([[LIT, 'src/core/territory.ts']]);
+    });
+  }
+});
+
+describe('a territory\'s hover while a card is open (bar-raiser #440)', () => {
+  it('previews the focused planet\'s territory only while no mission, drill or chain card is open', () => {
+    let busy = false;
+    const host = { view: { territoryAt: () => LIT, pickAt: () => 0, fog: null }, focus: () => 0, head: () => HEAD,
+      client: { files: async () => ({ head: HEAD, dirs: [], files: [] }) } } as unknown as LiveHost;
+    const t = liveTerritory(host, () => {}, () => busy);
+    const pose = startPoseAt(systemModel(miniLayout), 0);
+    expect(t.territory.hover(0, 5, 5, pose, 0)?.fileId).toBe(LIT);
+    busy = true;
+    expect(t.territory.hover(0, 5, 5, pose, 0)).toBeNull(); // no "click to open" over a card's planet
+    expect(t.pick?.(5, 5, pose, 0)).toBe(false); // and the click falls through to the planet
   });
 });

@@ -40,7 +40,7 @@ import { nextFile, nextText } from './ui/next-file.js';
 import { liveDrill } from './drill/live.js';
 import { liveMission } from './mission/live.js';
 import type { View } from './view.js';
-import type { DirId, FileId } from '../../src/core/snapshot/types.js';
+import type { DirId } from '../../src/core/snapshot/types.js';
 
 const REDUCE = '(prefers-reduced-motion: reduce)';
 /** A focus glide in loop frames: a settlement is turned to where it will be when the glide ends (#209). */
@@ -251,15 +251,15 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const mission = liveMission(host, () => oneAtATime(mission), drones.notice); // #203, #205, #213
   const drill = liveDrill(host, () => oneAtATime(drill), drones.notice); // #206
   const chain = liveChain(host, () => oneAtATime(chain), drones.notice); // #204
-  // fu-territory: a click on the focused planet opens the file whose territory it hit (a chain's hop takes it as its answer,
-  // as from the directory view), its review card on its diff and its light, as the drones' "review its files" does
+  // fu-territory: a click on the focused planet opens the file whose territory it hit, its review card on its diff and its
+  // light, as the drones' "review its files" does. Not while a mission, drill or chain card is open: the click is the
+  // planet's then (a drill's planet step, a chain's hop), and the card stays (bar-raiser #440).
   const territory = liveTerritory(host, (id, path) => {
-    if (chain.pickFile(id as FileId)) return;
     const home = (focus === null ? null : view.model?.planets[focus]?.dirId ?? null) as DirId | null;
     openPlace(startPlace(view.model, id, home), path === null ? 'opened a file on this planet' : `reviewing ${path}`);
     closeCards();
     panel.show(id, path);
-  });
+  }, () => mission.open || drill.open || chain.open);
   const features: readonly LiveFeature[] = [drones, crew, debris, beacons, cochange, bottomLeft, tour, mission, drill, chain, territory];
   /** Closes every selection's panel (the drones', the crew's and the debris'). */
   const deselect = () => { for (const f of features) f.deselect?.(); };
