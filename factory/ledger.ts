@@ -88,6 +88,24 @@ export const emptyLedger = (seedCutoff: string): Ledger => ({ version: 1, seedCu
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+const str = (v: unknown): v is string => typeof v === 'string';
+const strOrNull = (v: unknown) => v === null || str(v);
+const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+const bool = (v: unknown) => typeof v === 'boolean';
+const strings = (v: unknown) => Array.isArray(v) && v.every(str);
+
+/**
+ * Every field the sweep reads, entry by entry: a damaged entry is a damaged ledger, named as
+ * one, never a crash deeper in (#357: a group with no `reported` threw in propose()).
+ */
+const ENTRY_OK: Record<'prs' | 'files' | 'groups', (v: Record<string, unknown>, key: string) => boolean> = {
+  prs: (p, key) => Number.isInteger(p['number']) && String(p['number']) === key && str(p['head']) && Array.isArray(p['tickets'])
+    && p['tickets'].every(Number.isInteger) && strOrNull(p['readAt'] ?? null) && strOrNull(p['lastReviewAt'] ?? null),
+  files: (f) => typeof f['size'] === 'number' && typeof f['mtimeMs'] === 'number' && bool(f['done']),
+  groups: (g, key) => g['id'] === key && str(g['mistake']) && (g['issue'] === null || Number.isInteger(g['issue'])) && strings(g['reported'])
+    && (g['draft'] === null || isRecord(g['draft'])) && count(g['draftAttempts']),
+};
+
 /** The ledger in `text`, or null if it isn't one (damaged state is reported, never reset). */
 export function parseLedger(text: string): Ledger | null {
   let o: unknown;
@@ -98,11 +116,17 @@ export function parseLedger(text: string): Ledger | null {
   }
   if (!isRecord(o) || o['version'] !== 1 || typeof o['seedCutoff'] !== 'string') return null;
   if (!['prs', 'files', 'findings', 'groups'].every((k) => isRecord(o[k]))) return null;
-  const findings = Object.values(o['findings'] as Record<string, unknown>);
+  for (const kind of ['prs', 'files', 'groups'] as const) {
+    if (!Object.entries(o[kind] as Record<string, unknown>).every(([key, v]) => isRecord(v) && ENTRY_OK[kind](v, key))) return null;
+  }
+  const findings = Object.entries(o['findings'] as Record<string, unknown>);
   const origins = (f: Record<string, unknown>) => Array.isArray(f['origins']) && f['origins'].length > 0 && f['origins'].every((o) => typeof o === 'string');
   const groups = o['groups'] as Record<string, unknown>;
   const group = (f: Record<string, unknown>) => f['group'] == null || (typeof f['group'] === 'string' && f['group'] in groups);
-  if (!findings.every((f) => isRecord(f) && typeof f['id'] === 'string' && origins(f) && group(f))) return null;
+  // The fields groupStates, the judge and a post read (sibling of #357).
+  const fields = (f: Record<string, unknown>) => str(f['title']) && str(f['description']) && str(f['category']) && strOrNull(f['file']) && strOrNull(f['reviewedAt'])
+    && bool(f['seed']) && bool(f['falsePositive']) && count(f['judgeAttempts']) && bool(f['unjudgeable']);
+  if (!findings.every(([key, f]) => isRecord(f) && f['id'] === key && origins(f) && group(f) && fields(f))) return null;
   return o as unknown as Ledger;
 }
 

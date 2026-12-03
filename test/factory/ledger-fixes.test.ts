@@ -1,9 +1,9 @@
 // Deferred findings-sweep fixes (factory-ledger-fixes): what a local export, a ledger or a read
 // can carry into a post, the ledger or a sweep, each pinned by the issue it closes.
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS } from '../../factory/config.js';
-import { parseLocalExport, type Ledger } from '../../factory/ledger.js';
+import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
 import { ledgerFile } from '../../factory/repeats.js';
 import { assertGuardrails, finding, kinded, World, type FakeIssue } from './world.js';
 
@@ -89,5 +89,47 @@ describe('local export findings (#319, #324, #326)', () => {
     const s = await w.sweep();
     expect(s.state).toBe('ok');
     expect(ledger(w).findings['p1']).toMatchObject({ title: '', description: '' });
+  });
+});
+
+describe('a damaged ledger (#357)', () => {
+  /** A good ledger: one PR, one export, one finding in one group. */
+  const good = (): Ledger => {
+    const l = emptyLedger('2000-01-01T00:00:00.000Z');
+    l.prs['3'] = { number: 3, head: 'feature/x', tickets: [16], readAt: null, lastReviewAt: null };
+    l.files['t16-local-r1.json'] = { size: 1, mtimeMs: 1, done: true };
+    ingest(l, 'pr:3', [finding('a1')], () => '2026-11-04T00:00:00.000Z');
+    l.groups['g-a1'] = { id: 'g-a1', mistake: 'M.', issue: null, reported: [], draft: null, draftAttempts: 0 };
+    l.findings['a1']!.group = 'g-a1';
+    return l;
+  };
+  type Edit = (l: Record<string, Record<string, Record<string, unknown>>>) => void;
+
+  it('a good one parses', () => expect(parseLedger(JSON.stringify(good()))).not.toBeNull());
+
+  it.each<[string, Edit]>([
+    ['a group with no reported list', (l) => { delete l['groups']!['g-a1']!['reported']; }],
+    ['a group whose issue is no number', (l) => { l['groups']!['g-a1']!['issue'] = '200'; }],
+    ['a group filed under another id', (l) => { l['groups']!['g-a1']!['id'] = 'g-b2'; }],
+    ['a PR with no tickets list (sibling)', (l) => { delete l['prs']!['3']!['tickets']; }],
+    ['a file entry with no done flag (sibling)', (l) => { delete l['files']!['t16-local-r1.json']!['done']; }],
+    ['a finding with no title (sibling)', (l) => { delete l['findings']!['a1']!['title']; }],
+    ['a finding with a non-numeric attempt count (sibling)', (l) => { l['findings']!['a1']!['judgeAttempts'] = 'x'; }],
+  ])('%s is a damaged ledger', (_, edit) => {
+    const l = good() as unknown as Record<string, Record<string, Record<string, unknown>>>;
+    edit(l);
+    expect(parseLedger(JSON.stringify(l))).toBeNull();
+  });
+
+  it('a sweep over a group with no reported list stops naming the ledger as damaged, and never resets it', async () => {
+    const w = world();
+    w.startLedger();
+    const l = good() as unknown as Record<string, Record<string, Record<string, unknown>>>;
+    delete l['groups']!['g-a1']!['reported'];
+    const text = JSON.stringify(l);
+    writeFileSync(ledgerFile(w.config()), text);
+    const s = await w.sweep();
+    expect(s).toMatchObject({ state: 'error', reason: expect.stringContaining('the findings ledger is damaged (unreadable)') });
+    expect(readFileSync(ledgerFile(w.config()), 'utf8')).toBe(text);
   });
 });
