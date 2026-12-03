@@ -4,19 +4,22 @@
 // in DOM text, diff lines and notes in plain monospace in palette colours (principle 4); the notes follow a
 // reading font too, the diff and the command never. Text only ever goes in through textContent. A
 // diff lives in memory while it's shown, and nowhere else (Rule 2). Charting can leave a one-line
-// captain's log note (#79), which becomes a beacon on the planet. Above the list, the body's "start
-// here" order (#210, U12): its heaviest files not yet understood, each of which focuses it on the map.
+// captain's log note (#79), which becomes a beacon on the planet. Behind the card's "details" row, the body's
+// "start here" order (#210, U12): its heaviest files not yet understood and not listed above, each of which
+// focuses it on the map. The panel is one card (ui/card.ts, the panels redesign): kicker, title, one sentence,
+// the files or the diff, one primary action (READ THE DIFF, CHART IT), two ghosts, then "details".
 import type { DiffView, UnseenFile } from '../../../src/core/contract/api.js';
 import { beaconTextProblem, cleanBeaconText } from '../../../src/core/beacon-text.js';
 import { BEACON_TEXT_MAX, type BeaconView } from '../../../src/core/contract/beacons.js';
-import type { ChartAction, FogView, StartFile } from '../../../src/core/contract/fog.js';
+import type { ChartAction, FogReason, FogView, StartFile } from '../../../src/core/contract/fog.js';
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import { startFiles } from '../model/fog.js';
 import { baselineState, diffFreshness, diffNotes, fogKey, gitDiffCommand, lineKind, sectionTitle, seenOnOpen, shortSha } from '../model/review.js';
 import { UI_COLOURS } from './colours.js';
+import { cardCta, cardGhosts, cardHead, cardMore, cardText, type CardRole } from './card.js';
 import { byId } from './dom.js';
-import { onFontChange, readingFont, uiText } from './font-pref.js';
+import { onFontChange, readingFont } from './font-pref.js';
 
 export interface PanelHost {
   client: Pick<DataClient, 'fog' | 'unseen' | 'diff' | 'chart' | 'beacon'>;
@@ -42,6 +45,11 @@ export interface PanelHost {
   startDrill?(): void;
   /** #204: a call-chain mission from the open diff's file. */
   startChain?(file: { fileId: FileId; path: string }): void;
+  /**
+   * A mission, drill or chain card stands in the review card's place (card.css hides the panel while one is open): no
+   * diff opens, and so nothing is marked read, while it does (Rule 1: only a diff on screen counts as read).
+   */
+  covered?(): boolean;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -103,8 +111,13 @@ export class Panel {
   private busy = false;
   /** The baseline offer was turned down: not offered again this launch (Rule 6: no nagging). */
   private dismissed = false;
-  /** Closed by the user until the next selection. */
-  private closed = false;
+  /**
+   * Closed until the next selection, or until shown (map chrome C): it starts closed, so the map opens with nothing
+   * over the star, and free flight on the star doesn't reopen it (a click on a planet, `]` or show() does).
+   */
+  private closed = true;
+  /** show()'s file: its diff opens once the list it's on has loaded (the corner HUD's "review next file", a drone card's REVIEW ITS FILES). */
+  private pending: { fileId: string; path: string | null } | null = null;
   /** The view was given no usable fog (null): said so, never drawn as clear. */
   private unavailable = false;
   /** Request generations: an answer for a selection or fog that has since changed is dropped. */
@@ -119,6 +132,8 @@ export class Panel {
    * 409, a fog outage) gets its draft back; another file never does. Dropped once left, or with another planet.
    */
   private readonly drafts = new Map<string, string>();
+  /** The card's "details" row was left open: it stays open across a rebuild, until another planet. */
+  private moreOpen = false;
 
   constructor(private readonly host: PanelHost) {
     this.root.addEventListener('keydown', (e) => {
@@ -128,6 +143,14 @@ export class Panel {
       else this.close();
     });
     onFontChange(() => this.render());
+    // Follow-up D: the card's width changes (its handle, a diff opening wider): the bitmap words wrap to it again.
+    if (typeof ResizeObserver === 'function') {
+      let was = 0;
+      new ResizeObserver(() => {
+        const w = this.root.clientWidth;
+        if (w > 0 && Math.abs(w - was) >= 8) { const first = was === 0; was = w; if (!first) this.render(); }
+      }).observe(this.root);
+    }
   }
 
   /** The bitmap text scale (device px per font px), as the HUD's. */
@@ -164,15 +187,17 @@ export class Panel {
   /** The focused planet changed (null: free flight, the star's files). */
   select(id: DirId | null, name: string | null): void {
     const title = id === null ? STAR_NAME : name ?? id;
+    if (id === null && this.home.id === null && this.closed) return; // free flight on the star again (Esc, Home): it stays closed
     if (id === this.home.id && !this.closed) {
       // The same planet after a reload: its path may have changed under its id (PR #108 r1 #9).
       if (title !== this.home.name) { this.home = { id, name: title }; this.render(); }
       return;
     }
     // #166: drafts go with another planet only, never on a reselect of this one after a close (Qodo bd3c4661).
-    if (id !== this.home.id) this.drafts.clear();
+    if (id !== this.home.id) { this.drafts.clear(); this.moreOpen = false; }
     this.home = { id, name: title };
     this.open = null;
+    this.pending = null;
     // A diff still loading for the old selection must not open under the new one (Qodo local r1 #2).
     this.diffGen++;
     this.closed = false;
@@ -183,8 +208,35 @@ export class Panel {
     this.render();
   }
 
+  /**
+   * Opens the panel on the body in view (select() chose it), and with `fileId` that file's diff once its list has
+   * loaded, when it's one of the unseen files there; otherwise the list, with keyboard focus on its first file. The
+   * corner HUD's "review next file" and a drone card's REVIEW ITS FILES both come here, after focusing the file's
+   * body; `path`, when given, is said if the file has nothing unseen there.
+   */
+  show(fileId: string | null = null, path: string | null = null): void {
+    if (!this.closed && (fileId === null || this.open?.file.fileId === fileId)) return; // already showing it
+    this.closed = false;
+    this.pending = fileId === null ? null : { fileId, path };
+    if (this.open) { this.open = null; this.diffGen++; }
+    this.note = '';
+    void this.loadList();
+    this.render('list');
+  }
+
+  get isOpen(): boolean { return !this.root.hidden; }
+
+  /** Closes the card as its × does, but leaves keyboard focus where it is (the tour's steps: its card keeps it). */
+  hide(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.pending = null;
+    this.render();
+  }
+
   private close(): void {
     this.closed = true;
+    this.pending = null;
     this.render();
     this.host.release();
   }
@@ -235,18 +287,27 @@ export class Panel {
     } catch (e) {
       if (gen === this.listGen) this.note = this.listNote = say(e);
     }
+    const want = gen === this.listGen ? this.pending : null;
+    if (want !== null) {
+      this.pending = null;
+      const f = this.files.find((x) => x.fileId === want.fileId);
+      if (f && !this.open) { void this.openDiff(f); return; }
+      if (!f && want.path !== null) this.note = `${want.path} has nothing unseen to read here.`;
+    }
     if (!this.open) this.render();
   }
 
   private async openDiff(file: UnseenFile, retry = true): Promise<void> {
     const fog = this.fog;
-    if (!fog) return;
+    if (!fog || this.host.covered?.()) return;
     const gen = ++this.diffGen;
     this.note = `loading the diff of ${file.path}…`;
     this.render();
     try {
       const r = await this.host.client.diff(file.fileId, fog.head);
       if (gen !== this.diffGen) return;
+      // A card opened over the panel while the diff loaded: it isn't shown, so it isn't opened or marked read.
+      if (r.ok && this.host.covered?.()) { this.note = ''; this.render(); return; }
       if (r.ok) {
         const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(file.fileId), seen: false, anchor: null };
         o.pre.addEventListener('scroll', () => { o.anchor = anchorOf(o.pre); }, { passive: true }); // read before any reflow (#196)
@@ -437,38 +498,50 @@ export class Panel {
     return input;
   }
 
-  private bitmap(text: string, colour: string = UI_COLOURS.ink, spoken = false): HTMLElement {
-    return uiText(text, this.px, this.dpr, colour, spoken);
+  /** The card's inner width, CSS px, for wrapping its bitmap words (the card's own width before it is laid out). */
+  private width(): number {
+    const w = this.root.clientWidth;
+    return (typeof w === 'number' && w > 0 ? w : 440) - 40;
+  }
+
+  private bitmap(text: string, colour: string = UI_COLOURS.ink, spoken = false, role: CardRole = 'body', backing?: string): HTMLElement {
+    return cardText(text, role, this.px, this.dpr, colour, this.width(), spoken, backing);
   }
 
   /**
    * `el` with `text` drawn in the bitmap font, and `name` as its DOM text for assistive tech. In a reading font,
    * text that is its own name (a heading) is shown once as that name, with no second copy.
    */
-  private labelled<T extends HTMLElement>(el: T, text: string, name: string, colour: string = UI_COLOURS.ink): T {
+  private labelled<T extends HTMLElement>(el: T, text: string, name: string, colour: string = UI_COLOURS.ink, role: CardRole = 'body', backing?: string): T {
     if (text === name && readingFont()) {
-      el.append(this.bitmap(text, colour, true));
+      el.append(this.bitmap(text, colour, true, role, backing));
       return el;
     }
     const sr = document.createElement('span');
     sr.className = 'sr';
     sr.textContent = name;
-    el.append(this.bitmap(text, colour), sr);
+    el.append(this.bitmap(text, colour, false, role, backing), sr);
     return el;
   }
 
-  /** A native button whose visible text is the bitmap font and whose accessible name is `name`. */
-  private button(key: string, label: string, name: string, onClick: () => void, disabled = false): HTMLButtonElement {
-    const b = this.labelled(document.createElement('button'), label, name, disabled ? UI_COLOURS.dim : UI_COLOURS.ink);
+  /**
+   * A native button whose visible text is the bitmap font and whose accessible name is `name`. `role` 'cta': the card's
+   * one primary action, full width, its words dark on the teal.
+   */
+  private button(key: string, label: string, name: string, onClick: () => void, disabled = false, role: CardRole = 'body'): HTMLButtonElement {
+    const cta = role === 'cta';
+    const colour = disabled ? UI_COLOURS.dim : cta ? UI_COLOURS.space : UI_COLOURS.ink;
+    // The primary action's words are capitals, as the mockup draws them (the bitmap font has its own capitals).
+    const b = this.labelled(document.createElement('button'), cta ? label.toUpperCase() : label, name, colour, role, cta && !disabled ? UI_COLOURS.accent : undefined);
     b.type = 'button';
     b.dataset['key'] = key;
     b.disabled = disabled;
     b.addEventListener('click', onClick);
-    return b;
+    return cta ? cardCta(b) : b;
   }
 
-  private heading(text: string, level: 'h2' | 'h3'): HTMLElement {
-    return this.labelled(document.createElement(level), text, text);
+  private heading(text: string, level: 'h2' | 'h3', name = text, role: CardRole = 'body'): HTMLElement {
+    return this.labelled(document.createElement(level), text, name, UI_COLOURS.ink, role);
   }
 
   private text(text: string, cls = 'note'): HTMLParagraphElement {
@@ -476,6 +549,31 @@ export class Panel {
     p.className = cls;
     p.textContent = text;
     return p;
+  }
+
+  /** The card's kicker (`tag` h2 in a diff: the planet it's on), in the bitmap font, its words its name unless `name`. */
+  private kicker(text: string, name = text, tag_: 'span' | 'h2' = 'span'): HTMLElement {
+    return this.labelled(document.createElement(tag_), text, name, UI_COLOURS.dim, 'kicker');
+  }
+
+  /** The card's one sentence. */
+  private sentence(text: string): HTMLElement {
+    return this.labelled(document.createElement('p'), text, text, UI_COLOURS.dim, 'body');
+  }
+
+  private closeButton(): HTMLButtonElement {
+    return this.button('close', '×', 'Close the review panel', () => this.close());
+  }
+
+  /** The body's short name: the planet's path, or "root files" for the star. */
+  private place(): string {
+    return this.home.id === null ? 'root files' : this.home.name;
+  }
+
+  /** A path as the card lists it: under the focused planet's folder, without it. */
+  private rel(path: string): string {
+    const pre = `${this.home.name}/`;
+    return this.home.id !== null && path.startsWith(pre) ? path.slice(pre.length) : path;
   }
 
   private baselineBox(fog: FogView): HTMLElement | null {
@@ -500,41 +598,45 @@ export class Panel {
 
   /**
    * #210 (U12): the body's "start here" order, the fog view's own list (learningOrder: its heaviest files
-   * not yet clear, trivial ones left out), each a button that focuses the file on the map. None: no box.
+   * not yet clear, trivial ones left out), each a button that focuses the file on the map. The files the card
+   * lists already (its unseen files) aren't listed twice. None left: no box.
    */
   private startBox(fog: FogView): HTMLElement | null {
-    const start = startFiles(fog, this.home.id);
+    const listed = new Set(this.files.map((f) => f.fileId));
+    const all = startFiles(fog, this.home.id);
+    const start = all.filter((f) => !listed.has(f.fileId));
     if (start.length === 0 || !this.host.openStart) return null;
     const box = document.createElement('div');
     box.className = 'start';
-    box.dataset['tour'] = 'start-here'; // the first-run tour's last step points here (onboarding O4)
     box.setAttribute('role', 'group');
     box.setAttribute('aria-label', 'Start here: the heaviest files not yet understood, in order');
-    box.append(this.bitmap('start here (heaviest not yet understood)', UI_COLOURS.dim));
+    box.append(this.bitmap('start here', UI_COLOURS.dim));
     // Rows, not list items: the unseen list's `li button`s stay the panel's first file to fall back to (render).
     start.forEach((f, k) => {
       const row = document.createElement('div');
       const level = f.state === 'haze' ? 'misted' : 'fogged';
-      row.append(this.button(`start:${f.fileId}`, `${k + 1}. ${f.path}`, `Start here, ${k + 1} of ${start.length}: ${f.path}, ${level}, weight ${f.weight}. Focus it on the map.`,
-        () => this.host.openStart?.(f, this.home.id)), this.text(`${level} · weight ${f.weight}`, 'note dim'));
+      const n = all.indexOf(f) + 1;
+      row.append(this.button(`start:${f.fileId}`, `${k + 1}. ${this.rel(f.path)}`, `Start here, ${n} of ${all.length}: ${f.path}, ${level}, weight ${f.weight}. Focus it on the map.`,
+        () => this.host.openStart?.(f, this.home.id)), this.text(level, 'note dim'));
       box.append(row);
     });
     return box;
   }
 
+  /** The unseen files, one row each: its name under the planet and who changed it, in plain words. */
   private listBox(): HTMLElement {
     const box = document.createElement('div');
-    const n = this.files.length;
-    box.append(this.bitmap(n === 0 ? 'nothing unseen here' : `${n} unseen ${n === 1 ? 'file' : 'files'}`, UI_COLOURS.dim));
+    box.className = 'list';
     const ul = document.createElement('ul');
+    ul.className = 'card-files';
     for (const f of this.files.slice(0, this.shown)) {
       const li = document.createElement('li');
-      li.append(this.button(`file:${f.fileId}`, f.path, `${f.path}, unseen since ${shortSha(f.since)}: ${f.reasons.join(', ')}. Show its diff.`,
-        () => void this.openDiff(f)), this.text(f.reasons.join(' · '), 'note dim'));
+      li.append(this.button(`file:${f.fileId}`, this.rel(f.path), `${f.path}, unseen since ${shortSha(f.since)}: ${f.reasons.join(', ')}. Show its diff.`,
+        () => void this.openDiff(f)), this.text(whoShort(f.reasons), 'note dim'));
       ul.append(li);
     }
     box.append(ul);
-    const more = n - this.shown;
+    const more = this.files.length - this.shown;
     if (more > 0) {
       box.append(this.button('more', `show ${Math.min(more, LIST_PAGE)} more (${more} not listed)`, `Show more unseen files: ${more} not listed yet`,
         () => { this.shown += LIST_PAGE; this.render('more'); }));
@@ -564,64 +666,130 @@ export class Panel {
     return pre;
   }
 
-  private diffBox(o: OpenDiff, fog: FogView): HTMLElement {
+  /** "details >": what the card holds behind its one row, kept open or closed across a rebuild. */
+  private more(parts: readonly string[], body: HTMLElement[]): HTMLDetailsElement | null {
+    if (body.length === 0) return null;
+    const words = parts.join(' · ');
+    return cardMore(this.labelled(document.createElement('span'), words, `More: ${words}`, UI_COLOURS.dim), body, this.moreOpen, (open) => { this.moreOpen = open; });
+  }
+
+  /** The card for the planet's (or the star's) list of unseen files. */
+  private listCard(fog: FogView): HTMLElement[] {
+    const n = this.files.length;
+    const first = this.files[0];
+    const star = this.home.id === null;
+    // #203: no "quiz me" where the start list is empty: nothing there is left to understand (Qodo e7e4a5a3).
+    const quiz = this.host.startMission && startFiles(fog, this.home.id).length > 0 ? this.missionButton(null) : null;
+    const line = n > 0 ? `${n === 1 ? 'One file' : `${n} files`} changed since you last looked. Read ${n === 1 ? 'it' : 'one'}, then chart it.`
+      : quiz ? 'Nothing new to read here. Quiz yourself on what you read.' : 'Nothing new to read here.';
+    const parts: HTMLElement[] = cardHead({
+      kicker: this.kicker(`${star ? 'the star' : 'planet'} · ${n === 0 ? 'nothing unseen' : `${n} fogged`}`),
+      title: this.heading(this.place(), 'h2', this.home.name, 'title'),
+      line: this.sentence(line),
+      close: this.closeButton(),
+    });
+    parts.push(this.listBox()); // empty when nothing is unseen: the sentence says so
+    if (first) parts.push(this.button('read', 'read the diff', `Read the unseen diff of ${first.path}`, () => void this.openDiff(first), false, 'cta'));
+    else if (quiz) parts.push(cardCta(quiz));
+    if (first && quiz) parts.push(cardGhosts(quiz));
+    if (this.note) parts.push(this.text(this.note));
+    const names: string[] = [];
+    const body: HTMLElement[] = [];
+    const start = this.startBox(fog);
+    if (start) { names.push('start here'); body.push(start); }
+    if (this.host.startDrill) {
+      names.push('drill');
+      body.push(this.button('drill', 'incident drill', 'Start an incident drill: find a planted bug from its symptom', () => this.host.startDrill?.()));
+    }
+    const b = this.baselineBox(fog);
+    if (b) { names.push(baselineState(fog, this.dismissed) === 'offer' ? 'set a baseline' : 'baseline'); body.push(b); }
+    const more = this.more(names, body);
+    if (more) {
+      // The first-run tour's last step points here (onboarding O4): the start-here list is behind this row.
+      if (startFiles(fog, this.home.id).length > 0 && this.host.openStart) more.dataset['tour'] = 'start-here';
+      parts.push(more);
+    }
+    return parts;
+  }
+
+  /** The card for an open diff: the file's planet and fog, the file, who changed how much, the diff, then Chart. */
+  private diffCard(o: OpenDiff, fog: FogView): HTMLElement[] {
     const v = o.view;
+    const fresh = diffFreshness(v, fog, o.seen);
+    const stale = fresh === 'stale';
+    const now = fog.files.find((f) => f.fileId === v.fileId)?.state;
+    const level = now === 'haze' ? 'misted file' : now === 'clear' ? 'clear file' : 'fogged file';
+    const name = o.file.path.slice(o.file.path.lastIndexOf('/') + 1);
+    const parts: HTMLElement[] = cardHead({
+      back: this.button('back', `< ${this.place()}`, 'Back to the list of unseen files', () => this.back()),
+      kicker: this.kicker(level, this.home.name, 'h2'), // the back tab names the planet
+      title: this.heading(name, 'h3', o.file.path, 'title'),
+      line: this.sentence(changeLine(o.file.reasons, v, stale)),
+      close: this.closeButton(),
+    });
     const box = document.createElement('div');
     box.className = 'review';
-    const fresh = diffFreshness(v, fog, o.seen);
-    box.append(this.heading(o.file.path, 'h3'));
-    box.append(this.text(v.since === null
-      ? 'Nothing here is unseen any more.'
-      : `Unseen since ${shortSha(v.since)}, shown up to ${shortSha(v.at)}.`, 'note dim'));
-    const now = fog.files.find((f) => f.fileId === v.fileId)?.state;
-    if (o.seen && now === 'haze') box.append(this.text('Read: opening this diff charted it, so it is misted now (read, not yet understood).', 'note dim'));
     for (const n of diffNotes(v)) box.append(this.text(n));
-    const cmd = v.truncated ? gitDiffCommand(v) : null;
-    if (cmd) {
-      const code = document.createElement('code');
-      code.className = 'cmd';
-      code.textContent = cmd;
-      box.append(code, this.button('copy', 'copy command', 'Copy the git diff command', () => {
-        navigator.clipboard?.writeText(cmd).then(() => this.host.announce('command copied'), () => this.host.announce('copy failed: select the command instead'));
-      }));
-    }
     if (fresh === 'newer') box.append(this.text(`Newer commits arrived. Chart covers what this diff shows, up to ${shortSha(v.at)}; anything newer stays fogged.`));
+    box.append(o.pre);
     if (v.since !== null) {
       const log = document.createElement('div');
       log.className = 'log';
       log.append(this.bitmap("captain's log", UI_COLOURS.dim), o.log);
       box.append(log);
     }
-    const actions = document.createElement('div');
-    actions.className = 'actions';
-    const stale = fresh === 'stale';
+    parts.push(box);
     if (v.since !== null) {
-      actions.append(this.button('chart', stale ? 'chart (reload first)' : 'chart', stale ? 'Chart: reload the diff first'
-        : `Chart ${o.file.path}: mark this change reviewed, up to ${shortSha(v.at)}`, () => void this.chart(), stale));
+      parts.push(this.button('chart', stale ? 'reload first' : 'chart it', stale ? 'Chart: reload the diff first'
+        : `Chart ${o.file.path}: mark this change reviewed, up to ${shortSha(v.at)}`, () => void this.chart(), stale, 'cta'));
     }
-    if (stale) actions.append(this.button('reload', 'reload diff', 'Reload the diff', () => void this.openDiff(o.file)));
+    const ghosts: HTMLButtonElement[] = [];
+    if (stale) ghosts.push(this.button('reload', 'reload diff', 'Reload the diff', () => void this.openDiff(o.file)));
+    if (this.host.startMission) ghosts.push(this.missionButton({ fileId: o.file.fileId, path: o.file.path }));
+    const at = this.files.findIndex((f) => f.fileId === o.file.fileId);
+    const next = this.files.find((f, i) => i > at && f.fileId !== o.file.fileId);
+    if (next) ghosts.push(this.button('next', 'next file', `Next file: show the unseen diff of ${next.path}`, () => void this.openDiff(next)));
+    if (ghosts.length > 0) parts.push(cardGhosts(...ghosts.slice(0, 2)));
+    if (this.note) parts.push(this.text(this.note));
+    const names: string[] = [];
+    const body: HTMLElement[] = [];
+    body.push(this.text(v.since === null ? 'Nothing here is unseen any more.' : `Unseen since ${shortSha(v.since)}, shown up to ${shortSha(v.at)}.`, 'note dim'));
+    if (o.seen && now === 'haze') body.push(this.text('Read: opening this diff charted it, so it is misted now (read, not yet understood).', 'note dim'));
     const connections = this.host.connections;
     if (connections) {
-      actions.append(this.button('connections', 'connections', `Connections of ${o.file.path}: what it imports, what imports it and what changes with it`,
+      names.push('connections');
+      body.push(this.button('connections', 'connections', `Connections of ${o.file.path}: what it imports, what imports it and what changes with it`,
         () => connections({ fileId: o.file.fileId, path: o.file.path })));
     }
-    if (this.host.startMission) actions.append(this.missionButton({ fileId: o.file.fileId, path: o.file.path }));
     const startChain = this.host.startChain;
     if (startChain) {
-      actions.append(this.button('chain', 'trace a chain from here', `Trace a call chain from ${o.file.path}: find where its flow goes next, hop by hop`,
+      names.push('chain');
+      body.push(this.button('chain', 'trace a chain from here', `Trace a call chain from ${o.file.path}: find where its flow goes next, hop by hop`,
         () => startChain({ fileId: o.file.fileId, path: o.file.path })));
     }
-    actions.append(this.button('back', 'back', 'Back to the list of unseen files', () => this.back()));
-    box.append(actions, o.pre);
-    return box;
+    const cmd = v.truncated ? gitDiffCommand(v) : null;
+    if (cmd) {
+      names.push('git command');
+      const code = document.createElement('code');
+      code.className = 'cmd';
+      code.textContent = cmd;
+      body.push(code, this.button('copy', 'copy command', 'Copy the git diff command', () => {
+        navigator.clipboard?.writeText(cmd).then(() => this.host.announce('command copied'), () => this.host.announce('copy failed: select the command instead'));
+      }));
+    }
+    const b = this.baselineBox(fog);
+    if (b) { names.push('baseline'); body.push(b); }
+    const more = this.more(names.length > 0 ? names : ['details'], body);
+    if (more) parts.push(more);
+    return parts;
   }
 
-  /** #203: "start mission", on the body's top file (`file` null) or on the open diff's file. */
+  /** #203: "quiz me", on the body's top file (`file` null) or on the open diff's file. */
   private missionButton(file: { fileId: FileId; path: string } | null): HTMLButtonElement {
     const home = this.home.id;
     return file
-      ? this.button('mission-file', 'start mission on this file', `Start a mission: a quiz on ${file.path}`, () => this.host.startMission?.(home, file))
-      : this.button('mission', 'start mission', `Start a mission on ${this.home.name}: a quiz on its foggiest file`, () => this.host.startMission?.(home, null));
+      ? this.button('mission-file', 'quiz me', `Start a mission: a quiz on ${file.path}`, () => this.host.startMission?.(home, file))
+      : this.button('mission', 'quiz me', `Start a mission on ${this.home.name}: a quiz on its foggiest file`, () => this.host.startMission?.(home, null));
   }
 
   /**
@@ -638,7 +806,7 @@ export class Panel {
     this.root.hidden = this.closed || (fog === null && !this.unavailable);
     if (this.root.hidden) return;
     if (!fog) {
-      this.root.replaceChildren(this.heading(this.home.name, 'h2'),
+      this.root.replaceChildren(...cardHead({ kicker: this.kicker('review'), title: this.heading(this.place(), 'h2', this.home.name, 'title'), close: this.closeButton() }),
         this.text("The fog view isn't available, so nothing can be reviewed or charted right now. Everything counts as fogged until it loads."));
       return;
     }
@@ -649,21 +817,7 @@ export class Panel {
     // first, while the lines are still shown; a reflow goes back by line instead (#196).
     const pre = this.open?.pre;
     const kept = pre?.isConnected ? { pre, top: pre.scrollTop, left: pre.scrollLeft } : null;
-    const top = document.createElement('div');
-    top.className = 'top';
-    // #203: no "start mission" where the start list is empty: nothing there is left to understand (Qodo e7e4a5a3).
-    const mission = this.host.startMission && !this.open && startFiles(fog, this.home.id).length > 0;
-    top.append(this.heading(this.home.name, 'h2'), ...(mission ? [this.missionButton(null)] : []),
-      ...(this.host.startDrill && !this.open ? [this.button('drill', 'incident drill', 'Start an incident drill: find a planted bug from its symptom', () => this.host.startDrill?.())] : []),
-      this.button('close', 'close', 'Close the review panel', () => this.close()));
-    const parts: HTMLElement[] = [top];
-    const start = this.open ? null : this.startBox(fog); // #210: first under the title
-    if (start) parts.push(start);
-    const b = this.baselineBox(fog);
-    if (b) parts.push(b);
-    parts.push(this.open ? this.diffBox(this.open, fog) : this.listBox());
-    if (this.note) parts.push(this.text(this.note));
-    this.root.replaceChildren(...parts);
+    this.root.replaceChildren(...(this.open ? this.diffCard(this.open, fog) : this.listCard(fog)));
     if (kept) {
       // #196: a new text size reflows the lines, so the same pixel offset would show others: the same line then.
       const a = this.open?.pre === kept.pre ? this.open.anchor : null;
@@ -679,4 +833,25 @@ export class Panel {
     const target = key === 'pre' && this.open ? this.open.pre : (key ? find(key) : null) ?? this.root.querySelector<HTMLElement>('li button') ?? find('close');
     target?.focus({ preventScroll: true });
   }
+}
+
+/** Who changed a file, in plain words, from its fog reasons (the precise ones stay in its accessible name). */
+const WHO: Readonly<Record<FogReason, string>> = {
+  agent: 'an agent', mixed: 'an agent and a person', 'self-committed-agent-written': 'an agent, committed by you', teammate: 'a teammate',
+  unknown: 'someone unknown', 'lineage-unknown': 'an untraced change',
+};
+const SHORT: Readonly<Record<FogReason, string>> = {
+  agent: 'agent', mixed: 'agent + person', 'self-committed-agent-written': 'agent', teammate: 'teammate', unknown: 'unknown', 'lineage-unknown': 'untraced',
+};
+
+/** The list row's one word for who changed it: the first reason's. */
+export const whoShort = (reasons: readonly FogReason[]): string => (reasons[0] ? SHORT[reasons[0]] : 'unknown');
+
+/** The diff card's one sentence: who changed how many lines, then what to do ("An agent changed 1 line. Read it, then chart it."). */
+export function changeLine(reasons: readonly FogReason[], v: Pick<DiffView, 'since' | 'sections'>, stale: boolean): string {
+  if (v.since === null) return 'Nothing here is unseen any more.';
+  const who = reasons[0] ? WHO[reasons[0]] : 'someone unknown';
+  const n = v.sections.reduce((a, s) => a + s.hunks.reduce((b, h) => b + h.lines.filter((l) => l.startsWith('+') || l.startsWith('-')).length, 0), 0);
+  const did = n === 0 ? `${who[0]!.toUpperCase()}${who.slice(1)} changed this file.` : `${who[0]!.toUpperCase()}${who.slice(1)} changed ${n === 1 ? '1 line' : `${n} lines`}.`;
+  return `${did} ${stale ? 'Reload it to chart it.' : 'Read it, then chart it.'}`;
 }

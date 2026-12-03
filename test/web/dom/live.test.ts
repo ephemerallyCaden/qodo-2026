@@ -23,7 +23,8 @@ import type { DirId } from '../../../src/core/snapshot/types.js';
 import { droneView, session } from '../../fixtures/drones.js';
 
 // The review panel (#75) needs a DOM and is tested in the render suite: a no-op here.
-vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
+const panelHomes = vi.hoisted(() => [] as (string | null)[]); // what the review panel is told to show, in turn
+vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select(id: string | null) { panelHomes.push(id); } scale() {} show() {} hide() {} } }));
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; constructor(host: unknown) { onboarding.missions.push({ panel: this, host: host as never }); } start(t: unknown) { onboarding.started.push(t); } close() {} } })); // #203; recorded for #213's notice
 vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() { onboarding.chainCloses++; } answer() {} } })); // #204; its closes counted for #213
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
@@ -75,6 +76,7 @@ beforeEach(() => {
   els.clear();
   detailShown.length = 0;
   cardsShown.length = 0;
+  panelHomes.length = 0;
   activeElement = null;
   vi.stubGlobal('document', { get activeElement() { return activeElement; }, querySelector: () => null, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: (n) => n === PANEL_BUTTON }); return els.get(id); } }); // the drone HUD line and panel host
   vi.stubGlobal('requestAnimationFrame', () => 1);
@@ -175,8 +177,10 @@ async function live(first: { layout: LayoutV1 | Error; fog: FogView | Error; cli
     arrowAt: () => view.arrowTo,
     droneAt: null as string | null,
     planetAt: null as number | null,
-    pickDroneAt: () => view.droneAt, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null,
+    pickDroneAt: () => view.droneAt, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null, pickShipAt: () => false, shipTarget: () => null,
     pickAt: () => view.planetAt,
+    starAt: false,
+    pickStarAt: () => view.starAt,
     resize: () => {},
     draw: () => ({}),
     focusTarget: () => null,
@@ -485,6 +489,22 @@ describe('drones in live mode (#80)', () => {
     l.view.arrowTo = -1; // the star's arrow: free flight, where the review panel lists the star's files
     click(l);
     expect(l.last()).toBe('free flight');
+  });
+
+  it('clicking the star opens its own review card (root files and unmatched tests); empty space does nothing', async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD) });
+    l.view.planetAt = 0;
+    click(l);
+    expect(panelHomes.at(-1)).toBe(miniLayout.planets[0]!.dirId);
+    l.view.planetAt = null;
+    const said = l.last(), told = panelHomes.length;
+    click(l); // empty space
+    expect(l.last()).toBe(said);
+    expect(panelHomes).toHaveLength(told);
+    l.view.starAt = true;
+    click(l);
+    expect(panelHomes.at(-1)).toBeNull(); // the star's card
+    expect(l.last()).toBe('the star: its review card, root files and unmatched tests');
   });
 
   it('fetches co-change with the layout and again on a fog event (a chart dismisses a flag); one of another scan is not applied (#211)', async () => {

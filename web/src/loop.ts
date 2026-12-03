@@ -35,8 +35,9 @@ export function startLoop(tick: (t: LoopTick) => void, active: () => boolean, an
     last = ts;
     if (animating()) clockMs += dtMs;
     tick({ frame: Math.floor((clockMs * FPS) / 1000), dtMs });
-    if (active()) handle = requestAnimationFrame(run);
-    else last = null; // asleep: the next wake starts a fresh dt
+    // a wake() during the tick already asked for the next frame: one chain only, never a second one beside it
+    if (active()) { if (!handle) handle = requestAnimationFrame(run); }
+    else if (!handle) last = null; // asleep: the next wake starts a fresh dt
   };
   const wake = () => { if (!handle && !stopped) handle = requestAnimationFrame(run); };
   wake();

@@ -64,7 +64,8 @@ export function tourSteps(f: TourFacts): TourStep[] {
   steps.push({
     id: 'welcome', title: 'welcome aboard, captain', stop: { kind: 'home' }, point: null,
     text: [
-      'This is your repository as a star system. The star is the repo, each top-level folder is a planet and its files are settlements on it. Moons are test files, and a bigger planet holds more lines of code.',
+      // map chrome C: one line, then the card's three tiles (folder = planet, test = moon, unread = cloud; tour/card.ts)
+      'Your repo is a star system: the star is the repo, and a bigger planet holds more code.',
       ...(f.planets.length === 0 ? ['There are no planets yet: just the star.'] : []),
       ...(missing.length ? [`This scan has no ${either(missing)}, so the tour skips ${missing.length === 1 ? 'that stop' : 'those stops'}.`] : []),
     ],
@@ -72,42 +73,42 @@ export function tourSteps(f: TourFacts): TourStep[] {
 
   const t = f.fog;
   steps.push({
-    id: 'fog', title: 'fog of war', stop: atPlanet, point: null,
+    id: 'fog', title: 'unknown fog', stop: atPlanet, point: null,
     text: [
-      'Cloud covers code you haven\'t reviewed since someone else changed it: an agent, a teammate or an unknown author. Mist means you\'ve read it; clear sky means you\'ve understood it.',
+      'Cloud covers code someone else changed that you haven\'t reviewed. Mist: you\'ve read it. Clear sky: you understand it.',
       t ? `In this repo: ${t.fogged} of ${plural(t.total, 'file')} under cloud, ${t.haze} misted, ${t.clear} clear.`
-        : 'The fog is unknown right now, so every file is drawn under cloud.',
+        : 'The fog couldn\'t be read, so every file is drawn under cloud.',
     ],
   });
 
   if (f.drones) {
     steps.push({
       id: 'drones', title: 'drones', stop: { kind: 'drone' }, point: null,
-      text: ['Each drone is one of your AI agent sessions, circling the planet where it edited most. Its panel lists the files it edited, and when. Click a drone to open it.'],
+      text: ['Each drone is one AI agent session, circling the planet it edited most. Click one to see what it edited, and when.'],
     });
   }
   if (f.crew) {
     steps.push({
       id: 'crew', title: 'the crew', stop: { kind: 'crew' }, point: null,
-      text: ['The ship carries everyone who committed in the scan window; the captain in the gold cap is you. Click a porthole to see what someone touched.'],
+      text: ['The ship carries everyone who committed lately; you\'re the captain in the gold cap. Click a porthole to see what someone touched.'],
     });
   }
   if (f.debris) {
     steps.push({
       id: 'debris', title: 'space debris', stop: { kind: 'debris' }, point: null,
-      text: ['Satellite junk is stale work: abandoned branches, merged branches never deleted and orphaned agent branches. Its panel shows the command to clean it up, which you run yourself; Commet never does.'],
+      text: ['Satellite junk is stale work: abandoned, merged or orphaned branches. Its panel shows the cleanup command, which you run yourself; Commet never does.'],
     });
   }
 
   steps.push({
     id: 'clear', title: 'clearing the fog', stop: atPlanet, point: 'review',
     text: [
-      'Click a planet, or press [ and ], and its unseen files are listed in the review panel. Open one and read its diff: its cloud thins to mist.',
-      ...(f.mission ? ['A mission asks you about what you read; answer it and the mist clears.'] : []),
+      'Click a planet, press [ and ], or use review next file: the review panel lists its unseen files. Read a diff and its cloud thins to mist.',
+      ...(f.mission ? ['A mission asks about what you read; answer it and the mist clears.'] : []),
     ],
   });
 
-  const finish = 'The help button explains every colour and shape, and replays this tour. The gear opens the accessibility settings: font, text size, contrast and motion, where reduce motion lives now. Clear skies, captain.';
+  const finish = 'The help button (?) explains the map and replays this tour; the gear holds the settings, and the keys button lists every key. Clear skies, captain.';
   const body = planet === null ? 'the star' : f.planets[planet]!.path;
   if (f.startHere) {
     // the review panel's start-here list (#210) for the body the camera is on: the fog card's planet

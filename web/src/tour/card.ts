@@ -5,6 +5,11 @@
 // skips, ← and → step, Enter and Space press the focused button; closing hands focus back to where it was.
 import { byId } from '../ui/dom.js';
 import { paintBitmap } from '../ui/bitmap.js';
+import { filledText } from '../ui/chrome-icons.js';
+import { UI_COLOURS } from '../ui/colours.js';
+import { readingFont } from '../ui/font-pref.js';
+import { bodyPx } from '../ui/hud.js';
+import { FOG_ICONS, HEALTH_ICONS, iconCanvas, THING_ICONS, type PixelIcon } from '../ui/icons.js';
 import type { Box } from './place.js';
 import type { TourStep } from './steps.js';
 
@@ -26,6 +31,16 @@ export interface CardLike {
   /** The bitmap text scale (device px per font px), as the HUD's. */
   scale(px: number, dpr: number): void;
 }
+
+/**
+ * Map chrome C: the welcome card teaches the glyphs with the legend's own pictures, one tile each, instead of a
+ * paragraph of definitions. Each tile's words are drawn and said; the picture is decoration.
+ */
+const WELCOME_TILES: readonly { icon: PixelIcon; text: string; name: string }[] = [
+  { icon: HEALTH_ICONS.lush, text: 'folder = planet', name: 'A folder is a planet.' },
+  { icon: THING_ICONS.moon, text: 'test = moon', name: 'A test file is a moon.' },
+  { icon: FOG_ICONS.fogged, text: 'unread = cloud', name: 'Code you haven\'t read is under cloud.' },
+];
 
 export type CardKey = { do: 'skip' | 'next' | 'back' } | { do: 'focus'; index: number } | null;
 
@@ -123,22 +138,59 @@ export class TourCard implements CardLike {
     return [...this.root.querySelectorAll<HTMLButtonElement>('button')].filter((b) => !b.disabled);
   }
 
-  /** A bitmap-text element: `text` drawn, `name` its accessible name. */
-  private bitmap<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, name: string): HTMLElementTagNameMap[K] {
+  /** A bitmap-text element: `text` drawn, `name` its accessible name, at `px` device px per font px (the label scale by default). */
+  private bitmap<K extends keyof HTMLElementTagNameMap>(tag: K, text: string, name: string, px = this.px): HTMLElementTagNameMap[K] {
     const e = document.createElement(tag);
     e.className = 'bitmap-host';
     e.dataset['text'] = text;
-    e.dataset['px'] = String(this.px / this.dpr);
+    e.dataset['px'] = String(px / this.dpr);
     e.textContent = name;
     return e;
   }
 
   private button(key: string, text: string, name: string, onClick: () => void): HTMLButtonElement {
-    const b = this.bitmap('button', text, name);
+    const b = this.bitmap('button', text, name, bodyPx(this.px));
     b.type = 'button';
     b.dataset['key'] = key;
     b.addEventListener('click', onClick);
     return b;
+  }
+
+  /**
+   * The card's one filled button, Next (map chrome C: while the card shows it's the only filled button on the page):
+   * its words on the accent backing, the bitmap font named in DOM text, or in a reading font its own words, named so.
+   */
+  private filled(key: string, text: string, name: string, onClick: () => void): HTMLButtonElement {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'filled';
+    b.dataset['key'] = key;
+    b.dataset['text'] = text;
+    b.addEventListener('click', onClick);
+    const px = 2 * this.px;
+    if (readingFont()) {
+      b.textContent = text;
+      b.setAttribute('aria-label', name);
+      b.style.fontSize = `${(6 * px) / this.dpr}px`; // the bitmap's height: FONT_HEIGHT rows of px
+      return b;
+    }
+    const sr = document.createElement('span');
+    sr.className = 'sr';
+    sr.textContent = name;
+    b.append(sr, filledText(text, px, this.dpr, UI_COLOURS.space, UI_COLOURS.accent));
+    return b;
+  }
+
+  /** The welcome card's three tiles, inside its words (so the dialog's description says them), each picture and its words. */
+  private tiles(): HTMLElement {
+    const ul = document.createElement('ul');
+    ul.className = 'tiles';
+    for (const t of WELCOME_TILES) {
+      const li = document.createElement('li');
+      li.append(iconCanvas(t.icon, (2 * this.px) / this.dpr, this.dpr), this.bitmap('span', t.text, t.name));
+      ul.append(li);
+    }
+    return ul;
   }
 
   private render(): void {
@@ -146,30 +198,43 @@ export class TourCard implements CardLike {
     const had = this.root.contains(document.activeElement) && document.activeElement instanceof HTMLElement ? document.activeElement.dataset['key'] : undefined;
     const top = document.createElement('div');
     top.className = 'top';
-    const counter = this.bitmap('p', `${index + 1} / ${count}`, `Step ${index + 1} of ${count}`);
+    // where the tour is: a pip per card (a picture of the counter beside it), then "2 of 7"
+    const pips = document.createElement('div');
+    pips.className = 'pips';
+    pips.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < count; i++) {
+      const pip = document.createElement('span');
+      if (i <= index) pip.className = i === index ? 'on' : 'done';
+      pips.append(pip);
+    }
+    const counter = this.bitmap('p', `${index + 1} of ${count}`, `Step ${index + 1} of ${count}`);
     counter.classList.add('count');
-    top.append(counter, this.button('skip', 'skip tour', 'Skip the tour', () => this.on.skip()));
+    top.append(pips, counter);
     // The welcome card's title is plain DOM text under an empty `.tour-logo` hook, which Commet's logo drops into
     // later (that work owns it): no wordmark is drawn here. The other titles are bitmap text, as the panels' are.
     const welcome = step.id === 'welcome';
-    const title = welcome ? document.createElement('h2') : this.bitmap('h2', step.title, step.title);
+    const title = welcome ? document.createElement('h2') : this.bitmap('h2', step.title, step.title, 2 * this.px);
     if (welcome) { title.className = 'plain'; title.textContent = step.title; }
     title.id = 'tour-title';
     const logo = document.createElement('div');
     logo.className = 'tour-logo';
     const words = document.createElement('div');
     words.id = 'tour-text';
-    for (const t of step.text) {
+    step.text.forEach((t, i) => {
       const p = document.createElement('p');
       p.textContent = t;
       words.append(p);
-    }
+      if (welcome && i === 0) words.append(this.tiles()); // after its one line: the glyphs, in pictures
+    });
+    // Skip, quiet, then Back and the big filled Next (Finish on the last card): Tab still goes skip, back, next.
     const actions = document.createElement('div');
     actions.className = 'actions';
-    const back = this.button('back', 'back', 'Back: the previous step', () => this.on.back());
+    const skip = this.button('skip', 'skip tour', 'Skip the tour', () => this.on.skip());
+    skip.classList.add('quiet');
+    const back = this.button('back', '< back', 'Back: the previous step', () => this.on.back());
     back.disabled = index === 0;
     const last = index === count - 1;
-    actions.append(back, this.button('next', last ? 'finish' : 'next', last ? 'Finish the tour' : 'Next step', () => this.on.next()));
+    actions.append(skip, back, this.filled('next', last ? 'finish' : 'next >', last ? 'Finish the tour' : 'Next step', () => this.on.next()));
     this.root.replaceChildren(...(welcome ? [top, logo, title, words, actions] : [top, title, words, actions]));
     for (const e of this.root.querySelectorAll<HTMLElement>('.bitmap-host')) paintBitmap(e, this.dpr);
     // a rescale rebuilds the card: the keyboard stays on the same button

@@ -196,6 +196,12 @@ Files that usually change in the same commit (R9, #211; the human picked option 
 - **Missing-pair flag:** a flat teal 12×6 glyph, a filled `#00bc9c` dot linked to an empty `#00ffd5` ring (the pair's missing half), 2 px beside the flagged file's body at mid height, on the side with room for its text. It's an alert, so it's **always visible**, focused or not; its two lines of text ("<file>" / "usually changes with <file>") show while its pair is in focus, for at most 3 flags, strongest first, with the rest as one "+N more" line. Recent changes only (the human, 2026-11-23): a strong partner (3 or more shared commits) changed in the last 10 commits and the file didn't; an older skip is settled. It clears when a later change touches the file, or when the file is charted.
 - **Test pairs:** a file paired with its own test gets no line to the moon. The moon gets a 1 px teal tick (2 px tall, 1 px above it), and the planet's flag says "tests usually change with this".
 
+### File highlight
+Opening one file (a directory-view row, the review card's diff, a start-here file, a connections row) lights that file's own area of its planet: its territory, the surface cells the fog shares out to it. The area is drawn in one flat band of starlight lavender `#9a90e0` (`world.stars[1]`, the constellations' bead tail), never depth-faded. It's a HUD mark over the ground and its cloud shadows, and as an x-ray over the clouds and haze above it, so fog never hides where the file is. The file's continent's other files' ground is drawn one light band lighter as context, under its clouds. The light shows only while its planet is in focus, and clears with a new focus, another file or the closing of its diff. It's constant, never pulsing, and never teal, which stays for events. It's display only: fog levels never change with it (human, 2026-12-03).
+
+### Hover
+Hovering anything clickable (a planet, the star, a drone, debris, the crew ship or a porthole, an edge arrow) shows four 2 px bracket corners round its screen box, in the UI ink (`world.cloud[3]`), in the internal target. They're static and never teal. A small tooltip in the UI font says what it is and what a click does (human, 2026-12-03).
+
 ## 7. Motion
 
 - **Loop lock:** every layer except the planets' orbits completes a whole number of cycles per loop. The default loop is **48 s** (human, 2026-11-19, #174; it was 24 s, so every looped layer now runs at half that rate, with the same turns per loop and so the same ratios):
@@ -273,6 +279,8 @@ Files that usually change in the same commit (R9, #211; the human picked option 
 | Astronaut | Chibi SDF, 4:3 screen visor, ApprenticeHack V2 eyes, BLK 36 |
 | Code layer | Filter-style glyphs; planet artefacts adopted as a toggle |
 | Labels and UI | Bitmap pixel font at native resolution, outside the pixel pass; an opt-in reading font (OpenDyslexic or system sans-serif) for UI text, default bitmap (human, 2026-12-02) |
+| File highlight | the opened file's area in flat starlight lavender over its fog (an x-ray), its continent one band lighter; focus only; never teal (§6) |
+| Hover | 2 px ink bracket corners and a tooltip on anything clickable; static (§6) |
 | Constellations | Option B "signal" (#211): focus only; a dim 2 px rail with 1–3 beads by strength in the starfield's colours, only over empty space, 1 px clear of everything; 0.7 s draw-in, at once under reduced motion; edge arrows; the teal missing-pair flag, always visible (§6 "Constellations") |
 
 **Not designed yet:** per-agent drones (the base drone D-final is picked on `feature/drone-lab`), captain's log beacons, the suspicious-silence flag, many moons at a glance, warp transitions, and the label/UI layout.

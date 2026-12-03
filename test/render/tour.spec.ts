@@ -28,7 +28,7 @@ const index = JSON.parse(readFileSync(join(DATA, 'showcase.manifest.json'), 'utf
 const baked = <T>(file: string): T => JSON.parse(readFileSync(join(DATA, file), 'utf8')) as T;
 const item = async <T>(map: Record<string, string>, id: string, missing: T): Promise<T> => (map[id] ? baked<T>(map[id]!) : missing);
 /** The HUD's controls: none may ever be under the card. */
-const CONTROLS = ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle']; // reduce motion is in the accessibility settings
+const CONTROLS = ['#settings-open', '#tree-toggle', '#help-toggle', '#uncharted', '#counts', '#keys-toggle']; // reduce motion and the pixel size are in the accessibility settings; map chrome C adds the corner block, chips and keys
 /** The panels: none may be under the card while it's open either. */
 const PANELS = ['#panel', '#drone-panel', '#crew-panel', '#debris-panel', '#tree', '#connections'];
 
@@ -120,7 +120,7 @@ test.describe('the first-run tour', () => {
       if (last) break;
       await expect.poll(() => title(page), STEP).not.toBe(t);
     }
-    expect(seen).toEqual(['welcome aboard, captain', 'fog of war', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
+    expect(seen).toEqual(['welcome aboard, captain', 'unknown fog', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
     await expect(page.locator('#tour')).toBeHidden();
     expect(await focusIn(page)).toBe('view'); // back to the map, where it was before the tour
     await expect(page.locator('#status')).toHaveText('tour finished');
@@ -149,7 +149,7 @@ test.describe('the first-run tour', () => {
     expect(await focusIn(page)).toMatch(/^tour:/);
     expect(await title(page)).toBe('welcome aboard, captain');
     await page.keyboard.press('Enter'); // on to the fog card
-    await expect.poll(() => title(page), STEP).toBe('fog of war');
+    await expect.poll(() => title(page), STEP).toBe('unknown fog');
     await page.keyboard.press('Escape');
     await expect(page.locator('#tour')).toBeHidden();
     expect(await focusIn(page)).toBe('view');
@@ -162,7 +162,7 @@ test.describe('the first-run tour', () => {
     await page.keyboard.press('Enter');
     const help = page.locator('#help-panel');
     await expect(help).toBeVisible();
-    await expect(help).toContainText('fog of war');
+    await expect(help).toContainText('unknown fog');
     await expect(help).toContainText('debris');
     await expect(page.locator('#help-toggle')).toHaveAttribute('aria-expanded', 'true');
     expect(await focusIn(page)).not.toBe('view');
@@ -182,7 +182,7 @@ test.describe('the first-run tour', () => {
     await page.goto(server.url);
     await expect(page.locator('#tour')).toBeVisible({ timeout: 60_000 });
     await page.keyboard.press('Enter'); // the fog card focuses a planet
-    await expect.poll(() => title(page), STEP).toBe('fog of war');
+    await expect.poll(() => title(page), STEP).toBe('unknown fog');
     await expect(page.locator('#status')).toContainText('focused', STEP);
     await page.waitForTimeout(300);
     const a = await page.locator('#view').screenshot();

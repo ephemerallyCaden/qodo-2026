@@ -20,6 +20,7 @@ import { seatCrew } from '../../web/src/crew/select.js';
 import { orbitPoint, planDebris, shellPoints, withDebrisHomes } from '../../web/src/debris/place.js';
 import { drawables } from '../../web/src/debris/select.js';
 import { planetCentre, systemModel } from '../../web/src/model/system.js';
+import { nextFile } from '../../web/src/ui/next-file.js';
 import { buildShip } from '../../web/src/render/ship-spec.js';
 import { palette } from '../../src/core/palette.js';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
@@ -27,6 +28,8 @@ import { WORDMARK } from '../../web/src/demo/wordmark.js';
 import { coverage, type Frame } from './frame.js';
 import { decodeScreenshot as screenshotPixels } from './png.js';
 import { BLANK, OVERVIEW } from './thresholds.js';
+import { seedPixelFont } from './demo-font.js';
+import { dialog, openSettings, tab } from './settings-helpers.js';
 
 const ORIGIN = 'http://demo.commet.test';
 const SITE = join(ROOT, DEMO_DIST);
@@ -59,7 +62,7 @@ function reviewable(): { index: number; path: string; dirId: string; file: Unsee
 interface Visit { page: Page; offsite: string[]; requests: { method: string; path: string }[]; errors: string[] }
 
 /** Opens the site at its base path. Records every request, refuses any off the site's own origin, and collects page and console errors (a CSP refusal is one). */
-async function visit(page: Page, opts: { missing?: readonly string[] } = {}): Promise<Visit> {
+async function visit(page: Page, opts: { missing?: readonly string[]; fresh?: boolean } = {}): Promise<Visit> {
   const v: Visit = { page, offsite: [], requests: [], errors: [] };
   page.on('pageerror', (e) => v.errors.push(`page error: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') v.errors.push(`console.error: ${m.text()}`); });
@@ -75,6 +78,8 @@ async function visit(page: Page, opts: { missing?: readonly string[] } = {}): Pr
     if (!file.startsWith(SITE + sep) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
     return route.fulfill({ contentType: MIME[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
   });
+  // the demo starts in plain; these specs test the bitmap font and the title's grid, so they seed pixel unless `fresh`
+  if (!opts.fresh) await seedPixelFont(page);
   await page.goto(`${ORIGIN}${DEFAULT_BASE}`);
   return v;
 }
@@ -97,17 +102,17 @@ const TITLE_COLOURS = [...new Set<string>([...Object.values(UI_COLOURS), palette
   palette.world.ice[0], palette.world.ice[1], palette.world.ice[2], palette.world.ice[4], ...palette.world.stars])];
 
 /**
- * The title's pixel layer cell by cell of the view's grid, round the wordmark's, DEMO's and Play's slots (title-logo
- * W1 W4): per part, how many cells hold more than one colour and which inked ones are off the palette.
+ * The title's pixel layer cell by cell of the view's grid, round the wordmark's, Play's, DEMO's and the settings button's
+ * slots (title-logo W1 W4): per part, how many cells hold more than one colour and which inked ones are off the palette.
  */
-function titleCells(page: Page) {
-  return page.evaluate(({ allowed }) => {
+function titleCells(page: Page, ids: readonly string[] = ['demo-name', 'demo-play', 'demo-label', 'demo-settings']) {
+  return page.evaluate(({ allowed, ids }) => {
     const view = document.getElementById('view') as HTMLCanvasElement, layer = document.getElementById('title-pixels') as HTMLCanvasElement;
     const vr = view.getBoundingClientRect(), lr = layer.getBoundingClientRect(), k = view.width / 320;
     const d = layer.getContext('2d')!.getImageData(0, 0, layer.width, layer.height).data;
     const hex = (i: number) => `#${[0, 1, 2].map((c) => d[i + c]!.toString(16).padStart(2, '0')).join('')}`;
     const parts: Record<string, { cells: number; mixed: number; ink: number; off: string[] }> = {};
-    for (const id of ['demo-name', 'demo-label', 'demo-play']) {
+    for (const id of ids) {
       const s = document.querySelector(`#${id} .title-slot`)!.getBoundingClientRect();
       // the slot's box and one internal pixel round it, in whole cells of the view's grid
       const x0 = Math.max(0, (Math.floor((s.left - lr.left) / k) - 1) * k), y0 = Math.max(0, (Math.floor((s.top - lr.top) / k) - 1) * k);
@@ -125,21 +130,24 @@ function titleCells(page: Page) {
       }
       parts[id] = p;
     }
-    const card = document.querySelector('#demo-title .card') as HTMLElement;
-    return { k, aligned: lr.left === vr.left && lr.top === vr.top && layer.width === view.width && layer.height === view.height, parts, scrollTop: card.scrollTop };
-  }, { allowed: TITLE_COLOURS });
+    const hero = document.querySelector('#demo-title .hero') as HTMLElement;
+    return { k, aligned: lr.left === vr.left && lr.top === vr.top && layer.width === view.width && layer.height === view.height, parts, scrollTop: hero.scrollTop };
+  }, { allowed: TITLE_COLOURS, ids });
 }
 
 /**
- * The title card's accessibility settings control is on Play's row, to its right, so it adds no line to the card, and
- * Tab goes straight from Play to it, by its own name (title-logo W2, accessibility settings S2).
+ * The hero (variation A, 2026-12-03): the pitch over Play, the widest line, then the small row under Play, DEMO and
+ * to its right the settings button, by its own name "accessibility settings" (S2); Tab goes straight from Play to it.
  */
-async function settingsBesidePlay(page: Page): Promise<void> {
+async function settingsUnderPlay(page: Page): Promise<void> {
   const play = page.locator('#demo-play'), settings = page.getByRole('button', { name: 'accessibility settings', exact: true });
-  const [p, s] = [(await play.boundingBox())!, (await settings.boundingBox())!];
-  expect(s.x, 'the settings control is to Play\'s right').toBeGreaterThan(p.x + p.width);
-  expect(s.y, 'on Play\'s row').toBeGreaterThanOrEqual(p.y);
-  expect(s.y + s.height, 'on Play\'s row').toBeLessThanOrEqual(p.y + p.height);
+  const [p, s, d, t] = [(await play.boundingBox())!, (await settings.boundingBox())!, (await page.locator('#demo-label').boundingBox())!,
+    (await page.locator('#demo-pitch').boundingBox())!];
+  expect(t.y + t.height, 'the pitch is over Play').toBeLessThanOrEqual(p.y);
+  expect(d.y, 'DEMO is under Play').toBeGreaterThanOrEqual(p.y + p.height);
+  expect(s.y, 'the settings button is under Play').toBeGreaterThanOrEqual(p.y + p.height);
+  expect(s.x, 'to DEMO\'s right, on its row').toBeGreaterThan(d.x + d.width);
+  expect(Math.abs((s.y + s.height / 2) - (d.y + d.height / 2)), 'on DEMO\'s row').toBeLessThanOrEqual(2);
   await play.focus();
   await page.keyboard.press('Tab');
   await expect(settings, 'next after Play by Tab').toBeFocused();
@@ -215,6 +223,26 @@ test.describe('demo site', () => {
     expect(icon).toContain(`fill="${palette.world.ice[4]}"`);
   });
 
+  test('a first visit reads in the plain font, its settings say so, and the wordmark stays pixels on the grid (the human, 2026-12-03)', async ({ page }) => {
+    const v = await visit(page, { fresh: true }); // no record: the demo's own default (DEMO_PREFS), never the product's pixel
+    await expect(page.locator('html')).toHaveAttribute('data-font', 'plain');
+    await expect(page.locator('#demo-label')).toHaveText('DEMO: invented data'); // the Checkly journey's check, in plain
+    await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeFocused();
+    expect(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontFamily), 'the title\'s words in the system sans').toMatch(/^system-ui,/);
+    expect(await page.locator('#demo-title .bitmap-host:not(.logo) :is(canvas, .sr, .title-slot)').count(), 'no bitmap text, no second copy').toBe(0);
+    await page.waitForFunction(() => (document.getElementById('view') as HTMLCanvasElement | null)?.width === 1280);
+    const r = await titleCells(page, ['demo-name']);
+    expect(r.k).toBe(4);
+    expect(r.parts['demo-name']!.mixed, 'the wordmark: every grid cell one colour').toBe(0);
+    expect(r.parts['demo-name']!.off, 'the wordmark: palette colours only').toEqual([]);
+    expect(r.parts['demo-name']!.ink, 'the wordmark is drawn').toBeGreaterThan(200);
+    await openSettings(page);
+    await tab(page, 'Reading');
+    await expect(dialog(page).getByRole('radio', { name: 'Plain', exact: true }), 'the dialog shows plain').toBeChecked();
+    expect(v.offsite).toEqual([]);
+    expect(v.errors).toEqual([]);
+  });
+
   test('opens on the title screen, frozen, with the DEMO label and Play', async ({ page }) => {
     const v = await visit(page);
     await expect(page.locator('#demo-title')).toBeVisible();
@@ -245,32 +273,36 @@ test.describe('demo site', () => {
     expect(await page.locator('#demo-title .bitmap-host:not(.logo) :is(canvas, .sr)').count(), 'no bitmap and no screen-reader copy').toBe(0);
     // the wordmark is a logo: pixels in every font (title.ts, title-logo W3), named Commet
     expect(await page.locator('#demo-name .title-slot').count()).toBe(1);
-    expect(await page.locator('#demo-title canvas').evaluateAll((cs) => cs.map((c) => c.id))).toEqual(['title-pixels']);
+    expect(await page.locator('#demo-title canvas').evaluateAll((cs) => cs.map((c) => c.id))).toEqual(['title-panel', 'title-pixels']);
     await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
     expect(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
-    // the card fits 1280×720 in OpenDyslexic too, its spacing in internal pixels (title-logo W2; about 7 px to spare),
-    // measured once the font is in (until then the fallback font's lines are taller)
+    // the hero fits 1280×720 in OpenDyslexic too, its spacing in internal pixels (title-logo W2), measured once the
+    // font is in (until then the fallback font's lines are taller)
     await page.waitForFunction(() => document.fonts.check('12px OpenDyslexic'), null, { timeout: 30_000 });
-    await expect.poll(() => page.$eval('#demo-title .card', (c) => c.scrollHeight - c.clientHeight), { timeout: 15_000 }).toBeLessThanOrEqual(0);
-    await settingsBesidePlay(page); // the settings control shares Play's row in the font too
-    expect(await page.$eval('#demo-title .fine', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
-    await expect(page.locator('#demo-title .fine').first()).toContainText('nothing you do leaves it'); // R10: true with the remembered font
+    await expect.poll(() => page.$eval('#demo-title .hero', (c) => c.scrollHeight - c.clientHeight), { timeout: 15_000 }).toBeLessThanOrEqual(0);
+    await settingsUnderPlay(page); // the same layout in the font
+    // big text in the font as well: the pitch at least 22 px, Play 28 (FONT_HEIGHT × data-px); settings shows its short word
+    expect(parseFloat(await page.$eval('#demo-pitch', (e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(22);
+    expect(parseFloat(await page.$eval('#demo-play', (e) => getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(28);
+    await expect(page.locator('#demo-settings')).toHaveText('settings');
     await page.evaluate(() => document.fonts.ready);
     expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic'))).toBe(true);
     await play(v);
     await expect(page.locator('#demo-badge')).toContainText('Demo: invented data');
-    // a control shows its short words and keeps its full name; other text is its name, once
-    expect(await page.locator('#demo-badge :is(canvas, .sr)').count()).toBe(0);
-    await expect(page.locator('#demo-legend-toggle')).toHaveText('legend');
-    await expect(page.getByRole('button', { name: 'Legend', exact: true })).toHaveCount(1);
+    // other text is its name, once; the badge's keys button and source link are pictures, named in DOM text (map chrome C)
+    expect(await page.locator('#demo-badge :is(canvas.bitmap, .bitmap-host .sr)').count()).toBe(0);
+    await expect(page.getByRole('button', { name: 'Keys on the map', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Source on GitHub', exact: true })).toHaveCount(1);
     // the first-run tour's card and the help panel (onboarding O4-O7) follow the font too
     await expect(page.locator('#tour-title')).toContainText('welcome aboard, captain');
     expect(await page.$eval('#tour #tour-text', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
-    expect(await page.locator('#tour :is(canvas, .sr)').count(), 'the tour card in the font: no bitmap, no second copy').toBe(0);
+    // the welcome card's tiles are the legend's pictures (canvas.icon, map chrome C), not text
+    expect(await page.locator('#tour :is(canvas:not(.icon), .sr)').count(), 'the tour card in the font: no bitmap, no second copy').toBe(0);
+    await expect(page.getByRole('button', { name: 'Next step', exact: true })).toHaveText('next >');
     await expect(page.getByRole('button', { name: 'Skip the tour', exact: true })).toHaveText('skip tour');
     await page.keyboard.press('Escape');
     await expect(page.locator('#tour')).toBeHidden();
-    await page.locator('#demo-legend-toggle').click();
+    await page.locator('#help-toggle').click(); // the one help entry point (map chrome C: the badge's legend button is merged into it)
     await expect(page.locator('#help-panel h2')).toHaveText('How to read the map');
     expect(await page.$eval('#help-panel dd', (e) => getComputedStyle(e).fontFamily)).toMatch(/^"?OpenDyslexic"?,/);
     expect(await page.locator('#help-panel :is(canvas.bitmap, .sr)').count()).toBe(0);
@@ -281,41 +313,46 @@ test.describe('demo site', () => {
     expect(v.errors).toEqual([]);
   });
 
-  // The title card on the view's grid (title-logo W1 W2 W4 W5): concept E's wordmark, DEMO and Play are painted into
-  // one layer the size of the view canvas, at internal-pixel places; the pitch at the labels' (finer) scale.
-  // 960×540 takes whichever lockup the rule picks: its stacked card is 1 px too tall in pixel mode here (507 in 506), so
-  // it's side by side with 56 px to spare, and a line less of text on another machine's fonts could make it stacked; it
-  // fits either way.
-  for (const [w, h, k, lockup, fits] of [[1280, 720, 4, 'stacked', true], [960, 540, 3, null, true], [640, 360, 2, 'side', false]] as const) {
+  // The title on the view's grid (title-logo W1 W2 W4 W5): concept E's wordmark, Play, DEMO and settings are painted
+  // into one layer the size of the view canvas, at internal-pixel places; the pitch at its own (finer) scale. Since
+  // variation A (2026-12-03) the hero has no DOM prose, so in pixel mode its height is the same on every machine, and
+  // it fits stacked with no scroll at all three sizes (640×360 was side by side and scrolled under the old card's text).
+  // Play is drawn at least 28 px a line and the pitch 22 (FONT_HEIGHT font pixels), Play in whole grid steps: ×2k at
+  // 1280 and 960, ×3k at 640.
+  for (const [w, h, k, play, pitch] of [[1280, 720, 4, 8, 4], [960, 540, 3, 6, 4], [640, 360, 2, 6, 4]] as const) {
+    const lockup = 'stacked';
     test.describe(`the title at ${w}×${h}`, () => {
       test.use({ viewport: { width: w, height: h } });
-      test(`sits on the view's ×${k} grid in palette colours, ${lockup ?? 'by the rule'}, the card at its top${fits ? ' with no scroll' : ''} (title-logo W1 W2 W4 W5)`, async ({ page }) => {
+      test(`sits on the view's ×${k} grid in palette colours, ${lockup}, the hero at its top with no scroll, Play and the pitch big (title-logo W1 W2 W4 W5)`, async ({ page }) => {
         const v = await visit(page);
         await page.waitForFunction((w) => (document.getElementById('view') as HTMLCanvasElement | null)?.width === w, w);
         await page.evaluate(() => document.fonts.ready);
-        if (lockup) await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', lockup);
+        await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', lockup);
         const fit = await page.evaluate(() => {
-          const card = document.querySelector('#demo-title .card') as HTMLElement;
-          return { lockup: document.getElementById('demo-name')!.dataset['lockup'], content: card.scrollHeight, room: card.clientHeight };
+          const hero = document.querySelector('#demo-title .hero') as HTMLElement;
+          const slot = (id: string) => document.querySelector(`#${id} .title-slot`)!.getBoundingClientRect().height;
+          return { lockup: document.getElementById('demo-name')!.dataset['lockup'], content: hero.scrollHeight, room: hero.clientHeight,
+            play: slot('demo-play'), pitch: slot('demo-pitch') };
         });
-        // the rule (W2): stacked when it fits; side by side only where stacked, taller by the lockups' difference, would scroll
-        const taller = ((WORDMARK.stacked.h - WORDMARK.side.h) * k);
-        if (fit.lockup === 'side' && w > 640) expect(fit.content + taller, 'side by side only where stacked would scroll').toBeGreaterThan(fit.room);
-        if (fits) expect(fit.content, 'the card fits the window in pixel mode (no scroll)').toBeLessThanOrEqual(fit.room);
+        // a slot is FONT_HEIGHT + 2 font pixels tall (wordmark.ts textMark)
+        expect([fit.play / 8, fit.pitch / 8], 'Play and the pitch, CSS px a font pixel').toEqual([play, pitch]);
+        expect(fit.content, 'the hero fits the window in pixel mode (no scroll)').toBeLessThanOrEqual(fit.room);
         await expect(page.getByRole('heading', { name: 'Commet', exact: true })).toHaveCount(1);
         await expect(page.locator('#demo-label')).toHaveText('DEMO: invented data'); // the Checkly journey's check, in pixel mode
         await expect(page.getByRole('button', { name: 'Play' })).toBeFocused();
         const r = await titleCells(page);
         expect(r.k).toBe(k);
         expect(r.aligned, 'the layer is the view canvas, pixel for pixel').toBe(true);
-        expect(r.scrollTop, 'the card opens at its top (W5)').toBe(0);
+        expect(r.scrollTop, 'the hero opens at its top (W5)').toBe(0);
         for (const [id, p] of Object.entries(r.parts)) {
           expect(p.mixed, `${id}: every grid cell one colour`).toBe(0);
           expect(p.off, `${id}: palette colours only`).toEqual([]);
         }
         expect(r.parts['demo-name']!.ink, 'the wordmark is drawn').toBeGreaterThan(200);
         expect(r.parts['demo-label']!.ink, 'DEMO is drawn').toBeGreaterThan(20);
-        await settingsBesidePlay(page);
+        expect(r.parts['demo-play']!.ink, 'Play\'s words are drawn').toBeGreaterThan(20);
+        expect(r.parts['demo-settings']!.ink, 'settings is drawn').toBeGreaterThan(20);
+        await settingsUnderPlay(page);
         expect(v.offsite).toEqual([]);
         expect(v.errors).toEqual([]);
       });
@@ -324,19 +361,25 @@ test.describe('demo site', () => {
 
   test.describe('the title at 1100×660', () => {
     test.use({ viewport: { width: 1100, height: 660 } });
-    test('chooses its lockup again when the card\'s text grows (title-logo W2: text size, reading font)', async ({ page }) => {
+    test('chooses its lockup again when a part of the hero grows (title-logo W2: text size, reading font)', async ({ page }) => {
       const v = await visit(page);
       await page.waitForFunction(() => (document.getElementById('view') as HTMLCanvasElement | null)?.width === 960);
-      await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked'); // ×3, and the stacked card fits
-      // larger text, as the 200% text size makes it (24 px): the stacked card would scroll, so side by side. At 17 px it
-      // depended on the machine's monospace font: on CI's the card's text wrapped less and the stacked card still fit,
-      // which the rule rightly kept stacked (PR #305 CI).
-      await page.evaluate(() => { for (const e of document.querySelectorAll<HTMLElement>('#demo-title .lede, #demo-title .fine')) e.style.fontSize = '24px'; });
+      await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked'); // ×3, and the stacked hero fits
+      // How much taller the hero must get to scroll stacked but fit side by side: past its room (its column, the
+      // window's height) by half the lockups' difference (×3), so either lockup misses its edge by about 28 px.
+      // Measured, as the hero is as tall as its content.
+      const over = await page.evaluate((taller) => {
+        const hero = document.querySelector('#demo-title .hero') as HTMLElement;
+        return hero.parentElement!.clientHeight - hero.scrollHeight + taller / 2;
+      }, (WORDMARK.stacked.h - WORDMARK.side.h) * 3);
+      expect(over, 'the stacked hero fits with room to spare').toBeGreaterThan(0);
+      // a part of the hero growing (as text in a reading font at 200% would): the stacked hero would scroll, so side by side
+      await page.evaluate((over) => { const p = document.getElementById('demo-pitch')!; p.style.minHeight = `${p.offsetHeight + over}px`; }, over);
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'side');
-      await page.evaluate(() => { for (const e of document.querySelectorAll<HTMLElement>('#demo-title .lede, #demo-title .fine')) e.style.fontSize = ''; });
+      await page.evaluate(() => { document.getElementById('demo-pitch')!.style.minHeight = ''; });
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked');
-      // a part added to the card later (an accessibility settings link) is watched as well
-      await page.evaluate(() => { const p = document.createElement('p'); p.id = 'added'; p.style.height = '200px'; p.style.margin = '0'; p.style.flexShrink = '0'; /* as tall as text would be: the card's flex column doesn't shrink it */ document.querySelector('#demo-title .card')!.append(p); });
+      // a part added to the hero later is watched as well (its height less the flex gap it adds, 4 internal px)
+      await page.evaluate((over) => { const p = document.createElement('p'); p.id = 'added'; p.style.height = `${over - 12}px`; p.style.margin = '0'; p.style.flexShrink = '0'; /* as tall as text would be: the hero's flex column doesn't shrink it */ document.querySelector('#demo-title .hero')!.append(p); }, over);
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'side');
       await page.evaluate(() => { document.getElementById('added')!.remove(); });
       await expect(page.locator('#demo-name')).toHaveAttribute('data-lockup', 'stacked');
@@ -344,7 +387,7 @@ test.describe('demo site', () => {
     });
   });
 
-  // A window tall enough for the card at 200% text with no scroll (×4, as at 1280×720), so every slot is in view.
+  // A window tall enough for the hero at 200% text with no scroll (×4, as at 1280×720), so every slot is in view.
   test.describe('the title at 1280×1080', () => {
     test.use({ viewport: { width: 1280, height: 1080 } });
     test('text size grows the card\'s text, DEMO and Play by whole steps of the view\'s grid, and never the wordmark (title-logo W3 W4, accessibility settings S5)', async ({ page }) => {
@@ -358,7 +401,7 @@ test.describe('demo site', () => {
         });
       };
       const at100 = await slots();
-      await page.evaluate(() => localStorage.setItem('commet.prefs', JSON.stringify({ v: 1, textSize: '200' })));
+      await page.evaluate(() => localStorage.setItem('commet.prefs', JSON.stringify({ v: 1, font: 'pixel', textSize: '200' })));
       await page.reload();
       const at200 = await slots();
       expect(await page.evaluate(() => document.documentElement.dataset['textSize'])).toBe('200');
@@ -370,7 +413,7 @@ test.describe('demo site', () => {
         expect(p.mixed, `${id}: every grid cell one colour at 200%`).toBe(0);
         expect(p.off, `${id}: palette colours only`).toEqual([]);
       }
-      await settingsBesidePlay(page);
+      await settingsUnderPlay(page);
       expect(v.errors).toEqual([]);
     });
   });
@@ -386,12 +429,12 @@ test.describe('demo site', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('#tour')).toBeHidden();
     await expect(page.locator('#view')).toBeFocused();
-    // the legend is one click away on the badge
+    // the legend is one click away on the HUD's help button, its one entry point (map chrome C)
     const legend = page.locator('#help-panel');
     await expect(legend).toBeHidden();
-    await page.locator('#demo-legend-toggle').click();
+    await page.locator('#help-toggle').click();
     await expect(legend).toBeVisible();
-    await expect(legend).toContainText('fog of war');
+    await expect(legend).toContainText('unknown fog');
     await page.keyboard.press('Escape');
     await expect(legend).toBeHidden();
     await expect(page.locator('#view')).toBeFocused();
@@ -403,6 +446,41 @@ test.describe('demo site', () => {
     expect(v.offsite).toEqual([]);
     expect(v.requests.filter((r) => r.method !== 'GET')).toEqual([]);
     expect(v.requests.filter((r) => !r.path.startsWith(DEFAULT_BASE))).toEqual([]);
+    expect(v.errors).toEqual([]);
+  });
+
+  test('the review panel is closed after Play and after Esc, the tour\'s Next is the one filled button, and "review next file" opens the next file\'s diff (map chrome C)', async ({ page }) => {
+    const v = await visit(page);
+    await play(v);
+    const bg = (sel: string) => page.locator(sel).evaluate((e) => getComputedStyle(e).backgroundColor);
+    const rgb = (hex: string) => `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')})`;
+    // after Play: the tour's card, and nothing over the star; the call to action is an outline while the card shows
+    await expect(page.locator('#panel')).toBeHidden();
+    await expect(page.locator('#uncharted')).toHaveClass(/touring/);
+    expect(await bg('#review-next'), 'outlined during the tour').toBe(rgb(UI_COLOURS.space));
+    expect(await bg('#tour [data-key="next"]'), 'the tour\'s Next, filled').toBe(rgb(UI_COLOURS.accent));
+    const fog = baked<FogView>('/api/fog')!, layout = bakedLayout();
+    const t = fog.planets.reduce((a, p) => ({ fogged: a.fogged + p.fogged, total: a.total + p.total }), { fogged: fog.star.fogged, total: fog.star.total });
+    await expect(page.locator('#review-open')).toContainText(`${t.fogged} of ${t.total} files under cloud`); // the view's own fog, said
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#tour')).toBeHidden();
+    await expect(page.locator('#panel'), 'still closed once the tour is skipped').toBeHidden();
+    await expect(page.locator('#uncharted')).not.toHaveClass(/touring/);
+    expect(await bg('#review-next'), 'filled once the card is gone').toBe(rgb(UI_COLOURS.accent));
+    await page.locator('#view').press('Escape'); // free flight on the star again: it stays closed
+    await expect(page.locator('#panel')).toBeHidden();
+    // "review next file": the next file to read (next-file.ts, from the same fog), on its body, its diff open
+    const next = nextFile(fog, systemModel(layout), null)!;
+    expect(next.state, 'the showcase has a fogged file to read first').toBe('fogged');
+    await page.locator('#review-next').click();
+    const panel = page.locator('#panel');
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('h2 .sr')).toHaveText(next.home === null ? 'the star: root files and unmatched tests' : layout.planets.find((p) => p.dirId === next.home)!.path);
+    await expect(panel.locator('pre.diff')).toBeVisible();
+    // the diff is that file's: the card's title names it (its full path is the title's name). Not #status: opening a
+    // whole diff marks it read, and the fog change that brings ("charted 1 file") can replace the diff's line there.
+    await expect(panel.locator('h3 .sr')).toHaveText(next.path!);
+    expect(v.offsite).toEqual([]);
     expect(v.errors).toEqual([]);
   });
 
@@ -420,7 +498,7 @@ test.describe('demo site', () => {
       if (!c) return ['no card'];
       const win = page.viewportSize()!;
       const out = c.x < 0 || c.y < 0 || c.x + c.w > win.width || c.y + c.h > win.height ? ['outside the window'] : [];
-      for (const sel of ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle', '#demo-badge', '#panel', '#drone-panel', '#crew-panel', '#debris-panel']) {
+      for (const sel of ['#settings-open', '#tree-toggle', '#help-toggle', '#uncharted', '#counts', '#demo-badge', '#panel', '#drone-panel', '#crew-panel', '#debris-panel']) {
         const b = await box(sel);
         if (b && Math.min(c.x + c.w, b.x + b.w) > Math.max(c.x, b.x) && Math.min(c.y + c.h, b.y + b.h) > Math.max(c.y, b.y)) out.push(`covers ${sel}`);
       }
@@ -437,7 +515,7 @@ test.describe('demo site', () => {
       if (last) break;
       await expect(page.locator('#tour-title')).not.toHaveText(t, { timeout: 30_000 }); // a few drawn frames on a loaded machine
     }
-    expect(titles).toEqual(['welcome aboard, captain', 'fog of war', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
+    expect(titles).toEqual(['welcome aboard, captain', 'unknown fog', 'drones', 'the crew', 'space debris', 'clearing the fog', 'start here']);
     await expect(page.locator('#tour')).toBeHidden();
     await expect(page.locator('#view')).toBeFocused();
     // the visit's "seen" is in memory: nothing was sent, and a new visit shows it again
@@ -546,10 +624,11 @@ test.describe('demo site', () => {
     for (let i = 0; i <= index; i++) await page.locator('#view').press(']');
     const panel = page.locator('#panel');
     await panel.locator(`button[data-key="file:${rec.fileId}"]`).click();
+    await panel.locator('details.card-more > summary').click(); // behind the card's details row (the panels redesign)
     await panel.locator('button[data-key="chain"]').click();
     const box = page.locator('#chain');
     await expect(box).toContainText(`The flow is at ${rec.chain.start.symbol} in ${rec.path}.`, { timeout: 15_000 });
-    await expect(box.locator('.top .tag')).toHaveText('recorded'); // the public demo says it's a recorded chain (Qodo 1ccece1b)
+    await expect(box.locator('.card-kick .tag')).toHaveText('recorded'); // the public demo says it's a recorded chain (Qodo 1ccece1b)
     // the next hop's file, opened in the directory view, answers it
     const next = rec.chain.hops[0]!.path.split('/');
     await page.click('#tree-toggle');
@@ -607,7 +686,7 @@ test.describe('demo site', () => {
     const v = await visit(page);
     await play(v);
     await page.keyboard.press('Escape'); // the tour
-    await page.locator('#demo-legend-toggle').click();
+    await page.locator('#help-toggle').click(); // the one help entry point (map chrome C merged the badge's legend button into it)
     const legend = page.locator('#help-panel');
     const close = legend.locator('[data-key="close"]');
     await expect(close).toBeFocused();

@@ -297,7 +297,7 @@ Source of truth: `docs/design/art-direction.md`. These rules summarise it and ch
   - World colours (planets, clouds, rings, space, stars) come from the v2 ramps (`V2_PLANET_RAMPS`).
   - Crew colours come from BLK 36 (`mapPalette('blk-36')`), used exactly and never retuned.
   - The only accent is [OIII] teal (`#004538` `#007c66` `#00bc9c` `#00ffd5`), used for code-layer events only and on under 10% of the frame's pixels.
-  - Rings and clouds use only their planet family's colours, never pink, violet or yellow.
+  - Rings and clouds use only their planet family's colours, never pink, violet or yellow. **Exception:** where an opened file is lit (art direction §6 "File highlight"), the x-ray draws its starlight lavender over that file's cloud and haze pixels (human, 2026-12-03).
   - Nothing is pure black: no `#000000`, `0x000000`, `rgb(0, 0, 0)` or `black`, including `setClearColor`, `scene.background` and the page background; space is `#0d0b16`.
   - Code-layer glitch cells only reuse the colour they cover (a darker or lighter step, inverted lightness, a channel slip, a posterise), and the only colour they may add is teal.
   - **Exception:** lava glow is unlit, but its colours still come from the v2 lava ramp.

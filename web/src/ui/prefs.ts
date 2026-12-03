@@ -61,6 +61,24 @@ const clickOnly: Spec<boolean> = {
   apply: (v) => { if (v) document.documentElement.dataset['clickOnly'] = ''; else delete document.documentElement.dataset['clickOnly']; },
 };
 
+/**
+ * The side card's width in CSS px (its resize handle, ui/card-resize.ts), or null for its own default. Kept as dragged;
+ * card.css clamps it to the window (at least the card's 440 px, at most 70% of the window) where it's drawn.
+ */
+export const CARD_WIDTH_MIN = 440;
+export const CARD_WIDTH_STORED_MAX = 4000;
+export const validCardWidth = (v: unknown): v is number | null =>
+  v === null || (typeof v === 'number' && Number.isInteger(v) && v >= CARD_WIDTH_MIN && v <= CARD_WIDTH_STORED_MAX);
+const cardWidth: Spec<number | null> = {
+  initial: null, valid: validCardWidth,
+  apply: (v) => {
+    const s = globalThis.document?.documentElement?.style;
+    if (!s) return;
+    if (v === null) s.removeProperty('--card-w');
+    else s.setProperty('--card-w', `${v}px`);
+  },
+};
+
 /** Every key. A new one is a row here; the record's version changes only when a key's meaning does. */
 const SPECS = {
   font,
@@ -69,6 +87,7 @@ const SPECS = {
   summaryDetail, announceChanges,
   reduceMotion, pauseAnimation, noFlashes,
   clickOnly,
+  cardWidth,
 };
 
 export type Prefs = { [K in keyof typeof SPECS]: (typeof SPECS)[K] extends Spec<infer T> ? T : never };
@@ -86,23 +105,26 @@ export function storage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   }
 }
 
-/** The stored record, key by key: a missing or invalid key is its default; no record, another version, bad JSON or a refused read is every default. */
-export function readPrefs(store: Pick<Storage, 'getItem'> | null): Prefs {
+/**
+ * The stored record, key by key: a missing or invalid key is its default (`base`: the product's, or the page's own,
+ * startPrefs); no record, another version, bad JSON or a refused read is every default.
+ */
+export function readPrefs(store: Pick<Storage, 'getItem'> | null, base: Readonly<Prefs> = DEFAULT_PREFS): Prefs {
   let raw: string | null = null;
   try {
     raw = store?.getItem(PREFS_KEY) ?? null;
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...base };
   }
   let rec: unknown;
   try {
     rec = raw === null ? null : JSON.parse(raw);
   } catch {
-    return { ...DEFAULT_PREFS };
+    return { ...base };
   }
-  if (rec === null || typeof rec !== 'object' || Array.isArray(rec) || (rec as Record<string, unknown>)['v'] !== PREFS_VERSION) return { ...DEFAULT_PREFS };
+  if (rec === null || typeof rec !== 'object' || Array.isArray(rec) || (rec as Record<string, unknown>)['v'] !== PREFS_VERSION) return { ...base };
   const o = rec as Record<string, unknown>;
-  const out: Prefs = { ...DEFAULT_PREFS };
+  const out: Prefs = { ...base };
   const take = <K extends PrefKey>(k: K): void => { const v = o[k]; if ((SPECS[k] as Spec<Prefs[K]>).valid(v)) out[k] = v; };
   for (const k of KEYS) take(k);
   return out;
@@ -120,9 +142,16 @@ export function writePrefs(store: Pick<Storage, 'setItem'> | null, prefs: Prefs)
 }
 
 let current: Prefs = { ...DEFAULT_PREFS };
+/** This page's defaults: the product's, with an entry's own (the demo starts in the plain font) over them (startPrefs). */
+let defaults: Prefs = { ...DEFAULT_PREFS };
 /** False in test mode (`?test=1`): the page's choices last the page only, and the reader's saved record is never touched. */
 let saving = true;
 const listeners = new Set<(key: PrefKey, prefs: Readonly<Prefs>) => void>();
+
+/** A preference's default on this page: what a first visit gets, and what the settings dialog's Reset goes back to. */
+export function defaultPref<K extends PrefKey>(key: K): Prefs[K] {
+  return defaults[key];
+}
 
 /** A preference's value now. */
 export function getPref<K extends PrefKey>(key: K): Prefs[K] {
@@ -150,14 +179,18 @@ export function subscribe(changed: (key: PrefKey, prefs: Readonly<Prefs>) => voi
 }
 
 /**
- * Reads the record and applies every key, before anything is drawn (main.ts, demo/main.ts call it first). Test mode
- * (`?test=1`) reads nothing and writes nothing: the render tests always see the defaults, and a change made there
- * (the demo's dialog is there in test mode too) never replaces the reader's saved record (Qodo 4e22d2b4).
+ * Reads the record and applies every key, before anything is drawn (main.ts, demo/main.ts call it first). `own` is
+ * the entry's defaults over the product's (the demo's `font: 'plain'`; an invalid value is ignored): a key the record
+ * lacks takes it, and a stored choice still wins. Test mode (`?test=1`) reads nothing, writes nothing and takes no
+ * `own`: the render tests always see the product's defaults, and a change made there (the demo's dialog is there in
+ * test mode too) never replaces the reader's saved record (Qodo 4e22d2b4).
  */
-export function startPrefs(search: string): Readonly<Prefs> {
+export function startPrefs(search: string, own: Partial<Prefs> = {}): Readonly<Prefs> {
   const test = new URLSearchParams(search).get(TEST_MODE_PARAM) === '1';
   saving = !test;
-  current = test ? { ...DEFAULT_PREFS } : readPrefs(storage());
+  defaults = { ...DEFAULT_PREFS };
+  if (!test) for (const k of KEYS) { const v = own[k]; if (v !== undefined && (SPECS[k] as Spec<unknown>).valid(v)) (defaults as Record<PrefKey, unknown>)[k] = v; }
+  current = test ? { ...DEFAULT_PREFS } : readPrefs(storage(), defaults);
   for (const k of KEYS) (SPECS[k] as Spec<Prefs[typeof k]>).apply(current[k]);
   return current;
 }

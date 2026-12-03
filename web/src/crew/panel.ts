@@ -1,13 +1,16 @@
 // The selected crew member's panel (#207 C5): crisp DOM outside the pixel pass, every string set with
-// textContent and never parsed as HTML. Its rows say who they are, their role (the captain's says it's you)
+// textContent and never parsed as HTML. Under its title, one line says roughly what they worked on (detail.ts
+// crewLead); its rows say who they are, their role (the captain's says it's you)
 // and when they were last active; below, the planets and files they touched in the scan window with a touch
 // count each: AGENTS.md Rule 6's astronaut-panel exception, one person only, never ranked, compared or totalled.
 // A teammate's panel (never the captain's) also has the AI summary (#208): a button that asks for it, and the
 // agent's bullets as plain text once it comes.
 import type { CrewMember } from '../../../src/core/contract/crew.js';
+import { cardHead } from '../ui/card.js';
 import { byId } from '../ui/dom.js';
 import { DOCK_INSET, type Dock } from '../drones/dock.js';
-import { bodyRows, crewFileGroups, crewRows, otherCrewLine, TOUCH_NOTE, type CrewDetailState } from './detail.js';
+import { bodyRows, crewFileGroups, crewLead, crewRows, otherCrewLine, TOUCH_NOTE, type CrewDetailState } from './detail.js';
+import { crewName } from './select.js';
 import { SUMMARY_BUTTON, SUMMARY_IDLE, SUMMARY_NOTE, SUMMARY_WAIT, type SummaryState } from './summary.js';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
@@ -71,6 +74,8 @@ export class CrewPanel {
   /** The detail's two parts: a teammate's AI summary (null on the captain's panel), then the planets and files. */
   private summaryBox: HTMLElement | null = null;
   private filesBox: HTMLElement | null = null;
+  /** The first line under the title: roughly what they worked on (#207, crewLead), hidden until it's known. */
+  private lead: HTMLParagraphElement | null = null;
   private rows: HTMLDListElement | null = null;
   private member: CrewMember | null = null;
   /** The corner the panel is docked in and its top there, or null: just opened, at its home in style.css (the bottom left). */
@@ -92,12 +97,16 @@ export class CrewPanel {
 
   show(m: CrewMember, takeFocus = true): void {
     this.member = m;
-    const title = el('h2', m.captain ? 'you, the captain' : 'crew member');
-    const close = el('button', 'close');
+    // The card (the panels redesign): their role as the kicker, their name as the title; a teammate's one action is the
+    // summary's button (styled as the card's CTA, crew/summary.ts's words unchanged).
+    const close = el('button', '×');
     close.type = 'button';
+    close.setAttribute('aria-label', 'Close the crew member panel');
     close.addEventListener('click', () => this.onClose());
-    const top = el('div', undefined, 'top');
-    top.append(title, close);
+    // #207: the card's one sentence, roughly what they worked on (crewLead), once their detail is in
+    this.lead = el('p', '', 'lead');
+    this.lead.hidden = true;
+    const head = cardHead({ kicker: el('h2', m.captain ? 'you, the captain' : 'crew member'), title: el('p', crewName(m)), line: this.lead, close });
     this.rows = el('dl');
     this.fillRows(null);
     // Not a live region: replacing it would make a screen reader re-read the whole list; the controller
@@ -112,13 +121,15 @@ export class CrewPanel {
     }
     this.section.append(this.filesBox);
     const hadFocus = this.root.contains(document.activeElement);
-    this.root.replaceChildren(top, this.rows, this.section);
+    this.root.replaceChildren(...head, this.rows, this.section);
     this.root.hidden = false;
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
   }
 
   /** The member's planets and files, or why there are none. Text only ever goes in through textContent. */
   showDetail(state: CrewDetailState, nameOf: (home: string) => string | null): void {
+    const lead = crewLead(state, nameOf);
+    if (this.lead) { this.lead.textContent = lead ?? ''; this.lead.hidden = lead === null; }
     this.fillRows(state.kind === 'ready' ? state.detail : null, state.kind === 'note');
     this.filesBox?.replaceChildren(...detailNodes(state, nameOf));
   }
@@ -171,6 +182,7 @@ export class CrewPanel {
     this.section = null;
     this.summaryBox = null;
     this.filesBox = null;
+    this.lead = null;
     this.rows = null;
     this.member = null;
     for (const k of ['left', 'right', 'top', 'bottom', 'maxHeight'] as const) this.root.style[k] = '';

@@ -1,5 +1,5 @@
-// The demo's own page parts (live-demo L3): the title screen and the permanent "demo: invented data" badge.
-// The legend is the product's help panel (web/src/ui/legend.ts), opened from the badge too. Crisp UI
+// The demo's own page parts (live-demo L3): the title screen and the permanent "demo" badge (map chrome C).
+// The legend is the product's help panel (web/src/ui/legend.ts), opened from the HUD's help button. Crisp UI
 // outside the pixel pass, as the product's HUD and panels: bitmap-font titles and buttons with their names
 // in DOM text, palette colours only. Text only ever goes in through textContent.
 import { byId } from '../ui/dom.js';
@@ -17,7 +17,7 @@ export function titleScreen(): Promise<void> {
   });
 }
 
-/** The permanent badge (with the legend's toggle), shown from Play on. */
+/** The permanent badge (the demo tag, the keys button and the source link), shown from Play on. */
 export function showBadge(): void {
   byId<HTMLElement>('demo-badge').hidden = false;
 }

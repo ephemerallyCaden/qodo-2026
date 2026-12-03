@@ -6,6 +6,9 @@ import './agent/consent.css';
 import './mission/mission.css';
 import './chain/chain.css';
 import './settings/settings.css';
+import './ui/hover.css';
+import './ui/chrome.css'; // map chrome C, after the HUD's older rules
+import './ui/card.css';
 import { TEST_MODE_PARAM, type RenderHook } from '../../src/core/contract/api.js';
 import { agentClient } from './agent/client.js';
 import { setAgentClient } from './agent/consent.js';
@@ -19,6 +22,7 @@ import { SettingsDialog } from './settings/dialog.js';
 import { byId } from './ui/dom.js';
 import { onFontChange } from './ui/font-pref.js';
 import { startPrefs } from './ui/prefs.js';
+import { CornerHud } from './ui/corner-hud.js';
 import { Hud } from './ui/hud.js';
 import { View } from './view.js';
 
@@ -64,13 +68,18 @@ async function main(): Promise<void> {
   new SettingsDialog(); // the accessibility settings: the HUD's gear and the O key on the map open it
   clickBar(byId('view')); // T3: click-only mode's buttons, shown when it's on
   if (typeof view === 'string') { hud.error('The view could not start.', [view]); return; }
+  // Map chrome C: the corner HUD's fog count and "review next file", the count chips and the keys button. No key-hint
+  // line (the keys button shows the list) and no info lines (the count says the fog; #summary keeps every line).
+  const chrome = new CornerHud();
+  view.showHelp = false;
+  view.showInfo = false;
   hud.show();
   const client = await chooseClient(params);
   if (!client) {
     hud.error('This page has no access token.', ['Open Commet with `commet open`, which prints the URL to use.']);
     return;
   }
-  await runLive(view, hud, client);
+  await runLive(view, hud, client, { chrome, cardWidth: true });
 }
 
 void main();

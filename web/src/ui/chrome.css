@@ -1,0 +1,102 @@
+/* Map chrome C (ui/corner-hud.ts, ui/chrome-icons.ts): the corner HUD with one call to action, icon buttons that name
+   themselves on hover or focus, the count chips and the keys list. Palette custom properties only (Rule 5), opaque,
+   no gradient, shadow or transition (Rule 4's UI side: crisp DOM outside the pixel pass). Loaded after style.css and
+   settings.css, so these rules replace theirs for the HUD's own elements. */
+
+/* Top right: files, help and the gear, as icons in one row (the pixels slider's row holds the gear until the slider
+   moves into the settings); the click-only bar under them. */
+#hud { top: 8px; right: 8px; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: 6px; }
+#hud .hud-row { gap: 6px; align-items: flex-start; }
+#hud #click-bar { flex-basis: 100%; }
+:is(#hud .chrome-icon, #settings-open, #demo-badge .chrome-icon, #keys-corner .chrome-icon) { position: relative; display: block; box-sizing: border-box;
+  background: var(--space); border: 2px solid var(--rule); padding: 5px; cursor: pointer; line-height: 0; }
+:is(#hud .chrome-icon, #demo-badge .chrome-icon)[aria-expanded=true] { border-color: var(--accent); }
+:is(#hud .chrome-icon, #settings-open, #demo-badge .chrome-icon, #keys-corner .chrome-icon):is(:hover, :focus-visible) { border-color: var(--accent); }
+:is(#hud .chrome-icon, #settings-open, #demo-badge .chrome-icon, #keys-corner .chrome-icon):focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+:is(.chrome-icon, #settings-open, .chip) canvas.icon { display: block; image-rendering: pixelated; }
+
+/* A control's name on hover or focus: under the top-right icons, over the bottom ones. */
+.tip { display: none; position: absolute; z-index: 3; top: calc(100% + 6px); right: 0; padding: 2px; background: var(--space);
+  border: 2px solid var(--accent); line-height: 0; white-space: nowrap; flex-direction: column; gap: 2px; pointer-events: none; }
+.tip canvas, .tip .ui-text { display: block; image-rendering: pixelated; }
+:is(.chrome-icon, #settings-open, .chip):is(:hover, :focus-visible) > .tip { display: flex; }
+:is(#counts, #demo-badge, #keys-corner) .tip { top: auto; bottom: calc(100% + 6px); }
+#counts .tip { left: 0; right: auto; }
+
+/* Top left: uncharted, the count, the meter and the call to action. */
+#uncharted { position: fixed; left: 8px; top: 8px; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  padding: 8px 10px; background: var(--space); border: 2px solid var(--rule); width: max-content; max-width: calc(var(--hud-left, 100vw) - 24px); }
+#uncharted canvas { display: block; image-rendering: pixelated; }
+#uncharted .count { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 0; background: var(--space); border: 0; cursor: pointer; line-height: 0; color: var(--ink); }
+#uncharted .count:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#uncharted .row { display: flex; align-items: flex-end; gap: 6px; flex-wrap: wrap; }
+#uncharted .meter { display: flex; height: 6px; border: 1px solid var(--rule); background: var(--space); }
+#uncharted .meter[hidden] { display: none; }
+#uncharted .meter .fogged { background: var(--ink); }
+#uncharted .meter .misted { background: var(--dim); }
+#uncharted .meter .clear { background: var(--accent); }
+#uncharted .cta { display: flex; justify-content: center; padding: 4px 8px; background: var(--accent); border: 2px solid var(--accent); cursor: pointer; line-height: 0; }
+#uncharted .cta:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+/* While the tour's card shows, its "next" is the one filled button: the call to action is an outline. */
+#uncharted.touring .cta { background: var(--space); }
+.ui-text.filled { background: var(--accent); }
+
+/* Bottom left: the drones, crew and debris chips. The count lines they replace stay as screen-reader text, word for word. */
+#counts { top: auto; bottom: 8px; left: 8px; transform: none; flex-direction: row; align-items: flex-end; gap: 6px; max-width: calc(100vw - 16px); pointer-events: auto; }
+#counts p { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+#counts .chip { position: relative; display: flex; align-items: center; gap: 6px; box-sizing: border-box; padding: 2px 6px; background: var(--space);
+  border: 2px solid var(--rule); cursor: pointer; line-height: 0; }
+#counts .chip[hidden] { display: none; }
+#counts .chip:is(:hover, :focus-visible) { border-color: var(--accent); }
+#counts .chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+
+/* Bottom right: the keys button (in the demo, in its badge with the demo tag and the source link). */
+#keys-corner { position: fixed; right: 8px; bottom: 8px; display: flex; gap: 6px; }
+html[data-click-only] #keys-toggle { display: none; } /* click-only mode hides keyboard-only hints (accessibility settings T3) */
+#keys-panel { position: fixed; right: 8px; bottom: 56px; z-index: 2; box-sizing: border-box; width: min(60ch, calc(100vw - 16px));
+  max-height: calc(100vh - var(--hud-bottom, 48px) - 72px); overflow: auto; padding: 10px 12px; background: var(--space); border: 2px solid var(--rule);
+  color: var(--ink); font: 14px/1.4 var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+#keys-panel[hidden] { display: none; }
+#keys-panel:focus-visible { outline: 2px solid var(--accent); }
+#keys-panel .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+#keys-panel h2 { margin: 0; font-size: 16px; }
+#keys-panel .hint { margin: 4px 0 6px; color: var(--dim); }
+#keys-panel button { background: var(--space); color: var(--ink); border: 2px solid var(--rule); padding: 3px 8px; cursor: pointer; font: inherit; }
+#keys-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#keys-panel table.keys { border-collapse: collapse; }
+#keys-panel table.keys th { text-align: left; font-weight: normal; color: var(--dim); }
+#keys-panel table.keys :is(th, td) { padding: 1px 12px 1px 0; vertical-align: top; }
+#keys-panel table.keys td:first-child { white-space: nowrap; }
+#keys-panel kbd { font: inherit; border: 1px solid var(--rule); padding: 0 4px; }
+
+/* The demo's badge: a small tag in the bottom right, beside the keys button and the source link. */
+#demo-badge { left: auto; right: 8px; transform: none; gap: 6px; padding: 0; background: none; border: 0; }
+#demo-badge > .bitmap-host { padding: 5px 6px; background: var(--space); border: 2px solid var(--accent); line-height: 0; }
+#demo-badge > a.chrome-icon { padding: 5px; }
+
+/* The tour's card (tour/card.ts), restyled with the chrome: pips and "1 of 7", a big title, short words (the welcome
+   card's three tiles), then a quiet "skip tour" and the one big filled "next >". Its place and keys are the tour's own. */
+#tour { width: min(62ch, calc(100vw - 16px)); padding: 12px 14px; border: 2px solid var(--accent); display: flex; flex-direction: column; gap: 10px; }
+#tour .top { justify-content: space-between; }
+#tour .pips { display: flex; gap: 4px; }
+#tour .pips span { width: 10px; height: 10px; background: var(--rule); }
+#tour .pips span.done { background: var(--dim); }
+#tour .pips span.on { background: var(--accent); }
+#tour h2.plain { font: bold 22px/1.25 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
+#tour #tour-text { gap: 10px; font: 16px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); }
+#tour .tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#tour .tiles li { display: grid; grid-template-rows: 1fr auto; justify-items: center; align-items: center; gap: 8px; padding: 10px 6px; border: 2px solid var(--rule); line-height: 0; }
+#tour .tiles canvas { display: block; image-rendering: pixelated; }
+#tour .actions { justify-content: flex-end; gap: 10px; }
+#tour .actions button[data-key=skip] { margin-right: auto; }
+#tour button { border-width: 2px; padding: 4px 8px; }
+#tour button.quiet { border-color: var(--space); }
+#tour button.quiet:hover { border-color: var(--rule); }
+#tour button.filled { background: var(--accent); border: 2px solid var(--accent); padding: 8px 16px; color: var(--space); }
+#tour button.filled canvas { display: block; image-rendering: pixelated; }
+#tour button.filled:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+html[data-font] #tour button.filled { font-family: var(--ui-font); line-height: 1; }
+
+/* The review panel stops above the bottom-right corner's keys button (and the demo's badge), so it never covers them. */
+#panel { max-height: calc(100vh - var(--hud-bottom, 48px) - 64px); }
+@media (max-width: 720px) { #panel { bottom: 56px; max-height: calc(50vh - 48px); } }

@@ -6,7 +6,10 @@
 //   the help panel (the legend, onboarding O6), or the drone, crew and debris panels is clipped or overflows (a box that clips its text shows all of it, nothing runs past its panel, no panel
 //   scrolls sideways or leaves the window), and the HUD controls don't overlap and are where a pointer lands;
 // - R2, R3: the DOM text and the bitmap-drawn UI text are real text in that font, the diff and the command monospace,
-//   names unchanged and nothing named twice; R4: the label canvas still holds only the bitmap's palette colours.
+//   names unchanged and nothing named twice; the label canvas's colours are the label palette's (in a reading font,
+//   anti-aliased between a palette colour and the backing's space; in pixel, exactly the palette's);
+// - the map's labels (the readable-fonts follow-up to R4): in a reading font a planet's label is real text, not the
+//   bitmap, laid out at its drawn width: no label clipped, none over another or under the open review panel.
 // And R5: the choice (the prefs record's `font`, web/src/ui/prefs.ts) persists across a reload, is in place before any
 // UI text is drawn, survives blocked storage or a bad record without an error, and test mode (`?test=1`) ignores it.
 // The control that sets it is the accessibility settings dialog's (accessibility-settings.md S4), not this spec's.
@@ -33,8 +36,12 @@ import { planetCentre, systemModel } from '../../web/src/model/system.js';
 import { buildShip } from '../../web/src/render/ship-spec.js';
 import { UI_COLOURS } from '../../web/src/ui/colours.js';
 import { PREFS_KEY, TEXT_SIZES, type TextSize } from '../../web/src/ui/prefs.js';
+import { textWidth as bitmapWidth } from '../../web/src/labels/font.js';
+import { fontScale } from '../../web/src/labels/overlay.js';
+import { placeLabels } from '../../web/src/labels/place.js';
 import { SHOWCASE_DATA_DIR, SHOWCASE_MANIFEST, type ShowcaseManifest } from '../fixtures/showcase/manifest.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const DATA = join(import.meta.dirname, '../fixtures/showcase', SHOWCASE_DATA_DIR);
@@ -132,6 +139,7 @@ async function open(page: Page, url: string, W: number, H: number, font: string 
   await page.addInitScript(watchForPixelText);
   await page.goto(url);
   await expect.poll(async () => { await settle(page); return page.$eval('#summary', (e) => e.textContent ?? ''); }, { timeout: 60_000 }).toContain('planets:');
+  await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
   await expect.poll(async () => { await settle(page); return page.locator('#panel:not([hidden]) button[data-key^="file:"]').count(); }, { timeout: 15_000 }).toBeGreaterThan(0);
   await ready(page);
   await page.evaluate(() => document.fonts.ready);
@@ -193,11 +201,13 @@ async function readingText(page: Page, font: string, family: RegExp): Promise<vo
   if (font === 'dyslexic') expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic')), 'the self-hosted font loaded').toBe(true);
 }
 
-const HUD = ['#pixel-control', '#settings-open', '#tree-toggle', '#help-toggle'] as const; // reduce motion is in the accessibility settings now
+// map chrome C: the corner block (count and "review next file") at the top left, files, help and the gear at the top right
+const HUD = ['#uncharted', '#settings-open', '#tree-toggle', '#help-toggle'] as const; // reduce motion and the pixel size are in the accessibility settings now
 
 /**
  * Chooses a text size in the accessibility settings (S5), opened from the HUD's gear, and checks the dialog there (S1):
- * in the window, under the HUD, its text in the font and nothing in it clipped. Then shuts it with Escape.
+ * the whole window (the human's mockup B), its text in the font and nothing in it clipped, in every pane. Then shuts it
+ * with Escape.
  */
 async function textSize(page: Page, size: TextSize, family: RegExp | null): Promise<void> {
   await page.getByRole('button', { name: 'Accessibility settings', exact: true }).click();
@@ -206,14 +216,76 @@ async function textSize(page: Page, size: TextSize, family: RegExp | null): Prom
   await dialog.getByRole('radio', { name: `${size}%`, exact: true }).check();
   await settle(page);
   expect(await page.evaluate(() => document.documentElement.dataset['textSize'] ?? '100')).toBe(size);
-  if (family) for (const f of await page.$$eval('#settings :is(.hint, legend)', (es) => es.map((e) => getComputedStyle(e).fontFamily))) expect(f).toMatch(family);
-  await expect.poll(async () => overlap((await boxOf(page, '#hud'))!, (await boxOf(page, '#settings'))!), { message: `${size}%: the settings open under the HUD` }).toBe(0);
-  expect(await clipped(page, '#settings'), `${size}%: the accessibility settings`).toEqual([]);
+  if (family) for (const f of await page.$$eval('#settings :is(legend, .label, [role=tab], .line)', (es) => es.map((e) => getComputedStyle(e).fontFamily))) expect(f).toMatch(family);
+  const d = (await boxOf(page, '#settings'))!;
+  expect([d.x, d.y, d.w, d.h], `${size}%: the settings fill the window`).toEqual([0, 0, ...(await page.evaluate(() => [innerWidth, innerHeight]))]);
+  for (const pane of ['Reading', 'Motion', 'Controls', 'Screen reader', 'Keys']) {
+    await dialog.getByRole('tab', { name: pane, exact: true }).click();
+    expect(await clipped(page, '#settings'), `${size}%: the accessibility settings, ${pane}`).toEqual([]);
+  }
+  await dialog.getByRole('tab', { name: 'Reading', exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await settle(page);
 }
 const overlap = (a: Box, b: Box) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.y, b.y));
+
+/** One label as the label canvas shows it: its backing's box, and its ink's (any pixel not the backing's space), in device px. */
+interface LabelBlob { x: number; y: number; w: number; h: number; filled: boolean; ink: { x0: number; y0: number; x1: number; y1: number } | null; blended: number }
+/**
+ * The label canvas read back (it's drawn outside the pixel pass, so this is what the reader sees): every opaque
+ * region (a label's space backing and its ink) as one blob; `filled` is false when it isn't a solid box (two labels
+ * over each other, or ink run past its backing). `offPalette` lists colours that are neither a label palette colour
+ * nor one anti-aliased over the space backing; `blended` counts the blends; `underCover` counts drawn pixels under
+ * the element `cover` (an open panel, DOM over the canvas).
+ */
+const labelInk = (page: Page, cover: string) => page.evaluate(([pal, space, sel]) => {
+  const c = document.querySelector('#labels') as HTMLCanvasElement;
+  const W = c.width, H = c.height;
+  const d = c.getContext('2d')!.getImageData(0, 0, W, H).data;
+  const rgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+  const sp = rgb(space), cols = pal.map(rgb);
+  const exact = new Set(pal);
+  const odd = new Set<string>();
+  let drawn = 0, blended = 0, underCover = 0;
+  const cv = document.querySelector(sel)?.getBoundingClientRect(), cb = c.getBoundingClientRect(), k = W / cb.width;
+  const box = cv && cv.width > 0 ? { x0: (cv.left - cb.left) * k, y0: (cv.top - cb.top) * k, x1: (cv.right - cb.left) * k, y1: (cv.bottom - cb.top) * k } : null;
+  // on the line from space to a palette colour (an anti-aliased edge over the backing), within rounding
+  const onBlend = (p: number[]) => cols.some((q) => {
+    const j = [0, 1, 2].reduce((a, b) => (Math.abs(q[b]! - sp[b]!) > Math.abs(q[a]! - sp[a]!) ? b : a), 0);
+    if (q[j] === sp[j]) return false;
+    const t = (p[j]! - sp[j]!) / (q[j]! - sp[j]!);
+    return t >= -0.02 && t <= 1.02 && [0, 1, 2].every((ch) => Math.abs(sp[ch]! + t * (q[ch]! - sp[ch]!) - p[ch]!) <= 3);
+  });
+  const seen = new Uint8Array(W * H);
+  const blobs: LabelBlob[] = [];
+  for (let i = 0; i < W * H; i++) {
+    if (seen[i] || d[4 * i + 3] === 0) continue;
+    // one opaque region, flood-filled
+    let x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0, mixed = 0;
+    let ink: LabelBlob['ink'] = null;
+    const stack = [i];
+    seen[i] = 1;
+    while (stack.length) {
+      const q = stack.pop()!, x = q % W, y = (q - x) / W;
+      n++; drawn++;
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      const p = [d[4 * q]!, d[4 * q + 1]!, d[4 * q + 2]!], a = d[4 * q + 3]!;
+      const hex = `#${p.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+      if (box && x >= box.x0 && x < box.x1 && y >= box.y0 && y < box.y1) underCover++;
+      if (a !== 255) odd.add(`${hex}/${a}`);
+      else if (!exact.has(hex)) { if (onBlend(p)) mixed++; else odd.add(hex); }
+      if (hex !== space) ink = ink ? { x0: Math.min(ink.x0, x), y0: Math.min(ink.y0, y), x1: Math.max(ink.x1, x), y1: Math.max(ink.y1, y) } : { x0: x, y0: y, x1: x, y1: y };
+      for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]] as const) {
+        const m = ny * W + nx;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H && !seen[m] && d[4 * m + 3] !== 0) { seen[m] = 1; stack.push(m); }
+      }
+    }
+    blended += mixed;
+    blobs.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, filled: n === (x1 - x0 + 1) * (y1 - y0 + 1), ink, blended: mixed });
+  }
+  return { drawn, blended, underCover, offPalette: [...odd].slice(0, 5), blobs };
+}, [Object.values(UI_COLOURS).map((h) => h.toLowerCase()), UI_COLOURS.space.toLowerCase(), cover] as const);
 
 for (const { font, family, sizes } of CASES) {
   test.describe(family ? `reading font: ${font}` : 'pixel font', () => {
@@ -223,14 +295,14 @@ for (const { font, family, sizes } of CASES) {
         const errors = await open(page, server.url, W, H, font);
         if (family) await readingText(page, font, family);
         // names: unchanged, and a heading names itself once (no second copy)
-        await expect(page.getByRole('slider', { name: 'internal resolution height', exact: true })).toHaveCount(1);
+        await expect(page.locator('#pixel'), 'the pixel size: one control, in the accessibility settings').toHaveCount(1);
+        await expect(page.getByRole('button', { name: /^Review next file/ })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Accessibility settings', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'Close the review panel', exact: true })).toHaveCount(1);
         await expect(page.getByRole('button', { name: 'directory view', exact: true })).toHaveCount(1);
-        // the help control is a bitmap host: its short word shown (its text in a reading font, the bitmap in pixel), its
-        // full name kept (ui/bitmap.ts)
-        if (family) await expect(page.locator('#help-toggle')).toHaveText('help');
-        else expect(await page.locator('#help-toggle canvas.bitmap').count()).toBe(1);
+        // the help control is an icon in every font, its short word shown on hover or focus and its full name kept (ui/chrome-icons.ts)
+        expect(await page.locator('#help-toggle canvas.icon').count()).toBe(1);
+        if (family) expect(await page.locator('#help-toggle .tip .ui-text').textContent()).toBe('help');
         await expect(page.getByRole('button', { name: 'Help: the legend and the first-run tour', exact: true })).toHaveCount(1);
         const h2 = page.locator('#panel h2');
         await expect(h2).toHaveText('the star: root files and unmatched tests');
@@ -295,23 +367,13 @@ for (const { font, family, sizes } of CASES) {
           expect(await clipped(page, '#help-panel'), `${size}%: the help panel`).toEqual([]);
         }
         await page.locator('#help-panel [data-key="close"]').click();
-        // R4: the label canvas is still bitmap text only: no colour but the UI palette's (font text would add anti-aliased ones)
-        const palette = new Set(Object.values(UI_COLOURS).map((h) => h.toLowerCase()));
-        const odd = await page.$eval('#labels', (c, pal) => {
-          const ctx = (c as HTMLCanvasElement).getContext('2d')!;
-          const d = ctx.getImageData(0, 0, (c as HTMLCanvasElement).width, (c as HTMLCanvasElement).height).data;
-          const seen = new Set<string>();
-          let drawn = 0;
-          for (let i = 0; i < d.length; i += 4) {
-            if (d[i + 3] === 0) continue;
-            drawn++;
-            const hex = `#${[d[i], d[i + 1], d[i + 2]].map((v) => v!.toString(16).padStart(2, '0')).join('')}`;
-            if (!pal.includes(hex) || d[i + 3] !== 255) seen.add(`${hex}/${d[i + 3]}`);
-          }
-          return { drawn, odd: [...seen].slice(0, 5) };
-        }, [...palette]);
-        expect(odd.drawn, 'the label canvas holds labels').toBeGreaterThan(0);
-        expect(odd.odd, 'label canvas colours outside the bitmap palette').toEqual([]);
+        // the label canvas's colours are the label palette's (Rule 5): in pixel exactly, in a reading font anti-aliased
+        // between a palette colour and the space backing (readable-fonts follow-up to R4)
+        const inks = await labelInk(page, '#panel');
+        expect(inks.drawn, 'the label canvas holds labels').toBeGreaterThan(0);
+        expect(inks.offPalette, 'label canvas colours outside the label palette and its blends over space').toEqual([]);
+        if (family) expect(inks.blended, 'reading-font labels are real text, anti-aliased').toBeGreaterThan(0);
+        else expect(inks.blended, 'pixel labels are the bitmap: palette colours only').toBe(0);
         expect(errors).toEqual([]);
       });
 
@@ -413,7 +475,7 @@ test.describe('the stored font (R5)', () => {
     const server = await showcase(['drones', 'debris', 'crew']);
     const errors = await open(page, server.url, 1280, 720, null);
     expect(await page.evaluate(() => document.documentElement.dataset['font'] ?? null), 'pixel by default').toBeNull();
-    expect(await page.locator('#pixel-control canvas.bitmap').count(), 'the HUD in the bitmap font').toBe(1);
+    expect(await page.locator('#help-toggle .tip canvas.line').count(), 'the HUD in the bitmap font').toBe(1);
     // a later visit with OpenDyslexic kept: in place before the first bitmap text would be drawn
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [PREFS_KEY, prefsWith('dyslexic')] as const);
     for (const visit of [1, 2]) {
@@ -422,13 +484,13 @@ test.describe('the stored font (R5)', () => {
       await settle(page);
       expect(await page.evaluate(() => document.documentElement.dataset['font']), `visit ${visit}`).toBe('dyslexic');
       expect(await page.evaluate(() => (window as unknown as { __pixelText: string[] }).__pixelText), `visit ${visit}: no bitmap text first`).toEqual([]);
-      await expect(page.locator('#pixel-control .ui-text')).toHaveText('pixels 180');
+      await expect(page.locator('#help-toggle .tip .ui-text')).toHaveText('help');
       expect(await page.evaluate((k) => localStorage.getItem(k), PREFS_KEY), 'the record is left as it was').toBe(prefsWith('dyslexic'));
     }
     // back to pixel: the bitmap font again
     await page.evaluate(([k, v]) => localStorage.setItem(k, v), [PREFS_KEY, prefsWith('pixel')] as const);
     await page.reload();
-    await expect.poll(async () => { await settle(page); return page.locator('#pixel-control canvas.bitmap').count(); }, { timeout: 60_000 }).toBe(1);
+    await expect.poll(async () => { await settle(page); return page.locator('#help-toggle .tip canvas.line').count(); }, { timeout: 60_000 }).toBe(1);
     expect(await page.evaluate(() => document.documentElement.dataset['font'] ?? null)).toBeNull();
     expect(errors).toEqual([]);
   });
@@ -438,7 +500,7 @@ test.describe('the stored font (R5)', () => {
     const server = await showcase(['drones', 'debris', 'crew']);
     const errors = await open(page, server.url, 1280, 720, null);
     expect(await page.evaluate(() => document.documentElement.dataset['font'] ?? null)).toBeNull();
-    expect(await page.locator('#pixel-control canvas.bitmap').count()).toBe(1);
+    expect(await page.locator('#help-toggle .tip canvas.line').count()).toBe(1);
     expect(errors).toEqual([]);
   });
 
@@ -458,4 +520,52 @@ test.describe('the stored font (R5)', () => {
     expect(await page.evaluate(() => document.documentElement.dataset['font'] ?? null)).toBeNull();
     expect(await page.evaluate((k) => localStorage.getItem(k), PREFS_KEY), 'still stored, only not read').toBe(prefsWith('dyslexic'));
   });
+});
+
+// The readable-fonts follow-up to R4 (the human, 2026-12-03: "Labels too, code stays mono"): the map's labels on the
+// label canvas follow the reading font, measured as drawn (labels/provider.ts), so placement keeps them clear.
+test.describe('the map\'s labels in a reading font', () => {
+  for (const font of [...READING.map((r) => r.font), 'pixel'] as const) {
+    test(`${font}: a planet's label is ${font === 'pixel' ? 'the bitmap' : 'real text, not the bitmap'}, none clipped, over another or under the open review panel`, async ({ page }) => {
+      const W = 1280, H = 720;
+      const server = await showcase([]); // the planets alone: the view's start pose is the layout's own
+      const errors = await open(page, server.url, W, H, font === 'pixel' ? null : font);
+      expect(await page.evaluate(() => document.fonts.check('12px OpenDyslexic')) || font !== 'dyslexic', 'the self-hosted font loaded').toBe(true);
+      await settle(page);
+      const got = await labelInk(page, '#panel');
+      const px = fontScale(H / 180); // the default 180-pixel height at 720: 4 device px per pixel
+      // where placeLabels puts each planet's label at frame 0 (the star's own cover aside); one clear of the panel
+      const model = systemModel(layout());
+      const panel = (await boxOf(page, '#panel'))!;
+      const spheres = model.planets.map((p) => ({ centre: planetCentre(p, 0), radius: p.radius }));
+      const anchors = placeLabels(startPose(model), spheres, [], W, H, 2 * px, spheres.length).filter((l) => l.x < panel.x - 80 * px);
+      const found = anchors.flatMap((l) => {
+        const b = got.blobs.find((b) => l.x >= b.x && l.x < b.x + b.w && l.y >= b.y && l.y < b.y + b.h);
+        return b ? [{ name: model.planets[l.i]!.path, b }] : [];
+      });
+      expect(found.length, 'a planet label where placeLabels puts it').toBeGreaterThan(0);
+      for (const { name, b } of found) {
+        // the bitmap form is exactly (width + 2) font px wide, every colour a palette one: the reading font's isn't
+        if (font === 'pixel') {
+          expect(b.blended, `${name}: the bitmap's blocks`).toBe(0);
+          expect(b.w, `${name}: the bitmap's width`).toBe((bitmapWidth(name) + 2) * px);
+          continue;
+        }
+        expect(b.blended, `${name}: anti-aliased text, not the bitmap's blocks`).toBeGreaterThan(0);
+        expect(b.w, `${name}: not the bitmap's width`).not.toBe((bitmapWidth(name) + 2) * px);
+      }
+      // every label: one solid backing (none over another, no ink past it), its ink inside it on both sides and above
+      for (const b of got.blobs) {
+        const at = `label at ${b.x},${b.y} ${b.w}x${b.h}`;
+        expect(b.filled, `${at}: one solid box`).toBe(true);
+        if (!b.ink) continue;
+        expect(b.ink.x0, `${at}: not clipped on the left`).toBeGreaterThan(b.x);
+        expect(b.ink.x1, `${at}: not clipped on the right`).toBeLessThan(b.x + b.w - 1);
+        expect(b.ink.y0, `${at}: not clipped above`).toBeGreaterThan(b.y);
+      }
+      expect(got.underCover, 'no label under the open review panel').toBe(0);
+      expect(got.offPalette, 'label colours: the palette, anti-aliased over space').toEqual([]);
+      expect(errors.filter((e) => !e.includes('status of 501')), 'no error but the parts left out (501)').toEqual([]);
+    });
+  }
 });

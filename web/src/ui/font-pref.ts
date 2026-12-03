@@ -2,8 +2,8 @@
 // OpenDyslexic or the system sans-serif, for people who find the pixel font hard to read. It's a reader's choice, not
 // a proven aid. The choice is the prefs record's `font` key (prefs.ts), shown as `html[data-font]`, which switches the
 // DOM text's `--ui-font` (style.css). The bitmap-drawn UI text (HUD, review panel, directory toggle, error screen, the
-// demo's page) is drawn through uiText, and its hosts redraw on onFontChange. Planet and scene labels on the label
-// canvas stay bitmap in every font. Text only ever goes in through textContent.
+// demo's page) is drawn through uiText, and its hosts redraw on onFontChange. The map's labels on the label canvas
+// follow the font too, through labels/provider.ts. Text only ever goes in through textContent.
 import { FONT_HEIGHT } from '../labels/font.js';
 import { textCanvas } from '../labels/overlay.js';
 import { contrastColour } from '../settings/a11y.js';
@@ -32,13 +32,15 @@ export function onFontChange(redraw: (font: UiFont) => void): void {
  * One line of UI text at the label scale (device px per font px): the bitmap font, or in a reading font the same
  * words as DOM text the bitmap's height, on the same space backing. Hidden from assistive tech, since its host names
  * itself in DOM text (an `.sr` span), unless `spoken`: in a reading font the words are then the name itself, said once.
+ * `backing`: the colour behind the words (space by default; a card's primary action is teal).
  */
-export function uiText(text: string, px: number, dpr: number, colour: string, spoken = false): HTMLElement {
-  if (!readingFont()) return textCanvas(text, px, dpr, colour);
+export function uiText(text: string, px: number, dpr: number, colour: string, spoken = false, backing?: string): HTMLElement {
+  if (!readingFont()) return textCanvas(text, px, dpr, colour, backing);
   const s = document.createElement('span');
   s.className = 'ui-text';
   s.textContent = text;
   s.style.color = contrastColour(colour); // textCanvas does the same for the bitmap
+  if (backing !== undefined) s.style.background = backing; // a card's teal action (ui/card.ts)
   s.style.fontSize = `${(FONT_HEIGHT * px) / dpr}px`;
   s.style.padding = `${px / dpr}px`;
   if (!spoken) s.setAttribute('aria-hidden', 'true');

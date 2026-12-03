@@ -34,6 +34,7 @@ import { cli } from '../fixtures/cli.js';
 import { droneView, session } from '../fixtures/drones.js';
 import { SHOWCASE_DATA_DIR, SHOWCASE_MANIFEST, type ShowcaseManifest } from '../fixtures/showcase/manifest.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const DATA = join(import.meta.dirname, '../fixtures/showcase', SHOWCASE_DATA_DIR);
@@ -103,6 +104,7 @@ async function open(page: Page, url: string, W: number, H: number, ready: (page:
   await page.addInitScript(clock);
   await page.goto(url);
   await expect.poll(async () => { await settle(page); return page.$eval('#summary', (e) => e.textContent ?? ''); }, { timeout: 60_000 }).toContain('planets:');
+  await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
   await expect.poll(async () => { await settle(page); return page.locator('#panel:not([hidden]) button[data-key^="file:"]').count(); }, { timeout: 15_000 }).toBeGreaterThan(0);
   await ready(page);
   await settle(page);
@@ -147,13 +149,17 @@ test.describe('#250 #222 the review panel and the HUD controls', () => {
     test(`with the review panel open, a pointer at each HUD control's centre lands on it, and the files button opens the directory view at ${W}x${H}`, async ({ page }) => {
       const server = await showcase(['drones', 'debris', 'crew']);
       await open(page, server.url, W, H, async () => {});
+      // map chrome C: the top right is files, help and the gear; the top left the count and "review next file"; the
+      // panel opens from the count (it starts closed)
       const measured = {
         hud: await boxOf(page, '#hud'), panel: await boxOf(page, '#panel'),
-        pixel: await boxOf(page, '#pixel-control'), settings: await boxOf(page, '#settings-open'), files: await boxOf(page, '#tree-toggle'),
+        help: await boxOf(page, '#help-toggle'), settings: await boxOf(page, '#settings-open'), files: await boxOf(page, '#tree-toggle'),
+        next: await boxOf(page, '#review-next'), count: await boxOf(page, '#review-open'),
       };
       console.log(`[#250 ${W}x${H}] ${JSON.stringify(measured)}`);
-      expect(measured.panel, 'the review panel is open (the default)').not.toBeNull();
-      const hits = { pixel: await hitAtCentre(page, '#pixel-control'), settings: await hitAtCentre(page, '#settings-open'), files: await hitAtCentre(page, '#tree-toggle') };
+      expect(measured.panel, 'the review panel is open (from the corner HUD\'s count)').not.toBeNull();
+      const hits = { help: await hitAtCentre(page, '#help-toggle'), settings: await hitAtCentre(page, '#settings-open'), files: await hitAtCentre(page, '#tree-toggle'),
+        next: await hitAtCentre(page, '#review-next'), count: await hitAtCentre(page, '#review-open') };
       console.log(`[#250 ${W}x${H}] hits ${JSON.stringify(hits)}`);
       for (const [name, h] of Object.entries(hits)) expect.soft(h, `a pointer at the ${name} control's centre lands on it, not on ${h.hit}`).toMatchObject({ ok: true });
       // the user's click, where the button is drawn
@@ -163,24 +169,22 @@ test.describe('#250 #222 the review panel and the HUD controls', () => {
       await expect(page.locator('#tree'), 'a click on the files button opens the directory view (#222 AC)').toBeVisible({ timeout: 2_000 });
     });
 
-    test(`the HUD's count lines are not under the open review panel at ${W}x${H} (#250 comment)`, async ({ page }) => {
+    test(`the HUD's count chips and its corner block are not under the open review panel at ${W}x${H} (#250 comment; map chrome C)`, async ({ page }) => {
       const server = await showcase(['drones', 'debris', 'crew']);
       await open(page, server.url, W, H, async (p) => {
-        await expect.poll(async () => { await settle(p); return p.$eval('#debris-hud', (e) => e.textContent ?? ''); }, { timeout: 15_000 }).toContain('debris');
-        await expect.poll(async () => { await settle(p); return p.$eval('#drones-hud', (e) => e.textContent ?? ''); }, { timeout: 15_000 }).toContain('drone');
+        await expect.poll(async () => { await settle(p); return p.locator('#counts .chip:not([hidden])').count(); }, { timeout: 15_000 }).toBe(3);
       });
       const panel = (await boxOf(page, '#panel'))!;
-      const lines = await page.$$eval('#counts p', (ps) => ps.filter((p) => p.textContent).map((p) => {
-        // the text's own extent, not the block's: a centred line's box is as wide as #counts
-        const range = document.createRange(); range.selectNodeContents(p);
-        const r = range.getBoundingClientRect();
-        return { id: p.id, text: p.textContent, x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
+      // the count lines are screen-reader text now (word for word as before); the chips and the corner block are drawn
+      const drawn = await page.$$eval('#counts .chip:not([hidden]), #uncharted', (es) => es.map((e) => {
+        const r = e.getBoundingClientRect();
+        return { id: e.id, x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
       }));
-      const counts = (await boxOf(page, '#counts'))!;
-      console.log(`[#250 counts ${W}x${H}] panel ${JSON.stringify(panel)} counts ${JSON.stringify(counts)} lines ${JSON.stringify(lines)}`);
-      expect(lines.length, 'the HUD shows count lines').toBeGreaterThan(0);
-      const under = lines.filter((l) => overlapArea(l, panel) > 0).map((l) => `${l.id} x ${Math.round(l.x)}-${Math.round(l.right)} (panel from ${Math.round(panel.x)})`);
-      expect(under, 'count lines drawn under the review panel').toEqual([]);
+      console.log(`[#250 chips ${W}x${H}] panel ${JSON.stringify(panel)} drawn ${JSON.stringify(drawn)}`);
+      expect(drawn.length, 'three chips and the corner block').toBe(4);
+      const under = drawn.filter((l) => overlapArea(l, panel) > 0).map((l) => `${l.id} x ${Math.round(l.x)}-${Math.round(l.right)} (panel from ${Math.round(panel.x)})`);
+      expect(under, 'chips or the corner block drawn under the review panel').toEqual([]);
+      expect(await page.$$eval('#counts p', (ps) => ps.map((p) => p.textContent ?? '').filter(Boolean).length), 'the count lines are still there, for screen readers').toBe(3);
     });
   }
 });

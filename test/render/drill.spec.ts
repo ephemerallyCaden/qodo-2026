@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { WEB_DIST } from '../../src/core/contract/api.js';
 import type { AgentStatus } from '../../src/core/contract/agent.js';
 import { newToken } from '../../src/server/guard.js';
@@ -18,6 +18,7 @@ import { applyChart, openFogSource, readFog } from '../../src/state/chart.js';
 import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const ONE = ['export function one() {', '  const a = 1;', '  const b = 2;', '  return a + b;', '}', '', 'export const two = one() + 1;', 'export const three = two + 1;'];
@@ -71,12 +72,17 @@ async function fixture(): Promise<{ dir: string; server: CommetServer; asked: Dr
 
 const status = (dir: string) => [execFileSync('git', ['status', '--porcelain=v1', '--untracked-files=all'], { cwd: dir, encoding: 'utf8' }), readFileSync(join(dir, '.git', 'index')).toString('base64')];
 
+/** The panels redesign: the review card keeps its baseline, start-here list, drill, connections and chain behind one "details" row. */
+const openMore = async (page: Page) => { if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary'); };
+
 test.describe('#206 incident drills', () => {
   test('a whole drill: a wrong planet, a hint, the right planet, the file, the line by keyboard, the diff, the file cleared', async ({ page }) => {
     const f = await fixture();
     const before = status(f.dir);
     await page.goto(f.server.url);
+    await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
     await page.waitForSelector('#panel:not([hidden]) li button');
+    await openMore(page);
     await page.click('#panel button[data-key="dismiss"]');
     await page.click('#panel button[data-key="drill"]');
     await page.waitForSelector('#drill:not([hidden]) .prompt');
@@ -134,7 +140,9 @@ test.describe('#206 incident drills', () => {
   test('giving up shows the bug and clears nothing', async ({ page }) => {
     const f = await fixture();
     await page.goto(f.server.url);
+    await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
     await page.waitForSelector('#panel:not([hidden]) li button');
+    await openMore(page);
     await page.click('#panel button[data-key="dismiss"]');
     await page.click('#panel button[data-key="drill"]');
     await page.waitForSelector('#drill .prompt');

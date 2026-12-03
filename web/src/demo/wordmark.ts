@@ -165,12 +165,13 @@ export function predictedGrid(cssW: number, cssH: number, dpr: number): Grid {
 
 /**
  * One line of the UI font as a mark, as overlay.ts bitmap() draws it: the glyphs one font pixel in from the
- * corner, on a space backing one font pixel round them, and a clear last row (the line height).
+ * corner, on a space backing one font pixel round them (or none, `backing` null, over a fill of the host's own),
+ * and a clear last row (the line height).
  */
-export function textMark(text: string, colour: string): PixelMark {
+export function textMark(text: string, colour: string, backing: string | null = UI_COLOURS.space): PixelMark {
   const m = rasterText(text);
   const w = m.w + 2, h = FONT_HEIGHT + 2;
-  const px: (string | null)[] = Array.from({ length: w * h }, (_, i) => (i < w * (m.h + 1) ? UI_COLOURS.space : null));
+  const px: (string | null)[] = Array.from({ length: w * h }, (_, i) => (i < w * (m.h + 1) ? backing : null));
   for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) if (m.bits[y * m.w + x] === 1) px[(y + 1) * w + x + 1] = colour;
   return { w, h, px };
 }

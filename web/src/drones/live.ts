@@ -18,14 +18,18 @@ export interface DebriefNotice {
   holdNotice(): void;
 }
 
-/** `deps`: the debrief's start, and what the notice waits out (a mission, the help legend, a tour card). */
-export function liveDrones(host: LiveHost, deps: Pick<DronesHost, 'debrief' | 'missionOpen' | 'helpOpen' | 'tourOpen'>): LiveFeature & { readonly drones: Drones; readonly notice: DebriefNotice } {
+/**
+ * `deps`: the debrief's start, and what the notice waits out (a mission, the help legend, a tour card); `review`, the drone
+ * card's REVIEW ITS FILES (panel cards): live mode focuses the file and opens the review card on its diff.
+ */
+export function liveDrones(host: LiveHost, deps: Pick<DronesHost, 'debrief' | 'missionOpen' | 'helpOpen' | 'tourOpen' | 'review'>): LiveFeature & { readonly drones: Drones; readonly notice: DebriefNotice } {
   const client = host.client;
   const drones = new Drones({ view: host.view, client, announce: (t) => host.announce(t), redraw: () => host.redraw(), release: () => host.release(),
     others: () => host.others(), hudBottom: () => host.hudBottom(),
     debrief: (t) => deps.debrief(t), fog: () => host.view.fog, missionOpen: () => deps.missionOpen(),
     // the notice waits out the help legend and a tour card too, which it would cover (both are made before any drone view lands)
     helpOpen: () => deps.helpOpen(), tourOpen: () => deps.tourOpen(),
+    ...(deps.review ? { review: deps.review } : {}),
     // #213 AC 2: "don't offer again", kept in the repo's notices.json where the server keeps it
     ...(client.setNotices ? { turnOffNotices: async () => (await client.setNotices!(false))?.debrief === false } : {}) });
   // #213 AC 2: whether new sessions are offered for a debrief. A switch that can't be read offers nothing (it may be off).

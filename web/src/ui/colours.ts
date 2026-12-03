@@ -19,4 +19,6 @@ export const UI_COLOURS = {
   rule: palette.world.stars[0],
   /** High-contrast UI (accessibility settings S7): secondary text in the cloud's cream, 14:1 on space where `dim` is 6.9:1. */
   dimHigh: palette.world.cloud[1],
+  /** The settings dialog's chosen option and open tab, filled: the darkest [OIII] teal, under the accent's border. */
+  select: palette.accent.teal[0],
 } as const;

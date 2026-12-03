@@ -20,8 +20,15 @@ export interface LiveTourDeps {
   home(): void;
   /** Focuses planet i, as a click on it does. */
   focus(i: number): void;
+  /** Focuses the crew's ship, as a click on its hull does (#207); false with nobody aboard. */
+  focusShip(): boolean;
   /** Closes the drone, crew and debris panels. */
   deselect(): void;
+  /**
+   * Closes the review card without moving keyboard focus: a step that opens a drone's, the crew's or a piece's panel
+   * shows that card alone, so the tour's card has room beside it (demo.spec O8 at 1280×720).
+   */
+  hideReview?(): void;
   drones: { readonly drawn: number; selectFirst(): string | null };
   crew: { readonly aboard: boolean; selectFirst(): boolean };
   debris: { readonly drawn: number; selectFirst(): string | null };
@@ -40,8 +47,8 @@ export interface LiveTourDeps {
   started?(): void;
 }
 
-/** The elements the card stays clear of: the HUD's controls and counts, every panel and the demo's badge. */
-export const AVOID = ['hud', 'counts', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree', 'connections', 'help-panel', 'demo-badge'] as const;
+/** The elements the card stays clear of: the HUD's controls, its corner block, chips and keys (map chrome C), every panel and the demo's badge. */
+export const AVOID = ['hud', 'uncharted', 'counts', 'keys-corner', 'keys-panel', 'panel', 'drone-panel', 'crew-panel', 'debris-panel', 'tree', 'connections', 'help-panel', 'demo-badge'] as const;
 
 /** An element's box when it's shown and laid out, else null. */
 function shownBox(e: Element | null): Box | null {
@@ -79,8 +86,10 @@ export function liveTourHost(d: LiveTourDeps): TourHost {
       if (stop.kind === 'home') { if (!d.still()) d.home(); } // already there: nothing to move, nothing to say over the status line
       else if (stop.kind === 'planet') toHome(stop.dirId); // gone from the map drawn: Home
       else if (stop.kind === 'drone') toHome(d.drones.selectFirst());
-      else if (stop.kind === 'crew') { d.home(); d.crew.selectFirst(); } // the start pose frames the ship
+      else if (stop.kind === 'crew') { if (!d.focusShip()) d.home(); d.crew.selectFirst(); } // the ship in focus, as its hull's click frames it; Home without one
       else if (stop.kind === 'debris') toHome(d.debris.selectFirst());
+      // focusing the thing's planet opened its review card: the step's own card is the one docked
+      if (stop.kind === 'drone' || stop.kind === 'crew' || stop.kind === 'debris') d.hideReview?.();
       d.redraw();
     },
     clear: () => d.deselect(),

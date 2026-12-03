@@ -1,0 +1,141 @@
+/* One card for every side panel (the panels redesign, mockup A; ui/card.ts builds the parts): a 3 px frame on flat
+   space, a small kicker, a 30 px title, one sentence, the content, one full-width teal primary action, at most two
+   ghost buttons, then one `details` row. Palette custom properties only, opaque, no shadow or transition (AGENTS.md
+   Rules 4 and 5), so reduced motion has nothing to stop here. Sizes grow with the reader's text size (--ui-k, S5);
+   reading fonts switch the DOM text (html[data-font], style.css); diffs and commands stay monospace in every font.
+   Selectors carry the panel ids so they outrank each panel's own rules and settings.css's text-size rules. */
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) {
+  box-sizing: border-box; width: min(calc(440px * var(--ui-k, 1)), calc(100vw - 16px)); padding: 18px 20px 16px; gap: 0;
+  background: var(--space); border: 3px solid var(--rule); color: var(--ink);
+  font-size: calc(18px * var(--ui-k, 1)); line-height: 1.35;
+}
+:is(#mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+/* The mission, drill and chain cards open in place of the review card, in the same dock, never stacked over it. */
+body:has(> :is(#mission, #drill, #chain):not([hidden])) #panel { display: none; }
+
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-kicker { display: flex; align-items: center; gap: 10px; color: var(--dim); margin: 0; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-kick { flex: 1 1 auto; min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: inherit; color: var(--dim); }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) :is(.card-close, .card-back) {
+  flex: none; background: var(--space); color: var(--ink); border: 3px solid var(--rule); padding: 4px 8px; margin: 0; cursor: pointer; font: inherit; line-height: 1;
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-back { color: var(--dim); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-title {
+  margin: 10px 0 6px; font-size: calc(30px * var(--ui-k, 1)); font-weight: normal; line-height: 1.15; color: var(--ink); overflow-wrap: anywhere;
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-line { margin: 0 0 14px; font-size: inherit; color: var(--dim); overflow-wrap: anywhere; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) :is(.card-cta, .card-ghost) {
+  display: flex; justify-content: center; align-items: center; box-sizing: border-box; cursor: pointer; text-align: center; margin: 0; max-width: 100%;
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-cta {
+  width: 100%; margin: 14px 0 0; padding: 14px 8px; background: var(--accent); color: var(--space); border: 3px solid var(--accent);
+  font: inherit; font-size: calc(24px * var(--ui-k, 1)); font-weight: bold; letter-spacing: 0.04em; text-transform: uppercase;
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-cta:disabled { background: var(--space); color: var(--dim); border-color: var(--rule); cursor: default; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-cta:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-cta .ui-text { background: var(--accent); color: var(--space) !important; font-weight: bold; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-cta:disabled .ui-text { background: var(--space); color: var(--dim) !important; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-ghosts { display: flex; gap: 10px; margin: 10px 0 0; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-ghost {
+  flex: 1 1 0; min-width: 0; padding: 8px 6px; background: var(--space); color: var(--ink); border: 3px solid var(--rule); font: inherit;
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more { margin: 14px 0 0; border-top: 3px solid var(--rule); padding-top: 10px; color: var(--dim); }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more > summary {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: var(--dim);
+}
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more > summary::-webkit-details-marker { display: none; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more > summary::after { content: '>'; flex: none; color: var(--dim); }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more[open] > summary::after { content: 'v'; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; color: var(--ink); }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-lines { display: flex; flex-direction: column; }
+html[data-font] :is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) :is(.card-kicker, .card-title, .card-line, .card-cta, .card-ghost, .card-more, .card-back, .card-close) { font-family: var(--ui-font); }
+html[data-contrast=high] :is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) { border-width: 3px; }
+
+/* The review card (ui/panel.ts): its words are bitmap canvases (or reading-font spans) at the card's sizes; the list of
+   files to read and the diff are the content, the diff in 17 px monospace in a 3 px frame. */
+#panel canvas { max-width: 100%; height: auto; }
+#panel .note, #panel .log input { font-size: calc(18px * var(--ui-k, 1)); }
+#panel .cmd, #panel .diff { font: calc(17px * var(--ui-k, 1))/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#panel .diff { border: 3px solid var(--rule); padding: 10px 12px; min-height: 6em; margin: 0; }
+#panel .card-files { list-style: none; display: flex; flex-direction: column; gap: 0; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 0 1 auto; }
+#panel .card-files li { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 2px solid var(--rule); }
+#panel .card-files li button { border: none; padding: 2px 0; flex: 1 1 auto; min-width: 0; }
+#panel .card-files li .note { flex: none; }
+#panel .card-more .start > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#panel button { line-height: 0; }
+#panel :is(.card-cta, .card-ghost) { line-height: 0; }
+#panel .review { gap: 8px; min-height: 12em; }
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more-body { max-height: 40vh; overflow-y: auto; }
+@media (max-width: 720px) { #panel, :is(#mission, #drill, #chain) { width: auto; } }
+
+/* The mission, drill and chain cards (mission/, drill/, chain/): the mission's name as the kicker, the question as the
+   title (24 px: a question runs longer than a name), a segmented progress bar, numbered choices picked, then ANSWER. */
+:is(#mission, #drill, #chain) .card-kick h2 { display: inline; margin: 0; font-size: inherit; font-weight: normal; color: var(--dim); }
+#mission h2.card-line { margin: 0 0 10px; font-size: inherit; font-weight: normal; color: var(--dim); }
+:is(#mission, #drill, #chain) .card-kick .tag { margin-left: 8px; font-size: inherit; }
+:is(#mission, #drill, #chain) .card-title.prompt { font-size: calc(24px * var(--ui-k, 1)); white-space: pre-wrap; }
+:is(#mission, #drill, #chain) :is(.prompt, .win, .note, p):not(.card-title) { font-size: inherit; }
+:is(#mission, #drill, #chain) .card-line.note { color: var(--dim); }
+/* After an answer, its actions row (mission/panel.ts): "next question" is the card's primary action, the flag a ghost. */
+#mission .actions { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+#mission .actions > button[data-key="continue"] { display: flex; justify-content: center; width: 100%; padding: 14px 8px; background: var(--accent); color: var(--space);
+  border: 3px solid var(--accent); font-size: calc(24px * var(--ui-k, 1)); font-weight: bold; text-transform: uppercase; text-align: center; }
+#mission .actions > button[data-key="continue"]:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+#mission .actions > button[data-key="flag"] { display: flex; justify-content: center; padding: 8px 6px; border: 3px solid var(--rule); text-align: center; }
+#mission .dots { display: flex; gap: 3px; margin: 0 0 14px; }
+#mission .dots .dot { flex: 1 1 0; height: 12px; font-size: 0; background: var(--rule); }
+#mission .dots .dot.right { background: var(--accent); }
+#mission .dots .dot.wrong { background: var(--removed); }
+:is(#mission, #drill) .choices { gap: 10px; }
+:is(#mission, #drill) .choices button { display: flex; gap: 12px; align-items: baseline; padding: 10px 12px; border: 3px solid var(--rule); font-size: inherit; }
+:is(#mission, #drill) .choices button.sel { border-color: var(--accent); }
+#mission .choices button .n { flex: none; color: var(--dim); font-weight: normal; }
+#mission .choices button .text { flex: 1 1 auto; min-width: 0; }
+:is(#mission, #drill, #chain) :is(.file, .lines, .diff, .error) { font-size: calc(15px * var(--ui-k, 1)); }
+:is(#mission, #drill, #chain) .file { border: 3px solid var(--rule); }
+
+/* The docked cards (drone, crew, debris): the session's files or the teammate's planets as the content, the summary's
+   button (crew) as the card's action, the cleanup command monospace and never run (debris). */
+:is(#drone-panel, #crew-panel, #debris-panel) :is(h2, h3, p, dt, dd, li, .folder, .note):not(.card-title) { font-size: inherit; }
+:is(#drone-panel, #crew-panel, #debris-panel) .card-kick h2 { display: inline; margin: 0; font-weight: normal; color: var(--dim); }
+:is(#drone-panel, #crew-panel, #debris-panel) .detail { margin-top: 4px; border-top: none; padding-top: 0; }
+:is(#drone-panel, #crew-panel) li { padding: 6px 0; border-bottom: 2px solid var(--rule); }
+#drone-panel .card-cta[hidden] { display: none; }
+#crew-panel .summary button.summarise { display: flex; justify-content: center; width: 100%; margin: 4px 0 8px; padding: 14px 8px; background: var(--accent); color: var(--space);
+  border: 3px solid var(--accent); font: inherit; font-size: calc(24px * var(--ui-k, 1)); font-weight: bold; text-transform: uppercase; cursor: pointer; }
+#crew-panel .summary button.summarise:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+#debris-panel .command { grid-template-columns: 1fr; }
+#debris-panel .command code { font: calc(15px * var(--ui-k, 1))/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border: 3px solid var(--rule); padding: 8px 10px; }
+#debris-panel .command:not(.primary) { grid-template-columns: 1fr max-content; }
+#debris-panel .command.primary .label { color: var(--dim); }
+html[data-font] :is(#drone-panel, #crew-panel, #debris-panel) :is(code, .command code) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* Follow-up D (the human, 2026-12-03): the right-docked card is as wide as the reader drags it (--card-w, the prefs
+   record's cardWidth, ui/card-resize.ts), clamped to at least its 440 px and at most --card-max (70% of the window, short
+   of the corner HUD). With code open (a diff, the file to point at, cited lines, a drill's file, a chain's lines) its
+   default is wider: 640 px or half the window, whichever is smaller. */
+:is(#panel, #mission, #drill, #chain) {
+  --card-min: min(calc(440px * var(--ui-k, 1)), calc(100vw - 16px));
+  width: min(clamp(var(--card-min), var(--card-w, var(--card-min)), var(--card-max, 70vw)), calc(100vw - 16px));
+}
+:is(#panel:has(pre.diff), #mission:has(.file, .cite), #drill:has(.file, .diff), #chain:has(.lines)) {
+  width: min(clamp(var(--card-min), var(--card-w, max(var(--card-min), min(640px, 50vw))), var(--card-max, 70vw)), calc(100vw - 16px));
+}
+/* Code keeps its lines whole: a long one scrolls sideways inside its block, never wraps or is cut. Monospace stays. */
+:is(#panel .diff, #mission .file, #mission .cite .lines, #drill .file, #drill .diff, #drill .cite .lines, #chain .lines) {
+  overflow-x: auto; white-space: pre; overflow-wrap: normal; word-break: normal; max-width: 100%; box-sizing: border-box;
+}
+#panel .review, #panel .review > .diff { min-width: 0; }
+
+/* The width handle on the card's map-side edge: a separator the keyboard can move; in click-only mode, two buttons. */
+#card-resize { position: fixed; z-index: 11; width: 9px; cursor: ew-resize; touch-action: none; background: var(--space);
+  border-left: 3px solid var(--rule); box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+#card-resize[hidden] { display: none; }
+#card-resize:hover, #card-resize:focus-visible { border-left-color: var(--accent); }
+#card-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#card-resize .step { display: none; }
+html[data-click-only] #card-resize { width: 28px; margin-left: -19px; cursor: default; }
+html[data-click-only] #card-resize .step { display: block; padding: 4px 0; background: var(--space); color: var(--ink); border: 2px solid var(--rule); font: 14px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; cursor: pointer; }
+html[data-contrast=high] #card-resize { border-left-color: var(--ink); }
+/* The drone card's debrief (#213): a full-width ghost under REVIEW ITS FILES, its mark under it. */
+#drone-panel .debrief { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }

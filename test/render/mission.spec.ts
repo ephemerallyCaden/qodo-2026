@@ -19,6 +19,7 @@ import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { fakeBridge, poolFor, RIGHT_CHOICE } from '../fixtures/quiz.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const STAR = 'the star: root files and unmatched tests';
@@ -63,11 +64,20 @@ async function fixture(): Promise<{ dir: string; server: CommetServer }> {
 }
 
 const heading = (page: Page) => page.$eval('#panel h2 .sr', (h) => h.textContent);
+/** The panels redesign: the review card keeps its baseline, start-here list, drill, connections and chain behind one "details" row. */
+const openMore = async (page: Page) => { if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary'); };
+/** The panels redesign: a choice is picked, then sent with the card's ANSWER. */
+const answerChoice = async (page: Page, choice: number) => {
+  await page.click(`#mission button[data-key="choice:${choice}"]`);
+  await page.click('#mission button[data-key="answer"]');
+};
 const rect = (page: Page, sel: string) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; });
 
 async function focusPlanet(page: Page, url: string, name: string): Promise<void> {
   await page.goto(url);
+  await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
   await page.waitForSelector('#panel:not([hidden]) li button');
+  await openMore(page);
   await page.click('#panel button[data-key="dismiss"]');
   await page.focus('#view');
   for (let i = 0; i < 4 && (await heading(page)) !== name; i++) {
@@ -97,7 +107,7 @@ test.describe('#203 missions', () => {
       expect(await page.$('#mission .cite')).toBeNull();
       if (q.kind === 'choice') {
         expect(await page.$$eval('#mission .choices button', (bs) => bs.length)).toBe(4);
-        await page.click(`#mission button[data-key="choice:${RIGHT_CHOICE}"]`);
+        await answerChoice(page, RIGHT_CHOICE);
       } else {
         await page.waitForSelector(`#mission .line[data-line="${ONE.length}"]`);
         if (byKey) {
@@ -150,7 +160,7 @@ test.describe('#203 missions', () => {
     for (let n = 0; n < 6 && !(await page.$('#mission button[data-key="retry"]')); n++) {
       const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
       const q = pool.find((x) => x.prompt === prompt)!;
-      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${(RIGHT_CHOICE + 1) % 4}"]`);
+      if (q.kind === 'choice') await answerChoice(page, (RIGHT_CHOICE + 1) % 4);
       else {
         await page.waitForSelector('#mission .line[data-line="1"]');
         await page.click(`#mission .line[data-line="${q.cite.startLine === 1 ? 2 : 1}"]`);
@@ -193,7 +203,7 @@ test.describe('#203 missions', () => {
     for (let n = 0; n < 5 && !(await page.$('#mission .win')); n++) {
       const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
       const q = pool.find((x) => x.prompt === prompt)!;
-      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${RIGHT_CHOICE}"]`);
+      if (q.kind === 'choice') await answerChoice(page, RIGHT_CHOICE);
       else {
         await page.waitForSelector(`#mission .line[data-line="${q.cite.startLine}"]`);
         await page.click(`#mission .line[data-line="${q.cite.startLine}"]`);
@@ -213,7 +223,7 @@ test.describe('#203 missions', () => {
       await page.waitForSelector('#mission .prompt');
       const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
       const q = pool.find((x) => x.prompt === prompt)!;
-      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${RIGHT_CHOICE}"]`);
+      if (q.kind === 'choice') await answerChoice(page, RIGHT_CHOICE);
       else {
         await page.waitForSelector('#mission .line[data-line="1"]');
         await page.click('#mission .line[data-line="1"]');

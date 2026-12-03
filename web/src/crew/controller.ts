@@ -15,7 +15,7 @@ import type { View } from '../view.js';
 import { CREW_LOADING, crewAnnouncement, crewDetailState, type CrewDetailState } from './detail.js';
 import { CrewPanel } from './panel.js';
 import { seatTrack } from './place.js';
-import { crewName, crewStatus, riderOf, seatCrew, type Seating } from './select.js';
+import { crewName, crewStatus, riderOf, seatCrew, shipName, type Seating } from './select.js';
 import { SUMMARY_IDLE, SUMMARY_LOADING, summaryAnnouncement, summaryState, type SummaryState } from './summary.js';
 
 export interface CrewHost {
@@ -207,6 +207,12 @@ export class Crew {
     this.say(state, m, selected);
   }
 
+  /** The crew member whose porthole is under a point of the view, without selecting them (hover), or null. */
+  at(cssX: number, cssY: number, pose: OrbitPose, frame: number): CrewMember | null {
+    const person = this.host.view.pickCrewAt(cssX, cssY, pose, frame);
+    return person === null ? null : this.seating?.seats.find((s) => s?.person === person) ?? null;
+  }
+
   /** A click on the view: selects the crew member whose porthole is under it and opens their panel. False when none is there. */
   pick(cssX: number, cssY: number, pose: OrbitPose, frame: number): boolean {
     const person = this.host.view.pickCrewAt(cssX, cssY, pose, frame);
@@ -219,8 +225,13 @@ export class Crew {
     return true;
   }
 
+  /** The ship as the status line and the map's text name it when it is focused or hovered (#207): how many ride, a crew total, never a per-person number. */
+  get shipText(): string { return shipName(this.seating); }
+
   /** Whether anyone is aboard the ship drawn (the first-run tour skips its crew card without). */
   get aboard(): boolean { return this.seating?.seats.some((m) => m !== null) ?? false; }
+  /** How many are seated aboard the ship drawn (the corner HUD's crew chip, map chrome C): a repo total, never per person. */
+  get count(): number { return this.seating?.seats.filter((m) => m !== null).length ?? 0; }
 
   /**
    * The first-run tour (onboarding O4): selects the captain, or the first seat taken, and opens their panel,

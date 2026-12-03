@@ -5,6 +5,7 @@
 import type { DebrisClass } from '../../../src/core/contract/debris.js';
 import { DOCK_INSET, type Dock } from '../drones/dock.js';
 import { CLASS_LABEL } from '../render/debris-kits.js';
+import { cardCta, cardHead, cardMore } from '../ui/card.js';
 import { byId } from '../ui/dom.js';
 import { COPY_NOTE, debrisCommands, debrisRows, type DebrisDetailState } from './detail.js';
 
@@ -38,16 +39,24 @@ export class DebrisPanel {
 
   get open(): boolean { return !this.root.hidden; }
 
+  /** The card's title: the branch's name once the detail is in. */
+  private title: HTMLElement | null = null;
+  /** The card's "details" row was left open. */
+  private moreOpen = false;
+
   show(cls: DebrisClass, takeFocus = true): void {
-    const close = el('button', 'close');
+    // The card (the panels redesign): its kind as the kicker, the branch as the title once it's in, then its commands,
+    // COPY CLEANUP COMMAND (copied, never run) and its rows behind "details".
+    const close = el('button', '×');
     close.type = 'button';
+    close.setAttribute('aria-label', 'Close the debris panel');
     close.addEventListener('click', () => this.onClose());
-    const top = el('div', undefined, 'top');
-    top.append(el('h2', `debris: ${CLASS_LABEL[cls]}`), close);
+    this.title = el('p', 'stale branch');
+    const head = cardHead({ kicker: el('h2', `debris: ${CLASS_LABEL[cls]}`), title: this.title, close });
     // Not a live region: the controller says each answer in one line instead (as the drone and crew panels).
     this.section = el('section', undefined, 'detail');
     const hadFocus = this.root.contains(document.activeElement);
-    this.root.replaceChildren(top, this.section);
+    this.root.replaceChildren(...head, this.section);
     this.root.hidden = false;
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
   }
@@ -58,21 +67,25 @@ export class DebrisPanel {
     if (state.kind === 'loading') { this.section.replaceChildren(el('p', 'loading…', 'note')); return; }
     if (state.kind !== 'ready') { this.section.replaceChildren(el('p', state.text, 'note')); return; }
     const d = state.detail;
+    if (this.title) this.title.textContent = d.name ?? 'detached worktree';
     const rows = el('dl');
     rows.append(...debrisRows(d, nameOf).flatMap(([k, v]) => [el('dt', k), el('dd', v)]));
-    const out: HTMLElement[] = [rows];
+    const out: HTMLElement[] = [];
     if (d.warning !== null) out.push(el('p', d.warning, 'warning'));
     const commands = debrisCommands(d);
     if (commands.length === 0) out.push(el('p', 'no command is shown for it', 'note'));
-    for (const c of commands) out.push(this.commandRow(c.label, c.command));
+    for (const c of commands) out.push(this.commandRow(c.label, c.command, c.command === d.cleanup));
     if (commands.length > 0) out.push(el('p', COPY_NOTE, 'note'));
+    out.push(cardMore(el('span', 'age · last commit · creator'), [rows], this.moreOpen, (open) => { this.moreOpen = open; }));
     this.section.replaceChildren(...out);
   }
 
-  private commandRow(label: string, command: string): HTMLElement {
-    const row = el('div', undefined, 'command');
+  /** One command, monospace, and its copy button; the cleanup's is the card's one action, COPY CLEANUP COMMAND. */
+  private commandRow(label: string, command: string, primary = false): HTMLElement {
+    const row = el('div', undefined, primary ? 'command primary' : 'command');
     const code = el('code', command);
-    const copy = el('button', 'copy');
+    const copy = el('button', primary ? 'copy cleanup command' : 'copy');
+    if (primary) cardCta(copy);
     copy.type = 'button';
     copy.setAttribute('aria-label', `copy the ${label} command`);
     copy.addEventListener('click', () => {

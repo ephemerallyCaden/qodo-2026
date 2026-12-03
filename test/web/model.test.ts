@@ -262,13 +262,13 @@ describe('info text', () => {
     expect(systemLines(m)[0]).toBe('3 planets');
     expect(systemLines(m)).toContain('2 test data files (ride with the tests, not drawn)');
     const empty = systemModel({ ...clone(), planets: [], star: { ...miniLayout.star, moonlets: [], testData: 0 } });
-    expect(systemLines(empty)).toEqual(['no planets yet: just the star', 'uncharted: unknown, so every file is drawn uncharted']);
+    expect(systemLines(empty)).toEqual(['no planets yet: just the star', 'uncharted: the fog couldn\'t be read, so every file is drawn uncharted']);
   });
 
   it('counts uncharted files from the fog view, unplaced files and moons included, and says when it is unknown (F2, Rule 1)', () => {
     expect(planetLines(m.planets[1]!, miniFog)).toContain('uncharted: 1 of 25 files; 0 misted (read), 24 clear (understood)');
     expect(systemLines(m, miniFog)).toContain('uncharted: 2 of 37 files; 2 misted (read), 33 clear (understood)');
-    expect(planetLines(m.planets[1]!)).toContain('uncharted: unknown, so every file is drawn uncharted');
+    expect(planetLines(m.planets[1]!)).toContain('uncharted: the fog couldn\'t be read, so every file is drawn uncharted');
     expect(infoLines(m, 1, miniFog)).toEqual(planetLines(m.planets[1]!, miniFog));
     expect(summaryText(m, null, miniFog)).toContain('uncharted: 2 of 37 files');
   });
@@ -283,7 +283,7 @@ describe('info text', () => {
     const none = { ...miniFog, planets: miniFog.planets.map((p) => ({ ...p, haze: p.haze + p.clear, clear: 0 })),
       mastery: { ...miniFog.mastery, planets: miniFog.mastery.planets.map((p) => ({ ...p, clearWeight: 0 })) } };
     expect(planetLines(docs, none)).toContain('mastery: 0% understood (by weight; 0 of 3 files clear)');
-    expect(planetLines(docs)).toContain('mastery: unknown, so every file is drawn uncharted');
+    expect(planetLines(docs)).toContain('mastery: the fog couldn\'t be read, so every file is drawn uncharted');
     expect(masteryLine({ fogged: 0, haze: 1, clear: 199, total: 200, weight: 1000, clearWeight: 999 })).toBe('mastery: 99% understood (by weight; 199 of 200 files clear)');
   });
 

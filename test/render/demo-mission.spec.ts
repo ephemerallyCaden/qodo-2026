@@ -9,6 +9,7 @@ import type { DemoQuiz } from '../../src/core/contract/quiz.js';
 import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import type { FogView } from '../../src/core/contract/fog.js';
 import { DEFAULT_BASE, DEMO_DIST, ROOT } from '../../web/demo/site.js';
+import { seedPixelFont } from './demo-font.js';
 
 const ORIGIN = 'http://demo.commet.test';
 const SITE = join(ROOT, DEMO_DIST);
@@ -30,6 +31,7 @@ async function visit(page: Page): Promise<{ posts: string[]; offsite: string[]; 
     if (!url.pathname.startsWith(DEFAULT_BASE) || !file.startsWith(SITE + sep) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
     return route.fulfill({ contentType: MIME[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
   });
+  await seedPixelFont(page); // the demo starts in plain (demo-font.ts); this spec was written in pixel
   await page.goto(`${ORIGIN}${DEFAULT_BASE}`);
   await page.getByRole('button', { name: 'Play' }).click();
   await expect(page.locator('#demo-title')).toBeHidden();
@@ -69,7 +71,7 @@ test.describe('#203 the demo\'s recorded missions', () => {
       const prompt = await page.$eval('#mission .prompt', (p) => p.textContent ?? '');
       const q = rec.questions.find((x) => x.prompt === prompt)!;
       expect(q, prompt).toBeTruthy();
-      if (q.kind === 'choice') await page.click(`#mission button[data-key="choice:${q.answer}"]`);
+      if (q.kind === 'choice') { await page.click(`#mission button[data-key="choice:${q.answer}"]`); await page.click('#mission button[data-key="answer"]'); } // picked, then ANSWER (the panels redesign)
       else {
         await page.waitForSelector(`#mission .line[data-line="${q.cite.startLine}"]`);
         await page.click(`#mission .line[data-line="${q.cite.startLine}"]`);
@@ -87,7 +89,7 @@ test.describe('#203 the demo\'s recorded missions', () => {
     expect(v.errors).toEqual([]);
   });
 
-  test('a file with no recording says which files have one', async ({ page }) => {
+  test('a file with no recording says so in one line, and its one action starts a mission on a file that has one', async ({ page }) => {
     const quizzes = Object.keys(manifest().routes).filter((r) => r.startsWith('/api/quiz/start?'));
     test.skip(quizzes.length === 0, 'the dataset has no recorded quiz');
     const recorded = new Set(quizzes.map((r) => baked<DemoQuiz>(r).path));
@@ -97,8 +99,11 @@ test.describe('#203 the demo\'s recorded missions', () => {
     await visit(page);
     for (let i = 0; i <= index; i++) await page.locator('#view').press(']');
     await page.click('#panel button[data-key="mission"]');
-    await expect(page.locator('#mission')).toContainText('This demo has recorded questions for a few files only');
-    for (const p of recorded) await expect(page.locator('#mission')).toContainText(p);
+    // the panels redesign: one short line, and the next file with questions as the card's one action
+    await expect(page.locator('#mission')).toContainText('This demo has questions for a few files only.');
+    await page.click('#mission button[data-key="next-file"]');
+    await page.waitForSelector('#mission .prompt');
+    expect(recorded.has((await page.$eval('#mission h2', (h) => h.textContent ?? '')).replace(/^Mission: chart /, ''))).toBe(true);
   });
 });
 
@@ -110,6 +115,7 @@ test.describe('#206 the demo\'s recorded incident drill', () => {
     const layout = baked<LayoutV1>('/api/layout');
     const index = layout.planets.findIndex((p) => rec.path.startsWith(`${p.path}/`));
     const v = await visit(page);
+    if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary'); // behind the card's details row
     await page.click('#panel button[data-key="drill"]');
     await page.waitForSelector('#drill .prompt');
     await expect(page.locator('#drill .tag')).toHaveText('recorded');

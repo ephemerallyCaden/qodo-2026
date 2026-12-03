@@ -2,7 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/ephemerallyCaden/qodo-2026/ci.yml?style=flat&label=CI)](https://github.com/ephemerallyCaden/qodo-2026/actions/workflows/ci.yml)
 
-Commet is a local-first, pixel-art 3D map of your codebase, for developers whose AI coding agents now write much of their code: the repo is a star, its folders are planets, and its files are settlements on their surface. Fog of war covers the code you haven't reviewed, in three levels (fogged, misted, clear), each agent session that edited the repo flies as a drone, and your teammates from git history ride along in a crew spaceship.
+Commet is a local-first, pixel-art 3D map of your codebase, for developers whose AI coding agents now write much of their code: the repo is a star, its folders are planets, and its files are settlements on their surface. Unknown fog covers the code you haven't reviewed, in three levels (fogged, misted, clear), each agent session that edited the repo flies as a drone, and your teammates from git history ride along in a crew spaceship.
 
 <img width="960" alt="Pixel-art crew spaceship, red with white bands, flying past the star with an astronaut at each porthole" src="https://github.com/user-attachments/assets/d5b90741-f868-4f8e-b535-696d2917e1b9" />
 
@@ -132,7 +132,7 @@ Built solo for Qodo's "Build a Software Factory in 30 Days" (Nov 2 – Dec 2, 20
 
 Works today:
 - **The map:** the scanner and agent attribution (Claude Code logs only); the 3D view with health looks and orbits; per-session drones, the crew spaceship and space debris (stale branches and worktrees); co-change constellations and a connections panel (line-level imports); and the directory view.
-- **Understanding:** fog of war with the review panel and mastery %; file and change quizzes and daily missions that clear fog, plus call-chain quizzes and incident drills; on-demand teammate summaries. AI features are a one-time per-repo opt-in that runs your own agent CLI (`commet agent on`).
+- **Understanding:** unknown fog with the review panel and mastery %; file and change quizzes and daily missions that clear fog, plus call-chain quizzes and incident drills; on-demand teammate summaries. AI features are a one-time per-repo opt-in that runs your own agent CLI (`commet agent on`).
 - **Getting going:** the one-command guided start (`npx github:ephemerallyCaden/qodo-2026`), a first-run tour and a help panel, captain's log notes, live rescans and the optional hooks.
 - **Accessibility settings:** a reading font (OpenDyslexic or plain), text size, spacing, high contrast, motion controls, a shortcut list, camera speed, screen-reader detail and a click-only mode.
 - **A public demo on GitHub Pages:** invented data, watched hourly by a [Checkly browser check](monitoring/checkly).

@@ -52,12 +52,14 @@ const session: DroneSession = {
 const debriefRow = () => root.children.find((c) => c.className === 'debrief');
 
 describe('the drone panel offers the debrief (#213 AC 1, 3)', () => {
-  it('shows the button above the timeline and files, and asks when it is pressed', () => {
+  it('shows the button as a ghost under the card\'s REVIEW ITS FILES, and asks when it is pressed', () => {
     const p = new DronePanel();
     let asked = 0;
     p.onDebrief = () => { asked++; };
     p.show(session, 'src/core', true, { offer: true, mark: null });
-    expect(root.children.map((c) => c.className || c.tag)).toEqual(['top', 'dl', 'debrief', 'detail']);
+    // the drone card (#440's panels redesign): kicker, title, line, the timeline and files, the one CTA, the debrief
+    // ghost, then the session's rows behind "details"; the detail scrolls, so the button below it is always in view
+    expect(root.children.map((c) => c.className || c.tag)).toEqual(['card-kicker', 'card-title', 'card-line', 'detail', 'card-cta', 'debrief', 'card-more']);
     expect(debriefRow()!.text()).toBe(DEBRIEF_BUTTON);
     debriefRow()!.button(DEBRIEF_BUTTON)!.click();
     expect(asked).toBe(1);

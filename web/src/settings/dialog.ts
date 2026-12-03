@@ -1,20 +1,22 @@
-// The accessibility settings dialog (docs/features/accessibility-settings.md S1–S9): a WAI-ARIA modal dialog,
-// docked to the right under the HUD so the map stays in view beside it, opened from the HUD's gear, the O key on
-// the map, or the demo title card's link. Every change applies at once (the prefs store saves it and sets the page
-// attributes; live mode follows the motion keys) and nothing waits for a Close. Esc or Close shuts it and focus
-// goes back to what opened it. Native controls in DOM text, palette colours only (settings.css). Text only ever
-// goes in through textContent.
-import { textCanvas } from '../labels/overlay.js';
+// The accessibility settings dialog (docs/features/accessibility-settings.md S1–S9; the human's mockup B, "Sidebar:
+// one category per pane"): a WAI-ARIA modal dialog over the whole window, opaque, opened from the HUD's gear, the O key
+// on the map, or the demo title card's link. A sidebar of tabs (a vertical tablist, arrow keys between them) picks one
+// pane of controls: Reading, Motion, Controls, Screen reader, Keys. Labels only, no hints. Every change applies at
+// once (the prefs store saves it and sets the page attributes; live mode follows the motion keys) and nothing waits
+// for Done; Reading's preview card shows the font, size and spacing, since the dialog hides the map. Esc or Done shuts
+// it and focus goes back to what opened it. Native controls in DOM text, palette colours only (settings.css). Text
+// only ever goes in through textContent.
+import { FONT_HEIGHT, rasterText } from '../labels/font.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
-import { FONT_NAMES, FONTS, onFontChange, uiFont, type UiFont } from '../ui/font-pref.js';
+import { FONT_NAMES, FONTS, onFontChange, readingFont, uiFont, uiText, type UiFont } from '../ui/font-pref.js';
 import { VIEW_KEYS, type KeyBinding } from '../ui/input.js';
-import { setPref, subscribe } from '../ui/prefs.js';
+import { defaultPref, setPref, subscribe } from '../ui/prefs.js';
 import {
-  contrast, noFlashes, pauseAnimation, reduceMotion, spacing, SPACINGS, textPx, textSize, TEXT_SIZES, type Spacing, type TextSize,
+  contrast, contrastColour, noFlashes, pauseAnimation, reduceMotion, spacing, SPACINGS, textPx, textSize, TEXT_SIZES, type Spacing, type TextSize,
 } from './a11y.js';
 import { checkbox, el, radios } from './controls.js';
-import { SECTIONS, type Report } from './sections.js';
+import { PANES, SECTIONS, type PaneId, type Report } from './sections.js';
 
 /** The key on the map that opens the dialog (S2): no other key of the view, the tour or the panels uses it. */
 export const SETTINGS_KEY: KeyBinding & { value: string } = { value: 'o', keys: ['O'], does: 'open these accessibility settings' };
@@ -22,18 +24,59 @@ export const SETTINGS_KEY: KeyBinding & { value: string } = { value: 'o', keys: 
 export const LISTED_KEYS: readonly KeyBinding[] = [...VIEW_KEYS, SETTINGS_KEY];
 
 const REDUCE = '(prefers-reduced-motion: reduce)';
+const FONT_LABELS: Readonly<Record<UiFont, string>> = { pixel: FONT_NAMES.pixel, dyslexic: FONT_NAMES.dyslexic, plain: 'Plain' };
 const SIZE_NAMES: Readonly<Record<TextSize, string>> = { 100: '100%', 150: '150%', 200: '200%' };
-/** The font option's bitmap name, in CSS px per font px: the dialog's own text is 12 px, the bitmap 6 rows of 2. */
-const FACE_PX = 2;
-const SPACING_NAMES: Readonly<Record<Spacing, string>> = { normal: 'normal', wide: 'wide' };
+const SPACING_NAMES: Readonly<Record<Spacing, string>> = { normal: 'Normal', wide: 'Wide' };
+/** CSS px per bitmap font px at 100%: the font option's name (the labels are 22 px), the title, the pane headings, Done. */
+const FACE_PX = 3, TITLE_PX = 4, HEADING_PX = 4, DONE_PX = 4;
+/** The preview card's planet label, in the UI's bitmap text at the HUD's scale, and its sentence. */
+const PREVIEW_PLANET = 'src/core', PREVIEW_PX = 3;
+const PREVIEW_TEXT = 'The fog over a file lifts once you have read its change.';
 const KEPT_NOT = 'for this page only: this browser didn\'t let it be remembered';
+
+/**
+ * One line in the bitmap font with no backing (the labels' own, labels/overlay.ts, has one in space), so it can sit
+ * on a filled button: `px` device px per font px, laid out at `dpr`, in `colour` (no dim text under high contrast).
+ */
+function bareText(text: string, px: number, dpr: number, colour: string): HTMLCanvasElement {
+  const mask = rasterText(text);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, mask.w * px);
+  c.height = mask.h * px;
+  c.style.width = `${c.width / dpr}px`;
+  c.style.height = `${c.height / dpr}px`;
+  c.setAttribute('aria-hidden', 'true');
+  const g = c.getContext('2d');
+  if (!g) return c;
+  g.fillStyle = contrastColour(colour);
+  for (let y = 0; y < mask.h; y++) for (let x = 0; x < mask.w; x++) if (mask.bits[y * mask.w + x] === 1) g.fillRect(x * px, y * px, px, px);
+  return c;
+}
+
+/**
+ * Words in the bitmap font at `cssPx` CSS px per font px and the reader's text size (whole device px, S5), in
+ * `colour`, named in DOM text; in a reading font, the same words as real text the bitmap's height (readable-fonts R3).
+ */
+function pixelWords(host: HTMLElement, text: string, cssPx: number, colour: string): void {
+  const dpr = devicePixelRatio || 1;
+  const px = textPx(Math.max(1, Math.round(cssPx * dpr)));
+  if (readingFont()) {
+    host.textContent = text;
+    host.style.fontSize = `${(FONT_HEIGHT * px) / dpr}px`;
+    return;
+  }
+  host.style.fontSize = '';
+  const c = bareText(text, px, dpr, colour);
+  c.classList.add('bitmap');
+  host.replaceChildren(el('span', 'sr', text), c);
+}
 
 /** The keyboard list (S9), generated from the bindings themselves: read-only, no remapping. */
 function keyList(keys: readonly KeyBinding[]): HTMLTableElement {
   const t = el('table', 'keys');
   const head = el('tr');
   for (const h of ['Key', 'What it does']) {
-    const th = el('th', undefined, h);
+    const th = el('th', 'sr', h);
     th.scope = 'col';
     head.append(th);
   }
@@ -44,7 +87,7 @@ function keyList(keys: readonly KeyBinding[]): HTMLTableElement {
     const tr = el('tr');
     const k = el('td');
     b.keys.forEach((name, i) => {
-      if (i > 0) k.append(' or ');
+      if (i > 0) k.append(el('span', 'sr', ' or ')); // said, not shown: the keys stand side by side
       k.append(el('kbd', undefined, name));
     });
     tr.append(k, el('td', undefined, b.does));
@@ -54,17 +97,24 @@ function keyList(keys: readonly KeyBinding[]): HTMLTableElement {
   return t;
 }
 
-/** What can take the keyboard in the dialog, in Tab order: a radio group is one stop, its checked radio. */
+/** What can take the keyboard in the dialog, in Tab order: a radio group is one stop, its checked radio; a tablist, its selected tab. */
 function tabStops(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>('button, input')].filter((e) => {
+  return [...root.querySelectorAll<HTMLElement>('button, input, [tabindex]')].filter((e) => {
     if (e instanceof HTMLInputElement && e.type === 'radio' && !e.checked) return false;
-    return !(e as HTMLButtonElement | HTMLInputElement).disabled && e.getClientRects().length > 0;
+    return e.tabIndex >= 0 && !(e as HTMLButtonElement | HTMLInputElement).disabled && e.getClientRects().length > 0;
   });
 }
+
+interface Pane { id: PaneId; tab: HTMLButtonElement; panel: HTMLElement; rows: HTMLElement }
 
 export class SettingsDialog {
   private readonly root = byId<HTMLDialogElement>('settings');
   private readonly status = el('p', 'sr');
+  private readonly panes: Pane[];
+  private readonly title = el('h2', 'title');
+  private readonly done = el('button', 'done');
+  private readonly preview = el('div', 'preview');
+  private readonly previewPlanet = el('div', 'planet');
   private readonly fonts: HTMLInputElement[];
   private readonly sizes: HTMLInputElement[];
   private readonly spacings: HTMLInputElement[];
@@ -79,58 +129,75 @@ export class SettingsDialog {
   constructor() {
     const root = this.root;
     root.setAttribute('aria-modal', 'true');
-    root.setAttribute('aria-labelledby', 'settings-title');
-    const top = el('div', 'top');
-    const title = el('h2', undefined, 'Accessibility settings');
-    title.id = 'settings-title';
-    const close = el('button', undefined, 'Close');
-    close.type = 'button';
-    close.addEventListener('click', () => this.close());
-    top.append(title, close);
-    const lede = el('p', 'note', 'Each change shows at once, on the map beside this, and is remembered in this browser.');
-    const body = el('div', 'body');
+    root.setAttribute('aria-label', 'Accessibility settings');
 
-    this.fonts = radios(body, 'Font', 'settings-font', FONTS, (v) => FONT_NAMES[v],
-      'OpenDyslexic or plain is easier for some readers to read. Each is shown in its own face. Diffs and commands stay monospace, and planet names on the map stay in the pixel font.');
+    const side = el('div', 'side');
+    const list = el('div', 'tabs');
+    list.setAttribute('role', 'tablist');
+    list.setAttribute('aria-orientation', 'vertical');
+    list.setAttribute('aria-label', 'Settings');
+    const scroller = el('div', 'panes');
+    this.panes = PANES.map(({ id, name }) => {
+      const tab = el('button');
+      tab.type = 'button';
+      tab.id = `settings-tab-${id}`;
+      tab.setAttribute('role', 'tab');
+      tab.setAttribute('aria-controls', `settings-pane-${id}`);
+      tab.append(el('span', undefined, name));
+      const panel = el('section', 'pane');
+      panel.id = `settings-pane-${id}`;
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', tab.id);
+      const heading = el('h3', 'heading');
+      heading.dataset['text'] = name;
+      const rows = el('div', 'rows');
+      panel.append(heading, rows);
+      list.append(tab);
+      scroller.append(panel);
+      return { id, tab, panel, rows };
+    });
+    side.append(this.title, list);
+    const rows = (id: PaneId) => this.panes.find((p) => p.id === id)!.rows;
+
+    const reading = rows('reading');
+    this.fonts = radios(reading, 'Font', 'settings-font', FONTS, (v) => FONT_LABELS[v]);
     for (const i of this.fonts) i.nextElementSibling?.classList.add('face', i.value);
-    this.sizes = radios(body, 'Text size', 'settings-size', TEXT_SIZES, (v) => SIZE_NAMES[v],
-      'All text in the panels and controls. The pixel font grows in whole pixels, so it stays sharp. Planet names on the map keep their size.');
-    this.spacings = radios(body, 'Spacing', 'settings-spacing', SPACINGS, (v) => SPACING_NAMES[v],
-      'Wide adds space between letters, words and lines of text, which some readers find easier. The pixel font keeps its own spacing; diffs and commands keep theirs, so their columns line up.');
-    const look = el('fieldset');
-    look.append(el('legend', undefined, 'Contrast'));
-    this.highContrast = checkbox(look, 'High-contrast panels and controls',
-      'Brighter secondary text, solid 2 px borders and bold focus outlines. The map keeps its own colours.');
-    const motion = el('fieldset');
-    motion.append(el('legend', undefined, 'Motion'));
-    this.reduce = checkbox(motion, 'Reduce motion',
-      'Holds every layer still and cuts the camera to where it\'s going instead of gliding. It follows this system\'s setting until you change it here.');
-    this.pause = checkbox(motion, 'Pause all animation',
-      'Holds the orbits, spin, drones and debris still. The camera still glides.');
-    this.calm = checkbox(motion, 'No flashes',
-      'Fog and debris changes appear at once, with no fog front, flash or sweep. Everything else keeps moving.');
-    body.append(look, motion);
-    for (const section of SECTIONS) body.append(section.build((kept, what) => this.saved(kept, what)));
+    this.sizes = radios(reading, 'Text size', 'settings-size', TEXT_SIZES, (v) => SIZE_NAMES[v]);
+    this.spacings = radios(reading, 'Spacing', 'settings-spacing', SPACINGS, (v) => SPACING_NAMES[v]);
+    this.highContrast = checkbox(reading, 'High contrast');
+    const motion = rows('motion');
+    this.reduce = checkbox(motion, 'Reduce motion');
+    this.pause = checkbox(motion, 'Pause animation');
+    this.calm = checkbox(motion, 'No flashes');
+    for (const section of SECTIONS) rows(section.pane).append(section.build((kept, what) => this.saved(kept, what)));
+    // Reading's preview: a planet label and a sentence in the font, size and spacing chosen; it says nothing the
+    // controls don't, so assistive tech skips it
+    this.preview.setAttribute('aria-hidden', 'true');
+    this.preview.append(this.previewPlanet, el('p', 'line', PREVIEW_TEXT));
+    reading.append(this.preview);
+    const keys = this.panes.find((p) => p.id === 'keys')!;
+    keys.rows.append(keyList(LISTED_KEYS));
+    keys.panel.tabIndex = 0; // no control in it: the pane itself takes the keyboard, to scroll it
 
-    const keys = el('section', 'keys');
-    const keysTitle = el('h3', undefined, 'Keys on the map');
-    keysTitle.id = 'settings-keys-title';
-    keys.setAttribute('aria-labelledby', keysTitle.id);
-    keys.append(keysTitle, el('p', 'hint', 'While the map has keyboard focus. Click it, or Tab to it, first.'), keyList(LISTED_KEYS));
-    body.append(keys);
-
-    const reset = el('button', 'reset', 'Reset to defaults');
+    const reset = el('button', 'reset', 'Reset');
     reset.type = 'button';
     reset.addEventListener('click', () => this.reset());
+    this.done.type = 'button';
+    this.done.addEventListener('click', () => this.close());
     const actions = el('div', 'actions');
-    actions.append(reset);
+    actions.append(reset, this.done);
+    const main = el('div', 'main');
+    main.append(scroller, actions);
     this.status.setAttribute('role', 'status');
-    root.replaceChildren(top, lede, body, actions, this.status);
+    root.replaceChildren(side, main, this.status);
 
+    this.select('reading');
+    list.addEventListener('keydown', (e) => this.arrows(e));
+    for (const p of this.panes) p.tab.addEventListener('click', () => this.select(p.id));
     this.wire();
-    this.paintFace();
-    onFontChange(() => this.paintFace()); // the pixel option's bitmap follows the text size
-    addEventListener('resize', () => this.paintFace()); // and the device pixel ratio
+    this.paint();
+    onFontChange(() => this.paint()); // the bitmap words follow the font and the text size
+    addEventListener('resize', () => this.paint()); // and the device pixel ratio
     subscribe(() => this.sync()); // a change from anywhere (a reset, another control) shows here
     root.addEventListener('keydown', (e) => this.trap(e));
     root.addEventListener('close', () => this.closed());
@@ -153,7 +220,7 @@ export class SettingsDialog {
     this.opener = from;
     this.sync();
     this.root.showModal();
-    (tabStops(this.root).find((e) => e.closest('fieldset')) ?? tabStops(this.root)[0])?.focus({ preventScroll: true });
+    this.selected().tab.focus({ preventScroll: true });
   }
 
   close(): void {
@@ -167,6 +234,32 @@ export class SettingsDialog {
     trigger.addEventListener('click', (e) => { e.preventDefault(); this.open(trigger); });
   }
 
+  private selected(): Pane { return this.panes.find((p) => p.tab.getAttribute('aria-selected') === 'true') ?? this.panes[0]!; }
+
+  /** Shows one pane, its tab selected and the only one in the Tab order (WAI-ARIA tabs). */
+  private select(id: PaneId): void {
+    for (const p of this.panes) {
+      const on = p.id === id;
+      p.tab.setAttribute('aria-selected', String(on));
+      p.tab.tabIndex = on ? 0 : -1;
+      p.panel.hidden = !on;
+    }
+    this.root.querySelector('.panes')?.scrollTo(0, 0);
+  }
+
+  /** The tablist's keys: the arrows go to the next or previous tab, round the ends, Home and End to the first and last; each shows its pane. */
+  private arrows(e: KeyboardEvent): void {
+    const at = this.panes.findIndex((p) => p.tab === document.activeElement);
+    if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return;
+    const n = this.panes.length;
+    const to = { ArrowDown: at + 1, ArrowRight: at + 1, ArrowUp: at - 1, ArrowLeft: at - 1, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const p = this.panes[(to + n) % n]!;
+    this.select(p.id);
+    p.tab.focus();
+  }
+
   /** Says a write the browser refused, once (it still applies to this page); a kept one clears what was said. */
   private saved(kept: boolean, what: string): void { this.status.textContent = kept ? '' : `${what} ${KEPT_NOT}`; }
 
@@ -178,7 +271,7 @@ export class SettingsDialog {
     for (const i of this.spacings) i.addEventListener('change', () => { if (i.checked) saved(spacing.set(i.value as Spacing), `${i.value} spacing`); });
     this.highContrast.addEventListener('change', () => saved(contrast.set(this.highContrast.checked ? 'high' : 'normal'), 'high contrast'));
     this.reduce.addEventListener('change', () => saved(reduceMotion.set(this.reduce.checked), 'reduce motion'));
-    this.pause.addEventListener('change', () => saved(pauseAnimation.set(this.pause.checked), 'pause all animation'));
+    this.pause.addEventListener('change', () => saved(pauseAnimation.set(this.pause.checked), 'pause animation'));
     this.calm.addEventListener('change', () => saved(noFlashes.set(this.calm.checked), 'no flashes'));
   }
 
@@ -196,26 +289,34 @@ export class SettingsDialog {
 
   /** Every setting back to its default (reduce motion follows the system again), shown at once. */
   private reset(): void {
-    const kept = [setPref('font', 'pixel'), textSize.set('100'), spacing.set('normal'), contrast.set('normal'), reduceMotion.set(null), pauseAnimation.set(false), noFlashes.set(false),
+    const kept = [setPref('font', defaultPref('font')), textSize.set('100'), spacing.set('normal'), contrast.set('normal'), reduceMotion.set(null), pauseAnimation.set(false), noFlashes.set(false),
       ...SECTIONS.flatMap((section) => section.reset())];
     this.sync();
     this.status.textContent = kept.every(Boolean) ? 'every setting is back to its default' : `the defaults are back ${KEPT_NOT}`;
   }
 
   /**
-   * The pixel option's name in the bitmap font itself (S4: each option in its own face, whatever the font now), at
-   * the text size, its words kept for assistive tech; the reading fonts' names are their own text (settings.css).
+   * The bitmap words, at the text size: the title, the pane headings and Done, real text in a reading font; the
+   * pixel option's name in the bitmap font itself whatever the font (S4: each option in its own face), its words kept
+   * for assistive tech (the reading fonts' names are their own text, settings.css); and the preview's planet label.
    */
-  private paintFace(): void {
+  private paint(): void {
+    pixelWords(this.title, 'Settings', TITLE_PX, UI_COLOURS.ink);
+    for (const p of this.panes) {
+      const h = p.panel.querySelector<HTMLElement>(':scope > .heading');
+      if (h) pixelWords(h, h.dataset['text'] ?? '', HEADING_PX, UI_COLOURS.ink);
+    }
+    pixelWords(this.done, 'Done', DONE_PX, UI_COLOURS.space);
+    const dpr = devicePixelRatio || 1;
+    this.previewPlanet.replaceChildren(uiText(PREVIEW_PLANET, textPx(Math.max(1, Math.round(PREVIEW_PX * dpr))), dpr, UI_COLOURS.ink));
     const name = this.fonts[0]?.nextElementSibling;
     if (!(name instanceof HTMLElement)) return;
-    const dpr = devicePixelRatio || 1;
     name.querySelector(':scope > canvas')?.remove();
     if (!name.querySelector(':scope > .sr')) {
       const sr = el('span', 'sr', name.textContent ?? '');
       name.replaceChildren(sr);
     }
-    name.prepend(textCanvas(FONT_NAMES.pixel, textPx(Math.max(1, Math.round(FACE_PX * dpr))), dpr, UI_COLOURS.ink));
+    name.prepend(bareText(FONT_NAMES.pixel, textPx(Math.max(1, Math.round(FACE_PX * dpr))), dpr, UI_COLOURS.ink));
   }
 
   /** Tab and Shift+Tab go round the dialog's own controls, never out of it. */

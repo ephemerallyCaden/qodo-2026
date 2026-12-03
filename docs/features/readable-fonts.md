@@ -11,7 +11,7 @@ The human, 2026-12-02: "for accessibility we should be able to change the font o
 - D2. The choice is **remembered in the browser** (localStorage). The demo's title card copy changes so it stays true.
 - D3. Priority: after must-ship, before the freeze. It's merged by the must-ship lead's session (it fast-forwards session/week1), based on PR #267.
 - D4. Art direction §3 and §10 and AGENTS.md Rule 4 are amended: an opt-in reading font for UI text, at native resolution and outside the pixel pass, with the bitmap font as the default. That amendment is part of this branch.
-- D5. Scope before the freeze: all DOM text and all bitmap-drawn UI text. Planet and scene labels on the label canvas stay bitmap for now (follow-up).
+- D5. Scope before the freeze: all DOM text and all bitmap-drawn UI text. Planet and scene labels on the label canvas stay bitmap for now (follow-up). *(Done 2026-12-03: they follow the reading font through labels/provider.ts, human: "all text consistent… labels too, code stays mono".)*
 - Lead defaults: "plain" is the system sans-serif stack, with nothing bundled. Diff and command text stays monospace in every mode, because its alignment matters. In the product, a localStorage choice is per origin, and `commet open` picks a port on every launch, so the choice survives only with a fixed `--port`. A shared `.git/commet/` prefs route, together with onboarding O5, is a follow-up.
 
 ## Requirements

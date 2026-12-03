@@ -10,6 +10,7 @@ import type { ChainDone, ChainStep, Home, HopTarget, HopView } from '../../../sr
 import type { FileId } from '../../../src/core/snapshot/types.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError, type ChainClient } from '../data/client.js';
+import { cardCta, cardGhosts, cardHead } from '../ui/card.js';
 
 export interface ChainHost {
   /** The chain routes; absent where there are none (the dev fixtures). */
@@ -231,29 +232,28 @@ export class ChainPanel {
 
   private render(): void {
     const s = this.screen;
-    const top = el('div', undefined, 'top');
-    top.append(el('h2', `Trace a chain from ${this.file ? base(this.file.path) : 'a file'}`));
-    if (this.run?.recorded) top.append(el('span', 'recorded', 'tag'));
-    top.append(this.button('end', 'end', () => this.close(), 'End the chain mission'));
-    const parts: HTMLElement[] = [top];
+    // The card's head: the mission as the kicker, the hop's question (or how it went) as the title.
+    const kicker = el('div');
+    kicker.append(el('h2', `Trace a chain from ${this.file ? base(this.file.path) : 'a file'}`));
+    if (this.run?.recorded) kicker.append(el('span', 'recorded', 'tag'));
+    const title = s.kind === 'hop' ? `Hop ${s.hop.hop} of ${s.hop.hops}` : s.kind === 'done' ? (s.done.passed ? 'Chain found' : 'Chain ended') : 'Call chain';
+    const parts: HTMLElement[] = cardHead({ kicker, title: el('p', title), close: this.button('end', '×', () => this.close(), 'End the chain mission') });
     if (s.kind === 'loading') parts.push(el('p', CHAIN_LOADING, 'note'));
     else if (s.kind === 'problem') {
       parts.push(el('p', s.text, 'note'));
-      if (s.retry && this.file) { const f = this.file; parts.push(this.button('retry', 'try again', () => void this.start(f))); }
+      if (s.retry && this.file) { const f = this.file; parts.push(cardCta(this.button('retry', 'try again', () => void this.start(f)))); }
     } else {
       parts.push(this.stepsEl());
       if (s.kind === 'hop') {
         if (s.last === 'right') parts.push(el('p', 'Right.', 'verdict right'));
         if (s.last === 'revealed') parts.push(el('p', 'Revealed: that hop won\'t count.', 'verdict wrong'));
-        parts.push(el('p', `Hop ${s.hop.hop} of ${s.hop.hops}`, 'dim'), el('p', s.hop.prompt, 'prompt'));
+        parts.push(el('p', s.hop.prompt, 'prompt'));
         if (s.hint) parts.push(el('p', `Not there. ${s.hint}`, 'verdict wrong'));
         parts.push(el('p', CHAIN_HOW, 'dim'));
-        const actions = el('div', undefined, 'actions');
-        actions.append(this.button('star', 'the star (root files)', () => void this.answer({ star: true }), 'It goes to a root file, by the star'));
-        parts.push(actions);
+        parts.push(cardGhosts(this.button('star', 'the star (root files)', () => void this.answer({ star: true }), 'It goes to a root file, by the star')));
       } else {
         parts.push(el('p', doneText(s.done, (this.run?.steps ?? []).map((x) => x.step.path)), s.done.passed ? 'win' : 'note'));
-        if (!s.done.passed && this.file) { const f = this.file; parts.push(this.button('retry', 'try again', () => void this.start(f))); }
+        if (!s.done.passed && this.file) { const f = this.file; parts.push(cardCta(this.button('retry', 'try again', () => void this.start(f)))); }
       }
     }
     // The keyboard stays where it is: on the same control when it was in the panel, on the map after a click

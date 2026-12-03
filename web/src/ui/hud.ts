@@ -2,52 +2,34 @@
 // is the bitmap font at native resolution, or the reader's reading font (font-pref.ts); their accessible
 // names are plain DOM text. Messages are set with textContent only, never parsed as HTML.
 import { textCanvas } from '../labels/overlay.js';
-import { PIXEL_HEIGHT } from '../model/pixels.js';
 import { paintGear } from '../settings/gear.js';
 import { liveStatus } from '../settings/reader.js';
+import { CHROME_ICONS, paintIconButton, tip } from './chrome-icons.js';
 import { UI_COLOURS } from './colours.js';
 import { byId as $ } from './dom.js';
 import { onFontChange, readingFont, uiText } from './font-pref.js';
 
-/**
- * Replaces an element's visible text (keeps any screen-reader-only children): the bitmap font, or real text in a
- * reading font. An `.sr` child saying the same words is hidden in a reading font, whose visible words then name
- * the control themselves, so they are said and present once.
- */
-function setBitmap(host: HTMLElement, text: string, px: number, dpr: number): void {
-  host.querySelector(':scope > .bitmap')?.remove();
-  const sr = host.querySelector<HTMLElement>(':scope > .sr');
-  const spoken = readingFont() && sr?.textContent === text;
-  if (sr) sr.hidden = spoken;
-  const c = uiText(text, px, dpr, UI_COLOURS.ink, spoken);
-  c.classList.add('bitmap');
-  host.prepend(c);
-}
+/** The HUD's body text and icons (map chrome C): half again its label scale, in whole device px (at least 16 px type at the default size). */
+export const bodyPx = (px: number): number => Math.max(1, Math.round(px * 1.5));
 
 export class Hud {
   private readonly hud = $<HTMLDivElement>('hud');
   private readonly counts = $<HTMLDivElement>('counts');
-  private readonly pixel = $<HTMLInputElement>('pixel');
-  private readonly pixelLabel = $<HTMLLabelElement>('pixel-control');
   /** The accessibility settings' gear (S2); the dialog opens itself from it (settings/dialog.ts). */
   private readonly gear = $<HTMLButtonElement>('settings-open');
   private readonly status = $<HTMLParagraphElement>('status');
   private readonly summaryBox = $<HTMLParagraphElement>('summary');
   private readonly errorBox = $<HTMLDivElement>('error');
+  /** Map chrome C: the one help entry point, an icon beside files and the gear (the legend, with "replay the tour": ui/legend.ts). */
+  private readonly help = $<HTMLButtonElement>('help-toggle');
   /** The error shown, drawn again in a new font. */
   private shownError: { title: string; detail: readonly string[] } | null = null;
   private px = 2;
   private dpr = 1;
   /** Keeps `--hud-bottom` at the HUD's bottom edge while it's shown (show()). */
   private watch: ResizeObserver | null = null;
-  /** The internal-resolution slider moved (120..480). */
-  onPixelHeight: (h: number) => void = () => {};
 
   constructor() {
-    this.pixel.min = String(PIXEL_HEIGHT.min);
-    this.pixel.max = String(PIXEL_HEIGHT.max);
-    this.pixel.value = String(PIXEL_HEIGHT.default);
-    this.pixel.addEventListener('input', () => { this.onPixelHeight(Number(this.pixel.value)); this.paint(); });
     liveStatus(this.status); // T2: announced as it changes, or kept to read
     onFontChange(() => {
       this.paint();
@@ -63,17 +45,26 @@ export class Hud {
   show(): void {
     this.hud.hidden = false;
     if (this.watch) return;
-    const publish = () => document.documentElement.style.setProperty('--hud-bottom', `${Math.ceil(this.bottom())}px`);
+    const publish = () => {
+      const root = document.documentElement.style;
+      root.setProperty('--hud-bottom', `${Math.ceil(this.bottom())}px`);
+      // map chrome C: the corner block at the top left stops short of the controls' left edge (chrome.css #uncharted)
+      root.setProperty('--hud-left', `${Math.floor(this.hud.getBoundingClientRect().left)}px`);
+    };
     this.watch = new ResizeObserver(publish);
     this.watch.observe(this.hud);
-    this.watch.observe(this.counts); // fixed at the top centre, outside the controls' box; its lines come and go with the data
+    this.watch.observe(this.counts); // map chrome C: the count chips, fixed at the bottom left, outside the controls' box
     publish();
   }
 
-  /** The HUD's bottom edge in the window, CSS px: the lower of its controls (top right) and its count lines (top centre); 0 while hidden. */
+  /**
+   * The HUD's bottom edge in the window, CSS px: its controls' at the top right (map chrome C: the count chips sit at
+   * the bottom left and the corner block at the top left, both fixed outside its box); 0 while hidden.
+   */
   bottom(): number {
     if (this.hud.hidden) return 0;
-    return Math.max(0, ...[this.hud, this.counts].map((e) => { const r = e.getBoundingClientRect(); return r.height > 0 ? r.bottom : 0; }));
+    const r = this.hud.getBoundingClientRect();
+    return r.height > 0 ? Math.max(0, r.bottom) : 0;
   }
 
   /** Redraws the bitmap text at the label scale (device px per font px). */
@@ -84,8 +75,16 @@ export class Hud {
   }
 
   private paint(): void {
-    setBitmap(this.pixelLabel, `pixels ${this.pixel.value}`, this.px, this.dpr);
-    paintGear(this.gear, this.px, this.dpr);
+    paintGear(this.gear, bodyPx(this.px), this.dpr);
+    this.paintIcons();
+  }
+
+  /** Map chrome C: the gear's hover and focus label, and the help icon with its own, at the body text's scale. */
+  private paintIcons(): void {
+    const px = bodyPx(this.px);
+    this.gear.querySelector(':scope > .tip')?.remove();
+    this.gear.append(tip(['settings'], px, this.dpr));
+    paintIconButton(this.help, CHROME_ICONS.help, 'help', px, px, this.dpr);
   }
 
   /** The canvas's text equivalent (its aria-describedby): what the labels and info panel show. */

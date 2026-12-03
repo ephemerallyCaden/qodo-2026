@@ -2,7 +2,8 @@
 // another rig (ortho snapped, a scripted path) can replace free flight without touching the
 // renderer (R4: the camera module stays pluggable). Pure: input arrives as plain values, and the
 // caller passes elapsed milliseconds, so this module reads no clock.
-import { add, scale, sub, type Sphere, type Vec3 } from '../model/vec.js';
+import { add, dot, scale, sub, type Sphere, type Vec3 } from '../model/vec.js';
+import { panMove, panShift } from './pan.js';
 import { basis, clampPitch, eyeOf, focusDistance, focusPose, lerpPose, type OrbitPose } from './pose.js';
 
 export type FlyKey = 'forward' | 'back' | 'left' | 'right' | 'up' | 'down';
@@ -12,6 +13,8 @@ export interface RigInput {
   drag?: [number, number];
   /** Wheel delta since the last step (DOM deltaY: positive = away). */
   wheel?: number;
+  /** Pan since the last step, in normalised device units, y down (camera/pan.ts): the content follows it. */
+  pan?: [number, number];
   /** Fly keys held down. */
   keys?: ReadonlySet<FlyKey>;
 }
@@ -55,12 +58,14 @@ const smoothstep = (u: number) => { const x = Math.min(1, Math.max(0, u)); retur
 /**
  * Perspective free flight (human, 2026-11-04). Unfocused, dragging turns the view around the eye,
  * W/S/A/D fly along the view, R/F rise and fall, the wheel moves along the view. Focused, dragging
- * orbits the planet, the wheel zooms, and any fly key returns to free flight.
+ * orbits the planet, the wheel zooms, and any fly key returns to free flight. A pan moves the camera
+ * parallel to the screen; focused, it slides the planet across the screen and keeps the focus, and
+ * orbiting and zooming still turn round the planet with it held there.
  */
 export class FreeFlightRig implements CameraRig {
   /**
-   * The reader's camera and mouse speed (accessibility settings T1): scales how far a drag turns, the wheel zooms
-   * and the fly keys fly, never a glide. The slowest flight stays MIN_FLY_SPEED, so the camera still outruns an orbit.
+   * The reader's camera and mouse speed (accessibility settings T1): scales how far a drag turns, a pan moves, the
+   * wheel zooms and the fly keys fly, never a glide. The slowest flight stays MIN_FLY_SPEED, so the camera still outruns an orbit.
    */
   speed = 1;
   private current: OrbitPose;
@@ -108,7 +113,9 @@ export class FreeFlightRig implements CameraRig {
     const keys = input.keys ?? new Set<FlyKey>();
     const drag = input.drag ?? [0, 0];
     const wheel = input.wheel ?? 0;
-    const acting = keys.size > 0 || drag[0] !== 0 || drag[1] !== 0 || wheel !== 0;
+    const pan = input.pan ?? [0, 0];
+    const panning = pan[0] !== 0 || pan[1] !== 0;
+    const acting = keys.size > 0 || drag[0] !== 0 || drag[1] !== 0 || wheel !== 0 || panning;
     if (this.glide) {
       if (acting) this.finishGlide(); // input during a glide cuts to its end, then applies
       else {
@@ -124,9 +131,18 @@ export class FreeFlightRig implements CameraRig {
     let p = this.current;
     const look = LOOK_RAD_PER_PX * this.speed, zoom = WHEEL_ZOOM * this.speed;
     if (this.target) {
-      // orbit the focused body
+      // orbit the focused body. A pan's shift of the body on screen (zero until one) is kept as multiples of the
+      // distance along the view's right and up, so the body stays where it was put as the camera turns or zooms,
+      // and the eye stays at least `dist` from it: outside the zoom limit.
+      const c = this.target.centre, b0 = basis(p.yaw, p.pitch), off = sub(p.target, c);
+      let sx = dot(off, b0.right) / p.dist, sy = dot(off, b0.up) / p.dist;
       p = { ...p, yaw: p.yaw - drag[0] * look, pitch: clampPitch(p.pitch + drag[1] * look) };
       p = { ...p, dist: Math.max(zoomLimit(this.target.radius), p.dist * Math.exp(wheel * zoom)) };
+      if (panning) { const [dx, dy] = panShift(p, pan, this.speed); sx += dx; sy += dy; }
+      if (sx !== 0 || sy !== 0) {
+        const b = basis(p.yaw, p.pitch);
+        p = { ...p, target: add(c, scale(add(scale(b.right, sx), scale(b.up, sy)), p.dist)) };
+      }
     } else {
       // turn around the eye, then move the eye
       if (drag[0] !== 0 || drag[1] !== 0) {
@@ -138,6 +154,7 @@ export class FreeFlightRig implements CameraRig {
       const b = basis(p.yaw, p.pitch);
       const speed = Math.max(MIN_FLY_SPEED, p.dist * FLY_RATE * this.speed) * (dtMs / 1000);
       let move: Vec3 = scale(b.fwd, -wheel * zoom * p.dist);
+      if (panning) move = add(move, panMove(p, pan, this.speed));
       const axis = (k: FlyKey, v: Vec3, s: number) => { if (keys.has(k)) move = add(move, scale(v, s)); };
       axis('forward', b.fwd, speed);
       axis('back', b.fwd, -speed);

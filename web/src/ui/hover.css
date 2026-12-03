@@ -1,0 +1,9 @@
+/* The hover tooltip (web/src/ui/hover.ts): crisp DOM outside the pixel pass, near the pointer, never in the way of
+   it (no pointer events). 16 px text by default, the reader's text size (--ui-k), reading font and high contrast. */
+#hover-tip { position: fixed; z-index: 30; max-width: min(36ch, 60vw); padding: 4px 6px; pointer-events: none; background: var(--space); border: 1px solid var(--rule); color: var(--ink); font: 16px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+#hover-tip[hidden] { display: none; }
+#hover-tip p { margin: 0; }
+#hover-tip .hint { color: var(--dim); }
+html[data-font] #hover-tip { font-family: var(--ui-font); line-height: var(--ui-leading); }
+html[data-text-size] #hover-tip { font-size: calc(16px * var(--ui-k)); }
+html[data-contrast=high] #hover-tip { border-color: var(--ink); }

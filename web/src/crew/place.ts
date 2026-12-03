@@ -101,6 +101,25 @@ export function hullOccluders(model: SystemModel, spec: ShipSpec | null, frame: 
   return out;
 }
 
+/** The radius of the sphere a ship's focus frames, as a share of its box's height: the box then fills about 80% of the frame's height. */
+const SHIP_FOCUS_RADIUS = 0.35;
+
+/**
+ * What focusing the ship frames (#207), as a planet's focus frames its sphere (camera/pose.ts focusPose): a sphere at
+ * the centre of the box round the ship drawn (`spec`) at this frame, SHIP_FOCUS_RADIUS of the box's height, so the
+ * whole ship is in frame and close (a planet's diameter fills 45% of it), its portholes easy to click even where the
+ * start view already shows it large; and the side it is seen from, its front at the start pose's pitch, where the
+ * crew shows. The centre follows the ship's orbit, never its bob, so a focused camera holds steady while the ship
+ * idles. Null without a ship.
+ */
+export function shipTarget(model: SystemModel, spec: ShipSpec | null, frame: number): { sphere: Sphere; facing: Vec3 } | null {
+  if (!spec) return null;
+  const at = placeShip(model, frame), { lo, hi } = shipBounds(spec, 0);
+  const centre = shipPoint(at, [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], 0);
+  const facing = shipDirection(at, [0, Math.sin(START_ANGLES.pitch), Math.cos(START_ANGLES.pitch)]);
+  return { sphere: { centre, radius: (hi[1] - lo[1]) * SHIP_FOCUS_RADIUS * SHIP_SCALE }, facing };
+}
+
 /** The ship at a frame: its frame-0 spot turned round the star with the planets (the turn startPoseAt makes). */
 export function placeShip(model: SystemModel, frame: number, spot: ShipPlacement = shipSpot(model)): ShipPlacement {
   const a = orbitAngle(frame), c = Math.cos(a), s = Math.sin(a), [x, y, z] = spot.centre;

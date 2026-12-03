@@ -115,7 +115,9 @@ describe('the chain panel (#204)', () => {
   });
 
   it('labels a recorded chain (the demo) "recorded", as the mission panel does; a live one has no such tag (Qodo 1ccece1b)', async () => {
-    const recordedTag = () => root.children[0]!.children.some((e) => e.className === 'tag' && e.textContent === 'recorded');
+    // in the card's kicker row (the panels redesign)
+    const tagIn = (e: { className: string; textContent: string; children: unknown[] }): boolean => (e.className === 'tag' && e.textContent === 'recorded') || (e.children as typeof e[]).some(tagIn);
+    const recordedTag = () => tagIn(root.children[0]!);
     const live = panel([]);
     await live.p.start({ fileId: APP.fileId, path: APP.path });
     expect(root.text()).toContain('The flow is at handle in api/app.ts.');
