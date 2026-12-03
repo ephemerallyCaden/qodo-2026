@@ -1,7 +1,7 @@
 # Feature: Agent runner (the factory's first automated job)
 
 ## Status
-Complete (the fix-round path is verified offline only; a live finding is still to come)
+Complete. Fix rounds have run live on failed local checks (#201's run, 2 rounds); no run has yet fixed a live Qodo finding itself (see Completion).
 
 ## Trigger
 Day 4 challenge, "Automate your factory's first job": a trigger (a schedule or a `ready-for-agent` tag) starts the agent with no session open. The agent reads the ticket and project rules, implements, runs checks against the acceptance criteria, opens a PR for Qodo review, investigates findings and fixes confirmed ones, then repeats the checks and review. It has a retry limit, stops for help when stuck, and never merges.
@@ -25,7 +25,7 @@ Human decisions (2026-11-09): a launchd schedule on the Mac plus the `ready-for-
 
 ### Added in PR #37 (Qodo r1)
 - **Skipped.** A ticket that is closed, unlabelled or edited between the pick and the claim is left untouched (outcome `skipped`). The next tick reads it again.
-- **Orphan sweep.** Ticks hold the lock, so no live run can own an open `agent-working` ticket. The tick's one list call (`label:ready-for-agent,agent-working`) finds such tickets, and each gets `agent-needs-help` and a comment. This covers a killed run, a reboot and the 8 h outer cap.
+- **Orphan sweep.** Ticks hold the lock, so an open `agent-working` ticket's run has normally died. Each tick lists the `agent-working` tickets and reads each one's latest run heartbeat (`factory/heartbeat.ts`, written before and after every command and poll and every minute between): a gone process, an ended run or a beat older than 30 minutes is an orphaned run, which gets `agent-needs-help` and one comment and is never re-claimed. A live run (one whose `lockf` died under it) keeps its ticket, and that tick claims nothing. This covers a killed run, a reboot and the 9 h outer cap (`RUN_CAP_MS` in `factory/cli.ts`).
 
 ### Added in PR #93 (Qodo b274f225, the agent's checks could read the login cookie)
 - **Sandbox.** Every headless call passes `--settings` that turn on Claude Code's sandbox (`failIfUnavailable`, no unsandboxed retry, no auto-allow), deny reads of the credential stores to Bash and to the file tools, deny writes to `.git/factory/`, and allow no egress beyond localhost. The runner's own npm calls run under an equivalent `sandbox-exec` profile, with `npm ci --ignore-scripts` and the install scripts run offline after it. The agent's environment is an allowlist. See AGENTS.md "Agent runner" and `factory/sandbox.ts`.
@@ -104,5 +104,5 @@ runner-scout, 2026-11-09 (tags as reported):
   - **D2, #43 (no acceptance criteria):** refused on the 07:33:35 tick, `agent-needs-help`, no agent started.
   - **D3:** `commet scan` classes feb5d3f and 4c82e93 as `agent 100%, 1 session(s)`, on the evidence `transcript_match` (verbatim) and `agent_ran_commit`. Repo total: "committed by you, written by an agent: 36".
   - **Offline tests:** 142 factory tests.
-- Open: the fix-round loop hasn't run live yet; #38 is the candidate.
+- Later runs: #38's run (2026-11-11) stopped `agent-needs-help`; it shipped as PR #100, opened by hand, and a lead's agent fixed its Qodo finding. #209's run opened PR #216 and died while polling Qodo's first review (2 Mediums), so a lead's agent fixed those. #201's run used 2 live fix rounds on a failed local check (round 2's agent call failed) and opened no PR; it shipped as PR #219. Open: no run has yet fixed a live Qodo finding itself.
 
