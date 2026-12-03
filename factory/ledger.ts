@@ -3,7 +3,7 @@
 // repeats.ts reads the inputs and writes the file.
 import type { ExecResult } from './exec.js';
 import { iso } from './log.js';
-import { firstJson, parseQodo, type Finding, type ReviewRun } from './review.js';
+import { FINDING_ID, firstJson, parseQodo, type Finding, type ReviewRun } from './review.js';
 
 /** A group becomes a rule proposal at this many findings from this many sources (R5). */
 export const THRESHOLD = { findings: 3, sources: 2 } as const;
@@ -196,6 +196,26 @@ export type LocalExport =
 /** Named like a local review export (`t16-local/…`, `<branch>-local-r1.json`, `qodo-local-review-r2.json`). */
 export const namedLikeExport = (path: string) => /(^|[-/])local([-./]|$)/.test(path);
 
+/** Text fields a finding may carry: a string, or nothing. */
+const TEXT_FIELDS = ['title', 'description', 'category', 'dismiss_reason', 'git_sha'] as const;
+const absent = (v: unknown) => v === undefined || v === null;
+
+/**
+ * Why an export's finding can't be taken as one, or null. Its id must be the plain token Qodo's
+ * PR reads use (review.ts FINDING_ID): an id becomes a group name, a post's file name and a
+ * space-separated marker (#319, #326). Its text must be text, so nothing downstream throws (#324).
+ */
+function exportFindingProblem(f: unknown): string | null {
+  if (!isRecord(f)) return 'a finding is not an object';
+  if (typeof f['id'] !== 'string') return 'a finding has no id';
+  if (!FINDING_ID.test(f['id'])) return 'a finding id is not a plain token';
+  const field = TEXT_FIELDS.find((k) => !absent(f[k]) && typeof f[k] !== 'string');
+  if (field) return `a finding's ${field} is not text`;
+  const loc = f['location'];
+  if (!absent(loc) && (!isRecord(loc) || (!absent(loc['file_path']) && typeof loc['file_path'] !== 'string'))) return 'a finding\'s location is not a path';
+  return null;
+}
+
 /**
  * A local `qodo review --json` export: `findings` plus `finding_state`. Fails closed: an error
  * export, an incomplete finding state or coverage, a skipped review, or a file named like an
@@ -209,7 +229,8 @@ export function parseLocalExport(text: string, named = false): LocalExport {
   if ('error' in o) return { kind: 'partial', why: 'the review failed' };
   if (!Array.isArray(o['findings']) || !isRecord(o['finding_state'])) return { kind: 'other' };
   const findings = o['findings'] as unknown[];
-  if (!findings.every((f) => isRecord(f) && typeof f['id'] === 'string')) return { kind: 'partial', why: 'a finding has no id' };
+  const problem = findings.map(exportFindingProblem).find((p) => p !== null);
+  if (problem) return { kind: 'partial', why: problem };
   if (o['finding_state']['complete'] !== true) return { kind: 'partial', why: 'finding_state is not complete' };
   const meta = isRecord(o['meta']) ? o['meta'] : {};
   if (!isRecord(meta['coverage']) || meta['coverage']['complete'] !== true) return { kind: 'partial', why: 'coverage is not confirmed complete' };
@@ -228,6 +249,9 @@ function repoPath(p: unknown): string | null {
   if (typeof p !== 'string' || !p || /^([/\\~]|[A-Za-z]:)/.test(p) || /[`\r\n]/.test(p) || p.split(/[/\\]/).includes('..')) return null;
   return p;
 }
+
+/** A field as text: anything but a string is empty. */
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
 
 /** Bounds on kept text, so one finding can't blow up a judge prompt (passed as one argument) or a post. */
 const MAX_TITLE = 300;
@@ -253,7 +277,8 @@ export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedA
     }
     const at = reviewedAt(f);
     l.findings[f.id] = {
-      id: f.id, title: clip(oneLine(f.title ?? ''), MAX_TITLE), description: clip(oneLine(f.description ?? ''), MAX_DESCRIPTION), category: f.category ?? '',
+      // Text only: a PR read's ids are checked (parseQodo) but its other fields aren't, and a non-string would throw here.
+      id: f.id, title: clip(oneLine(text(f.title)), MAX_TITLE), description: clip(oneLine(text(f.description)), MAX_DESCRIPTION), category: text(f.category),
       file: repoPath(f.location?.file_path), reviewedAt: at, origins: [origin],
       seed: isHistory(l, at), falsePositive, group: null, judgeAttempts: 0, unjudgeable: false,
     };

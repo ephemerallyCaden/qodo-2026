@@ -3,9 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS } from '../../factory/config.js';
-import type { Ledger } from '../../factory/ledger.js';
+import { parseLocalExport, type Ledger } from '../../factory/ledger.js';
 import { ledgerFile } from '../../factory/repeats.js';
-import { assertGuardrails, kinded, SLUG, World, type FakeIssue } from './world.js';
+import { assertGuardrails, finding, kinded, World, type FakeIssue } from './world.js';
 
 const worlds: World[] = [];
 const world = () => {
@@ -50,5 +50,44 @@ describe('local exports (#321)', () => {
     w.writeExport('t16-local-r1.json', [kinded('t1', 'framing', { title: { text: 'x' } as unknown as string })]);
     await w.sweep();
     expect(ledger(w).files['t16-local-r1.json']?.done).not.toBe(true);
+  });
+});
+
+describe('local export findings (#319, #324, #326)', () => {
+  const exp = (findings: unknown[]) => JSON.stringify({
+    findings, finding_state: { complete: true }, meta: { coverage: { complete: true }, run: { effort: { effective: 'standard' } } },
+  });
+
+  it.each([
+    ['an id with path separators (#319)', { id: '../../../../escape' }, 'a finding id is not a plain token'],
+    ['an id with white space (#326)', { id: 'a1 a2' }, 'a finding id is not a plain token'],
+    ['an object title (#324)', { id: 'x1', title: { t: 1 } }, "a finding's title is not text"],
+    ['an array description (#324)', { id: 'x1', description: ['d'] }, "a finding's description is not text"],
+    ['a numeric category (sibling)', { id: 'x1', category: 3 }, "a finding's category is not text"],
+    ['a location that is no path (sibling)', { id: 'x1', location: { file_path: 7 } }, "a finding's location is not a path"],
+  ])('an export with %s is partial: never ingested, read again', (_, f, why) => {
+    expect(parseLocalExport(exp([f]))).toEqual({ kind: 'partial', why });
+  });
+
+  it('a plain-token id and text fields (or none) are an export', () => {
+    expect(parseLocalExport(exp([{ id: 'c1d9bc14-fb75-4b48', title: 't', description: null, location: { file_path: 'src/a.ts' } }]))).toMatchObject({ kind: 'export' });
+  });
+
+  it('a sweep keeps such an export out of the ledger and its posts folder, and goes on', async () => {
+    const w = world();
+    w.startLedger();
+    w.writeExport('t16-local-r1.json', [kinded('../../../../escape', 'framing'), kinded('a b', 'framing')]);
+    const s = await w.sweep();
+    expect(s).toMatchObject({ state: 'ok', exportsPartial: ['t16-local-r1.json'], newFindings: 0 });
+    expect(Object.keys(ledger(w).findings)).toEqual([]);
+  });
+
+  it('a PR read with a non-text title is taken as an empty title, not a crash (sibling of #324)', async () => {
+    const w = world();
+    w.startLedger();
+    w.addOwnerPr(3, [finding('p1', { title: { t: 1 } as unknown as string, description: 42 as unknown as string })]);
+    const s = await w.sweep();
+    expect(s.state).toBe('ok');
+    expect(ledger(w).findings['p1']).toMatchObject({ title: '', description: '' });
   });
 });

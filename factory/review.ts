@@ -55,7 +55,7 @@ function hasTruncation(v: unknown, depth = 0): boolean {
 
 /** Parses `qodo read pr-review-session findings --extended --json`; null if it isn't that shape. */
 /** Qodo's ids are UUIDs; anything else that isn't one plain token makes the whole read unreadable, never clean. */
-const FINDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const FINDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export function parseQodo(stdout: string): QodoOutput | null {
   const o = firstJson(stdout);
