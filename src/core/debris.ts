@@ -457,8 +457,10 @@ export function debrisProblem(s: Pick<SnapshotV02, 'debris' | 'sessions'>): stri
   const d: unknown = s.debris;
   if (d === undefined) return null;
   const sessions: unknown = s.sessions;
-  if (!Array.isArray(sessions) || !sessions.every((x) => isObject(x) && typeof x['key'] === 'string' && typeof x['startedAt'] === 'string'
-    && typeof x['endedAt'] === 'string' && (x['model'] === undefined || x['model'] === null || typeof x['model'] === 'string'))) return 'sessions are damaged';
+  // The panel serves a session's dates as they are, so they must be ISO UTC times, not just strings (Qodo 3ff84967, #359).
+  const isoTime = (t: unknown) => typeof t === 'string' && ISO_UTC.test(t);
+  if (!Array.isArray(sessions) || !sessions.every((x) => isObject(x) && typeof x['key'] === 'string' && isoTime(x['startedAt'])
+    && isoTime(x['endedAt']) && (x['model'] === undefined || x['model'] === null || typeof x['model'] === 'string'))) return 'sessions are damaged';
   if (!isObject(d) || !isObject(d['settings']) || !Array.isArray(d['items']) || !Array.isArray(d['defaults']) || !count(d['unreadable'])) return 'debris is damaged';
   const st = d['settings'];
   if (![st['abandonedDays'], st['mergedGraceDays'], st['agentDays']].every(count)) return 'debris settings are damaged';

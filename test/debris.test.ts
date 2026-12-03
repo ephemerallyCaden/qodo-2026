@@ -418,6 +418,11 @@ describe('the stored-debris check', () => {
       expect(debrisProblem({ debris: ok, sessions: s as never }), JSON.stringify(s)).not.toBeNull();
     }
   });
+  it('refuses a session date that is not an ISO UTC time, which the panel would serve (Qodo 3ff84967, #359)', () => {
+    for (const [startedAt, endedAt] of [['garbage', '2026-01-02T00:00:00Z'], ['2026-01-01T00:00:00Z', '2026-01-02'], ['2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00Z']] as const) {
+      expect(debrisProblem({ debris: ok, sessions: [{ ...sessions[0]!, startedAt, endedAt }] }), `${startedAt} ${endedAt}`).toBe('sessions are damaged');
+    }
+  });
 });
 
 describe("the scan's parsers", () => {
