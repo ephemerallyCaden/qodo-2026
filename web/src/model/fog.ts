@@ -148,23 +148,26 @@ export interface Pulse { cell: number; progress: number }
  */
 export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEvent>, moons: readonly { fileId: string; testOf: string }[], foggedLeft: number | null, frame: number): Pulse | null {
   if (foggedLeft !== 0) return null;
-  const anchorOf = (id: string): number => { const k = plan.fileIds.indexOf(id); return k >= 0 ? plan.territory.anchor[k]! : -1; };
-  let end = -Infinity;
-  /** The parcel of the clear front that ended last among `ids`, with `home` its parcel; -1 for none. */
-  const lastCell = (ids: readonly { id: string; home: number }[]): number => {
-    let cell = -1, cellEnd = -Infinity;
-    for (const { id, home } of ids) {
-      const e = events.get(id);
-      if (e?.kind !== 'clear' || e.from !== LEVEL.fogged) continue;
-      end = Math.max(end, eventEnd(e));
-      if (home >= 0 && eventEnd(e) >= cellEnd) { cellEnd = eventEnd(e); cell = home; }
-    }
-    return cell;
-  };
-  const first = plan.territory.anchor.find((a) => a >= 0) ?? -1;
-  const surface = lastCell(plan.fileIds.map((id) => ({ id, home: anchorOf(id) })));
-  // #388 (Qodo 9ae69435): with no surface front, a moon's: its tested file's parcel, else the planet's first
-  const moon = lastCell(moons.map((m) => ({ id: m.fileId, home: anchorOf(m.testOf) >= 0 ? anchorOf(m.testOf) : first })));
+  // Asked every frame while any front runs: one pass over the files, and a search only for a moon with a front of
+  // its own (#428 Qodo 79faed59), never one per surface file.
+  const charted = (id: string): FogEvent | null => { const e = events.get(id); return e?.kind === 'clear' && e.from === LEVEL.fogged ? e : null; };
+  let end = -Infinity, surface = -1, surfaceEnd = -Infinity, moon = -1, moonEnd = -Infinity;
+  plan.fileIds.forEach((id, k) => {
+    const e = charted(id);
+    if (!e) return;
+    end = Math.max(end, eventEnd(e));
+    const home = plan.territory.anchor[k]!;
+    if (home >= 0 && eventEnd(e) >= surfaceEnd) { surfaceEnd = eventEnd(e); surface = home; }
+  });
+  for (const m of moons) {
+    const e = charted(m.fileId);
+    if (!e) continue;
+    end = Math.max(end, eventEnd(e));
+    // #388 (Qodo 9ae69435): with no surface front, a moon's: its tested file's parcel, else the planet's first
+    const k = plan.fileIds.indexOf(m.testOf);
+    const home = k >= 0 && plan.territory.anchor[k]! >= 0 ? plan.territory.anchor[k]! : plan.territory.anchor.find((a) => a >= 0) ?? -1;
+    if (home >= 0 && eventEnd(e) >= moonEnd) { moonEnd = eventEnd(e); moon = home; }
+  }
   const cell = surface >= 0 ? surface : moon;
   if (cell < 0 || frame < end || frame >= end + FOG_EVENT_FRAMES.pulse) return null;
   return { cell, progress: (frame - end) / FOG_EVENT_FRAMES.pulse };

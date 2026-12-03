@@ -234,6 +234,23 @@ describe('the planet-clear pulse (F5\'s landing moment)', () => {
     expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f1! }], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
   });
 
+  it('#428 Qodo 79faed59: deciding the pulse is linear in the planet\'s files, with no search per file per frame', () => {
+    // A cleared planet asks every frame while any front runs anywhere; searching the file list for each of its
+    // files made that quadratic. The plan's list counts its searches.
+    class Counted extends Array<string> { searches = 0; override indexOf(x: string, from?: number): number { this.searches++; return super.indexOf(x, from); } }
+    const n = 2000;
+    const big = surfacePlan({ cells: 4096, settlements: Array.from({ length: n }, (_, i) => ({ fileId: `f_${i.toString(16).padStart(12, '0')}`, cell: i })) });
+    const ids = new Counted(...big.fileIds);
+    const counted = { ...big, fileIds: ids };
+    const moons = [{ fileId: 'f_moon', testOf: big.fileIds[7]! }];
+    expect(planetPulse(counted, new Map(), moons, 0, 100), 'no front on this planet: no pulse').toBeNull();
+    const last = new Map<string, FogEvent>([[big.fileIds[n - 1]!, { fileId: big.fileIds[n - 1]!, kind: 'clear', from: 2, start: 0 }]]);
+    expect(planetPulse(counted, last, moons, 0, 30)).toEqual({ cell: big.territory.anchor[n - 1], progress: 0 });
+    const moonOnly = new Map<string, FogEvent>([['f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 0 }]]);
+    expect(planetPulse(counted, moonOnly, moons, 0, 30)).toEqual({ cell: big.territory.anchor[7], progress: 0 });
+    expect(ids.searches, 'at most one search per moon with a front, never one per surface file').toBeLessThanOrEqual(1);
+  });
+
   it('#201: a quiz clearing a hazed file is not a chart of a fogged one, so it runs no pulse', () => {
     const quizzes = new Map<string, FogEvent>([[f0!, { fileId: f0!, kind: 'clear', from: 1, start: 0 }]]);
     expect(planetPulse(plan, quizzes, [], 0, 30)).toBeNull();
