@@ -171,6 +171,8 @@ describe('the quiz', () => {
     const w = flagAnswered(s, 0)!;
     expect(w.state.done).toEqual({ passed: false });
     expect(current(w.state)).toBeNull();
+    // the pending question was shown: it stays asked, so a retry's `avoid` keeps it out (Qodo cc5bf4eb, #304)
+    expect(askedPrompts(w.state)).toEqual([s.pool[0]!.prompt, s.pool[1]!.prompt]);
     // With a hard question still to ask, the quiz goes on.
     const goesOn = flagAnswered({ ...s, pool: [...s.pool, choice(3, 3)] }, 0)!;
     expect(goesOn.state.done).toBeNull();

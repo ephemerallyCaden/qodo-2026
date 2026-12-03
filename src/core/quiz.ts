@@ -158,7 +158,7 @@ export function flag(s: QuizState): { question: PoolQuestion; state: QuizState }
  * question is often only clear then): the question just answered is un-counted, right or wrong, and the
  * quiz goes on with the question already pending. Once a quiz (Qodo 54377128): a revealed answer can't be
  * withdrawn again and again to keep guessing. When the clear rule can no longer hold without it, the quiz
- * ends there, not passed (Qodo 49ab5dcf). Null unless `questionId` is the last one answered, a question is
+ * ends there, not passed (Qodo 49ab5dcf), its pending question kept as asked. Null unless `questionId` is the last one answered, a question is
  * pending, and none was withdrawn before (once the quiz is over, its verdict stands).
  */
 export function flagAnswered(s: QuizState, questionId: number): { question: PoolQuestion; state: QuizState } | null {
@@ -170,7 +170,8 @@ export function flagAnswered(s: QuizState, questionId: number): { question: Pool
   // The pending question is still to be asked: it counts as left when judging whether the rule can hold.
   const left = [c.q, ...unasked(withdrawn)];
   if (canPass(withdrawn, left)) return { question: s.pool[a.q]!, state: withdrawn };
-  return { question: s.pool[a.q]!, state: { ...withdrawn, asked: withdrawn.asked.slice(0, -1), done: { passed: false } } };
+  // Over, with the pending question still in `asked`: it was shown, so a retry avoids it too (Qodo cc5bf4eb).
+  return { question: s.pool[a.q]!, state: { ...withdrawn, done: { passed: false } } };
 }
 
 /** The prompts this quiz asked, flagged ones too: a retry's `avoid` (§6). */
