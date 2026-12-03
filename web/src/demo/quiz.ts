@@ -168,7 +168,7 @@ export function checkDemoDebrief(v: unknown): Checked<DemoDebrief> {
   const files = Array.isArray(v['files']) ? v['files'] : [];
   const fileOk = (f: unknown) => isObj(f) && typeof f['fileId'] === 'string' && /^f_[0-9a-f]{12,64}$/.test(f['fileId'])
     && typeof f['path'] === 'string' && f['path'].length > 0 && f['path'].length <= 4096
-    && typeof f['blobSha'] === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(f['blobSha'])
+    && typeof f['blobSha'] === 'string' && isSha(f['blobSha'])
     && Array.isArray(f['lines']) && f['lines'].length > 0 && f['lines'].length <= 1500 && f['lines'].every((l) => typeof l === 'string' && l.length <= 4096)
     && Array.isArray(f['ranges']) && f['ranges'].length > 0 && f['ranges'].every((r) => Array.isArray(r) && r.length === 2 && r.every((x) => Number.isInteger(x) && x >= 1));
   if (files.length === 0 || files.length > 8 || !files.every(fileOk)) e.push('files must be 1–8 files, each with its lines and changed ranges');
