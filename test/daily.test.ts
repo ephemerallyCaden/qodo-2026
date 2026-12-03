@@ -230,4 +230,20 @@ describe('readDaily: a done mission and a newer pick stand (Qodo d3f136c7, 6e38b
     await readDaily(r.dir, '2026-12-02');
     expect(readFileSync(join(r.state, DAILY_FILE), 'utf8')).toBe(stored);
   });
+
+  it('keeps a newer pick on a file this older scan doesn\'t have, showing none until it reads that scan (Qodo b9a2c9ef, #304)', async () => {
+    const r = await setup();
+    const older = r.commit({ 'aa/one.ts': 'one\n', 'bb/two.ts': 'two\n' });
+    const newer = r.commit({ 'aa/three.ts': 'three\n' });
+    await r.rescan();
+    // the day's pick, made at the newer head, is the file only that head has
+    const picked = { schemaVersion: 'daily-state.1', day: '2026-12-02', head: newer, mission: { fileId: fileIdOf('aa/three.ts'), path: 'aa/three.ts', home: null, why: 'foggiest' } };
+    writeFileSync(join(r.state, DAILY_FILE), JSON.stringify(picked));
+    const stored = readFileSync(join(r.state, DAILY_FILE), 'utf8');
+    r.git('checkout', '-q', older);
+    await r.rescan();
+    const view = await readDaily(r.dir, '2026-12-02');
+    expect(readFileSync(join(r.state, DAILY_FILE), 'utf8'), 'the newer pick stands').toBe(stored);
+    expect(view).toMatchObject({ head: older, mission: null, done: false }); // nothing on this map to start
+  });
 });

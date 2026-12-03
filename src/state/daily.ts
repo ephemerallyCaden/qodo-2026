@@ -43,17 +43,21 @@ export async function readDaily(repoDir: string, day: string): Promise<DailyView
   const write = (st: DailyState) => writeAtomic(join(src.dir, DAILY_FILE), canonicalJson(st));
   return withDailyLock(src.dir, async () => {
     const kept = await readDailyState(src.dir);
-    // Done once is done for the day (Qodo d3f136c7), even after its file is deleted (#376).
-    if (kept && kept.day === day && kept.done === true) return view(kept.mission, true);
-    if (kept && kept.day === day && level.has(kept.mission.fileId)) {
-      // Recorded the first time its file is seen clear.
-      if (level.get(kept.mission.fileId)?.state === 'clear') {
-        write({ ...kept, done: true });
-        return view(kept.mission, true);
+    if (kept && kept.day === day) {
+      // Done once is done for the day (Qodo d3f136c7), even after its file is deleted (#376).
+      if (kept.done === true) return view(kept.mission, true);
+      const here = level.has(kept.mission.fileId);
+      if (here) {
+        // Recorded the first time its file is seen clear.
+        if (level.get(kept.mission.fileId)?.state === 'clear') {
+          write({ ...kept, done: true });
+          return view(kept.mission, true);
+        }
+        if (kept.head === fog.head) return view(kept.mission, false);
       }
-      if (kept.head === fog.head) return view(kept.mission, false);
-      // A pick made at a newer head than this one (a scan this server hasn't read yet) is kept (Qodo 6e38be61).
-      if (await newer(repoDir, kept.head, fog.head)) return view(kept.mission, false);
+      // A pick made at a newer head than this one (a scan this server hasn't read yet) is kept (Qodo 6e38be61), its
+      // file in this scan or not (Qodo b9a2c9ef): one it doesn't have yet shows no mission until that scan is read.
+      if (await newer(repoDir, kept.head, fog.head)) return view(here ? kept.mission : null, false);
     }
     const pick = pickDaily(day, fog.head, dailyFiles(src.base, level), masteryOf(fog));
     if (pick) write({ schemaVersion: 'daily-state.1', day, head: fog.head, mission: pick });
