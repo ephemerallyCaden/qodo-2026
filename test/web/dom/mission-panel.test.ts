@@ -350,6 +350,58 @@ describe('the mission panel, #288 follow-up', () => {
     expect(root.getAttribute('aria-busy')).toBe('false');
   });
 
+  /** Answers the question shown, right or not: a choice by its button, a point question by clicking a line. */
+  async function answerShown(f: ReturnType<typeof fakeQuiz>, right: boolean): Promise<void> {
+    const q = f.pool.find((x) => x.prompt === prompt())!;
+    if (q.kind === 'choice') button(`choice:${right ? RIGHT_CHOICE : (RIGHT_CHOICE + 1) % 4}`)!.fire('click');
+    else {
+      await flush();
+      const n = right ? q.cite.startLine : q.cite.startLine === 1 ? 2 : 1;
+      root.all().find((e) => e.dataset['line'] === String(n))!.fire('click');
+    }
+    await flush();
+  }
+
+  it('offers "this question is wrong" after an answer once a quiz: with its one withdrawal used, it is gone (#304, Qodo 0c1535eb)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await answerShown(f, false);
+    button('flag')!.fire('click'); // the quiz's one withdrawal
+    await flush();
+    expect(f.calls.at(-1)).toBe('flag:0');
+    await answerShown(f, true);
+    expect(root.byClass('verdict')[0]!.textContent).toBe('Right.');
+    expect(button('continue')!.textContent, 'the quiz goes on').toBe('next question');
+    expect(button('flag') !== null, 'no second withdrawal: the engine refuses it, and pressing it said "The flag wasn\'t sent"').toBe(false);
+    button('continue')!.fire('click');
+    expect(button('flag') !== null, 'a question not yet answered can still be flagged').toBe(true);
+  });
+
+  it('is not modal while the consent card, itself modal, is asking; it is once that is answered (#304, Qodo 3db95f4e)', async () => {
+    const f = fakeQuiz();
+    let decide!: (v: boolean) => void;
+    const host = { ...hostWith(f.quiz), ensureConsent: () => new Promise<boolean>((r) => { decide = r; }) };
+    const p = new MissionPanel(host, root as unknown as HTMLElement);
+    const started = p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await flush();
+    expect(root.getAttribute('aria-modal'), 'the consent card is the one modal dialog while it asks').not.toBe('true');
+    decide(true);
+    await started;
+    expect(prompt()).toBeTruthy();
+    expect(root.getAttribute('aria-modal')).toBe('true');
+  });
+
+  it('is modal again after the consent is declined or can\'t be read (#304, Qodo 3db95f4e)', async () => {
+    for (const ensureConsent of [async () => false, async () => { throw new Error('no status'); }]) {
+      const p = new MissionPanel({ ...hostWith(fakeQuiz().quiz), ensureConsent }, root as unknown as HTMLElement);
+      await p.start({ mode: 'file', fileId: FILE, path: PATH });
+      expect(button('retry') !== null).toBe(true);
+      expect(root.getAttribute('aria-modal')).toBe('true');
+      p.close();
+    }
+  });
+
   it('is a modal dialog named by its title, and Tab and Shift+Tab stay inside it (Qodo 62c1dd80)', async () => {
     const f = fakeQuiz();
     const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);

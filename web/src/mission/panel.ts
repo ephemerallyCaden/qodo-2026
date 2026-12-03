@@ -37,7 +37,8 @@ type Screen =
   | { kind: 'question'; q: QuestionView; feedback: Feedback | null }
   | { kind: 'done'; done: QuizDone };
 
-interface Running { quizId: string; mode: QuizMode; at: string; files: { fileId: string; path: string }[]; recorded: boolean; marks: boolean[] }
+/** `withdrawn`: the quiz's one withdrawal of an answer shown (src/core/quiz.ts flagAnswered) is used (#304). */
+interface Running { quizId: string; mode: QuizMode; at: string; files: { fileId: string; path: string }[]; recorded: boolean; marks: boolean[]; withdrawn: boolean }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -130,11 +131,15 @@ export class MissionPanel {
     this.show({ kind: 'loading' });
     this.host.announce(`${missionTitle(target)}. ${loadingText(target)}`);
     let consent: boolean;
+    // #304 (Qodo 3db95f4e): the consent card is the one modal dialog while it asks; the panel is again once it's answered.
+    this.root.setAttribute('aria-modal', 'false');
     try {
       consent = await this.host.ensureConsent();
     } catch (e) {
       consent = false;
       if (gen === this.gen) return this.show({ kind: 'problem', text: `The agent's status couldn't be read: ${say(e)}`, next: 'Try again.', retry: true });
+    } finally {
+      if (gen === this.gen) this.root.setAttribute('aria-modal', 'true');
     }
     if (gen !== this.gen) return;
     if (!consent) {
@@ -153,7 +158,7 @@ export class MissionPanel {
         return this.show({ kind: 'problem', ...problem! });
       }
       // The file to point at is read at the quiz's own commit: a debrief's is its session's newest (Qodo e85f8d07).
-      this.run = { quizId: r.quizId, mode: r.mode, at: r.at, files: r.files, recorded: r.recorded === true, marks: [] };
+      this.run = { quizId: r.quizId, mode: r.mode, at: r.at, files: r.files, recorded: r.recorded === true, marks: [], withdrawn: false };
       this.host.announce(`${missionTitle(target, r.mode)}. Question 1: ${r.question.prompt}`);
       this.show({ kind: 'question', q: r.question, feedback: null });
     } catch (e) {
@@ -228,8 +233,8 @@ export class MissionPanel {
       const r = await quiz.flag({ quizId: run.quizId, questionId: q.questionId });
       if (gen !== this.gen) return;
       if (!r.ok) return this.show({ kind: 'problem', text: 'This mission has ended on the server (it may have restarted).', next: 'Start it again.', retry: true });
-      // Flagged after its answer showed (Qodo de48a994): that answer no longer counts.
-      if (answered) run.marks.pop();
+      // Flagged after its answer showed (Qodo de48a994): that answer no longer counts, and the quiz has no other withdrawal.
+      if (answered) { run.marks.pop(); run.withdrawn = true; }
       this.host.announce('Question discarded; it won\'t count.');
       if (r.next) this.show({ kind: 'question', q: r.next, feedback: null });
       else this.show({ kind: 'done', done: r.done! });
@@ -389,7 +394,8 @@ export class MissionPanel {
       const actions = el('div', undefined, 'actions');
       actions.append(this.button('continue', r.next ? 'next question' : 'see how it went', () => this.continue(feedback)));
       // Often only clear once the explanation shows (Qodo de48a994); after the last answer, the verdict stands.
-      if (r.next) actions.append(this.button('flag', 'this question is wrong', () => void this.flag(q, true), 'This question is wrong: discard it; its answer won\'t count'));
+      // Once a quiz (Qodo 54377128): with its one withdrawal used, the server refuses another (#304, Qodo 0c1535eb).
+      if (r.next && !this.run?.withdrawn) actions.append(this.button('flag', 'this question is wrong', () => void this.flag(q, true), 'This question is wrong: discard it; its answer won\'t count'));
       out.push(actions);
       return out;
     }
