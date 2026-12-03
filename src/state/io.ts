@@ -1,44 +1,67 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
 
+const linkedDir = () => new CommetError('state error: .git/commet is a symlink; refusing to write through it', EXIT.state);
+const notDir = () => new CommetError('state error: .git/commet is not a directory', EXIT.state);
+
 /**
  * `<git-common-dir>/commet`, mode 0700. Shared by every worktree of the repo. Created when absent;
  * a symlink or non-directory there is refused (exit 5), so state is never written or chmodded
- * through a planted link (Qodo PR8 #5).
+ * through a planted link (Qodo PR8 #5). It is opened once without following a link, then checked and
+ * chmodded on that handle, so a link swapped in after the check is never chmodded through (#28).
  */
 export function stateDir(commonDir: string): string {
   const dir = join(commonDir, 'commet');
-  let st: ReturnType<typeof lstatSync> | undefined;
   try {
-    st = lstatSync(dir);
+    mkdirSync(dir, { mode: 0o700 });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-    } catch (e2) {
-      // A parallel first scan made it in between (Qodo PR10 #3): check what it made.
-      if ((e2 as NodeJS.ErrnoException).code !== 'EEXIST') throw e2;
-      st = lstatSync(dir);
-    }
+    // Already there, or a parallel first scan made it first (Qodo PR10 #3): what is there is checked below.
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
   }
-  if (st?.isSymbolicLink()) throw new CommetError('state error: .git/commet is a symlink; refusing to write through it', EXIT.state);
-  if (st && !st.isDirectory()) throw new CommetError('state error: .git/commet is not a directory', EXIT.state);
-  chmodSync(dir, 0o700);
+  if (constants.O_DIRECTORY === undefined) {
+    // Windows opens no directory: checked by path, as Windows has no O_NOFOLLOW to close the race anyway.
+    const st = lstatSync(dir);
+    if (st.isSymbolicLink()) throw linkedDir();
+    if (!st.isDirectory()) throw notDir();
+    chmodSync(dir, 0o700);
+    return dir;
+  }
+  let fd: number;
+  try {
+    fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw linkedDir();
+    if (code === 'ENOTDIR') throw notDir();
+    throw e;
+  }
+  try {
+    if (!fstatSync(fd).isDirectory()) throw notDir();
+    fchmodSync(fd, 0o700);
+  } finally {
+    closeSync(fd);
+  }
   return dir;
 }
 
 /**
  * Atomic write (tmp + rename) with mode 0600 (or `mode`). Any stale entry at the temp path is
  * unlinked (a symlink itself, not its target) and the temp file is created exclusively (`wx`), so
- * a planted file or symlink is never written through.
+ * a planted file or symlink is never written through. Its mode is set on its own handle (past the
+ * umask), never by path after it is written (#28).
  */
 export function writeAtomic(file: string, data: string | Uint8Array, mode = 0o600): void {
   const tmp = `${file}.tmp-${process.pid}`;
   rmSync(tmp, { force: true });
-  writeFileSync(tmp, data, { mode, flag: 'wx' });
-  chmodSync(tmp, mode);
+  const fd = openSync(tmp, 'wx', mode);
+  try {
+    writeFileSync(fd, data);
+    fchmodSync(fd, mode);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(tmp, file);
 }
 
