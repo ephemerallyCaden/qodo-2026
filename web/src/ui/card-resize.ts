@@ -24,6 +24,10 @@ export interface CardResizeHost {
 export class CardResize {
   readonly handle: HTMLElement;
   private card: HTMLElement | null = null;
+  /** Watches each side card's size (and so its showing and hiding), and the corner HUD's; null where the page has none. */
+  private watch: ResizeObserver | null = null;
+  /** The side cards already watched: each once, whenever it was made. */
+  private readonly watched = new Set<HTMLElement>();
   private drag: { pointer: number; right: number } | null = null;
 
   constructor(private readonly host: CardResizeHost) {
@@ -54,11 +58,13 @@ export class CardResize {
     this.handle = h;
     const place = () => this.place();
     if (typeof ResizeObserver === 'function') {
-      const watch = new ResizeObserver(place);
-      for (const id of SIDE_CARDS) { const c = document.getElementById(id); if (c) watch.observe(c); }
+      this.watch = new ResizeObserver(place);
       const corner = document.getElementById('uncharted');
-      if (corner) watch.observe(corner);
+      if (corner) this.watch.observe(corner);
     }
+    // The mission, drill and chain cards are made on first use, after this: a card added to the page is watched from
+    // then on (place() observes it), so the handle follows its edge rather than staying where the review card was.
+    if (typeof MutationObserver === 'function') new MutationObserver(place).observe(document.body, { childList: true });
     globalThis.addEventListener?.('resize', place);
     subscribe((key) => { if (key === 'cardWidth' || key === 'textSize') { this.place(); this.host.changed(); } });
     this.place();
@@ -96,6 +102,10 @@ export class CardResize {
     const { max } = this.bounds();
     document.documentElement.style.setProperty('--card-max', `${max}px`);
     this.card = null;
+    for (const id of SIDE_CARDS) {
+      const c = document.getElementById(id);
+      if (c && this.watch && !this.watched.has(c)) { this.watched.add(c); this.watch.observe(c); }
+    }
     for (const id of SIDE_CARDS) {
       const c = document.getElementById(id);
       const r = c && !c.hidden ? c.getBoundingClientRect() : null;
