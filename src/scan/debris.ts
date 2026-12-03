@@ -135,7 +135,23 @@ async function cherryMerged(git: Git, head: string, tip: string): Promise<boolea
 }
 
 /**
- * What planDebris() asked for, keyed as buildDebris() reads it: a merged group's tip; an unmerged group's own
+ * #401: by commit, the remote-tracking refs (symbolic ones left out) that hold each of `shas`, from
+ * `for-each-ref --contains`. A failed read lists none, so it proves nothing.
+ */
+async function holdersOf(git: Git, shas: readonly string[]): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const sha of new Set(shas)) {
+    const refs = await tryGit(git, ['for-each-ref', `--contains=${sha}`, '--format=%(refname)%00%(symref)', REMOTES]);
+    out[sha] = (refs ?? '').split('\n').flatMap((line) => {
+      const [ref = '', symref] = line.split('\0');
+      return ref.startsWith(REMOTES) && symref === '' ? [ref] : [];
+    });
+  }
+  return out;
+}
+
+/**
+ * What planDebris() asked for, keyed as buildDebris() reads it: a merged group's tip, with what holds its remote copies (#401); an unmerged group's own
  * commits (HEAD..tip) with its work from the branch reads (`work`, no extra numstat), and `git cherry` when its
  * upstream is gone; a prunable worktree's HEAD, with the commits HEAD lacks when it's detached. A failed or
  * malformed read is null (counted as unreadable, never guessed).
@@ -146,8 +162,8 @@ export async function readDebris(git: Git, plan: DebrisPlan, work: ReadonlyMap<s
   for (const g of plan.groups) {
     jobs.push([g.key, async () => {
       if (g.merged) {
-        const r = await tipRead(git, g.best.sha, emptyTree);
-        return r && { ...r, aheadCount: 0 };
+        const [r, holders] = await Promise.all([tipRead(git, g.best.sha, emptyTree), holdersOf(git, g.remotes.map((c) => c.sha))]);
+        return r && { ...r, aheadCount: 0, holders };
       }
       const w = work.get(g.best.ref);
       if (!w) return null;

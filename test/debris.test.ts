@@ -42,6 +42,11 @@ interface Case {
   sessions?: Pick<Session, 'key' | 'branch' | 'endedAt'>[];
   /** Commits ahead of HEAD per unmerged ref, as the branch reads give them. */
   ahead?: Record<string, number>;
+  /**
+   * #401: the remote-tracking refs holding each merged group's remote copies, by commit. Default: each copy is held
+   * by its remote's `main` (HEAD's merge is pushed).
+   */
+  holders?: Record<string, string[]>;
 }
 
 function run(c: Case): Debris {
@@ -49,13 +54,16 @@ function run(c: Case): Debris {
     initDefault: c.initDefault ?? null, worktrees: c.worktrees ?? [] };
   const plan = planDebris(g, DEBRIS, new Map(Object.entries(c.ahead ?? {})));
   const reads = new Map<string, DebrisRead | null>();
-  const read = (key: string, tip: string, ct: number): DebrisRead | null => {
+  const read = (key: string, tip: string, ct: number, holders?: DebrisRead['holders']): DebrisRead | null => {
     if (c.failed?.includes(key)) return null;
     const who = c.authors?.[key] ?? HUMAN;
     return { commits: [{ sha: tip, ct, name: who.name, email: who.email, subject: `tip of ${key}` }], aheadCount: 1, lines: 5, paths: ['src/a.ts', 'gone.ts'],
-      cherryMerged: c.cherry?.[key] ?? false };
+      cherryMerged: c.cherry?.[key] ?? false, ...(holders ? { holders } : {}) };
   };
-  for (const gr of plan.groups) reads.set(gr.key, read(gr.key, gr.best.sha, gr.best.ct));
+  for (const gr of plan.groups) {
+    reads.set(gr.key, read(gr.key, gr.best.sha, gr.best.ct, gr.merged
+      ? c.holders ?? Object.fromEntries(gr.remotes.map((r) => [r.sha, [`refs/remotes/${r.name}/main`]])) : undefined));
+  }
   for (const [w, key] of worktreeKeys(plan.worktrees)) reads.set(worktreeReadKey(key), read(key, w.head, HEAD_CT - 20 * DAY));
   return buildDebris(plan, reads, { headCt: HEAD_CT, sessions: c.sessions ?? [], fileIds: new Map([['src/a.ts', 'f_00000000000a' as FileId]]),
     selfEmails: new Set(['me@x.test']) });
@@ -199,6 +207,31 @@ describe('which refs are debris (one row per input)', () => {
     // One tracker alone still gets its remote copy deleted with it.
     const alone = run({ refs: [row('refs/heads/z', { age: 10, ...shared }), row('refs/remotes/origin/shared', { age: 10, merged: true })] });
     expect(debrisCommands(alone.items[0]!).cleanup).toContain("-- 'origin' 'refs/heads/shared'");
+  });
+
+  it('deletes a merged remote copy only while another branch on its remote holds its commits (Qodo 53155acc, #401)', () => {
+    const W = DEBRIS_WARNINGS;
+    const local = [row('refs/heads/x', { age: 10, merged: true, upstream: 'refs/remotes/origin/x' }), row('refs/remotes/origin/x', { age: 10, merged: true })];
+    const only = [row('refs/remotes/origin/y', { age: 10, merged: true })];
+    const copy = (ref: string) => sha(ref);
+    const commands = (refs: RefRow[], holders: Record<string, string[]>, remotes?: DebrisGit['remotes']) => {
+      const d = run({ refs, holders, ...(remotes ? { remotes } : {}) });
+      expect(d.items).toHaveLength(1);
+      const { cleanup, warning } = debrisCommands(d.items[0]!);
+      return { remotes: d.items[0]!.remotes.length, unpushed: d.items[0]!.unpushed, cleanup, warning };
+    };
+    const kept = { remotes: 0, unpushed: 1 };
+    // HEAD merged it but isn't pushed: no branch there holds it, so only the local branch goes.
+    expect(commands(local, {})).toEqual({ ...kept, cleanup: "git branch -d -- 'x'", warning: W.unpushed });
+    expect(commands(only, {})).toEqual({ ...kept, cleanup: null, warning: W.unpushed });
+    // Its own tracking ref, or a branch of another remote, proves nothing.
+    expect(commands(local, { [copy('refs/remotes/origin/x')]: ['refs/remotes/origin/x', 'refs/remotes/fork/main'] },
+      [{ name: 'origin', standard: true }, { name: 'fork', standard: true }])).toEqual({ ...kept, cleanup: "git branch -d -- 'x'", warning: W.unpushed });
+    expect(commands(only, { [copy('refs/remotes/origin/y')]: ['refs/remotes/origin/y', 'refs/remotes/origin2/main'] },
+      [{ name: 'origin', standard: true }, { name: 'origin2', standard: true }])).toEqual({ ...kept, cleanup: null, warning: W.unpushed });
+    // Another branch on the same remote holds it: the leased delete is offered.
+    expect(commands(only, { [copy('refs/remotes/origin/y')]: ['refs/remotes/origin/release'] })).toEqual({ remotes: 1, unpushed: undefined,
+      cleanup: `git push --delete '--force-with-lease=refs/heads/y:${copy('refs/remotes/origin/y')}' -- 'origin' 'refs/heads/y'`, warning: null });
   });
 
   it('shows and counts every prunable detached worktree, two on one commit included, each with its own command (Qodo PR248 3dd56f8d)', () => {
@@ -370,6 +403,8 @@ describe('the stored-debris check', () => {
     ['a worktree-only item with no worktree', { ...ok, items: [item({ worktreeOnly: true })] }],
     ['a damaged worktree', { ...ok, items: [item({ worktree: { prunable: 'yes' } as never })] }],
     ['a damaged creator', { ...ok, items: [item({ creator: { name: 'n' } as never })] }], ['bad settings', { ...ok, settings: { abandonedDays: '30' } }],
+    ['an unpushed count of 0 (#401)', { ...ok, items: [item({ cls: 'merged', unpushed: 0 })] }],
+    ['an unpushed count that is not a whole number (#401)', { ...ok, items: [item({ cls: 'merged', unpushed: 1.5 })] }],
     ['a remote copy without its sha', { ...ok, items: [item({ remotes: [{ name: 'origin', ref: 'refs/heads/x' }] as never })] }],
   ];
   const sessions = [{ key: 's_0000000000000a', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-02T00:00:00Z' }] as unknown as Session[];

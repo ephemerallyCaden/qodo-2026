@@ -242,3 +242,48 @@ describe('the debris of the fixture repo', () => {
     expect((await byName()).has('shipped')).toBe(false);
   });
 });
+
+describe('a branch merged only into an unpushed HEAD (Qodo 53155acc, #401)', () => {
+  it("keeps the remote branch out of the cleanup until a branch on the remote holds the merge", async () => {
+    const root = realTempDir('commet-debris-unpushed-');
+    const dir = join(root, 'r');
+    let date = '2026-01-01T10:00:00Z';
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe',
+      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_AUTHOR_NAME: 'Pip', GIT_AUTHOR_EMAIL: 'pip@debris.test',
+        GIT_COMMITTER_NAME: 'Pip', GIT_COMMITTER_EMAIL: 'pip@debris.test' } });
+    git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+    git(root, 'init', '-q', '-b', 'main', dir);
+    git(dir, 'remote', 'add', 'origin', join(root, 'origin.git'));
+    writeFileSync(join(dir, 'a.ts'), 'export const a = 1;\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'start');
+    git(dir, 'push', '-q', 'origin', 'main');
+    // A teammate's branch, on the remote only.
+    git(dir, 'checkout', '-q', '-b', 'tmp');
+    writeFileSync(join(dir, 'b.ts'), 'export const b = 1;\n');
+    git(dir, 'add', '-A');
+    date = '2026-01-02T10:00:00Z';
+    git(dir, 'commit', '-q', '-m', 'teammate work');
+    git(dir, 'push', '-q', 'origin', 'tmp:refs/heads/teammate-x');
+    git(dir, 'fetch', '-q', 'origin');
+    // An unpushed feature branch merges it, 10 days before HEAD.
+    git(dir, 'checkout', '-q', '-b', 'feature', 'main');
+    git(dir, 'branch', '-q', '-D', 'tmp');
+    git(dir, 'merge', '-q', '--no-ff', '-m', 'merge teammate-x', 'origin/teammate-x');
+    writeFileSync(join(dir, 'c.ts'), 'export const c = 1;\n');
+    git(dir, 'add', '-A');
+    date = '2026-01-12T10:00:00Z';
+    git(dir, 'commit', '-q', '-m', 'feature head');
+    const panel = async () => {
+      expect((await scanIn(dir)).code).toBe(0);
+      const view = await readDebrisView(dir);
+      return readDebrisDetail(dir, { id: debrisId('refs/remotes/origin/teammate-x'), at: view.head });
+    };
+    expect(await panel()).toMatchObject({ ok: true, cls: 'merged', cleanup: null, warning: DEBRIS_WARNINGS.unpushed });
+    // Once the merge is on the remote, the leased delete is offered.
+    git(dir, 'push', '-q', 'origin', 'feature');
+    git(dir, 'fetch', '-q', 'origin');
+    expect(await panel()).toMatchObject({ ok: true, cls: 'merged', warning: null,
+      cleanup: expect.stringContaining("git push --delete '--force-with-lease=refs/heads/teammate-x:") });
+  });
+});

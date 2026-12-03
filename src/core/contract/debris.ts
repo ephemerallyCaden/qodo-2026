@@ -88,6 +88,7 @@ export const DEBRIS_WARNINGS = {
   unmerged: "HEAD doesn't have this work: git branch -d refuses it unless HEAD or its upstream has every commit; inspect it first",
   rebased: 'rebased and merged: HEAD has every change (git cherry), but git branch -d refuses it; inspect it first',
   remoteUnmerged: "HEAD doesn't have this work and it's only on the remote: inspect it; Commet shows no delete for it",
+  unpushed: 'merged into HEAD, but no other branch on its remote holds it yet: push the merge first; Commet shows no delete for its remote branch',
   detached: 'a detached worktree with commits on no branch: pruning would drop their last reference; keep them with git branch <name> <sha> first',
   worktreeAmbiguous: "its worktree's folder name isn't unique: find it with git worktree list",
   worktreeLocked: 'its worktree is locked: git worktree unlock it first, if you mean to',

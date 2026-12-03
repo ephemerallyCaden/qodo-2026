@@ -84,6 +84,8 @@ export interface DebrisPlan {
   groups: DebrisGroup[];
   /** Every linked worktree that isn't bare: on a debris branch it folds in, and a prunable one is debris itself. */
   worktrees: WorktreeRow[];
+  /** The remotes, so a remote copy's holders are known to be on its own remote (#401). */
+  remotes: RemoteRow[];
 }
 
 /** The short name of a ref: `x` for `refs/heads/x`, `origin/x` for `refs/remotes/origin/x`. */
@@ -178,7 +180,7 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
     out.push({ key, members, best, merged, ageDays, upstreamGone, remotes: remoteCopies(members, local, g.remotes, trackers) });
   }
   out.sort((a, b) => byCodepoint(a.key, b.key));
-  return { settings, defaults, groups: out, worktrees: g.worktrees };
+  return { settings, defaults, groups: out, worktrees: g.worktrees, remotes: g.remotes };
 }
 
 /**
@@ -208,7 +210,14 @@ export interface DebrisCommit { sha: string; ct: number; name: string; email: st
  * (unmerged), or its tip alone (merged, or a worktree's HEAD). `paths`: the changed paths, excluded and
  * binary-only ones left out. `cherryMerged`: `git cherry HEAD <tip>` marked every commit `-` (read only when gone).
  */
-export interface DebrisRead { commits: DebrisCommit[]; aheadCount: number; lines: number; paths: string[]; cherryMerged: boolean }
+export interface DebrisRead {
+  commits: DebrisCommit[]; aheadCount: number; lines: number; paths: string[]; cherryMerged: boolean;
+  /**
+   * #401, a merged group's: by each remote copy's commit, the remote-tracking refs (never symbolic) that hold it
+   * (`for-each-ref --contains`). A copy with none listed, or this absent, has no proof its commits stay on the remote.
+   */
+  holders?: Readonly<Record<string, readonly string[]>>;
+}
 
 /**
  * Each prunable worktree's item key, in listing order: its branch's refname (the id it would have as a branch
@@ -303,8 +312,15 @@ export function buildDebris(plan: DebrisPlan, reads: ReadonlyMap<string, DebrisR
     else continue;
     const tip = read.commits[0]!;
     const id = debrisId(group.key);
+    // #401: HEAD has merged it, but HEAD may not be pushed. A merged remote copy is one a cleanup deletes only while
+    // another branch on its own remote, outside this group, holds its commits; else it is kept, and said so.
+    const own = new Set(group.members.map((m) => m.ref));
+    const held = (c: DebrisGroup['remotes'][number]) => (read.holders?.[c.sha] ?? [])
+      .some((h) => !own.has(h) && h.startsWith(REMOTES) && splitRemote(h, plan.remotes).remote?.name === c.name);
+    const remotes = group.merged ? group.remotes.filter(held) : group.remotes;
+    const unpushed = group.remotes.length - remotes.length;
     const item: DebrisItem = {
-      id, cls, ref: group.key, remotes: group.remotes, worktreeOnly: false, tip: group.best.sha,
+      id, cls, ref: group.key, remotes, ...(unpushed > 0 ? { unpushed } : {}), worktreeOnly: false, tip: group.best.sha,
       lastCommitDate: isoUtc(group.best.ct * 1000), ageDays: group.ageDays,
       aheadCount: group.merged ? 0 : read.aheadCount, lines: cls === 'merged' ? 0 : read.lines,
       ...filesOf(read.paths), subject: tip.subject, creator, sessions: sessions.map((s) => s.key).sort(byCodepoint),
@@ -392,7 +408,8 @@ export function debrisCommands(item: DebrisItem): DebrisCommands {
     }
   }
   const cleanup = blocked || steps.length === 0 ? null : steps.join(' && ');
-  const warning = blocked ?? (item.rebased ? DEBRIS_WARNINGS.rebased : item.cls === 'merged' ? null : DEBRIS_WARNINGS.unmerged);
+  const warning = blocked ?? (item.rebased ? DEBRIS_WARNINGS.rebased : item.cls !== 'merged' ? DEBRIS_WARNINGS.unmerged
+    : item.unpushed ? DEBRIS_WARNINGS.unpushed : null);
   return { cleanup, inspect, warning };
 }
 
@@ -413,7 +430,7 @@ const sortedUnique = (xs: readonly string[]) => xs.every((x, i) => i === 0 || by
 function itemProblem(v: unknown): string | null {
   if (!isObject(v)) return 'an item is damaged';
   const { id, cls, ref, remotes, worktreeOnly, tip, lastCommitDate, ageDays, aheadCount, lines, files, filesOutside, subject, creator,
-    sessions, worktree, rebased, seed } = v;
+    sessions, worktree, rebased, seed, unpushed } = v;
   if (typeof id !== 'string' || !DEBRIS_ID.test(id) || !CLASSES.has(cls) || typeof worktreeOnly !== 'boolean' || typeof rebased !== 'boolean') return 'an item is damaged';
   if (ref === null ? !worktreeOnly : typeof ref !== 'string' || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES))) return 'an item ref is damaged';
   if (!Array.isArray(remotes) || !remotes.every((r) => isObject(r) && typeof r['name'] === 'string' && typeof r['ref'] === 'string'
@@ -427,6 +444,7 @@ function itemProblem(v: unknown): string | null {
   if (worktree !== null && (!isObject(worktree) || typeof worktree['prunable'] !== 'boolean' || typeof worktree['locked'] !== 'boolean'
     || (worktree['folder'] !== null && typeof worktree['folder'] !== 'string'))) return 'an item worktree is damaged';
   if (worktreeOnly && worktree === null) return 'an item worktree is damaged';
+  if (unpushed !== undefined && !(count(unpushed) && (unpushed as number) > 0)) return 'an item is damaged';
   return null;
 }
 

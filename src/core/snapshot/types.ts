@@ -296,6 +296,11 @@ export interface DebrisItem {
   worktree: { prunable: boolean; locked: boolean; folder: string | null } | null;
   /** Not an ancestor of HEAD, but `git cherry HEAD <tip>` marks every commit `-` (its upstream is gone). */
   rebased: boolean;
+  /**
+   * #401: a merged item's remote copies left out of `remotes`, since no other branch on their remote holds their
+   * commits (HEAD's merge may not be pushed), so no cleanup deletes them. Absent when none.
+   */
+  unpushed?: number;
   /** uint32 of sha256(id). */
   seed: number;
 }
