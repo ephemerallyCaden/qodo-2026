@@ -16,7 +16,6 @@ export function liveCrew(host: LiveHost): LiveFeature & { readonly crew: Crew } 
     crew,
     panels: [byId('crew-panel')],
     refresh: (head) => crew.refresh(head),
-    snapshot: (head) => void crew.refresh(head),
     pick: (x, y, pose, frame) => crew.pick(x, y, pose, frame),
     deselect: () => crew.deselect(),
     // the crew panel docks as the drone panel does

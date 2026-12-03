@@ -38,7 +38,6 @@ export function liveDrones(host: LiveHost, deps: Pick<DronesHost, 'debrief' | 'm
     notice: { passed: (t, cleared) => drones.missionPassed(t, cleared), offerHeld: () => drones.offerHeld(), holdNotice: () => drones.holdNotice() },
     panels: [byId('drone-panel')],
     refresh: (head) => drones.refresh(head),
-    snapshot: (head) => void drones.refresh(head),
     fogDrawn: () => drones.fogChanged(), // #213: once the new fog is drawn, the open drone panel's debriefed mark follows it
     pick: (x, y, pose, frame) => drones.pick(x, y, pose, frame),
     deselect: () => drones.deselect(),

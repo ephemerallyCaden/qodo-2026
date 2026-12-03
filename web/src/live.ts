@@ -228,6 +228,16 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     for (const f of features) f.started?.(); // O4, O5: the tour, the first time this repo's view opens
   };
 
+  /**
+   * Refetches the map's own things (each feature's `refresh`: the drones, the crew, the debris), then the tour
+   * rebuilds its stops once they're in: after every layout load, and on a snapshot of the drawn head (#367). The
+   * tour waits for the latest of these (`extras`), so an older refresh never decides its stops.
+   */
+  const refreshThings = (head: string) => {
+    extras = Promise.allSettled(features.flatMap((f) => (f.refresh ? [f.refresh(head)] : [])));
+    for (const f of features) f.refreshed?.();
+  };
+
   const fetchFog = (): Promise<Fetched> => client.fog().then((fog) => ({ fog }), (error: unknown) => ({ error }));
   const loadOnce = async () => {
     try {
@@ -262,8 +272,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       if (paired.notice) hud.announce(paired.notice); // after say(), so the status line keeps it
       if (rescanFailed) hud.announce(rescanFailed); // still true after a reload (#95): the drawn scan is the last good one
       const head = layout.source.head;
-      extras = Promise.allSettled(features.flatMap((f) => (f.refresh ? [f.refresh(head)] : [])));
-      for (const f of features) f.refreshed?.();
+      refreshThings(head);
       for (const f of features) f.loaded?.(head);
       redraw();
       startOnce(); // #369: a session whose first load failed starts on its first map
@@ -407,7 +416,10 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       void update(ev.type).then(() => { if (ev.type === 'fog') for (const f of features) f.fogDrawn?.(); });
       if (ev.type === 'fog') for (const f of features) f.fogEvent?.(drawnHead); // #211: a chart may have dismissed a flag; #205: a pass may have done today's mission
     } else if (ev.type === 'snapshot') {
-      if (ev.head === drawnHead) for (const f of features) f.snapshot?.(ev.head); // a new head's layout event refetches for itself
+      if (ev.head === drawnHead) { // a new head's layout event refetches for itself
+        refreshThings(ev.head); // #367: a running tour's stops follow what the same scan's refresh brings or takes
+        for (const f of features) f.snapshot?.(ev.head);
+      }
     } else for (const f of features) f.event?.(ev, drawnHead); // #79: a note left here or by `commet beacon`
   }, (status) => {
     // The server keeps no backlog, so a change made while the stream was down (or before it first

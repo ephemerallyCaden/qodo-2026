@@ -11,7 +11,6 @@ export function liveDebris(host: LiveHost): LiveFeature & { readonly debris: Deb
     debris,
     panels: [byId('debris-panel')],
     refresh: (head) => debris.refresh(head),
-    snapshot: (head) => void debris.refresh(head),
     pick: (x, y, pose, frame) => debris.pick(x, y, pose, frame),
     deselect: () => debris.deselect(),
     // the debris panel docks as the drone panel does

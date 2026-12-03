@@ -65,13 +65,16 @@ export interface LiveFeature {
   fogApplied?(fog: FogView | null): void;
   /** A layout was drawn, after the focus was kept or dropped. */
   layout?(layout: LayoutV1): void;
-  /** A layout was drawn at `head`: refetch the map's own things. The tour waits for all of these (`extras`). */
+  /**
+   * A layout was drawn at `head`, or a snapshot event of the drawn head came: refetch the map's own things. The tour
+   * waits for the latest set of these (`extras`).
+   */
   refresh?(head: string): Promise<unknown>;
-  /** Once every `refresh` of a load was asked for. */
+  /** Once every `refresh` of a load or a snapshot event was asked for. */
   refreshed?(): void;
   /** A layout was drawn at `head`, after `refreshed`. */
   loaded?(head: string): void;
-  /** A snapshot event of the drawn head. */
+  /** A snapshot event of the drawn head, after `refreshed`. */
   snapshot?(head: string): void;
   /** A fog event, after the fog refresh is queued. */
   fogEvent?(head: string | null): void;

@@ -325,6 +325,7 @@ describe('live mode applies a fog only over its own scan\'s layout (#64)', () =>
 });
 
 describe('the first-run tour in live mode (onboarding O4, O5)', () => {
+  const [a] = miniLayout.planets.map((p) => p.dirId);
   beforeEach(() => { vi.stubGlobal('HTMLElement', class {}); }); // nothing on this fake page is a laid-out element
 
   it('starts on the first map drawn, when the session\'s first layout load failed (#369)', async () => {
@@ -349,6 +350,29 @@ describe('the first-run tour in live mode (onboarding O4, O5)', () => {
     await l.emit({ type: 'layout', head: HEAD }); // a reload of the same map
     await settle();
     expect(cardsShown.map((c) => c.id), 'the card on show stays; no tour starts over it').toEqual(['welcome']);
+  });
+
+  it('rebuilds the running tour\'s stops when a same-head snapshot brings a drone (#367)', async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), tour: true });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    const [shown] = cardsShown;
+    expect(shown!.id).toBe('welcome');
+    l.droneAnswers.push(async () => droneView(HEAD, [session(1, a!)]));
+    l.send({ type: 'snapshot', head: HEAD }); // the same scan, a new drone: no layout load
+    await vi.waitFor(() => expect(l.view.drawn.length).toBe(1));
+    await vi.waitFor(() => expect(cardsShown.at(-1), 'the card on show stays, its count with the drone card').toEqual({ id: 'welcome', index: 0, count: shown!.count + 1 }));
+  });
+
+  it('and leaves out a drone card whose drone a same-head snapshot took away (#367)', async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), tour: true });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    l.droneAnswers.push(async () => droneView(HEAD, [session(1, a!)]));
+    l.send({ type: 'snapshot', head: HEAD });
+    await vi.waitFor(() => expect(cardsShown.at(-1)!.count).toBe(cardsShown[0]!.count + 1));
+    l.droneAnswers.push(async () => droneView(HEAD, []));
+    l.send({ type: 'snapshot', head: HEAD }); // the session's gone
+    await vi.waitFor(() => expect(l.view.drawn.length).toBe(0));
+    await vi.waitFor(() => expect(cardsShown.at(-1)!.count).toBe(cardsShown[0]!.count));
   });
 });
 
