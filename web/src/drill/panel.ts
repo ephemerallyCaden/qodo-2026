@@ -19,6 +19,10 @@ export interface DrillHost {
   refreshFog(): Promise<void>;
   announce(text: string): void;
   release(): void;
+  /** #213: told when the panel opens (a debrief notice on show steps aside until it closes). */
+  opened?(): void;
+  /** #213: told when the panel closes, not for a switch to another panel in this place (#311): a held debrief notice may show then. */
+  closed?(): void;
   /** The body the map is focused on: a planet, or the star (null) in free flight. */
   focused(): { home: DirId | null; name: string };
 }
@@ -87,7 +91,8 @@ export class DrillPanel {
 
   async start(): Promise<void> {
     const gen = ++this.gen;
-    if (!this.open) {
+    const opening = !this.open;
+    if (opening) {
       const a = document.activeElement;
       this.opener = a instanceof HTMLElement && !this.root.contains(a) ? { el: a, panel: a.closest?.('[id]')?.id ?? null, key: a.dataset['key'] ?? null } : null;
     }
@@ -95,6 +100,7 @@ export class DrillPanel {
     this.lines = null;
     this.files = [];
     this.root.hidden = false;
+    if (opening) this.host.opened?.();
     const drill = this.host.drill;
     if (!drill) return this.show({ kind: 'problem', text: 'Drills need `commet open`: this view has no repository.', next: '', retry: false });
     this.show({ kind: 'loading' });
@@ -133,7 +139,8 @@ export class DrillPanel {
     if (this.open && this.view?.step === 'planet' && this.screen.kind === 'step') this.render(false);
   }
 
-  close(): void {
+  /** Ends the drill: nothing is cleared, and focus goes back to what started it, unless `release` is false (#311: a switch). */
+  close(release = true): void {
     if (!this.open) return;
     this.gen++;
     this.root.hidden = true;
@@ -141,9 +148,11 @@ export class DrillPanel {
     this.view = null;
     const o = this.opener;
     this.opener = null;
+    if (!release) return;
     const back = o?.el.isConnected ? o.el : o?.panel && o.key ? document.getElementById(o.panel)?.querySelector<HTMLElement>(`[data-key="${CSS.escape(o.key)}"]`) ?? null : null;
     if (back) back.focus({ preventScroll: true });
     else this.host.release();
+    this.host.closed?.();
   }
 
   private async send(body: Parameters<DrillClient['answer']>[0]): Promise<void> {

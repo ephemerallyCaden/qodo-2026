@@ -22,6 +22,10 @@ export interface ChainHost {
   announce(text: string): void;
   /** Hands keyboard focus back to the 3D view. */
   release(): void;
+  /** #213: told when the panel opens (a debrief notice on show steps aside until it closes). */
+  opened?(): void;
+  /** #213: told when the panel closes, not for a switch to another panel in this place (#311): a held debrief notice may show then. */
+  closed?(): void;
   /** The bodies the chain has reached, in order (null: none; the map draws lines between them). */
   draw(bodies: readonly Home[] | null): void;
   /** A body's name ('the star' for the star). */
@@ -87,7 +91,8 @@ export class ChainPanel {
 
   async start(file: { fileId: FileId; path: string }): Promise<void> {
     const gen = ++this.gen;
-    if (!this.open) {
+    const opening = !this.open;
+    if (opening) {
       const a = document.activeElement;
       this.opener = a instanceof HTMLElement && !this.root.contains(a) ? a : null;
     }
@@ -96,6 +101,7 @@ export class ChainPanel {
     this.busy = false;
     this.claim = true;
     this.root.hidden = false;
+    if (opening) this.host.opened?.();
     this.host.draw(null);
     const chain = this.host.chain;
     if (!chain) return this.show({ kind: 'problem', text: 'Call chains need `commet open`: this view has no repository to trace.', retry: false });
@@ -165,8 +171,11 @@ export class ChainPanel {
     }
   }
 
-  /** Ends the chain: its lines leave the map, nothing is cleared that wasn't passed, and focus goes back. */
-  close(): void {
+  /**
+   * Ends the chain: its lines leave the map, nothing is cleared that wasn't passed, and focus goes back, unless
+   * `release` is false (#311: another panel in this place is starting, and keeps the control that started it).
+   */
+  close(release = true): void {
     if (!this.open) return;
     this.gen++;
     this.root.hidden = true;
@@ -176,8 +185,10 @@ export class ChainPanel {
     this.host.draw(null);
     const back = this.opener?.isConnected ? this.opener : null;
     this.opener = null;
+    if (!release) return;
     if (back) back.focus({ preventScroll: true });
     else this.host.release();
+    this.host.closed?.();
   }
 
   private drawRun(): void {

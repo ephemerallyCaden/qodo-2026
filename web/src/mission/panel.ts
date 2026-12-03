@@ -174,8 +174,12 @@ export class MissionPanel {
     }
   }
 
-  /** Ends the mission: nothing is cleared that wasn't passed, and focus goes back to what started it. */
-  close(): void {
+  /**
+   * Ends the mission: nothing is cleared that wasn't passed, and focus goes back to what started it. `release`
+   * false (#311: another panel in this place is starting) moves no focus, so the new panel keeps the control that
+   * started it, and tells no `closed` (#213): the place isn't free.
+   */
+  close(release = true): void {
     if (!this.open) return;
     this.gen++;
     this.root.setAttribute('aria-busy', 'false'); // a request still out belongs to the closed mission (Qodo 23a3f731)
@@ -190,6 +194,7 @@ export class MissionPanel {
       : at ? document.getElementById(at.panel)?.querySelector<HTMLElement>(`[data-key="${CSS.escape(at.key)}"]`) ?? null : null;
     this.opener = null;
     this.openerAt = null;
+    if (!release) return;
     if (back) back.focus({ preventScroll: true });
     else this.host.release();
     this.host.closed?.();

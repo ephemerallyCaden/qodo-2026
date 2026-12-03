@@ -12,13 +12,14 @@ import type { MissionTarget } from './text.js';
 export interface LiveMission extends LiveFeature {
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
   start(home: DirId | null, file: { fileId: FileId; path: string } | null): Promise<void> | undefined;
-  close(): void;
+  /** `release` false: a switch to another panel in this place, which moves no focus (#311). */
+  close(release?: boolean): void;
   /** #213: a drone's debrief, from its panel or the debrief notice. */
   startTarget(target: MissionTarget): void;
   readonly open: boolean;
 }
 
-/** `closeOthers`: what sits where the mission panel does (#204's chain panel), closed before a mission or today's starts. */
+/** `closeOthers`: what sits where the mission panel does (the drill's and the chain's, #311), closed before a mission, today's or a debrief starts. */
 export function liveMission(host: LiveHost, closeOthers: () => void, notice: DebriefNotice): LiveMission {
   const client = host.client;
   const mission = new MissionPanel({ quiz: client.quiz, head: () => host.head(), ensureConsent: () => ensureAgentConsent(),
@@ -42,7 +43,7 @@ export function liveMission(host: LiveHost, closeOthers: () => void, notice: Deb
       if (!f) { host.announce('no mission here: nothing left to understand on it, or the fog view isn\'t loaded'); return; }
       return mission.start({ mode: 'file', ...f });
     },
-    close: () => mission.close(),
+    close: (release) => mission.close(release),
     startTarget: (t) => { closeOthers(); void mission.start(t); },
     get open() { return mission.open; },
     panels: [mission.element],

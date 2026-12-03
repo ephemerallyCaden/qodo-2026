@@ -186,17 +186,20 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
 
   // Each feature's view wiring, in the order its hooks run (features.ts). The ones others use are named first.
   const drones = liveDrones(host, { // #80, #213: the debrief, and what its notice waits out (a mission, the legend, a tour card)
-    debrief: (t) => mission.startTarget(t), missionOpen: () => mission.open, helpOpen: () => tour.help.isOpen, tourOpen: () => tour.tour.running });
+    debrief: (t) => mission.startTarget(t), missionOpen: () => mission.open || drill.open || chain.open, helpOpen: () => tour.help.isOpen, tourOpen: () => tour.tour.running });
   const crew = liveCrew(host); // #207
   const debris = liveDebris(host); // R13
   const beacons = liveBeacons(host); // #79
   const bottomLeft = liveConnections(host, (f) => chain.pickFile(f.id)); // #209, #212: the directory view and the connections panel
   const cochange = liveCoChange(host, () => bottomLeft.connections.refresh(false)); // #211
   const tour = liveTour(host, { drones: drones.drones, crew: crew.crew, debris: debris.debris }, opts.help, drones.notice); // O4–O7
-  // The mission, drill and call-chain panels sit in one place: a chain closes the other two, and either closes a chain.
-  const mission = liveMission(host, () => chain.close(), drones.notice); // #203, #205, #213
-  const drill = liveDrill(host, () => chain.close()); // #206
-  const chain = liveChain(host, () => { mission.close(); drill.close(); }); // #204
+  // #311: the mission, drill and call-chain panels share one place, so starting one (from any of its start paths, the
+  // debrief's included) closes the others. Closing for a switch moves no focus (the new panel's Escape goes back to the
+  // control that started it), clears nothing, and leaves the debrief notice held: the place isn't free.
+  const oneAtATime = (keep: unknown) => { for (const p of [mission, drill, chain]) if (p !== keep) p.close(false); };
+  const mission = liveMission(host, () => oneAtATime(mission), drones.notice); // #203, #205, #213
+  const drill = liveDrill(host, () => oneAtATime(drill), drones.notice); // #206
+  const chain = liveChain(host, () => oneAtATime(chain), drones.notice); // #204
   const features: readonly LiveFeature[] = [drones, crew, debris, beacons, cochange, bottomLeft, tour, mission, drill, chain];
   /** Closes every selection's panel (the drones', the crew's and the debris'). */
   const deselect = () => { for (const f of features) f.deselect?.(); };
