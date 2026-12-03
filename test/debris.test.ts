@@ -545,7 +545,7 @@ describe("the scan's parsers", () => {
       worktree: { prunable: true, folder: 'a-dir' } }]);
   });
 
-  it("runs git cherry only while HEAD has at most CHERRY_SPAN commits of its own past the branch, else counts it unreadable (Rule 14, Qodo a9f2fb6a)", async () => {
+  it("runs git cherry only while HEAD has at most CHERRY_SPAN commits of its own past the branch; past it the branch keeps its class by ancestry and age (Rule 14, Qodo a9f2fb6a; #430 Qodo ffc5d786)", async () => {
     const tip = sha('refs/heads/r');
     const rec = [tip, String(HEAD_CT - 40 * DAY), HUMAN.name, HUMAN.email, 'tip'].join('\0');
     const plan = planDebris({ head: HEAD, headCt: HEAD_CT, headRef: 'refs/heads/session', refs: [row('refs/heads/r', { age: 40 })],
@@ -570,7 +570,20 @@ describe("the scan's parsers", () => {
     expect(within.debris).toMatchObject({ items: [{ ref: 'refs/heads/r', cls: 'merged', rebased: true }], unreadable: 0 });
     const past = await scan(CHERRY_SPAN + 1);
     expect(past.asked.map((a) => a[0])).not.toContain('cherry');
-    expect(past.debris).toMatchObject({ items: [], unreadable: 1 }); // unknown, never "HEAD doesn't have this work"
+    // Past the span cherry has no evidence of a rebase-merge: "not proven merged" is never "unreadable", so the
+    // 40-day-old branch is still abandoned debris (its shown `git branch -d` refuses an unmerged branch).
+    expect(past.debris).toMatchObject({ items: [{ ref: 'refs/heads/r', cls: 'branch', rebased: false }], unreadable: 0 }); // 'branch': abandoned
+    // A span that can't be counted is still unread: nothing says how far HEAD is past the branch.
+    const unread = await (async () => {
+      const git = (async (args: string[]) => {
+        if (args[0] === 'log') return `${rec}\0`;
+        if (args[0] === 'rev-list') return 'garbage\n';
+        throw new Error(`unexpected git ${args.join(' ')}`);
+      }) as Git;
+      return buildDebris(plan, await readDebris(git, plan, work, HEAD, '4b825dc642cb6eb9a060e54bf8d69288fbee4904'),
+        { headCt: HEAD_CT, sessions: [], fileIds: new Map(), selfEmails: new Set() });
+    })();
+    expect(unread).toMatchObject({ items: [], unreadable: 1 });
   });
 
   it('reads diff-tree numstat on NUL only (Rule 7: U+0001, newline and tab in a path), leaving out binaries and excluded paths', () => {
