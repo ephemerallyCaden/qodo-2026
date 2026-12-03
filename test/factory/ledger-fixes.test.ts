@@ -282,3 +282,27 @@ describe('a PR too big for one extended read (#244)', () => {
     expect(ledger(w).prs['93']!.stuck).toBeNull();
   });
 });
+
+describe('adoption first (#327, fixed by PR #391)', () => {
+  it('adopts the issue a lost ledger write left behind before any model call or rule search, so neither being down blocks it', async () => {
+    const w = world();
+    w.startLedger();
+    w.addOwnerPr(3, [kinded('a1', 'framing')]);
+    w.addOwnerPr(20, [kinded('a2', 'framing'), kinded('a3', 'framing')], { ticket: 16 });
+    await w.sweep();
+    // The create went out; the ledger write after it, draft included, was lost.
+    const l = ledger(w);
+    Object.assign(l.groups['g-a1']!, { issue: null, reported: [], draft: null });
+    writeFileSync(ledgerFile(w.config()), JSON.stringify(l));
+    w.rules = null;
+    w.judge = () => fail();
+    const calls = w.calls.length;
+    const s = await w.sweep();
+    expect(s.proposed).toEqual([]);
+    expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 200, reported: ['a1', 'a2', 'a3'] });
+    expect(proposals(w)).toHaveLength(1);
+    const after = w.calls.slice(calls);
+    expect(after.filter((c) => c.cmd.endsWith('claude'))).toHaveLength(0);
+    expect(after.filter((c) => c.cmd.endsWith('qodo') && c.args[1] === 'rules')).toHaveLength(0);
+  });
+});
