@@ -22,6 +22,13 @@ finding's thread, then the reply recorded beside the disposition.
 **Who posts:** the lead, or an agent the lead names for that PR. If an agent's guard blocks `gh` writes, it hands the
 question text and the comment id to the lead, who posts it.
 
+**Its one GitHub write:** a question to `@qodo` on the lead's own PR (step 4), one per disputed finding. The
+question holds the finding's title, its `file:line` and the evidence, and nothing else. AGENTS.md asks for exactly
+this ("if unsure, ask `@qodo`", under "Working with Qodo"). It's the factory's PR process, not Commet:
+CONSTITUTION principle 1's "nothing posted to GitHub" and AGENTS.md Rule 2 cover the product's data flows, and the
+runner's PR comments sit under the same carve-out (AGENTS.md, "Agent runner"). It never posts anywhere else, and
+it never edits or labels an issue.
+
 ## When
 - A finding on the lead's PR looks wrong: its trace doesn't hold, it reads code that the head no longer has, or it
   contradicts a decision recorded in the ticket, JOURNAL or the PR's Review Notes (`qodo-notes`).
@@ -32,7 +39,7 @@ question text and the comment id to the lead, who posts it.
 
 ### 1. Read the finding at the reviewed head
 ```sh
-Q=$(command -v qodo || echo ~/.qodo/bin/qodo); D=/tmp/qodo-dispute-<PR>; mkdir -p $D
+Q=$(command -v qodo || echo ~/.qodo/bin/qodo); D=$(mktemp -d "${TMPDIR:-/tmp}/qodo-dispute-<PR>.XXXXXX")   # private, new each run
 $Q read pr-review-session findings --pr-url https://github.com/<owner/repo>/pull/<PR> --extended --json > $D/findings.json
 gh pr view <PR> --json headRefOid
 ```

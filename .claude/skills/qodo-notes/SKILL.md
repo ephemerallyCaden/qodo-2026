@@ -27,6 +27,12 @@ N, bound to #M"). Never claim that a review used them, or that a finding stayed 
 **Who writes:** the lead, or an agent the lead names, for the lead's own PRs only. A note is a Qodo write, so it
 needs the lead's go-ahead for that PR. Never write notes on another session's PR.
 
+**Opt-in, dev tooling:** a note uploads the PR's own decisions to Qodo's notes store, so it is opt-in: only on the
+lead's explicit go-ahead for that one PR, never by default. Qodo already holds this repository's code and
+reviews, and a note carries only decisions with `path:line` references (no prompts, secrets or absolute paths,
+above). This is the factory's tooling, not Commet. CONSTITUTION principle 1 and AGENTS.md Rule 2 ("Not
+`factory/**`: dev tooling") govern the product's data flows.
+
 ## When
 - A PR's ticket has a "Decisions" section, or a human decision in JOURNAL, that a reviewer could read as a bug.
 - A design choice made on purpose that looks like an omission: "a garbled answer is no decision", "the count is
@@ -37,7 +43,7 @@ needs the lead's go-ahead for that PR. Never write notes on another session's PR
 
 ### 1. Identity and existing notes (read-only)
 ```sh
-Q=$(command -v qodo || echo ~/.qodo/bin/qodo); D=/tmp/qodo-notes-<PR>; mkdir -p $D
+Q=$(command -v qodo || echo ~/.qodo/bin/qodo); D=$(mktemp -d "${TMPDIR:-/tmp}/qodo-notes-<PR>.XXXXXX")   # private, new each run
 $Q tools help review-notes save-pr --json | grep -o '"localGitCapture":true'   # must print it
 $Q read review-notes resolve-repository --repo <owner/repo> --provider-host github.com --json   # repo_ref
 $Q read review-notes find-tracks --repo-provider github --repo-host github.com --repo-ref <repo_ref> --json
@@ -70,20 +76,26 @@ Write the args to `$D/save-args.json`, never inline: Markdown and quotes don't s
 and `origin` there (three read-only git commands) and refuses a `head_branch` that doesn't match. Check first:
 ```sh
 git -C <checkout> rev-parse HEAD; git -C <checkout> symbolic-ref --short HEAD; gh pr view <PR> --json headRefOid
-cd <checkout> && $Q review-notes save-pr --args-file $D/save-args.json --idempotency-key commet-pr<PR>-save-1 --json
+cd <checkout> && $Q review-notes save-pr --args-file $D/save-args.json --idempotency-key commet-pr<PR>-save-r<R> --json
 ```
 - The receipt gives `id` (the notes id) and `latestRevision`; `commitShaAtUpdate` must equal the PR head.
-- Editing: add `notes_id`, set `expected_revision` to the latest revision, drop `creation_key`, and use a new
-  idempotency key.
+- `<R>` is the revision this save makes, `expected_revision` + 1: `save-r1` for the first save.
+- Editing: add `notes_id`, set `expected_revision` to the latest revision, and drop `creation_key`. The key's `<R>`
+  goes up with it, so every revision gets its own key.
 
 ### 3. Publish, then bind (or prepare before the PR exists)
 ```sh
-$Q review-notes publish-pr --record-id <id> --revision <latestRevision> --idempotency-key commet-pr<PR>-publish-1 --json
+$Q review-notes publish-pr --record-id <id> --revision <latestRevision> --idempotency-key commet-pr<PR>-publish-r<latestRevision> --json
 $Q review-notes bind-pr --notes-id <id> --pr-number <PR> --idempotency-key commet-pr<PR>-bind-1 --json
 ```
 - Before the PR exists, use `prepare-pr` with the same args file (it saves and publishes in one call, and returns
   `ready_to_open_pr`). Bind after the lead opens the PR.
-- Retry a failed write with the same idempotency key; a changed request needs a new one.
+- **Keys carry the revision.** A new revision always gets a new save key and a new publish key; reusing
+  `publish-1` for revision 2 would replay revision 1's publish (Qodo PR #404 1963ae5e). The bind key stays
+  `bind-1`, because the request (notes id, PR) doesn't change.
+- **A key replays its first answer, errors included** (`qodo review-notes save-pr --help`). Reuse a key only to
+  retry a call whose answer never arrived (a timeout, a dropped connection). After an error, fix the cause and add
+  `-retry<n>` to the key.
 - `MT-CONFLICT` means someone saved in between: re-read the draft, merge, and save again.
 
 ### 4. Read it back
