@@ -32,7 +32,7 @@ function clean(): Export {
 }
 const findingsOf = (o: { findings: Json[] }) => o.findings;
 const OWNER = 'ephemerallyCaden';
-const QODO_LABEL = /^(?:risk:|qodo approved$)/i;
+const QODO_LABEL = /^(?:(?:merge\s+)?risk:|qodo approved$)/i;
 /** A `labeled` issue event, by Qodo's bot for Qodo's labels and by the owner otherwise, unless `by` says. */
 const labeled = (name: string, by = QODO_LABEL.test(name) ? 'qodo-code-review[bot]' : OWNER) => ({ event: 'labeled', label: { name }, actor: { login: by } });
 const RECEIPT = { context: 'qodo-gate/human-read', state: 'success' };
@@ -322,6 +322,23 @@ describe('who stands behind a label (Qodo PR #393 r1)', () => {
     ['a success under another context', { comments: HIGH, labels: ['human-read'], receipts: [{ context: 'qodo-gate', state: 'success' }] }, 'fail', 'high', /reads this head first/],
     ['a receipt with the label removed since', { comments: HIGH, labels: [], receipts: [RECEIPT] }, 'fail', 'high', /reads this head first/],
     ['the label and its receipt on the head', { comments: HIGH, labels: ['human-read'], receipts: [RECEIPT] }, 'pass', 'high', /read by the human \(human-read\)/],
+    // 4cb9a0d5: the label counts only as the owner last applied it, whatever receipt the head still has.
+    ['human-read re-added by someone else after the owner withdrew it', { comments: HIGH, labels: ['human-read'], receipts: [RECEIPT],
+      events: [labeled('human-read'), { event: 'unlabeled', label: { name: 'human-read' }, actor: { login: OWNER } }, labeled('human-read', 'someone-else')] },
+    'fail', 'high', /reads this head first/],
+    ['human-read only someone else applied', { comments: HIGH, labels: ['human-read'], receipts: [RECEIPT], events: [labeled('human-read', 'someone-else')] },
+      'fail', 'high', /reads this head first/],
+    ['human-read the owner applied again', { comments: HIGH, labels: ['human-read'], receipts: [RECEIPT],
+      events: [labeled('human-read'), { event: 'unlabeled', label: { name: 'human-read' }, actor: { login: OWNER } }, labeled('human-read')] },
+    'pass', 'high', /read by the human/],
+    // The label as Qodo publishes it here (#393's events: "Merge Risk: 🟡 Medium" by qodo-code-review[bot]).
+    ['Qodo\'s real "Merge Risk: 🟢 Low" label alone', { comments: [], labels: ['Merge Risk: 🟢 Low'] }, 'pass', 'low', /^Merge Risk Low$/m],
+    ['Qodo\'s real "Merge Risk: 🟡 Medium" label', { comments: LOW, labels: ['Merge Risk: 🟡 Medium'] }, 'pass', 'medium',
+      /Merge Risk Medium \(the label says Medium, Qodo's comment on 5448eb7 Low; the higher counts\)/],
+    ['"Merge Risk: 🔴 High"', { comments: LOW, labels: ['Merge Risk: 🔴 High'] }, 'fail', 'high', /^Merge Risk High \(the label says High/m],
+    ['a "Merge Risk: 🟢 Low" a person applied', { comments: [], labels: ['Merge Risk: 🟢 Low'], events: [labeled('Merge Risk: 🟢 Low', HUMAN)] },
+      'fail', 'high', /"Merge Risk: 🟢 Low" not applied by Qodo/],
+    ['an unreadable "Merge Risk:" label', { comments: LOW, labels: ['Merge Risk: 🟣 Critical'] }, 'fail', 'high', /unreadable Merge Risk label/],
   ])('%s', (_, over, verdict, tier, reason) => {
     const r = gate(input(over));
     expect(r).toMatchObject({ verdict, tier });
@@ -392,6 +409,8 @@ interface Scene {
   labels?: string[];
   /** The head's commit statuses as `statusCheckRollup` gives them. */
   rollup?: unknown[];
+  /** The PR's URL as GitHub spells it (default: SLUG's). */
+  url?: string;
   findings?: string | ExecResult;
   comments?: unknown[];
 }
@@ -406,7 +425,8 @@ function fakeExec(s: Scene) {
     if (name === 'git') return ok('git@github.com:ephemerallyCaden/qodo-2026.git\n');
     if (name === 'qodo') return typeof s.findings === 'object' ? s.findings : ok(s.findings ?? JSON.stringify(clean()));
     if (name === 'gh' && args[0] === 'pr') {
-      return ok(JSON.stringify({ headRefOid: heads.length > 1 ? heads.shift() : heads[0], labels: (s.labels ?? []).map((n) => ({ name: n })), statusCheckRollup: s.rollup ?? [] }));
+      const url = s.url ?? `https://github.com/${SLUG}/pull/${String(args[2])}`;
+      return ok(JSON.stringify({ headRefOid: heads.length > 1 ? heads.shift() : heads[0], url, labels: (s.labels ?? []).map((n) => ({ name: n })), statusCheckRollup: s.rollup ?? [] }));
     }
     if (name === 'gh' && args[0] === 'api' && args.at(-1)!.endsWith('/events')) return ok(JSON.stringify([(s.labels ?? []).map((l) => labeled(l)), []]));
     if (name === 'gh' && args[0] === 'api') return ok(JSON.stringify([s.comments ?? LOW, []]));
@@ -436,7 +456,7 @@ describe('npm run factory -- gate', () => {
     expect(r.calls.find((c) => c.cmd.endsWith('qodo'))!.args).toEqual(
       ['read', 'pr-review-session', 'findings', '--pr-url', `https://github.com/${SLUG}/pull/230`, '--extended', '--json']);
     expect(r.calls.filter((c) => c.args[0] === 'api').map((c) => c.args.at(-1))).toEqual([`repos/${SLUG}/issues/230/comments`, `repos/${SLUG}/issues/230/events`]);
-    expect(r.calls.find((c) => c.args[0] === 'pr')!.args).toContain('headRefOid,labels,statusCheckRollup');
+    expect(r.calls.find((c) => c.args[0] === 'pr')!.args).toContain('headRefOid,url,labels,statusCheckRollup');
     expect(r.calls.every((c) => !c.args.some((a) => /^(?:-X|--method|-f|--field)/.test(a)))).toBe(true);
   });
 
@@ -445,6 +465,16 @@ describe('npm run factory -- gate', () => {
     expect(r.code).toBe(1);
     expect(JSON.parse(r.out)).toMatchObject({ pr: 230, head: H230, verdict: 'fail', tier: 'high' });
     expect(r.calls.some((c) => c.cmd === 'git')).toBe(false);
+  });
+
+  it('uses GitHub\'s spelling of owner/repo, so a lowercase remote or --github still matches Qodo and the owner', async () => {
+    const r = await cli(['--pr', '230', '--github', SLUG.toLowerCase()], { heads: [H230], comments: HIGH, labels: ['human-read'], rollup: [ROLLUP_RECEIPT] });
+    expect(r.code).toBe(0);
+    expect(r.calls.find((c) => c.cmd.endsWith('qodo'))!.args).toContain(`https://github.com/${SLUG}/pull/230`);
+    expect(r.calls.filter((c) => c.args[0] === 'api').map((c) => c.args.at(-1))).toEqual([`repos/${SLUG}/issues/230/comments`, `repos/${SLUG}/issues/230/events`]);
+    const odd = await cli(['--pr', '230'], { heads: [H230], url: 'https://github.com/someone/else/pull/230' });
+    expect(odd.code).toBe(1);
+    expect(odd.out).toMatch(/unexpected URL/);
   });
 
   it('human-read lets a High pass only with its receipt on the head (statusCheckRollup)', async () => {
@@ -529,10 +559,11 @@ const DONE = clean();
 const STUB_GH = `#!/bin/bash
 nth() { local n=$(( $(cat "$SIM/$1.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/$1.n"
   while [ "$n" -gt 0 ] && [ ! -f "$SIM/$1.$n.json" ]; do n=$((n - 1)); done; [ "$n" -gt 0 ] && echo "$SIM/$1.$n.json"; }
-method=GET; jqx=""; ep=""; fields=()
+method=GET; jqx=""; ep=""; fields=(); pages=no
 while [ $# -gt 0 ]; do
   case "$1" in
-    api | --paginate | --slurp) ;;
+    api | --slurp) ;;
+    --paginate) pages=yes ;;
     --method) shift; method="$1" ;;
     --jq) shift; jqx="$1" ;;
     -f) shift; fields+=("$1") ;;
@@ -550,7 +581,14 @@ fi
 case "$ep" in
   */comments*) f="$SIM/comments.json" ;;
   */events*) f="$SIM/events.json" ;;
-  */statuses*) f="$SIM/statuses.json" ;;
+  */statuses*)
+    # The list, newest first: one page of per_page=100 unless --paginate.
+    f="$SIM/statuses.page"
+    if [ "$pages" = yes ]; then cp "$SIM/statuses.json" "$f"; else jq '.[0:100]' "$SIM/statuses.json" > "$f"; fi ;;
+  */status\\?* | */status)
+    # The combined status: the latest status of each context.
+    f="$SIM/status.json"
+    jq '{statuses: [reduce .[] as $s ({}; if has($s.context) then . else .[$s.context] = $s end) | .[]]}' "$SIM/statuses.json" > "$f" ;;
   */pulls/*) f=$(nth pr) ;;
   *) exit 9 ;;
 esac
@@ -662,6 +700,17 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     }
   });
 
+  it('an old receipt is no read once someone else re-added the label the owner withdrew (4cb9a0d5)', () => {
+    const events = [labeled('human-read'), { event: 'unlabeled', label: { name: 'human-read' }, actor: { login: OWNER } }, labeled('human-read', 'someone-else')];
+    const r = runStep('gate', {
+      reads: [DONE], comments: HIGH, prs: [prJson({ labels: named('human-read') })], events,
+      statuses: [{ context: 'qodo-gate/human-read', state: 'success', target_url: `https://github.com/${SLUG}/actions/runs/90` }],
+      env: { ACTION: 'labeled', LABEL: 'human-read', SENDER: 'someone-else' },
+    });
+    expect(r.receipts).toEqual([]);
+    expect(r.posts.at(-1)).toEqual(['failure', expect.stringMatching(/the human reads this head first/)]);
+  });
+
   it('a push after the human read leaves human-read without a receipt on the new head, so a High fails again', () => {
     const r = runStep('gate', { reads: [DONE], comments: HIGH, prs: [prJson({ labels: named('human-read') })] });
     expect(r.receipts).toEqual([]);
@@ -731,6 +780,12 @@ describe.runIf(HAS_JQ)('the workflow\'s failure mark (d4219877)', () => {
 
   it('never marks a head that moved on', () => {
     const r = runStep('mark', { reads: [], prs: [prJson({ head: { sha: 'e'.repeat(40), repo: { full_name: SLUG } } })] });
+    expect(r.posts).toEqual([]);
+  });
+
+  it('finds a newer run\'s status behind more than 100 newer statuses of other contexts (a38b0638)', () => {
+    const others = Array.from({ length: 101 }, (_, i) => ({ context: `ci/check-${i}`, state: 'success', target_url: 'https://example.test' }));
+    const r = runStep('mark', { reads: [], statuses: [...others, status(120), status(100)] });
     expect(r.posts).toEqual([]);
   });
 });

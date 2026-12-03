@@ -27,12 +27,12 @@ name: qodo-gate
 # 15 s later, so `human-read` takes effect within seconds and late findings still count (Qodo PR #393
 # ba17cc28); while Qodo is still going it waits like a push, since it cancelled that push's wait. The
 # verdict is posted only while the head, base and open state are the ones this run read.
-# Tiers: Merge Risk from Qodo's `Risk: <Level>` label, else its summary comment (the higher if both).
+# Tiers: Merge Risk from Qodo's `Merge Risk: <Level>` label, else its summary comment (the higher if both).
 # Qodo's labels count only when its bot applied them (the PR's events; Qodo PR #393 c63983a7). A High or
 # unknown Merge Risk, or a dismissed High finding (988ae540), fails until the human has read the head: the
-# `human-read` label, which only the human adds, plus the `qodo-gate/human-read` receipt this job posts on
-# the head when the repo owner adds that label. A later push has no receipt, so the human reads it and
-# re-adds the label (7a6d441c). "Qodo approved" (Qodo's own label) counts a Medium Merge Risk as Low.
+# `human-read` label as the repo owner last applied it (4cb9a0d5), which only the human adds, plus the
+# `qodo-gate/human-read` receipt this job posts on the head when the repo owner adds that label. A later
+# push has no receipt, so the human reads it and re-adds the label (7a6d441c). "Qodo approved" (Qodo's own label) counts a Medium Merge Risk as Low.
 #
 # Security: this job holds QODO_API_KEY, a personal key that can also write in Qodo (dismiss,
 # mark-implemented, notes). This workflow only ever runs `qodo read`, Qodo's read-only gateway.
@@ -186,10 +186,10 @@ jobs:
             # Qodo's `Risk: <Level>` label first; the higher of the two when both are readable.
             def risk:
               comment_risk as $cr
-              | [$labels[] | select(test("^risk:"; "i"))] as $tagged
+              | [$labels[] | select(test("^(merge\\s+)?risk:"; "i"))] as $tagged
               | if $tagged == [] then $cr
                 elif any($tagged[]; applied_by(.) != "qodo-code-review[bot]") then null
-                else ([$tagged[] | if test("^Risk:\\s*(Low|Medium|High)\\s*$") then capture("(?<l>Low|Medium|High)\\s*$").l
+                else ([$tagged[] | if test("^(Merge )?Risk:\\s*(\\S+\\s+)?(Low|Medium|High)\\s*$") then capture("(?<l>Low|Medium|High)\\s*$").l
                        else "unreadable" end] | unique) as $lr
                 | if ($lr | length) != 1 or $lr[0] == "unreadable" then null
                   elif $cr == null then $lr[0]
@@ -197,7 +197,8 @@ jobs:
                 end;
             (try ($q | fromjson) catch null) as $o
             | risk as $risk
-            | (($labels | any(. == "human-read"))
+            # human-read as the repo owner last applied it, with the receipt on the head.
+            | (($labels | any(. == "human-read")) and applied_by("human-read") == ($slug | split("/")[0])
                and any($r[]; type == "object" and .context == "qodo-gate/human-read" and .state == "success")) as $read
             | (($labels | any(. == "Qodo approved")) and applied_by("Qodo approved") == "qodo-code-review[bot]") as $approved
             | (if $risk == "Low" then "low"
@@ -324,7 +325,8 @@ jobs:
               misses=0
               timeout 60 gh api --paginate "repos/$REPO/issues/$PR/comments?per_page=100" --jq '.[]' > "$work/comments.ndjson"
               timeout 60 gh api --paginate "repos/$REPO/issues/$PR/events?per_page=100" --jq '.[]' > "$work/events.ndjson"
-              timeout 60 gh api --paginate "repos/$REPO/commits/$HEAD_SHA/statuses?per_page=100" --jq '.[] | {context, state}' \
+              # The latest status per context (the combined status), every page.
+              timeout 60 gh api --paginate "repos/$REPO/commits/$HEAD_SHA/status?per_page=100" --jq '.statuses[] | {context, state}' \
                 > "$work/receipts.ndjson"
               timeout 60 gh api "repos/$REPO/pulls/$PR" > "$work/pr.json"
               now=$(jq -r '[.head.sha, .base.ref, .state] | join(" ")' "$work/pr.json")
@@ -386,8 +388,10 @@ jobs:
           set -euo pipefail
           now=$(timeout 60 gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')
           [ "$now" = "$HEAD_SHA" ] || exit 0
-          newest=$(timeout 60 gh api "repos/$REPO/commits/$HEAD_SHA/statuses?per_page=100" \
-            --jq "[.[] | select(.context == \"$CONTEXT\")][0].target_url // \"\"")
+          # The latest status of this context however many others the commit has: the combined status, every
+          # page (Qodo PR #393 a38b0638).
+          newest=$(timeout 60 gh api --paginate "repos/$REPO/commits/$HEAD_SHA/status?per_page=100" \
+            --jq ".statuses[] | select(.context == \"$CONTEXT\") | .target_url")
           if [[ "$newest" =~ /actions/runs/([0-9]+)$ ]] && [ "${BASH_REMATCH[1]}" -gt "$RUN_ID" ]; then
             echo "run ${BASH_REMATCH[1]} posted after this one; leaving its status"
             exit 0
