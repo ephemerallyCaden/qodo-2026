@@ -476,7 +476,7 @@ export class View {
     const mark = this.hover ? screenBox(this.hoverSpheres(this.hover, frame), pose, this.pass.width, this.pass.height) : null;
     // the scene drawn depends only on these: a redraw with all of them unchanged (a hover, a label, a panel) fits the
     // overlay to the same pixels, so it reuses their last read-back instead of stalling on another (perf: readPixels)
-    const scene = { key: `${frame}|${JSON.stringify(pose)}|${this.pass.width}x${this.pass.height}|${this.depthFade}|${this.reduced}|${this.calm}|${this.selectedDrone}|${this.selectedPerson}`,
+    const scene = { key: `${frame}|${JSON.stringify(pose)}|${this.pass.width}x${this.pass.height}|${this.depthFade}|${this.artefacts}|${this.reduced}|${this.calm}|${this.selectedDrone}|${this.selectedPerson}`,
       refs: [s, this.fogs.fog, this.drones, this.crewSeats, this.beaconView, this.debris.plan, onFocus ? lit : null, hover] };
     const stats = this.pass.render(s.scene, s.camera, (pixels) => {
       const read = () => {

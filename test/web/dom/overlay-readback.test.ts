@@ -56,6 +56,9 @@ describe('the overlay\'s read-back of the scene', () => {
     view.depthFade = false;
     view.draw(1, { ...pose, yaw: pose.yaw + 0.1 }, null);
     expect(gl.reads, 'a scene drawn differently reads again').toBe(4);
+    view.artefacts = true; // the glitch switch toggled while the frame and pose hold (reduced motion, pause)
+    view.draw(1, { ...pose, yaw: pose.yaw + 0.1 }, null);
+    expect(gl.reads, 'the planet artefacts on: the surface drew differently, so it reads again').toBe(5);
   });
 
   it('is never read when the overlay has nothing to fit', async () => {
