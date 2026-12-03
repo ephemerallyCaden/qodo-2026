@@ -2,7 +2,7 @@
 // (Claude Code's PostToolUse hook) and `hook refresh` (the git hooks). Install shows exactly what it
 // will write and where, and asks; without a terminal it writes only with --yes. Absolute paths (the
 // CLI's, the repo's) are written into the hooks but never printed: the plan shows placeholders.
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -17,7 +17,7 @@ import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { repoIdOf, worktreePaths } from '../scan/repo.js';
 import { appendEvents, dropRecord } from '../state/events.js';
 import { tryLock } from '../state/lock.js';
-import { stateDir, writeAtomic } from '../state/io.js';
+import { readChecked, stateDir, writeAtomic } from '../state/io.js';
 import type { HookAnswer } from '../state/start.js';
 import { loadOrCreateKey } from '../state/key.js';
 import type { Io } from './main.js';
@@ -73,15 +73,17 @@ async function readSettings(repo: Repo): Promise<SettingsFile | { refused: strin
   const file = join(dir, 'settings.local.json');
   const dirSt = lstatSync(dir, { throwIfNoEntry: false });
   if (dirSt && !dirSt.isDirectory()) return { refused: '.claude is not a folder (or is a symlink); Commet won\'t write through it' };
-  const st = lstatSync(file, { throwIfNoEntry: false });
-  if (st && !st.isFile()) return { refused: `${SETTINGS} is not a regular file (or is a symlink); Commet won't write through it` };
-  if (st && st.size > MAX_SETTINGS_BYTES) return { refused: `${SETTINGS} is larger than 1 MiB` };
+  // One read of the file as checked (AGENTS.md Rule 10, #358): opened without following a link and checked by
+  // fstat of that same handle, before the git calls below, so a link swapped in meanwhile is never read through.
+  const read = await readChecked(file, MAX_SETTINGS_BYTES);
+  if (read === 'link' || read === 'not-file') return { refused: `${SETTINGS} is not a regular file (or is a symlink); Commet won't write through it` };
+  if (read === 'too-big') return { refused: `${SETTINGS} is larger than 1 MiB` };
   const git = gitRunner(repo.top);
   if ((await tryGit(git, ['ls-files', '--error-unmatch', '--', SETTINGS])) !== null) {
     return { refused: `${SETTINGS} is committed to this repository; Commet only writes it while it stays local` };
   }
   const ignored = (await tryGit(git, ['check-ignore', '-q', '--', SETTINGS])) !== null;
-  return { file, dir, text: st ? readFileSync(file, 'utf8') : null, mode: st ? st.mode & 0o777 : 0o600, ignored };
+  return { file, dir, text: read ? read.bytes.toString('utf8') : null, mode: read ? read.mode : 0o600, ignored };
 }
 
 /**

@@ -83,21 +83,32 @@ const notFile = (name: string) => new CommetError(`state error: .git/commet/${na
 const tooBig = (name: string) => new CommetError(`state error: .git/commet/${name} is larger than ${MAX_STATE_BYTES >> 20} MiB`, EXIT.state);
 
 /**
- * A failed open or realpath: absent is null, a link is a state error, anything else is rethrown.
- * realpath also says ENOENT for a dangling symlink, so `present` (whether anything is at the path
- * itself) tells that apart from an absent file (Qodo #32 local r1).
+ * The one checked read of a file (AGENTS.md Rule 10, #358): `file` must be its own real path, it is opened
+ * without following a link (O_NOFOLLOW, and O_NONBLOCK so a planted FIFO can't hang the open), and the checks
+ * are made by fstat of that same handle, so a file swapped after any check is never the one read. Absent is
+ * null; a dangling link (realpath says ENOENT for it too, so lstat tells them apart: Qodo #32 local r1) is a link; a link, anything but a regular file, or one over `max` bytes says which,
+ * unread. Callers word their own refusal; `readStateBytes` makes each a state error.
  */
-function openFailed(name: string, e: unknown, present: boolean): null {
-  if (e instanceof CommetError) throw e;
-  const code = (e as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT' && !present) return null;
-  if (code === 'ENOENT' || code === 'ELOOP') throw symlinked(name);
-  throw e;
-}
-
-function checkOpened(name: string, st: { isFile(): boolean; size: number }): void {
-  if (!st.isFile()) throw notFile(name);
-  if (st.size > MAX_STATE_BYTES) throw tooBig(name);
+export async function readChecked(file: string, max: number): Promise<{ bytes: Buffer; mode: number } | null | 'link' | 'not-file' | 'too-big'> {
+  let handle: FileHandle;
+  try {
+    if ((await realpath(file)) !== file) return 'link';
+    handle = await open(file, openFlags());
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    const present = await lstat(file).then(() => true, () => false);
+    if (code === 'ENOENT' && !present) return null;
+    if (code === 'ENOENT' || code === 'ELOOP') return 'link';
+    throw e;
+  }
+  try {
+    const st = await handle.stat();
+    if (!st.isFile()) return 'not-file';
+    if (st.size > max) return 'too-big';
+    return { bytes: await handle.readFile(), mode: st.mode & 0o777 };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -108,18 +119,9 @@ function checkOpened(name: string, st: { isFile(): boolean; size: number }): voi
  * over MAX_STATE_BYTES (exit 5). Messages name the file, never its absolute path.
  */
 export async function readStateBytes(dir: string, name: string): Promise<Buffer | null> {
-  const file = join(dir, name);
-  let handle: FileHandle;
-  try {
-    if ((await realpath(file)) !== file) throw symlinked(name);
-    handle = await open(file, openFlags());
-  } catch (e) {
-    return openFailed(name, e, await lstat(file).then(() => true, () => false));
-  }
-  try {
-    checkOpened(name, await handle.stat());
-    return await handle.readFile();
-  } finally {
-    await handle.close();
-  }
+  const r = await readChecked(join(dir, name), MAX_STATE_BYTES);
+  if (r === 'link') throw symlinked(name);
+  if (r === 'not-file') throw notFile(name);
+  if (r === 'too-big') throw tooBig(name);
+  return r?.bytes ?? null;
 }
