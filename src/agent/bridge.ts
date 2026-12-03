@@ -405,7 +405,11 @@ export function createBridge(deps: BridgeDeps): Bridge {
     } catch (e) {
       unsaved.set(at, entry);
       while (unsaved.size > MAX_UNSAVED) unsaved.delete(unsaved.keys().next().value!);
-      warn(`commet: an agent answer was used, but it couldn't be saved to .git/commet/agent-cache (${writeFailure(e)}); it is kept in memory until commet open stops`);
+      try {
+        warn(`commet: an agent answer was used, but it couldn't be saved to .git/commet/agent-cache (${writeFailure(e)}); it is kept in memory until commet open stops`);
+      } catch {
+        // The report is optional too (Rule 8, Qodo cb24c4e7): a terminal gone away never costs the answer.
+      }
     }
   }
 

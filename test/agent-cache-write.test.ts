@@ -67,6 +67,19 @@ describe('#334 a failed cache write after a paid answer', () => {
     expect(warned).toEqual([expect.stringContaining('(state error: .git/commet/agent-cache is not a folder; refusing to write through it)')]);
   });
 
+  it('a report that throws loses nothing either: the answer is still returned and kept (Qodo cb24c4e7)', async () => {
+    const { dir, home, cli } = agentHome();
+    const fake = fakeExec(['quiz-ok']);
+    const bridge = createBridge({ exec: fake.exec, env: { PATH: '/nonexistent', HOME: home, COMMET_AGENT_CLI: cli }, home, today: () => DAY,
+      warn: () => { throw new Error('EPIPE: the terminal went away'); } });
+    await state.writeAgentConfig(dir, 'granted', {});
+    writes.mockImplementationOnce(() => { throw full(dir); });
+    expect(await bridge.quizQuestions(dir, quizInput)).toMatchObject({ ok: true, cached: false });
+    expect(await bridge.quizQuestions(dir, quizInput)).toMatchObject({ ok: true, cached: true });
+    expect(fake.calls).toHaveLength(1);
+    expect(calls(dir)).toBe(1);
+  });
+
   it('keeps at most MAX_UNSAVED answers in memory, the oldest given up first', async () => {
     const { bridge, dir, fake, warned } = await setup(['quiz-ok']);
     await state.writeAgentConfig(dir, 'granted', { dailyCap: 500 });
