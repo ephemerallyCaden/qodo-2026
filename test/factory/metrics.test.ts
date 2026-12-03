@@ -203,6 +203,14 @@ describe('gathering, read-only', () => {
     w.cleanup();
   });
 
+  it('counts the owner\'s open proposals whatever the slug\'s capitals (sibling of #322)', async () => {
+    const { w, cfg: c } = cfg();
+    const { exec } = fakeExec();
+    const d = await gatherMetrics({ ...c, owner: OWNER.toUpperCase() }, { exec, clock: { now: () => NOW, sleep: async () => {} }, env: {} }, { sinceMs: null, fog: false });
+    expect(d.openProposals).toBe(1);
+    w.cleanup();
+  });
+
   it('a failed PR list is an error, never an empty report', async () => {
     const { w, cfg: c } = cfg();
     const { exec } = fakeExec({ prList: () => fail() });

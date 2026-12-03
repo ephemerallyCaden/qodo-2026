@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { CriterionEvidence, Disposition } from './agent.js';
-import type { Config } from './config.js';
+import { sameLogin, type Config } from './config.js';
 import type { Exec } from './exec.js';
 import { guarded } from './guard.js';
 import { prTickets } from './ledger.js';
@@ -397,7 +397,7 @@ export async function gatherMetrics(cfg: Config, deps: MetricsDeps, o: { sinceMs
   const tickets = new Map<number, string>();
   if (Array.isArray(issues)) for (const i of issues as { number?: unknown; createdAt?: unknown }[]) if (Number.isInteger(i.number) && typeof i.createdAt === 'string') tickets.set(i.number as number, i.createdAt);
   const open = await json(['issue', 'list', '--repo', cfg.slug, '--label', 'rule-proposal', '--state', 'open', '--limit', '1000', '--json', 'number,author']);
-  const openProposals = Array.isArray(open) ? (open as { author?: { login?: string } }[]).filter((i) => i.author?.login === cfg.owner).length : null;
+  const openProposals = Array.isArray(open) ? (open as { author?: { login?: string } }[]).filter((i) => sameLogin(i.author?.login, cfg.owner)).length : null;
 
   const task = prs.filter((p) => inWindow(p.mergedAt, o.sinceMs) && !isDayPr(p));
   deps.progress?.(`reading Qodo's reviews of ${task.length} merged PR(s)…\n`);

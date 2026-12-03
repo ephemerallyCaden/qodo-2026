@@ -483,7 +483,8 @@ export class World {
     if (a === 'pr' && b === 'list') {
       const mine = this.prs.map((p) => ({ number: p.number, url: p.url, title: p.title, body: p.body, headRefName: p.branch, headRefOid: this.remoteHead, state: p.state, updatedAt: new Date(this.now).toISOString(), author: { login: this.ghUser } }));
       const owner = this.ownerPrs.map((p) => ({ number: p.number, url: `https://github.com/${SLUG}/pull/${p.number}`, title: p.title, body: p.body, headRefName: p.head, headRefOid: p.headOid, state: p.state, updatedAt: p.updatedAt, author: { login: p.author } }));
-      return ok(JSON.stringify([...owner, ...mine].filter((p) => this.authorSearchLeaks || !args.includes('--author') || p.author.login === flag('--author'))));
+      // GitHub's author search ignores case, as logins do.
+      return ok(JSON.stringify([...owner, ...mine].filter((p) => this.authorSearchLeaks || !args.includes('--author') || p.author.login.toLowerCase() === flag('--author').toLowerCase())));
     }
     if (a === 'issue' && b === 'view') {
       const i = issue(args[2]!);
@@ -526,9 +527,12 @@ export class World {
       if (proposalComments && this.issues.has(Number(proposalComments[1]))) {
         // Emulates `--jq '.[] | select(.user.login == "<login>") | .body'`.
         const i = this.issues.get(Number(proposalComments[1]))!;
-        const login = /select\(\.user\.login == "([^"]+)"\)/.exec(flag('--jq'))?.[1];
+        // Or its case-folded form, `select((.user.login | ascii_downcase) == "<login>")`.
+        const jq = flag('--jq');
+        const login = (/select\(\(\.user\.login \| ascii_downcase\) == "([^"]+)"\)/.exec(jq) ?? /select\(\.user\.login == "([^"]+)"\)/.exec(jq))?.[1];
+        const fold = (x: string) => (jq.includes('ascii_downcase') ? x.toLowerCase() : x);
         const all = [...i.comments.map((body) => ({ login: this.ghUser, body })), ...(i.foreign ?? [])];
-        return ok(all.filter((c) => c.login === login).map((c) => c.body).join('\n'));
+        return ok(all.filter((c) => fold(c.login) === login).map((c) => c.body).join('\n'));
       }
       if (/issues\/\d+\/comments$/.test(path)) {
         const h = this.remoteHead;

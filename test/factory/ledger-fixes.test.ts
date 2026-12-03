@@ -2,7 +2,7 @@
 // can carry into a post, the ledger or a sweep, each pinned by the issue it closes.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LABELS } from '../../factory/config.js';
+import { LABELS, sameLogin } from '../../factory/config.js';
 import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
 import { ledgerFile } from '../../factory/repeats.js';
 import { assertGuardrails, finding, kinded, World, type FakeIssue } from './world.js';
@@ -154,5 +154,28 @@ describe('dating (#329)', () => {
     expect((await w.sweep()).proposed).toEqual([]);
     for (const [n, t, id] of [[20, 16, 'a1'], [21, 17, 'a2'], [22, 18, 'a3']] as const) w.addOwnerPr(n, [kinded(id, 'framing')], { ticket: t, startedAt: '2026-11-08T00:00:00Z' });
     expect((await w.sweep()).proposed).toEqual([200]);
+  });
+});
+
+describe('the owner\'s login (#322)', () => {
+  it('a slug spelled with other capitals than the login still reads, proposes and comments as the owner', async () => {
+    const w = world();
+    w.startLedger();
+    w.addOwnerPr(3, [kinded('a1', 'framing')]);
+    w.addOwnerPr(20, [kinded('a2', 'framing'), kinded('a3', 'framing')], { ticket: 16 });
+    const cfg = { owner: 'OWNER' };
+    expect(await w.sweep({}, cfg)).toMatchObject({ prsRead: 2, proposed: [200] });
+    w.addOwnerPr(30, [kinded('a4', 'framing')], { ticket: 25 });
+    expect(await w.sweep({}, cfg)).toMatchObject({ commented: [200] });
+    // A comment posted but not saved is still found by the case-folded read, so never posted twice.
+    const l = ledger(w);
+    l.groups['g-a1']!.reported = ['a1', 'a2', 'a3'];
+    writeFileSync(ledgerFile(w.config()), JSON.stringify(l));
+    expect(await w.sweep({}, cfg)).toMatchObject({ commented: [] });
+    expect(w.issues.get(200)!.comments).toHaveLength(1);
+  });
+
+  it('logins match ignoring case only', () => {
+    expect([sameLogin('ephemerallyCaden', 'ephemerallycaden'), sameLogin('owner', 'owner2'), sameLogin(undefined, 'owner')]).toEqual([true, false, false]);
   });
 });

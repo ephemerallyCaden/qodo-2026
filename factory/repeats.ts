@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, relative, sep } from 'node:path';
-import { findingsDir, LABELS, machinePaths, type Config } from './config.js';
+import { findingsDir, LABELS, machinePaths, sameLogin, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { guarded } from './guard.js';
 import {
@@ -269,7 +269,7 @@ class Sweep {
     }
     if (list.length >= cfg.prListLimit) this.log.event('findings-pr-list-full', { limit: cfg.prListLimit, why: 'older PRs may be left out' });
     // R1: the search already filters by author; this is the trust boundary, so check it again.
-    const mine = list.filter((p) => p.author?.login === cfg.owner).sort((a, b) => a.number - b.number);
+    const mine = list.filter((p) => sameLogin(p.author?.login, cfg.owner)).sort((a, b) => a.number - b.number);
     if (mine.length !== list.length) this.log.event('findings-ignored', { prs: list.filter((p) => !mine.includes(p)).map((p) => p.number), why: 'not opened by the owner' });
     for (const pr of mine) {
       const known = this.ledger.prs[pr.number];
@@ -738,7 +738,7 @@ class Sweep {
    */
   private async commentedIds(n: number): Promise<Set<string> | null> {
     const res = await this.shell.gh(['api', '--paginate', `repos/${this.cfg.slug}/issues/${n}/comments`,
-      '--jq', `.[] | select(.user.login == "${this.cfg.owner}") | .body`]);
+      '--jq', `.[] | select((.user.login | ascii_downcase) == "${this.cfg.owner.toLowerCase()}") | .body`]);
     if (res.code === 0) return postedIds([res.stdout]);
     this.log.event('findings-post-failed', { action: `read #${n} comments`, exit: res.code, retry: 'next sweep' });
     return null;
@@ -754,7 +754,7 @@ class Sweep {
   private async ownerLogin(): Promise<boolean> {
     if (this.owner === undefined) {
       const res = await this.shell.gh(['api', 'user', '--jq', '.login']);
-      this.owner = res.code === 0 && res.stdout.trim() === this.cfg.owner;
+      this.owner = res.code === 0 && sameLogin(res.stdout.trim(), this.cfg.owner);
       if (!this.owner) this.log.event('findings-post-skipped', { why: `gh is not logged in as @${this.cfg.owner}`, retry: 'next sweep' });
     }
     return this.owner;
@@ -868,7 +868,7 @@ function ownerProposals(stdout: string, owner: string): ProposalIssue[] | null {
   }
   if (!Array.isArray(list)) return null;
   return (list as { number?: unknown; title?: unknown; body?: unknown; author?: { login?: unknown }; state?: unknown; stateReason?: unknown; closedAt?: unknown }[])
-    .filter((i) => i && Number.isInteger(i.number) && i.author?.login === owner)
+    .filter((i) => i && Number.isInteger(i.number) && sameLogin(typeof i.author?.login === 'string' ? i.author.login : null, owner))
     .map((i) => ({
       number: i.number as number, title: typeof i.title === 'string' ? i.title : '', body: typeof i.body === 'string' ? i.body : '',
       state: typeof i.state === 'string' ? i.state : '', stateReason: typeof i.stateReason === 'string' ? i.stateReason : '',
