@@ -7,7 +7,7 @@ import { DIFF_LIMITS, type DiffHunk, type DiffSection, type DiffStatus } from '.
 import { isSha } from '../core/sha.js';
 import type { Sha } from '../core/snapshot/types.js';
 import { DIFF_OPTS, type Git } from './git.js';
-import { emptyTreeFor } from './repo.js';
+import { emptyTreeFor, isPartialClone } from './repo.js';
 
 /**
  * Pinned on top of the scan's config: an empty context line stays " " (hunk counts rely on it), and
@@ -24,12 +24,16 @@ export interface RawPair { status: DiffStatus; path: string; oldPath: string | n
 /** Thrown from onData to stop git once the patch passes DIFF_LIMITS. */
 const CUT = Symbol('cut');
 
+/** A gitlink's mode: its "object id" is a submodule's commit, never a blob in this repo. */
+const GITLINK = '160000';
+
 /**
  * Parses `diff-tree -r -z --raw` output by position: a `:` meta token (modes, ids, status), then one
  * path, or two (source, destination) for a rename or copy. Every token ends with NUL; anything else
- * (an unknown status, a missing path, a cut-off record) is refused, never half-read (Rule 7).
+ * (an unknown status, a missing path, a cut-off record) is refused, never half-read (Rule 7). `blobs`
+ * collects each pair's blob ids (#415), without the zero id of a side that doesn't exist or a gitlink's.
  */
-export function parseRaw(out: string, modes?: [from: string, to: string][]): RawPair[] {
+export function parseRaw(out: string, modes?: [from: string, to: string][], blobs?: string[]): RawPair[] {
   const tokens = out.split('\0');
   if (tokens.pop() !== '') throw new Error('raw diff listing is cut off');
   const pairs: RawPair[] = [];
@@ -38,6 +42,7 @@ export function parseRaw(out: string, modes?: [from: string, to: string][]): Raw
     if (!m) throw new Error('unexpected raw diff record');
     const [, fromMode, toMode, from, to, letter] = m as unknown as [string, string, string, string, string, string];
     modes?.push([fromMode, toMode]); // #208: each pair's git file modes, in order (a symlink is 120000, a submodule 160000)
+    for (const [mode, id] of [[fromMode, from], [toMode, to]] as const) if (mode !== GITLINK && /[^0]/.test(id)) blobs?.push(id);
     const take = () => {
       const p = tokens[i++];
       if (p === undefined || p === '') throw new Error('raw diff record without its path');
@@ -109,6 +114,14 @@ export function cutAt(text: string): number | null {
   return end === text.length ? null : text.lastIndexOf('\n', end - 1) + 1;
 }
 
+/** The code of the error a diff throws when it needs a blob this partial clone doesn't store (never fetched, #353, #415). */
+const MISSING_BLOB = 'EMISSINGBLOB';
+
+const codeOf = (e: unknown): unknown => (typeof e === 'object' && e !== null ? (e as { code?: unknown }).code : undefined);
+
+/** #415: `e` is a diff failing for a blob this partial clone doesn't store. Any other failure is something else (Rule 9). */
+export const isMissingBlob = (e: unknown): boolean => codeOf(e) === MISSING_BLOB;
+
 /** git's stdout through the stream runner, which can be stopped. A git failure says so without its argv, so without a path. */
 async function streamGit(git: Git, args: string[], onData: (chunk: string) => void, signal?: AbortSignal): Promise<void> {
   if (!git.stream) throw new Error('this git runner cannot stream');
@@ -173,17 +186,59 @@ export async function commitDiff(git: Git, at: Sha, signal?: AbortSignal): Promi
   return { ...d, modes, read: d.read, merge: parents.length > 1 };
 }
 
-/** The diff from `base` to `at`, over `paths` or (null) the whole tree. */
+/** The raw listing from `base` to `at` over `spec`, refused past `maxRaw`. */
+async function listRaw(git: Git, opts: readonly string[], base: Sha, at: Sha, spec: readonly string[], maxRaw: number, signal?: AbortSignal): Promise<string> {
+  let raw = '';
+  await streamGit(git, [...DIFF_TREE, ...opts, '-z', '--raw', base, at, ...spec], (c) => {
+    raw += c;
+    if (raw.length > maxRaw) throw new Error('raw diff listing too large');
+  }, signal);
+  return raw;
+}
+
+/**
+ * #415: whether the diff from `base` to `at` over `spec` needs a blob this partial clone doesn't store, asked of git
+ * once git failed on it. The listing without rename detection reads trees alone, and `cat-file --batch-check` says
+ * `missing` for a blob that isn't here without fetching it (#353). A full clone, or a probe that fails itself (a
+ * revision git can't read, a tree that isn't here either), proves nothing.
+ */
+async function needsMissingBlob(git: Git, base: Sha, at: Sha, spec: readonly string[], maxRaw: number, signal?: AbortSignal): Promise<boolean> {
+  if (!git.bytes || !(await isPartialClone(git))) return false;
+  try {
+    const blobs: string[] = [];
+    parseRaw(await listRaw(git, ['--no-renames'], base, at, spec, maxRaw, signal), undefined, blobs);
+    if (blobs.length === 0) return false;
+    const input = blobs.map((b) => `${b}\n`).join('');
+    // Each answer is the id, then ` missing` when it isn't here: never more than that.
+    const out = await git.bytes(['cat-file', '--batch-check=%(objectname)'], input, input.length + blobs.length * ' missing'.length, signal);
+    const gone = new Set(blobs.map((b) => `${b} missing`));
+    return out.toString('utf8').split('\n').some((l) => gone.has(l));
+  } catch {
+    signal?.throwIfAborted();
+    return false;
+  }
+}
+
+/**
+ * The diff from `base` to `at`, over `paths` or (null) the whole tree. git failing on a blob this partial clone
+ * doesn't store throws the missing-blob error (`isMissingBlob`, #415); any other failure is thrown as it was.
+ */
 async function treeDiff(git: Git, base: Sha, at: Sha, paths: readonly string[] | null, maxRaw: number, signal?: AbortSignal,
   modes?: [string, string][]): Promise<FileDiff & { read: number }> {
   if (!isSha(base) || !isSha(at)) throw new Error('not a full object id');
   const spec = ['--', ...(paths ?? [])];
-  let raw = '';
-  await streamGit(git, [...DIFF_TREE, '-z', '--raw', base, at, ...spec], (c) => {
-    raw += c;
-    if (raw.length > maxRaw) throw new Error('raw diff listing too large');
-  }, signal);
-  const pairs = parseRaw(raw, modes);
+  try {
+    return await readTreeDiff(git, base, at, spec, maxRaw, signal, modes);
+  } catch (e) {
+    // Only git failing can be a missing blob: a parser refusing what git gave, or an abort, is never one.
+    if (codeOf(e) !== 'EGITDIFF' || signal?.aborted || !(await needsMissingBlob(git, base, at, spec, maxRaw, signal))) throw e;
+    throw Object.assign(new Error("git couldn't produce the diff: a blob it needs isn't in this partial clone"), { code: MISSING_BLOB });
+  }
+}
+
+async function readTreeDiff(git: Git, base: Sha, at: Sha, spec: readonly string[], maxRaw: number, signal?: AbortSignal,
+  modes?: [string, string][]): Promise<FileDiff & { read: number }> {
+  const pairs = parseRaw(await listRaw(git, [], base, at, spec, maxRaw, signal), modes);
   if (pairs.length === 0) return { sections: [], truncated: false, shownLines: 0, read: 0 };
 
   let text = '';

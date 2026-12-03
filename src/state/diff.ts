@@ -5,9 +5,9 @@
 import type { DiffQuery, DiffResult, UnseenQuery, UnseenResult } from '../core/contract/api.js';
 import { unseenFiles, unseenRange, type RangeStart } from '../core/fog/index.js';
 import type { Sha } from '../core/snapshot/types.js';
-import { fileDiff, firstParent } from '../scan/diff.js';
+import { fileDiff, firstParent, isMissingBlob } from '../scan/diff.js';
 import { gitRunner, type Git } from '../scan/git.js';
-import { emptyTreeFor, isPartialClone } from '../scan/repo.js';
+import { emptyTreeFor } from '../scan/repo.js';
 import { openFogSource, readChart } from './chart.js';
 
 /** GET /api/unseen: the fogged files of a planet or the star, at the current head. */
@@ -43,9 +43,10 @@ export async function readDiff(repoDir: string, q: DiffQuery, signal?: AbortSign
     const diff = await fileDiff(git, base, head, range.oldPath ? [range.path, range.oldPath] : [range.path], signal);
     return { ...view, since: range.since, base, ...diff };
   } catch (e) {
-    // #415: a partial clone's missing blob fails the read (it is never fetched, #353): said as unreadable, never a
-    // 500 or an empty diff. An abort, or a failure in a full clone, is the caller's as before.
-    if (signal?.aborted || !(await isPartialClone(git))) throw e;
+    // #415: a blob this partial clone doesn't store fails the read (it is never fetched, #353): said as unreadable,
+    // never a 500 or an empty diff. Any other failure (an abort, a bad revision, malformed output, a full clone's)
+    // is the caller's as before (Qodo b228af53).
+    if (signal?.aborted || !isMissingBlob(e)) throw e;
     return { ok: false, error: 'unreadable' };
   }
 }
