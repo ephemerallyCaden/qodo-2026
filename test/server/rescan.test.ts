@@ -544,6 +544,46 @@ describe('commet open rescans on its own (#95)', () => {
     }
   });
 
+  it('a ref moved since the served scan, before the watch\'s first reading, still rescans: a commit, a new branch at the same commit, a detach (#348)', async () => {
+    const moves: [string, (d: string) => void][] = [
+      ['commit', (d) => void commit(d, 'src/b.ts')],
+      ['new branch', (d) => void git(d, ['checkout', '-q', '-b', 'side'])],
+      ['detach', (d) => void git(d, ['checkout', '-q', '--detach'])],
+    ];
+    for (const [what, move] of moves) {
+      const dir = hookRepo();
+      commit(dir, 'src/a.ts');
+      expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+      move(dir);
+      const fake = fakeScan();
+      const s = await launch(dir, { rescan: fake.command }, fake.env());
+      try {
+        await waitFor(() => fake.records().some((x) => x.what === 'end'), 20_000, `the rescan after a ${what}`);
+        expect([what, fake.starts().length, s.err()]).toEqual([what, 1, '']);
+      } finally {
+        expect(await s.stop()).toBe(0);
+      }
+    }
+  }, 120_000);
+
+  it('a served scan at HEAD\'s commit and branch, attached or detached, starts no rescan (#348)', async () => {
+    for (const detached of [false, true]) {
+      const dir = hookRepo();
+      commit(dir, 'src/a.ts');
+      if (detached) git(dir, ['checkout', '-q', '--detach']);
+      expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+      const fake = fakeScan();
+      const s = await launch(dir, { rescan: fake.command }, fake.env());
+      try {
+        // Settle (100 ms) and a few polls (100 ms) past the point a rescan would have started.
+        await sleep(800);
+        expect([detached, fake.starts()]).toEqual([detached, []]);
+      } finally {
+        expect(await s.stop()).toBe(0);
+      }
+    }
+  }, 120_000);
+
   it('stopping `commet open` stops its running rescan, and a stopped rescan is no failure', async () => {
     const dir = hookRepo();
     commit(dir, 'src/a.ts');

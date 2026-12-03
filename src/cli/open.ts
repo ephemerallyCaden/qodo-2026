@@ -10,6 +10,7 @@ import { newToken } from '../server/guard.js';
 import { watchRefs } from '../server/refs.js';
 import { wireAll } from '../server/routes/index.js';
 import { startServer, type CommetServer, type ServerOptions } from '../server/server.js';
+import { readSnapshot } from '../state/chart.js';
 import { readStateBytes } from '../state/io.js';
 import { defaultPaths } from './hook.js';
 import type { Io } from './main.js';
@@ -119,12 +120,30 @@ async function liveRescans(server: CommetServer, io: Io, git: Git, dir: string, 
   // This worktree's own git dir, for its HEAD (a linked worktree's is <common>/worktrees/<id>).
   const gitDir = await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const refs = await watchRefs(commonDir, () => rescans.request(), ctl.pollMs, gitDir ? realpathSync.native(lineOf(gitDir)) : commonDir);
+  // #348: the watch counts only what moves after its first reading. A move before it (since the served
+  // scan, or while `open` started) is caught here, compared once the watch is armed, so none falls between.
+  if (!(await servedAtHead(git, dir))) rescans.request();
   return {
     async close() {
       refs.close();
       await rescans.close();
     },
   };
+}
+
+/**
+ * #348: whether the served snapshot was scanned at the commit and branch HEAD has now, read as the scan
+ * reads them (repo.ts). A snapshot or HEAD that can't be read is not current: a rescan says why it fails.
+ * Other branches' tips aren't compared: the snapshot keeps only the unmerged ones, by date, so a branch
+ * or fetch made before `open` started shows from the next ref change.
+ */
+async function servedAtHead(git: Git, dir: string): Promise<boolean> {
+  const live = await tryGit(git, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
+  if (live === null) return false;
+  const [head, ref = ''] = live.split('\n');
+  const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : 'HEAD';
+  const served = await readSnapshot(dir).catch(() => null);
+  return served !== null && served.repo.head === head && served.repo.branch === branch;
 }
 
 /** A path git printed on one line: only its newline goes, never a space that belongs to the path (Qodo local 59080452). */
