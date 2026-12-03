@@ -77,6 +77,8 @@ function isSnapshot(v: unknown): v is SnapshotV02 {
   const repo = v['repo'];
   return isSha(repo['head']) && str(repo['repoId']) && Array.isArray(repo['selfPersonIds']) && repo['selfPersonIds'].every(str)
     && all(v['files'], (f) => str(f['id']) && str(f['path']) && typeof f['isTest'] === 'boolean' && (f['testOf'] === null || str(f['testOf'])))
+    // each file id once: every map over the files (the drone detail's paths, the fog's) would keep only the last (Qodo e5a31a4c)
+    && new Set((v['files'] as Record<string, unknown>[]).map((f) => f['id'])).size === (v['files'] as unknown[]).length
     && all(v['dirs'], (d) => str(d['id']) && str(d['path']) && Number.isInteger(d['depth']))
     && all(v['commits'], (c) => Number.isInteger(c['seq']) && isSha(c['sha']) && str(c['author']) && isObject(c['attribution'])
       && str(c['attribution']['class']) && typeof c['attribution']['selfCommittedAgentWritten'] === 'boolean'

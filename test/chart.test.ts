@@ -300,7 +300,10 @@ describe('chart state I/O refusals (exit 5)', () => {
     const commits = snap['commits'] as Record<string, unknown>[];
     // A head that git would read as an option must never reach git (Qodo local r3).
     const asOption = { ...snap, repo: { ...repo, head: `--output=${canary}` }, commits: commits.map((c) => ({ ...c, sha: `--output=${canary}` })) };
-    for (const damaged of [{ ...snap, commits: [null] }, { ...snap, files: [{ id: 1 }] }, { ...snap, dirs: 'x' }, asOption,
+    // a file id twice would map to whichever path came last (Qodo e5a31a4c, #173)
+    const files = snap['files'] as Record<string, unknown>[];
+    const twice = { ...snap, files: [...files, { ...files[0]!, path: `${String(files[0]!['path'])}.other` }] };
+    for (const damaged of [{ ...snap, commits: [null] }, { ...snap, files: [{ id: 1 }] }, { ...snap, dirs: 'x' }, asOption, twice,
       { ...snap, commits: commits.map((c) => ({ ...c, sha: 'HEAD~1' })) }]) {
       writeFileSync(file, JSON.stringify(damaged));
       for (let k = 0; k < 2; k++) {

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { API, TOKEN_HEADER, type DiffView } from '../../src/core/contract/api.js';
 import type { FogView } from '../../src/core/contract/fog.js';
 import { serverClient, ViewError } from '../../web/src/data/client.js';
-import { checkDiff, checkUnseen } from '../../web/src/model/validate.js';
+import { checkChartResult, checkDiff, checkUnseen } from '../../web/src/model/validate.js';
 import { baselineState, diffFreshness, diffNotes, fogKey, gitDiffCommand, lineKind, seenOnOpen, shellWord } from '../../web/src/model/review.js';
 import { miniFog } from '../fixtures/contract/mini.js';
 
@@ -141,5 +141,12 @@ describe('#75 data client', () => {
     expect(checkDiff(view({ sections: [{ status: 'modified', path: 'x', oldPath: null, binary: false, hunks: [{ header: '@@ -1 +1 @@', lines: ['no mark'] }] }] })).ok).toBe(false);
     expect(checkUnseen({ ok: true, at: A, home: null, files: [{ fileId: FILE.fileId, path: 'x', since: A, reasons: ['agent'] }] }).ok).toBe(true);
     expect(checkUnseen({ ok: true, at: A, home: null, files: [{ fileId: FILE.fileId, path: '', since: A, reasons: ['bogus'] }] }).ok).toBe(false);
+    // a refusal says ok: false; anything else that isn't true is no answer (Qodo 92f5f157)
+    expect(checkUnseen({ ok: false, error: 'no-such-home' }).ok).toBe(true);
+    for (const ok of [undefined, null, 0, 'false']) {
+      expect(checkUnseen({ ok, error: 'no-such-home' }).ok, `unseen ${String(ok)}`).toBe(false);
+      expect(checkDiff({ ok, error: 'no-such-file' }).ok, `diff ${String(ok)}`).toBe(false);
+      expect(checkChartResult({ ok, error: 'no-such-file' }).ok, `chart ${String(ok)}`).toBe(false);
+    }
   });
 });

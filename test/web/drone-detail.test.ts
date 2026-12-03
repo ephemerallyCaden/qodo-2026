@@ -62,6 +62,8 @@ describe('checkDroneDetail', () => {
     expect(bad((d) => { delete (d as Partial<DroneDetail>).spanMs; })).toMatch(/spanMs/);
     expect(checkDroneDetail({ ok: false, error: 'unknown-head' }).ok).toBe(false);
     expect(checkDroneDetail({ ok: false, error: 'nope' }).ok).toBe(false);
+    // a refusal says ok: false, never anything else that isn't true (Qodo 92f5f157)
+    for (const ok of [undefined, null, 0, 'false', 'no']) expect(checkDroneDetail({ ok, error: 'no-such-session' }).ok, String(ok)).toBe(false);
     expect(checkDroneDetail(null).ok).toBe(false);
   });
 });

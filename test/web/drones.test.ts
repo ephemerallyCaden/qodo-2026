@@ -134,6 +134,9 @@ describe('the validator (AC 10)', () => {
     expect(bad((v) => { v.sessions[0]!.seed = -1; })).toMatch(/seed/);
     expect(bad((v) => { v.sessions[0]!.startedAt = 'yesterday'; })).toMatch(/startedAt/);
     expect(bad((v) => { v.sessions[0]!.endedAt = '2026-13-45T25:61:61Z'; })).toMatch(/endedAt/);
+    // a date Date.parse would roll over into another day is no time (Qodo 04eaa7d6)
+    expect(bad((v) => { v.sessions[0]!.startedAt = '2026-02-31T09:00:00Z'; })).toMatch(/startedAt/);
+    expect(bad((v) => { v.sessions[0]!.endedAt = '2026-10-01T24:00:00Z'; })).toMatch(/endedAt/);
     expect(bad((v) => { v.sessions[0]!.kind = 'x' as never; })).toMatch(/kind/);
     expect(bad((v) => { v.sessions[0]!.tool = ''; })).toMatch(/tool/);
     expect(bad((v) => { v.needsRescan = true; })).toMatch(/needsRescan/);

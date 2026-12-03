@@ -17,11 +17,25 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 
-/** Bounds on what the panel prints, so a hostile or damaged document can't flood it. */
-export const DETAIL_LIMITS = { text: 200, path: 4096, files: 20_000 } as const;
+/**
+ * Bounds on what the panel prints, so a hostile or damaged document can't flood it. No bound on the number of files:
+ * the scanner has none, so a session that edited more files at HEAD than any cap would be damaged state from a valid
+ * scan (Qodo a36c900f); each is a unique file id of the snapshot.
+ */
+export const DETAIL_LIMITS = { text: 200, path: 4096 } as const;
 
-/** A UTC time that parses, or null (5f2af634). */
-const timeOf = (v: unknown): number | null => (typeof v === 'string' && ISO.test(v) && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
+/**
+ * A UTC time that parses as itself, or null (5f2af634): Date.parse rolls an impossible date over (2026-02-31 is
+ * March 3, 24:00 the next day), so the time read must print back as the one written (Qodo 04eaa7d6).
+ */
+function timeOf(v: unknown): number | null {
+  if (typeof v !== 'string' || !ISO.test(v)) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === v.slice(0, 19) ? ms : null;
+}
+
+/** Whether `v` is a UTC time (the drone view's session times too, web/src/drones/check.ts). */
+export const isUtcTime = (v: unknown): boolean => timeOf(v) !== null;
 
 /** Both times parse and the end isn't before the start (5f2af634); their milliseconds, or null. */
 function timesOf(o: Obj, errors: string[]): [number, number] | null {
@@ -148,7 +162,6 @@ export function droneDetailProblems(v: unknown): string[] {
   if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
   if (typeof v['key'] !== 'string' || !KEY.test(v['key']) || v['key'].length > DETAIL_LIMITS.text) errors.push('key must be a session key (s_…)');
   const files = Array.isArray(v['files']) ? v['files'] : (errors.push('files must be an array'), []);
-  if (files.length > DETAIL_LIMITS.files) errors.push(`files must hold at most ${DETAIL_LIMITS.files} entries`);
   let total: number | null = 0;
   const ids = new Set<unknown>();
   files.forEach((f: unknown, i) => {

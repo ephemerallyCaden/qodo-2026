@@ -294,8 +294,9 @@ function reconcile(c: Checker, fog: FogView): void {
 const DIFF_STATUSES = ['modified', 'added', 'deleted', 'renamed', 'mode'];
 const LINE_MARKS = [' ', '+', '-', '\\'];
 
-/** A refusal the view acts on: `unknown-head` (409, with the current head) or a fixed error (400/404). */
+/** A refusal the view acts on: `unknown-head` (409, with the current head) or a fixed error (400/404). It says `ok: false` (Qodo 92f5f157). */
 function refusal(c: Checker, o: Obj, at: string): void {
+  if (o['ok'] !== false) c.fail(`${at}.ok`, 'must be true or false');
   c.str(o['error'], `${at}.error`);
   if (o['head'] !== undefined) c.sha(o['head'], `${at}.head`);
 }

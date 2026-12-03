@@ -2,14 +2,13 @@
 // reads is checked here and a bad document is refused with a reason (AC 10), like layout and fog. So is
 // a session's detail (#148).
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
-import { droneDetailProblems } from '../../../src/core/drone-detail-check.js';
+import { droneDetailProblems, isUtcTime } from '../../../src/core/drone-detail-check.js';
 import { asNoticesView, type NoticesResult, type NoticesView } from '../../../src/core/contract/notices.js';
 import type { Checked } from '../model/validate.js';
 import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const MAX_ERRORS = 8;
 /** A string field the view prints: bounded, so a hostile document can't flood the panel. */
@@ -30,7 +29,7 @@ function checkSession(v: unknown, at: string, errors: string[]): void {
   if (v['kind'] !== 'main' && v['kind'] !== 'subagent') bad('kind', 'must be main or subagent');
   if (v['parentKey'] !== null && (typeof v['parentKey'] !== 'string' || !KEY.test(v['parentKey']))) bad('parentKey', 'must be a session key or null');
   text('agentType', true);
-  for (const f of ['startedAt', 'endedAt']) if (typeof v[f] !== 'string' || !ISO.test(v[f]) || !Number.isFinite(Date.parse(v[f]))) bad(f, 'must be a UTC time');
+  for (const f of ['startedAt', 'endedAt']) if (!isUtcTime(v[f])) bad(f, 'must be a UTC time'); // one that prints back as itself (Qodo 04eaa7d6)
   text('branch', true);
   text('model', true);
   if (typeof v['inferred'] !== 'boolean') bad('inferred', 'must be a boolean');
@@ -52,6 +51,7 @@ function refused<T>(errors: string[]): Checked<T> {
 export function checkDroneDetail(v: unknown): Checked<DroneDetailResult> {
   if (!isObj(v)) return { ok: false, errors: ['the session detail must be an object'] };
   if (v['ok'] !== true) {
+    if (v['ok'] !== false) return { ok: false, errors: ['ok must be true or false'] }; // a refusal says so (Qodo 92f5f157)
     if (v['error'] === 'no-such-session' && v['head'] === undefined) return { ok: true, value: v as unknown as DroneDetailResult };
     if (v['error'] === 'unknown-head' && isSha(v['head'])) return { ok: true, value: v as unknown as DroneDetailResult };
     return { ok: false, errors: ['a refusal must be no-such-session, or unknown-head with the current head'] };
