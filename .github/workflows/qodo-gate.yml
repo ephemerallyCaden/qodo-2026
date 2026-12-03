@@ -1,4 +1,6 @@
 name: qodo-gate
+# Each run names its PR, so the failure mark can tell a replacement for this PR from another PR's run.
+run-name: "qodo-gate #${{ github.event.pull_request.number || github.event.issue.number }}"
 
 # AGENTS.md's Definition of done as a commit status: context `qodo-gate` on the PR's current head, from
 # Qodo's findings export, Qodo's Merge Risk and the PR's labels. It is the rule in factory/gate.ts
@@ -28,7 +30,7 @@ name: qodo-gate
 # ba17cc28); while Qodo is still going it waits like a push, since it cancelled that push's wait. The
 # verdict is posted only while the head, base and open state are the ones this run read. Every run first
 # posts pending "checking Qodo on <sha7>"; a run that stops early marks the head failed unless a newer run
-# has posted or is still to come.
+# for this PR has posted or is still to come, so no head is left pending with nobody to decide it.
 # Tiers: Merge Risk from Qodo's summary comment on the head; its `Merge Risk: <Level>` label carries no
 # commit, so it can only raise that, never decide alone (Qodo PR #409 3c90b0f8).
 # Qodo's labels count only when its bot applied them (the PR's events; Qodo PR #393 c63983a7). A High or
@@ -255,8 +257,9 @@ jobs:
                   else
                     any($runs[]; .status == "completed" and (.review_effort | among(efforts))) as $reviewed
                     # "Qodo approved" only as Qodo applied it after its latest review of this head started.
-                    | ([$runs[] | select(.status == "completed" and (.review_effort | among(efforts))) | .started_at | epoch
-                        | select(. != null)] | max) as $reviewed_at
+                    # Every completed review of the head needs a readable start, or none vouches (5732d4b7).
+                    | ([$runs[] | select(.status == "completed" and (.review_effort | among(efforts))) | .started_at | epoch]
+                       | if length > 0 and all(. != null) then max else null end) as $reviewed_at
                     | application("Qodo approved") as $approval
                     | (($labels | any(. == "Qodo approved")) and $approval != null and $approval.by == "qodo-code-review[bot]"
                        and $reviewed_at != null and (($approval.at | epoch) // -1) >= $reviewed_at) as $approved
@@ -407,20 +410,29 @@ jobs:
           HEAD_SHA: ${{ steps.pr.outputs.head }}
           CONTEXT: ${{ steps.pr.outputs.context }}
           RUN_ID: ${{ github.run_id }}
+          JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           now=$(timeout 60 gh api "repos/$REPO/pulls/$PR" --jq '.head.sha')
           [ "$now" = "$HEAD_SHA" ] || exit 0
-          # A newer run of this workflow still queued behind this one, or starting, marks the head itself: leave it
-          # (Qodo PR #409 0adf7c57). It may be another PR's; then this head keeps its pending, which blocks, never passes.
-          newer=0
+          # A replacement for this PR still to come (queued behind this run, or starting) marks the head itself:
+          # leave it (Qodo PR #409 0adf7c57). Only a newer pull_request_target run of this workflow for this PR
+          # (its run-name, or the API's pull_requests) whose gate job hasn't finished counts; another PR's run,
+          # a run whose gate job was skipped, or an issue_comment run never does, so no head is left pending with
+          # nobody to decide it (Qodo PR #409 61edbbd0, #393 b8ff1d35).
+          replacements=0
           for st in requested queued pending waiting in_progress; do
-            n=$(timeout 60 gh api --paginate "repos/$REPO/actions/workflows/qodo-gate.yml/runs?status=$st&per_page=100" \
-              --jq "[.workflow_runs[] | select(.id > $RUN_ID)] | length" | awk '{ s += $1 } END { print s + 0 }')
-            newer=$((newer + n))
+            for id in $(timeout 60 gh api --paginate \
+              "repos/$REPO/actions/workflows/qodo-gate.yml/runs?status=$st&event=pull_request_target&per_page=100" \
+              --jq ".workflow_runs[] | select(.id > $RUN_ID and .event == \"pull_request_target\"
+                and (.display_title == \"qodo-gate #$PR\" or any(.pull_requests[]?; .number == $PR))) | .id"); do
+              open=$(timeout 60 gh api --paginate "repos/$REPO/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select(.name == "gate" and .status != "completed")] | length' | awk '{ s += $1 } END { print s + 0 }')
+              if [ "$open" -gt 0 ]; then replacements=$((replacements + 1)); fi
+            done
           done
-          if [ "$newer" -gt 0 ]; then
-            echo "$newer newer run(s) of this workflow still to come; leaving the head to them"
+          if [ "$replacements" -gt 0 ]; then
+            echo "a newer run for PR #$PR is still to come; leaving the head to it"
             exit 0
           fi
           # The latest status of this context however many others the commit has: the combined status, every
@@ -431,6 +443,10 @@ jobs:
             echo "run ${BASH_REMATCH[1]} posted after this one; leaving its status"
             exit 0
           fi
-          desc="the gate run stopped before a verdict (cancelled, failed or timed out); see the run"
+          if [ "$JOB_STATUS" = cancelled ]; then
+            desc="superseded run cancelled with no newer run for this PR; push, label or re-run to re-evaluate"
+          else
+            desc="the gate run stopped before a verdict (failed or timed out); see the run"
+          fi
           timeout 60 gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" -f state=failure -f context="$CONTEXT" \
             -f description="${desc:0:140}" -f target_url="$RUN_URL" > /dev/null

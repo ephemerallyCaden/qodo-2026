@@ -31,6 +31,12 @@ function clean(): Export {
   return o;
 }
 const findingsOf = (o: { findings: Json[] }) => o.findings;
+/** The clean review with these runs on record instead. */
+function withRuns(runs: Json[]): Export {
+  const o = clean();
+  o.review_runs = runs;
+  return o;
+}
 const OWNER = 'ephemerallyCaden';
 const QODO_LABEL = /^(?:(?:merge\s+)?risk:|qodo approved$)/i;
 /** A `labeled` issue event, by Qodo's bot for Qodo's labels and by the owner otherwise, unless `by` says. */
@@ -310,7 +316,7 @@ describe('risk tiers (Qodo Merge Risk)', () => {
 
 describe('who stands behind a label (Qodo PR #393 r1)', () => {
   const HUMAN = 'ephemerallyCaden';
-  it.each<[string, Partial<GateInput>, GateResult['verdict'], GateResult['tier'], RegExp]>([
+  it.each<[string, Partial<GateInput> & { export?: unknown }, GateResult['verdict'], GateResult['tier'], RegExp]>([
     // c63983a7: Qodo's labels count only when Qodo's bot applied them.
     ['a Risk: Low a person applied', { comments: [], labels: ['Risk: Low'], events: [labeled('Risk: Low', HUMAN)] }, 'fail', 'high',
       /Merge Risk label "Risk: Low" not applied by Qodo, treated as High/],
@@ -349,6 +355,23 @@ describe('who stands behind a label (Qodo PR #393 r1)', () => {
       'pass', 'low', /counted Low/],
     ['"Qodo approved" with no time', { comments: MEDIUM, labels: ['Qodo approved'], events: [{ event: 'labeled', label: { name: 'Qodo approved' }, actor: { login: 'qodo-code-review[bot]' } }] },
       'pass', 'medium', /flagged/],
+    // 5732d4b7: an undated newer review of the head could follow the label, so none vouches.
+    ['"Qodo approved" after the dated review, beside an undated one on the head', {
+      export: withRuns([{ run_id: 2, commit_sha: H230, status: 'completed', review_effort: 'standard', started_at: null },
+        { run_id: 1, commit_sha: H230, status: 'completed', review_effort: 'extended', started_at: '2026-11-26T00:39:20.260352Z' }]),
+      comments: MEDIUM, labels: ['Qodo approved'] }, 'pass', 'medium', /flagged/],
+    ['"Qodo approved" beside a review with an unreadable start', {
+      export: withRuns([{ run_id: 2, commit_sha: H230, status: 'completed', review_effort: 'standard', started_at: '26 Nov 2026' },
+        { run_id: 1, commit_sha: H230, status: 'completed', review_effort: 'extended', started_at: '2026-11-26T00:39:20.260352Z' }]),
+      comments: MEDIUM, labels: ['Qodo approved'] }, 'pass', 'medium', /flagged/],
+    ['"Qodo approved" after both dated reviews of the head', {
+      export: withRuns([{ run_id: 2, commit_sha: H230, status: 'completed', review_effort: 'standard', started_at: '2026-11-26T00:45:00Z' },
+        { run_id: 1, commit_sha: H230, status: 'completed', review_effort: 'extended', started_at: '2026-11-26T00:39:20.260352Z' }]),
+      comments: MEDIUM, labels: ['Qodo approved'] }, 'pass', 'low', /counted Low/],
+    ['"Qodo approved" between two dated reviews of the head', {
+      export: withRuns([{ run_id: 2, commit_sha: H230, status: 'completed', review_effort: 'standard', started_at: '2026-11-26T01:00:00Z' },
+        { run_id: 1, commit_sha: H230, status: 'completed', review_effort: 'extended', started_at: '2026-11-26T00:39:20.260352Z' }]),
+      comments: MEDIUM, labels: ['Qodo approved'] }, 'pass', 'medium', /flagged/],
     ['Qodo\'s real "Merge Risk: 🟡 Medium" label', { comments: LOW, labels: ['Merge Risk: 🟡 Medium'] }, 'pass', 'medium',
       /Merge Risk Medium \(the label says Medium, Qodo's comment on 5448eb7 Low; the higher counts\)/],
     ['"Merge Risk: 🔴 High"', { comments: LOW, labels: ['Merge Risk: 🔴 High'] }, 'fail', 'high', /^Merge Risk High \(the label says High/m],
@@ -387,6 +410,10 @@ describe('GATE_JQ', () => {
     // The job's own limit covers the wait; a cancel never strands a pending head (d4219877).
     expect(Number(/timeout-minutes: (\d+)/.exec(code)![1])).toBeGreaterThanOrEqual(Number(/POLL_MINUTES: '(\d+)'/.exec(code)![1]) + 5);
     expect(code).toMatch(/if: \(failure\(\) \|\| cancelled\(\)\) && steps\.pr\.outputs\.head != ''/);
+    // The mark counts only replacements for this PR (61edbbd0, b8ff1d35): each run names its PR.
+    expect(code).toMatch(/^run-name: "qodo-gate #\$\{\{ github\.event\.pull_request\.number \|\| github\.event\.issue\.number \}\}"$/m);
+    expect(code).toMatch(/runs\?status=\$st&event=pull_request_target&per_page=100/);
+    expect(code).toMatch(/\.display_title == \\"qodo-gate #\$PR\\" or any\(\.pull_requests\[\]\?; \.number == \$PR\)/);
     expect(code).toMatch(/^permissions: \{\}$/m);
     expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n {6}actions: read\n/);
     expect(code).toMatch(/--max-time 120/);
@@ -573,6 +600,11 @@ const withRun = (run: Json) => {
   return o;
 };
 const RUNNING = withRun({ status: 'started', review_effort: null });
+/** A run of this workflow as the Actions API lists it, with its jobs. */
+const run = (id: number, status: string, over: Json = {}): Json => ({
+  id, status, event: 'pull_request_target', display_title: 'qodo-gate #230', pull_requests: [], jobs: [{ name: 'gate', status }], ...over,
+});
+const SELF = run(100, 'in_progress');
 const DONE = clean();
 
 /** gh as the workflow calls it: GETs answered from the scene's files (through `--jq` with real jq), POSTs recorded. */
@@ -600,10 +632,15 @@ if [ "$method" = POST ]; then
 fi
 case "$ep" in
   */actions/workflows/*)
-    # This workflow's runs with the status the query asks for.
+    # This workflow's runs with the status (and event) the query asks for.
     st=$(printf '%s' "$ep" | sed -n 's/.*[?&]status=\\([a-z_]*\\).*/\\1/p')
+    ev=$(printf '%s' "$ep" | sed -n 's/.*[?&]event=\\([a-z_]*\\).*/\\1/p')
     f="$SIM/runs.page"
-    jq --arg st "$st" '{workflow_runs: [.[] | select(.status == $st)]}' "$SIM/runs.json" > "$f" ;;
+    jq --arg st "$st" --arg ev "$ev" '{workflow_runs: [.[] | select(.status == $st and ($ev == "" or .event == $ev)) | del(.jobs)]}' "$SIM/runs.json" > "$f" ;;
+  */actions/runs/*/jobs*)
+    id=$(printf '%s' "$ep" | sed -n 's|.*actions/runs/\\([0-9]*\\)/jobs.*|\\1|p')
+    f="$SIM/jobs.page"
+    jq --argjson id "$id" '{jobs: ([.[] | select(.id == $id) | .jobs // []] | add // [])}' "$SIM/runs.json" > "$f" ;;
   */comments*) f="$SIM/comments.json" ;;
   */events*) f="$SIM/events.json" ;;
   */statuses*)
@@ -637,7 +674,7 @@ function runStep(stepId: string, s: Step) {
   write(join(dir, 'comments.json'), JSON.stringify(s.comments ?? LOW));
   write(join(dir, 'events.json'), JSON.stringify(s.events ?? (prs.at(-1)!['labels'] as { name: string }[]).map((l) => labeled(l.name))));
   write(join(dir, 'statuses.json'), JSON.stringify(s.statuses ?? []));
-  write(join(dir, 'runs.json'), JSON.stringify(s.runs ?? [{ id: 100, status: 'in_progress' }]));
+  write(join(dir, 'runs.json'), JSON.stringify(s.runs ?? [SELF]));
   write(join(bin, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n', true);
   write(join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', true);
   write(join(bin, 'gh'), STUB_GH, true);
@@ -657,7 +694,7 @@ cat "$SIM/read.$n.json"\n`, true);
     env: {
       PATH: `${bin}:${process.env['PATH'] ?? '/usr/bin:/bin'}`, HOME: home, SIM: dir, RUNNER_TEMP: dir,
       REPO: SLUG, PR: '230', HEAD_SHA: H230, BASE: 'session/week1', CONTEXT: 'qodo-gate', EVENT: 'pull_request_target', ACTION: 'synchronize',
-      LABEL: '', SENDER: OWNER, OWNER, EVENT_HEAD: H230, QODO_API_KEY: 'stub-key', QODO_BASE_URL: 'https://sdk.qodo.ai',
+      LABEL: '', SENDER: OWNER, OWNER, EVENT_HEAD: H230, JOB_STATUS: 'failure', QODO_API_KEY: 'stub-key', QODO_BASE_URL: 'https://sdk.qodo.ai',
       GATE_JQ: PROGRAM, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), RUN_ID: '100', RUN_URL: `https://github.com/${SLUG}/actions/runs/100`,
       POLL_SECONDS: '0', CONFIRM_SECONDS: '0', POLL_MINUTES: '25', ...s.env,
     },
@@ -805,18 +842,31 @@ describe.runIf(HAS_JQ)('the workflow\'s failure mark (d4219877)', () => {
   ])('%s', (_, statuses, marks) => {
     const r = runStep('mark', { reads: [], statuses });
     expect(r.code).toBe(0);
-    expect(r.posts).toEqual(marks ? [['failure', 'the gate run stopped before a verdict (cancelled, failed or timed out); see the run']] : []);
+    expect(r.posts).toEqual(marks ? [['failure', 'the gate run stopped before a verdict (failed or timed out); see the run']] : []);
   });
 
+  const CANCELLED = 'superseded run cancelled with no newer run for this PR; push, label or re-run to re-evaluate';
   it.each<[string, Json[], boolean]>([
-    ['a newer run is queued behind this one (0adf7c57)', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'pending' }], false],
-    ['a newer run has just started', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'in_progress' }], false],
-    ['only this run is going', [{ id: 100, status: 'in_progress' }], true],
-    ['an older run is still queued', [{ id: 90, status: 'queued' }, { id: 100, status: 'in_progress' }], true],
-    ['a newer run already finished (and posted nothing here)', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'completed' }], true],
+    ['a newer run for this PR is queued behind this one (0adf7c57)', [SELF, run(130, 'pending')], false],
+    ['a newer run for this PR has just started', [SELF, run(130, 'in_progress')], false],
+    ['a newer run names this PR in pull_requests', [SELF, run(130, 'queued', { display_title: 'something else', pull_requests: [{ number: 230 }] })], false],
+    ['only this run is going', [SELF], true],
+    ['an older run for this PR is still queued', [run(90, 'queued'), SELF], true],
+    ['a newer run for this PR already finished (and posted nothing here)', [SELF, run(130, 'completed')], true],
+    // 61edbbd0 / b8ff1d35: only a replacement for this PR, with a gate job still to run, holds the mark back.
+    ['a newer run of another PR', [SELF, run(130, 'queued', { display_title: 'qodo-gate #231', pull_requests: [{ number: 231 }] })], true],
+    ['a newer issue_comment run for this PR', [SELF, run(130, 'queued', { event: 'issue_comment' })], true],
+    ['a newer run for this PR whose gate job was skipped', [SELF, run(130, 'in_progress', { jobs: [{ name: 'gate', status: 'completed' }] })], true],
   ])('%s', (_, runs, marks) => {
-    const r = runStep('mark', { reads: [], statuses: [status(100)], runs });
-    expect(r.posts.length).toBe(marks ? 1 : 0);
+    const r = runStep('mark', { reads: [], statuses: [status(100)], runs, env: { JOB_STATUS: 'cancelled' } });
+    expect(r.code).toBe(0);
+    expect(r.posts).toEqual(marks ? [['failure', CANCELLED]] : []);
+  });
+
+  it('says a failed run failed, and a cancelled one how to re-check', () => {
+    expect(runStep('mark', { reads: [], env: { JOB_STATUS: 'failure' } }).posts)
+      .toEqual([['failure', 'the gate run stopped before a verdict (failed or timed out); see the run']]);
+    expect(runStep('mark', { reads: [], env: { JOB_STATUS: 'cancelled' } }).posts).toEqual([['failure', CANCELLED]]);
   });
 
   it('never marks a head that moved on', () => {
