@@ -1,7 +1,7 @@
 // `factory report --metrics [--since] [--out] [--fog]` (factory-learning AC6): the factory's flow
 // metrics, read-only from gh, Qodo and the runner's own logs, and Commet's fog share on request.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { main, type CliDeps } from '../../factory/cli.js';
@@ -303,6 +303,68 @@ describe('the command', () => {
     const { d, out } = deps(w, { script: join(w.commonDir, 'factory/bin/bin.js') });
     expect(await main(['report', '--metrics', '--fog'], d)).toBe(0);
     expect(out.join('')).toContain("| Uncharted files (Commet fog, this repo) | 50.0% fogged; 25.0% haze, 25.0% clear (Commet's last scan, of aaaaaaa) |");
+    w.cleanup();
+  });
+
+  /** A stand-in for Commet's build of src/state in `checkout`: its import leaves `canary`, and its readFog answers 1 file of each level. */
+  const stubBuild = (checkout: string, canary: string) => {
+    mkdirSync(join(checkout, 'dist/state'), { recursive: true });
+    writeFileSync(join(checkout, 'dist/package.json'), '{"type":"module"}\n');
+    writeFileSync(join(checkout, 'dist/state/chart.js'), `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(canary)}, 'ran');\n`
+      + `export async function readFog() { return { schemaVersion: 'fog.2', head: '${'b'.repeat(40)}', files: [{ state: 'clear' }, { state: 'fogged' }, { state: 'haze' }, { state: 'fogged' }] }; }\n`);
+  };
+
+  it('--fog never runs the selected checkout\'s own build, only the one this factory runs from (Qodo PR #391 b78a2eb1)', async () => {
+    const w = new World();
+    const canary = join(w.root, 'selected-ran');
+    stubBuild(w.repoDir, canary);
+    // The factory runs from another checkout, which has no build: the selected one's is never imported.
+    const { d, out } = deps(w, { script: join(w.root, 'elsewhere/factory/dist/bin.js') });
+    expect(await main(['report', '--metrics', '--fog', '--repo', w.repoDir], d)).toBe(0);
+    expect(existsSync(canary)).toBe(false);
+    expect(out.join('')).toContain("| Uncharted files (Commet fog, this repo) | unknown (Commet isn't built in this checkout (npm run build)) |");
+    // Its own checkout's build is the code already running: that one is read.
+    const own = join(w.root, 'elsewhere');
+    stubBuild(own, join(w.root, 'own-ran'));
+    const again = deps(w, { script: join(own, 'factory/dist/bin.js') });
+    expect(await main(['report', '--metrics', '--fog', '--repo', w.repoDir], again.d)).toBe(0);
+    expect(again.out.join('')).toContain('50.0% fogged; 25.0% haze, 25.0% clear (Commet\'s last scan, of bbbbbbb)');
+    expect(existsSync(canary)).toBe(false);
+    w.cleanup();
+  });
+
+  it('--out is opened before the wait, so a folder swapped for a link into the git dir meanwhile gets nothing (Qodo PR #391 0c2f7290)', async () => {
+    const w = new World();
+    const dir = join(w.root, 'out');
+    mkdirSync(dir);
+    const moved = join(w.root, 'out-moved');
+    const base = deps(w);
+    // While the merged PRs are listed, the folder is swapped for a symlink to the git dir.
+    const swap: Exec = (cmd, args, opts) => {
+      if (args[0] === 'pr' && args[1] === 'list' && existsSync(dir) && !existsSync(moved)) {
+        renameSync(dir, moved);
+        symlinkSync(w.commonDir, dir);
+      }
+      return base.d.exec(cmd, args, opts);
+    };
+    const { d } = deps(w, { exec: swap });
+    expect(await main(['report', '--metrics', '--out', join(dir, 'm.md')], d)).toBe(0);
+    expect(existsSync(join(w.commonDir, 'm.md'))).toBe(false);
+    expect(readFileSync(join(moved, 'm.md'), 'utf8')).toContain('| Metric | Value |');
+    w.cleanup();
+  });
+
+  it('a report that fails after opening --out leaves no empty file it created, and an existing file untouched (sibling of 0c2f7290)', async () => {
+    const w = new World();
+    const failing: Exec = (cmd, args, opts) => (args[0] === 'pr' && args[1] === 'list' ? Promise.resolve(fail()) : deps(w).d.exec(cmd, args, opts));
+    const { d } = deps(w, { exec: failing });
+    const fresh = join(w.root, 'fresh.md');
+    expect(await main(['report', '--metrics', '--out', fresh], d)).toBe(1);
+    expect(existsSync(fresh)).toBe(false);
+    const old = join(w.root, 'old.md');
+    writeFileSync(old, 'last week');
+    expect(await main(['report', '--metrics', '--out', old], d)).toBe(1);
+    expect(readFileSync(old, 'utf8')).toBe('last week');
     w.cleanup();
   });
 

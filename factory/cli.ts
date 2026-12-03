@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, realpathSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { configError, defaults, localConfigFile, machinePaths, readLocalConfig, slugFromRemote, ticksFile, withLocalConfig, type Config } from './config.js';
 import type { Exec } from './exec.js';
@@ -299,47 +299,94 @@ function outTarget(out: string, commonDir: string): string | { refused: string }
   return target;
 }
 
+/**
+ * `--out`, opened before the metrics are gathered and written through that descriptor, so a
+ * folder swapped for a symlink during the wait can't redirect the write (Qodo PR #391 0c2f7290).
+ * Not truncated until the text is ready; its identity is checked right after the open.
+ */
+function openOut(out: string, commonDir: string): { fd: number; path: string; created: boolean } | { refused: string; code: number } {
+  const target = outTarget(out, commonDir);
+  if (typeof target !== 'string') return { ...target, code: 2 };
+  let existed = true;
+  try {
+    lstatSync(target);
+  } catch {
+    existed = false;
+  }
+  let fd: number;
+  try {
+    fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o644);
+  } catch (e) {
+    return { refused: `can't write the --out file (${(e as NodeJS.ErrnoException).code ?? 'error'})`, code: 1 };
+  }
+  // The check and the open were one step apart: the file opened must be the one checked, still outside the git dir.
+  const again = outTarget(out, commonDir);
+  const same = typeof again === 'string' && again === target && (() => {
+    const a = fstatSync(fd);
+    const b = lstatSync(target);
+    return a.dev === b.dev && a.ino === b.ino;
+  })();
+  if (!same) {
+    closeSync(fd);
+    return { refused: '--out moved while it was opened; nothing was written', code: 2 };
+  }
+  return { fd, path: target, created: !existed };
+}
+
 async function report(cfg: Config, d: CliDeps, a: Args): Promise<number> {
-  const start = resolve(d.cwd, a.repo ?? '.');
-  let out: string | null = null;
+  let out: { fd: number; path: string; created: boolean } | null = null;
   if (a.out !== null) {
-    const t = outTarget(resolve(d.cwd, a.out), dirname(cfg.stateDir));
-    if (typeof t !== 'string') {
+    const t = openOut(resolve(d.cwd, a.out), dirname(cfg.stateDir));
+    if ('refused' in t) {
       d.printErr(`agent-runner: ${t.refused}\n`);
-      return 2;
+      return t.code;
     }
     out = t;
   }
-  // The selected checkout's own build first, then the main checkout's, then the one this script came from.
-  const top = await guarded(d.exec)('git', ['rev-parse', '--show-toplevel'], { cwd: start, timeoutMs: 30_000, env: d.env });
-  const checkouts = [...(top.code === 0 ? [top.stdout.replace(/\n$/, '')] : []), cfg.repoDir, resolve(dirname(d.script), '../..')];
-  const readFog = d.readFog ?? commetFogReader(checkouts);
-  let text: string;
   try {
-    text = metricsReport(await gatherMetrics(cfg, { exec: d.exec, clock: d.clock, env: d.env, progress: d.printErr, ...(readFog ? { readFog: () => readFog(cfg.repoDir) } : {}) },
-      { sinceMs: a.since, fog: a.fog }));
-  } catch (e) {
-    d.printErr(`agent-runner: ${(e as Error).message}\n`);
-    return 1;
-  }
-  if (out === null) {
-    d.print(text);
-    return 0;
-  }
-  // O_NOFOLLOW: a symlink planted after the check is refused, not followed.
-  try {
-    const fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
+    // Only code already trusted is loaded (Qodo PR #391 b78a2eb1): the checkout this factory runs
+    // from, or, for the runner installed in this repo's git dir, the main checkout it serves, which
+    // no agent sandbox can write (factory/sandbox.ts). Never the --repo or cwd checkout's own build.
+    const installed = within(join(cfg.stateDir, 'bin'), d.script);
+    const checkouts = [resolve(dirname(d.script), '../..'), ...(installed ? [cfg.repoDir] : [])];
+    const readFog = d.readFog ?? commetFogReader(checkouts);
+    let text: string;
     try {
-      writeSync(fd, redact(text, machinePaths(cfg)));
-    } finally {
-      closeSync(fd);
+      text = metricsReport(await gatherMetrics(cfg, { exec: d.exec, clock: d.clock, env: d.env, progress: d.printErr, ...(readFog ? { readFog: () => readFog(cfg.repoDir) } : {}) },
+        { sinceMs: a.since, fog: a.fog }));
+    } catch (e) {
+      d.printErr(`agent-runner: ${(e as Error).message}\n`);
+      // Nothing to write: a file this run created is removed, if it is still the one it opened.
+      if (out?.created) removeIfSame(out);
+      return 1;
     }
-  } catch (e) {
-    d.printErr(`agent-runner: can't write the --out file (${(e as NodeJS.ErrnoException).code ?? 'error'})\n`);
-    return 1;
+    if (out === null) {
+      d.print(text);
+      return 0;
+    }
+    try {
+      ftruncateSync(out.fd, 0);
+      writeSync(out.fd, redact(text, machinePaths(cfg)), 0);
+    } catch (e) {
+      d.printErr(`agent-runner: can't write the --out file (${(e as NodeJS.ErrnoException).code ?? 'error'})\n`);
+      return 1;
+    }
+    // No absolute path in output (AGENTS.md Rule 2): relative to here, or just its name.
+    const shown = relative(d.cwd, out.path);
+    d.print(`wrote the metrics to ${shown.startsWith('..') || isAbsolute(shown) ? basename(out.path) : shown}\n`);
+    return 0;
+  } finally {
+    if (out) closeSync(out.fd);
   }
-  // No absolute path in output (AGENTS.md Rule 2): relative to here, or just its name.
-  const shown = relative(d.cwd, out);
-  d.print(`wrote the metrics to ${shown.startsWith('..') || isAbsolute(shown) ? basename(out) : shown}\n`);
-  return 0;
+}
+
+/** Removes an --out file this run created and left empty, only while its path still names that file. */
+function removeIfSame(out: { fd: number; path: string }): void {
+  try {
+    const a = fstatSync(out.fd);
+    const b = lstatSync(out.path);
+    if (a.dev === b.dev && a.ino === b.ino && a.size === 0) unlinkSync(out.path);
+  } catch {
+    // Gone or moved: left alone.
+  }
 }
