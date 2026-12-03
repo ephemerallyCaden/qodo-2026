@@ -10,6 +10,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { main as factoryMain, type CliDeps } from '../factory/cli.js';
+import { defaults, machinePaths, SHARED_TEMP_DIRS } from '../factory/config.js';
 import { redact, RunLog } from '../factory/log.js';
 import { createBridge } from '../src/agent/bridge.js';
 import type { AgentExecResult, QuizInput } from '../src/core/contract/agent.js';
@@ -54,10 +55,11 @@ function absolutePaths(text: string): string[] {
 }
 
 /** Every leak in `texts`, as `<channel>: <what>`: a forbidden string, or an absolute path not in `allowed`. */
-function leaksIn(texts: Record<string, string>, forbidden: readonly string[], allowed: readonly string[] = []): string[] {
+function leaksIn(texts: Record<string, string>, forbidden: readonly string[], allowed: readonly (string | RegExp)[] = []): string[] {
+  const ok = (p: string) => allowed.some((a) => (typeof a === 'string' ? a === p : a.test(p)));
   return Object.entries(texts).flatMap(([channel, text]) => [
     ...forbidden.filter((f) => text.includes(f)).map((f) => `${channel}: contains ${f}`),
-    ...absolutePaths(text).filter((p) => !allowed.includes(p)).map((p) => `${channel}: absolute path ${p}`),
+    ...absolutePaths(text).filter((p) => !ok(p)).map((p) => `${channel}: absolute path ${p}`),
   ]);
 }
 
@@ -72,7 +74,10 @@ const SYSTEM_PATHS = ['/bin/sh', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt
 const leaks = (texts: Record<string, string>) => leaksIn(texts, commetForbidden(), SYSTEM_PATHS);
 const FACTORY_ALLOWED = [...SYSTEM_PATHS,
   // Qodo's rule-search scope for the GitHub repo (`/<owner>/<repo>/`), not a path on this machine.
-  '/owner/repo/'];
+  '/owner/repo/',
+  // A path under a shared temp root names no one (the machine-wide /tmp/commet-fullsuite.lock, Linux's self-test
+  // scratch): the runner's logs are dev tooling, outside Rule 2 (AGENTS.md), so only machine-specific dirs are kept out.
+  /^\/(?:private\/)?(?:var\/)?tmp\//];
 
 // ---- The fixture: a repo, an agent session and a few broken checkouts, all under the canary HOME ----
 
@@ -396,7 +401,7 @@ describe('commet agent bridge', () => {
 // ---- factory: the agent runner and the findings sweep ----
 
 /** What no runner output may hold: the World's machine paths, the real machine's dirs and the canary user. */
-const factoryForbidden = (w: World) => [T, USER, w.root, REAL.home, REAL.tmp, REAL.realTmp];
+const factoryForbidden = (w: World) => [T, USER, w.root, REAL.home, ...[REAL.tmp, REAL.realTmp].filter((d) => !SHARED_TEMP_DIRS.includes(d))];
 /** Every file under the runner's state dir (`<git-common-dir>/factory`), by its path there. */
 const stateFiles = (w: World) => filesUnder(join(w.commonDir, 'factory'), '.git/factory/');
 
@@ -425,6 +430,17 @@ function factoryDeps(w: World, out: string[], err: string[]): CliDeps {
 const foreign = () => `/opt/${USER}/secret.txt, C:\\Users\\${USER}\\notes.txt and ${REAL.realTmp}/agent-scratch-${T}/x`;
 
 describe('factory: machinePaths()', () => {
+  it('leaves a shared temp root (Linux\'s /tmp) as it is: the full-suite lock reads the same on every machine', () => {
+    vi.stubEnv('TMPDIR', '/tmp');
+    try {
+      const paths = machinePaths(defaults('/h', '/r', '/r/.git', 'o/r'));
+      expect(paths.map(([p]) => p).filter((p) => SHARED_TEMP_DIRS.includes(p))).toEqual([]);
+      expect(redact('lock=/tmp/commet-fullsuite.lock', paths)).toBe('lock=/tmp/commet-fullsuite.lock');
+    } finally {
+      vi.stubEnv('TMPDIR', REAL.tmpEnv);
+    }
+  });
+
   it('a TMPDIR that does not exist neither breaks loading the runner nor is left out (Qodo 44010008)', async () => {
     const gone = join(ROOT, 'deleted-tmp');
     vi.resetModules();

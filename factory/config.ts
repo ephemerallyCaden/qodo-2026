@@ -107,23 +107,29 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
   };
 }
 
+/** Temp roots shared by every user and the same on every machine (Linux's TMPDIR): they name no one. */
+export const SHARED_TEMP_DIRS: readonly string[] = ['/tmp', '/private/tmp', '/var/tmp'];
+
 /**
  * The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox
- * self-test works; only as given when it can't be resolved (a deleted TMPDIR, Qodo 44010008).
+ * self-test works; only as given when it can't be resolved (a deleted TMPDIR, Qodo 44010008). A shared
+ * root is left as it is, so `/tmp/commet-fullsuite.lock` reads the same on Linux as on macOS.
  */
 function tempDirs(): string[] {
   const dir = tmpdir();
+  let dirs = [dir];
   try {
-    return [...new Set([dir, realpathSync(dir)])];
+    dirs = [...new Set([dir, realpathSync(dir)])];
   } catch {
-    return [dir];
+    // Kept as given.
   }
+  return dirs.filter((d) => !SHARED_TEMP_DIRS.includes(d));
 }
 
 /**
  * Machine paths that logs, CLI output and GitHub posts show as `.` and `~` instead, plus the agent
  * CLI's dir as `<agent-cli-dir>` when the local config puts it outside both (Qodo PR #235 87229e71),
- * and the OS temp dir as `<tmp>` (the sandbox self-test's scratch dirs, #121).
+ * and a per-user OS temp dir as `<tmp>` (the sandbox self-test's scratch dirs, #121).
  */
 export function machinePaths(c: Config): [string, string][] {
   const paths: [string, string][] = [[c.repoDir, '.'], [c.home, '~']];
