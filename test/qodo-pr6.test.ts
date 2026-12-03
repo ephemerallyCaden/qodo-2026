@@ -286,12 +286,24 @@ describe('Qodo 1edb0735, 5d04f163: an edit call is never human unless its own to
     ['an Edit answered by parentUuid only, its result carrying it', 'human',
       (s, dir) => [readmeCall(s, dir, 'a2'), answer(s, 'u3', 'a2', [entry('t-a2')], readmeEdit(dir), PARENT_ONLY)]],
     ['an Edit answered by parentUuid only, with no toolUseResult', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], undefined, PARENT_ONLY)]],
-    // An error result with no id proves a failure only when it can answer just one call.
+    // Only a result that names its call by id proves that call failed (br-444 on #444 r2, r3): a no-id error
+    // result may be a sibling's we never parsed, so every edit of ours it could answer counts as changed.
     ['P2: an is_error result with no id, linked to a record with two pending Edits, then one answered with no toolUseResult', 'unknown', (s, dir) => [
       s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'e2', name: 'Edit', input: { file_path: join(dir, 'README.md') } }]),
       answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })]), answer(s, 'u5', 'a2', [entry('e1')])]],
-    ['an is_error result with no id, linked to a record with one pending Edit logged without an id', 'human',
+    ['an is_error result with no id proves nothing, even linked to a record with one pending Edit logged without an id', 'unknown',
       (s, dir) => [idless(s, 'a2', [{ name: 'Edit', input: target(dir) }]), answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })])]],
+    ['N1: an Edit and a Read in one record, a no-id is_error result linked to it, then the Edit answered with no toolUseResult', 'unknown',
+      (s, dir) => [pair(s, dir), answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })]), answer(s, 'u5', 'a2', [entry('e1')])]],
+    ['N1b: an Edit and a Read in one record, a no-id is_error result linked to it, the Edit never answered', 'unknown',
+      (s, dir) => [pair(s, dir), answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })])]],
+    ['N2: an Edit and a Read in their own records, a no-id is_error result linked by parentUuid to the Edit\'s, then the Edit answered with no toolUseResult', 'unknown', (s, dir) => [
+      editCall(s, dir, 'Edit', target(dir), 'aE'), readCall(s, dir), answer(s, 'uR', 'aE', [entry(undefined, { is_error: true })], undefined, PARENT_ONLY),
+      answer(s, 'uE', 'aE', [entry('t-aE')])]],
+    ['N2b: an Edit and a Read in their own records, a no-id is_error result linked by parentUuid to the Edit\'s, the Edit never answered', 'unknown', (s, dir) => [
+      editCall(s, dir, 'Edit', target(dir), 'aE'), readCall(s, dir), answer(s, 'uR', 'aE', [entry(undefined, { is_error: true })], undefined, PARENT_ONLY)]],
+    ['N3: one record holding a no-id is_error result and the Edit\'s own, with no toolUseResult', 'unknown', (s, dir) => [
+      s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }]), answer(s, 'u3', 'a2', [entry(undefined, { is_error: true }), entry('e1')])]],
   ];
   it.each(cases)('%s: %s', async (_name, expected, rows) => {
     const { control, withCase } = await controlAndCase((dir, trigger) => {

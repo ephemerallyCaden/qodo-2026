@@ -1059,9 +1059,9 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       // edit pending from the record it links to. An id naming no pending edit answers nothing, since the pre-filter
       // skips most non-edit calls and their results link by parentUuid to a sibling's record (br-444 P1): the edit
       // stays pending, a drop at the end if nothing answers it. is_error true is the only proof a call changed
-      // nothing, and only for the one call its result can answer (P2). One toolUseResult describes one call, so a
-      // successful edit of ours is read only from a record answering that call alone with an edit inside the repo
-      // (Qodo 9046c178, 1edb0735).
+      // nothing, and only from a result naming that call by id: one with no id may be a sibling's (P2, N1-N3).
+      // One toolUseResult describes one call, so a successful edit of ours is read only from a record answering
+      // that call alone with an edit inside the repo (Qodo 9046c178, 1edb0735).
       const results = toolResults(r);
       const entries = results.length > 0 ? results : [{ id: undefined, failed: false }];
       let units = 0;
@@ -1069,7 +1069,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       for (const e of entries) {
         const keys = e.id !== undefined ? (editCalls.has(`use:${e.id}`) ? [`use:${e.id}`] : [])
           : callId !== undefined ? [...editCalls].filter(([, c]) => c.rec === callId).map(([k]) => k) : [];
-        const failed = e.failed && keys.length === 1;
+        const failed = e.failed && e.id !== undefined;
         for (const k of keys) {
           const c = editCalls.get(k)!;
           if (--c.n === 0) editCalls.delete(k);
