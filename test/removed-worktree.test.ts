@@ -303,6 +303,11 @@ describe('#110 A: a missing cwd implies the removed checkout\'s own folder as a 
     expect(got).toEqual({ paths: [], dropped: 1 });
   });
 
+  it.each([['a `..` segment', 'sub/../gone'], ['an empty segment', 'sub//gone']])('a cwd with %s is never a root, though its parent is in the repo', async (_name, cwd) => {
+    const got = await parseRows(writeFrom(cwd, `${cwd}/README.md`), ['README.md', 'gone/a.ts'], mk('sub'));
+    expect(got).toEqual({ paths: [], dropped: 1 });
+  });
+
   it('a missing folder reached through a symlink out of the repo is never a root', async () => {
     const outside = realTempDir('commet-110-out-');
     const got = await parseRows(writeFrom('link/gone', 'link/gone/src/x.ts'), ['src/x.ts'], (dir) => symlinkSync(outside, join(dir, 'link')));
