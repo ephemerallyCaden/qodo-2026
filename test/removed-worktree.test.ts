@@ -7,7 +7,7 @@
 // Each case is one day: a session edits `<worktree>/src/<case>.ts`, then the human commits the same lines
 // at `src/<case>.ts` from the main checkout. The controls must pass before and after a fix, so a broken
 // fixture can never make the Rule 1 cases pass vacuously.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { CommitAttribution, SnapshotV02 } from '../src/core/snapshot/types.js';
@@ -194,18 +194,19 @@ describe('#110 Rule 1: an agent edit in a since-removed worktree of this clone n
 describe('#110 fix, through parseClaude', () => {
   const inPartial = (iso: string) => parsed.partial.some((s) => Date.parse(iso) >= s.from && Date.parse(iso) <= s.to);
 
-  it('A: a session that cd\'d into a removed worktree keys its edit as the repo path, so the commit is agent', () => {
-    expect(parsed.events.filter((e) => e.path.endsWith('cd-in.ts')).map((e) => e.path)).toEqual([PATH('cdIn')]);
-    expect(attr('cdIn')).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+  it('A: a session that cd\'d into a removed worktree, or opened in a subfolder of one, keys its edit as the repo path: agent', () => {
+    for (const c of ['cdIn', 'subCwd'] as const) {
+      const name = PATH(c).slice('src/'.length);
+      expect(parsed.events.filter((e) => e.path.split('/').pop() === name).map((e) => e.path), c).toEqual([PATH(c)]);
+      expect(attr(c), c).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+    }
   });
 
-  it('B: an edit in a removed worktree no record cwd names (mainCwd, subCwd) gives no event but a drop and a partial span', () => {
-    expect(parsed.events.filter((e) => /(^|\/)(main|sub)-cwd\.ts$/.test(e.path))).toEqual([]);
-    expect(parsed.dropped).toBeGreaterThanOrEqual(2);
-    for (const c of ['mainCwd', 'subCwd'] as const) {
-      expect(inPartial(`${CASES[c][0]}T09:30:00.000Z`), c).toBe(true);
-      expect(attr(c), c).toMatchObject({ class: 'unknown', tier: 'none' });
-    }
+  it('B: an edit in a removed worktree no record cwd names (mainCwd) gives no event but a drop and a partial span', () => {
+    expect(parsed.events.filter((e) => e.path.split('/').pop() === 'main-cwd.ts')).toEqual([]);
+    expect(parsed.dropped).toBeGreaterThanOrEqual(1);
+    expect(inPartial(`${CASES.mainCwd[0]}T09:30:00.000Z`)).toBe(true);
+    expect(attr('mainCwd')).toMatchObject({ class: 'unknown', tier: 'none' });
   });
 });
 
@@ -235,5 +236,83 @@ describe('#110 B stays narrow: an unknown path is still its own key unless a rem
     const parsedWrite = await parseWrite('gone/src/x.ts');
     expect(parsedWrite.events).toEqual([]);
     expect(parsedWrite.dropped).toBe(1);
+  });
+});
+
+describe('#110 A: a missing cwd implies the removed checkout\'s own folder as a root, never a tracked folder (br-110 on PR #472)', () => {
+  const SID = '78787878-7878-4787-8787-787878787878';
+  type S = ReturnType<typeof session>;
+  /** One session in a fresh mini repo, parsed with `known`: `rows` gets the checkout and a record builder for a cwd. */
+  const parseRows = async (rows: (dir: string, s: (cwd: string) => S) => object[], known: string[], setup?: (dir: string) => void) => {
+    const repo = miniRepo([{ id: 'root', at: '2026-10-10T08:00:00Z', path: 'README.md', lines: ['# Mini'] }], setup);
+    const projects = miniClaude({ [SID]: rows(repo.dir, (cwd) => session(SID, cwd)) });
+    const ing = await parseClaude(await discoverClaude(projects, `${repo.dir}/.git`, [repo.dir]), new Set(known), (l) => l);
+    return { paths: ing.events.map((e) => e.path), dropped: ing.dropped };
+  };
+  /** A Write of `file` whose call and result records carry `s`'s cwd, at minute `m`. */
+  const write = (s: S, file: string, m: number) => [s.call(`a${m}`, `2026-10-10T09:${m}:00.000Z`, 'Write', { file_path: file }),
+    s.result(`u${m}`, `a${m}`, `2026-10-10T09:${m}:01.000Z`, createResult(file, [`export const writtenLine${m} = ${m};`]))];
+  /** Opened in `head` (default: the checkout), then one Write of `file` from records whose cwd is `cwd` (joined as given: no normalising). */
+  const writeFrom = (cwd: string, file: string, head?: string) => (dir: string, s: (cwd: string) => S) =>
+    [s(head === undefined ? dir : `${dir}/${head}`).user('u0', '2026-10-10T09:00:00.000Z'), ...write(s(`${dir}/${cwd}`), `${dir}/${file}`, 30)];
+  const mk = (...rels: string[]) => (dir: string) => { for (const r of rels) mkdirSync(join(dir, r), { recursive: true }); };
+
+  it('a session that cd\'d into a tracked folder deleted since keeps its edit\'s repo path, not the folder-relative one', async () => {
+    const got = await parseRows(writeFrom('pkgs/foo', 'pkgs/foo/package.json'), ['package.json', 'pkgs/foo/package.json'], mk('pkgs/bar'));
+    expect(got).toEqual({ paths: ['pkgs/foo/package.json'], dropped: 0 });
+  });
+
+  it('…so the commit that landed the file is agent, never human', async () => {
+    const LINES = ['{ "name": "foo-package-written-by-the-agent",', '  "version": "1.0.0-agent-written" }'];
+    const repo = miniRepo([
+      { id: 'root', at: '2026-10-10T08:00:00Z', path: 'package.json', lines: ['{ "name": "the-root-package-of-this-repo" }'] },
+      { id: 'target', at: '2026-10-10T10:00:00Z', path: 'pkgs/foo/package.json', lines: LINES },
+    ]);
+    const git = gitIn(repo.dir);
+    await git(['rm', '-r', '-q', 'pkgs/foo']);
+    await git(['commit', '-q', '-m', 'chore: drop foo'], { GIT_AUTHOR_DATE: '2026-10-10T11:00:00Z', GIT_COMMITTER_DATE: '2026-10-10T11:00:00Z' });
+    const s = (cwd: string) => session(SID, cwd);
+    const file = join(repo.dir, 'pkgs/foo/package.json');
+    const projects = miniClaude({ [SID]: [s(repo.dir).user('u0', '2026-10-10T09:00:00.000Z'),
+      s(join(repo.dir, 'pkgs/foo')).call('a2', '2026-10-10T09:30:00.000Z', 'Write', { file_path: file }),
+      s(join(repo.dir, 'pkgs/foo')).result('u3', 'a2', '2026-10-10T09:30:01.000Z', createResult(file, LINES)),
+      s(repo.dir).user('u4', '2026-10-10T10:30:00.000Z')] });
+    const { snapshot: snap } = await scan({ repoDir: repo.dir, windowMonths: 24, ingest: true, claudeProjectsDir: projects, keyFor: KEY });
+    expect(snap.commits.find((c) => c.sha === repo.sha['target'])!.attribution).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+  });
+
+  it.each([['its own cwd', true], ['a later record\'s cwd', false]] as const)(
+    'a cwd in a subfolder of a removed worktree (%s) roots at the worktree, so the edit keeps its repo path', async (_name, own) => {
+      const cwd = '.sandboxes/n/monitoring/checkly';
+      const got = await parseRows(writeFrom(cwd, `${cwd}/package.json`, own ? cwd : undefined), ['package.json', 'monitoring/checkly/package.json'], mk('.sandboxes'));
+      expect(got).toEqual({ paths: ['monitoring/checkly/package.json'], dropped: 0 });
+    });
+
+  it('a cwd that exists is never a root: a new file under it keeps its repo path', async () => {
+    const got = await parseRows(writeFrom('src', 'src/new.ts'), ['README.md'], mk('src'));
+    expect(got).toEqual({ paths: ['src/new.ts'], dropped: 0 });
+  });
+
+  it('a deleted tracked folder is never a root: an unknown file in it is a drop, never the root\'s known file', async () => {
+    const got = await parseRows(writeFrom('pkgs/foo', 'pkgs/foo/README.md'), ['README.md', 'pkgs/foo/package.json'], mk('pkgs'));
+    expect(got).toEqual({ paths: [], dropped: 1 });
+  });
+
+  it('a cwd with a `.` segment is never a root, so it can\'t slip past the tracked-folder check', async () => {
+    const got = await parseRows(writeFrom('./gone', './gone/README.md'), ['README.md', 'gone/a.ts']);
+    expect(got).toEqual({ paths: [], dropped: 1 });
+  });
+
+  it('a missing folder reached through a symlink out of the repo is never a root', async () => {
+    const outside = realTempDir('commet-110-out-');
+    const got = await parseRows(writeFrom('link/gone', 'link/gone/src/x.ts'), ['src/x.ts'], (dir) => symlinkSync(outside, join(dir, 'link')));
+    expect(got).toEqual({ paths: [], dropped: 1 });
+  });
+
+  it('a root a later record implies places earlier edits too (order-free)', async () => {
+    const got = await parseRows((dir, s) => [s(dir).user('u0', '2026-10-10T09:00:00.000Z'),
+      ...write(s(dir), join(dir, '.sandboxes/n/src/x.ts'), 10), ...write(s(join(dir, '.sandboxes/n')), join(dir, '.sandboxes/n/src/y.ts'), 20)],
+    ['src/x.ts', 'src/y.ts'], mk('.sandboxes'));
+    expect(got).toEqual({ paths: ['src/x.ts', 'src/y.ts'], dropped: 0 });
   });
 });

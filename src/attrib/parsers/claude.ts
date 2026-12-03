@@ -692,7 +692,7 @@ const inGitDir = (abs: string, root: string) => under(abs, `${root}/.git`);
  * leading folders of it are gone and the rest is a known path, as in a worktree removed since (#110): its
  * key could never match the commit that landed the file. An unknown path with no known rest stays its key.
  */
-function relativise(abs: string, roots: string[], known: Set<string>): string | null {
+function relativise(abs: string, roots: string[], known: Set<string>, exists: (p: string) => boolean): string | null {
   let fallback: string | null = null;
   let lost = false;
   for (const root of roots) {
@@ -700,19 +700,38 @@ function relativise(abs: string, roots: string[], known: Set<string>): string | 
     const rel = abs.slice(root.length + 1);
     if (inGitDir(abs, root) || rel.split('/').includes('..')) return null;
     if (known.has(rel)) return rel;
-    lost ||= removedCheckout(root, rel, known);
+    lost ||= removedCheckout(root, rel, known, exists);
     fallback ??= rel;
   }
   return lost ? null : fallback;
 }
 
 /** `rel` under `root` has leading folders that no longer exist and a known path after them (#110). */
-function removedCheckout(root: string, rel: string, known: Set<string>): boolean {
+function removedCheckout(root: string, rel: string, known: Set<string>, exists: (p: string) => boolean): boolean {
   const segs = rel.split('/');
   for (let i = 1; i < segs.length; i++) {
-    if (known.has(segs.slice(i).join('/')) && !existsSync(`${root}/${segs.slice(0, i).join('/')}`)) return true;
+    if (known.has(segs.slice(i).join('/')) && !exists(`${root}/${segs.slice(0, i).join('/')}`)) return true;
   }
   return false;
+}
+
+/**
+ * The root a cwd that no longer exists implies (#110): its shallowest missing folder below the live root it
+ * lies under, the removed checkout's own folder (the session may have worked in a subfolder of it). None when
+ * that folder's path has an empty, `.` or `..` segment, when its path in any live root begins a known path (a
+ * tracked folder deleted or renamed, not a checkout: its files keep their repo paths, so no live root can give
+ * a known path under a root this returns), or when its parent's realpath isn't under a live root (a symlink out).
+ */
+function impliedRoot(cwd: string, live: string[], exists: (p: string) => boolean, knownDirs: () => Set<string>): string | undefined {
+  const base = live.filter((r) => cwd !== r && under(cwd, r)).sort((a, b) => b.length - a.length)[0];
+  if (base === undefined) return undefined;
+  const segs = cwd.slice(base.length + 1).split('/');
+  const i = segs.findIndex((_, j) => !exists(`${base}/${segs.slice(0, j + 1).join('/')}`));
+  if (i < 0 || segs.slice(0, i + 1).some((s) => s === '' || s === '.' || s === '..')) return undefined;
+  const root = `${base}/${segs.slice(0, i + 1).join('/')}`;
+  if (live.some((r) => under(root, r) && knownDirs().has(root.slice(r.length + 1)))) return undefined;
+  const parent = realNative(i === 0 ? base : `${base}/${segs.slice(0, i).join('/')}`);
+  return parent !== null && live.some((r) => under(parent, r)) ? root : undefined;
 }
 
 /** Added lines and removed count from structuredPatch-shaped hunks. Strings are not retained. */
@@ -940,6 +959,15 @@ export async function searchOutside(d: Discovery, pick: (o: Discovery['outside']
 export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (line: string) => string): Promise<ClaudeIngest> {
   const out: ClaudeIngest = { events: [], sessions: new Map(), ranCommits: [], ranWindows: [], unreadable: [], partial: [], dropped: 0 };
   const seen = new Set<string>();
+  // Folder checks for #110, memoised for the parse (Rule 14): the filesystem doesn't change under one scan.
+  const existsMemo = new Map<string, boolean>();
+  const exists = (p: string) => {
+    let v = existsMemo.get(p);
+    if (v === undefined) existsMemo.set(p, v = existsSync(p));
+    return v;
+  };
+  let dirs: Set<string> | undefined;
+  const knownDirs = () => (dirs ??= new Set([...knownPaths].flatMap((p) => [...p.matchAll(/\//g)].map((m) => p.slice(0, m.index)))));
   for (const t of d.transcripts) {
     let text: string;
     try {
@@ -949,8 +977,20 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       out.unreadable.push(t.span);
       continue;
     }
-    // A foreign session's cwd is outside the repo: neither a root nor an alias of one.
-    const roots = [...d.liveRoots, ...(t.foreign || existsSync(t.cwd) ? [] : [t.cwd])].sort((a, b) => b.length - a.length);
+    // Longest first. A cwd that no longer exists adds the root it implies (impliedRoot, #110): the session's own
+    // here, and any record's in the loop below. A foreign session's cwd is outside the repo: neither a root nor an alias of one.
+    const roots = [...d.liveRoots].sort((a, b) => b.length - a.length);
+    const cwdsSeen = new Set<string>();
+    const addRoot = (raw: string | undefined) => {
+      const c = raw === undefined ? undefined : slash(raw);
+      if (c === undefined || cwdsSeen.has(c)) return;
+      cwdsSeen.add(c);
+      const root = impliedRoot(c, d.liveRoots, exists, knownDirs);
+      if (root === undefined || roots.includes(root)) return;
+      roots.push(root);
+      roots.sort((a, b) => b.length - a.length);
+    };
+    if (!t.foreign) addRoot(t.cwd);
     const meta = t.subagent ? readMeta(t.file) : null;
     const fileAgentId = /agent-([\w-]+)\.jsonl$/.exec(t.file)?.[1];
     let model: string | undefined;
@@ -996,8 +1036,8 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
     const lines = text.split('\n');
     const drop = (i: number) => {
       drops++;
-      if (firstDrop < 0) firstDrop = i;
-      lastDrop = i;
+      firstDrop = firstDrop < 0 ? i : Math.min(firstDrop, i);
+      lastDrop = Math.max(lastDrop, i);
     };
     // A symlinked, case-variant or /var-vs-/private/var cwd: edits are mapped onto real paths,
     // which liveRoots also hold. The cwd maps onto its realpath, and the root it sits in maps
@@ -1011,18 +1051,10 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
     // be placed is a drop. Paths outside them all (another repo, a home dotfile) are ignored.
     const ours = [...aliases.flat(), ...roots];
     const inCwd = (p: string) => !isAbs(p) || (ours.some((c) => under(p, c)) && !roots.some((r) => inGitDir(p, r)));
-    // A record's cwd in a worktree of this clone removed since (missing and under a live root, place()'s trust
-    // test) is a root from that record on, so a session that cd'd into it keys its edits as repo paths (#110).
-    // It lies under a live root, so `ours` already holds it.
-    const cwdsSeen = new Set<string>();
-    const addRoot = (raw: string | undefined) => {
-      const c = raw === undefined ? undefined : slash(raw);
-      if (c === undefined || cwdsSeen.has(c)) return;
-      cwdsSeen.add(c);
-      if (roots.includes(c) || !isAbs(c) || existsSync(c) || !d.liveRoots.some((l) => under(c, l))) return;
-      roots.push(c);
-      roots.sort((a, b) => b.length - a.length);
-    };
+    // Edits inside the repo's paths, placed once the file is read so a root a later record implies counts for
+    // them too (#110). Lines are hashed at once; `record` is shared by one record's edits, which drop once.
+    const placing: { record: { li: number; dropped: boolean }; eventId: string; abs: string; s: SessionMeta; ts: number;
+      hashes: string[]; added: number; removed: number }[] = [];
     for (const [li, line] of lines.entries()) {
       const isResult = line.includes('"toolUseResult"') && RESULT_KEYS.test(line);
       const editish = isResult || EDIT_CALL.test(line);
@@ -1141,25 +1173,30 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       }
       for (const sha of shas) out.ranCommits.push({ sessionKey: key, sha });
       // A record counts as one drop however many of its paths can't be placed (Qodo PR6 #5).
-      let recordDropped = unseenDrop || unreadDrop;
+      const record = { li, dropped: unseenDrop || unreadDrop };
       edits.forEach((e, i) => {
-        const eventId = sha256Hex(`${TOOL}:${key}:${uuid}:${i}`).slice(0, 16);
         const abs = onDisk(e.filePath);
-        const path = isAbs(abs) ? relativise(abs, roots, knownPaths) : null;
-        if (!path) {
-          if (inCwd(abs) && !recordDropped) {
-            recordDropped = true;
-            drop(li);
-          }
-          return;
-        }
-        if (seen.has(eventId)) return;
-        seen.add(eventId);
-        s.files.add(path);
-        s.linesAdded += e.added.length;
-        s.linesRemoved += e.removed;
-        out.events.push({ eventId, sessionKey: key, ts, path, hashes: hashLines(e.added, hash), added: e.added.length, removed: e.removed });
+        // Roots only grow, and only under live roots, so an edit outside the repo's paths now stays outside.
+        if (!inCwd(abs)) return;
+        placing.push({ record, eventId: sha256Hex(`${TOOL}:${key}:${uuid}:${i}`).slice(0, 16), abs, s, ts, hashes: hashLines(e.added, hash),
+          added: e.added.length, removed: e.removed });
       });
+    }
+    for (const p of placing) {
+      const path = isAbs(p.abs) ? relativise(p.abs, roots, knownPaths, exists) : null;
+      if (!path) {
+        if (inCwd(p.abs) && !p.record.dropped) {
+          p.record.dropped = true;
+          drop(p.record.li);
+        }
+        continue;
+      }
+      if (seen.has(p.eventId)) continue;
+      seen.add(p.eventId);
+      p.s.files.add(path);
+      p.s.linesAdded += p.added;
+      p.s.linesRemoved += p.removed;
+      out.events.push({ eventId: p.eventId, sessionKey: p.s.key, ts: p.ts, path, hashes: p.hashes, added: p.added, removed: p.removed });
     }
     // A git call with no result (a crash, a truncated log) may have committed any time until the
     // file was last written.
