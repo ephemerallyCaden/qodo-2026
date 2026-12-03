@@ -133,6 +133,7 @@ describe('the side card\'s width handle (follow-up D)', () => {
     (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) => (id === 'panel' ? panel : id === 'mission' ? mission : null);
     const { h } = await handle();
     expect(h.style['left']).toBe('826px'); // on the review card
+    expect(rootStyle.get('--side-card-w'), 'the connections panel docks beside this width').toBe('440px');
     // a mission opens for the first time: its card is made now and stands in the review card's place, wider (code open)
     mission = new FakeEl('aside');
     mission.rect = { left: 632, top: 56, right: 1272, bottom: 600, width: 640, height: 544 };
@@ -144,6 +145,7 @@ describe('the side card\'s width handle (follow-up D)', () => {
     resized(mission);
     expect(h.style['left']).toBe('370px');
     expect(h.attrs['aria-valuenow']).toBe('896');
+    expect(rootStyle.get('--side-card-w')).toBe('896px');
     // the mission ends: the review card is back, and so is the handle on it
     mission.hidden = true;
     panel.rect = { left: 832, top: 56, right: 1272, bottom: 600, width: 440, height: 544 };

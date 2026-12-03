@@ -32,3 +32,10 @@ describe('card.css with code open', () => {
     expect(rule).toContain('overflow-wrap: normal');
   });
 });
+
+describe('the connections panel beside the side card', () => {
+  const css = readFileSync(join(import.meta.dirname, '../../web/src/style.css'), 'utf8').replace(/\s+/g, ' ');
+  it('leaves the side card\'s drawn width and a gap, whatever the card\'s width (#440: it overlapped the 440 px card)', () => {
+    expect(css).toMatch(/#connections \{[^}]*width: min\(96ch, calc\(100vw - var\(--side-card-w, min\(64ch, 42vw\)\) - 32px\)\);/);
+  });
+});
