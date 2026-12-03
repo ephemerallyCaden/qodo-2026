@@ -2,7 +2,8 @@
 // bracket round the planet in the UI's ink, and a tooltip with its name, files, fog and health that ends with what
 // a click does; leaving the canvas clears all three, and the frame is exactly what it was before the hover. Drives
 // the built view (dist/web) against a real `startServer` on a temp repo, as review.spec.ts does, under reduced
-// motion so the frame holds still and only the hover changes the pixels.
+// motion so the frame holds still and only the hover changes the pixels. The review panel starts closed (map chrome C,
+// #440), so neither test waits on it or opens it.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -65,22 +66,31 @@ const tip = (page: Page) => page.evaluate(() => {
 });
 
 test.use({ viewport: { width: W, height: H } });
+// fail fast: a stale premise (a panel that never opens) shouldn't cost two 2-minute timeouts a run
+test.setTimeout(60_000);
+
+/** The map has loaded: the screen-reader summary names its planets (live.ts summarise, after the first layout). */
+const mapLoaded = (page: Page) => expect.poll(() => page.$eval('#summary', (s) => s.textContent ?? ''), { timeout: 20_000 }).toMatch(/\bplanets?\b/);
+/** A world point's position in the viewport at frame 0 from the start pose (no crew or debris: Home is the layout's own). */
+const screenAt = (model: ReturnType<typeof systemModel>, c: [number, number, number]) => {
+  const at = project(startPose(model), c)!;
+  return { x: ((at.x + 1) / 2) * W, y: ((1 - at.y) / 2) * H };
+};
+/** The points where the view canvas itself gets the pointer (the label canvas lets it through; the HUD and panels don't). */
+const onCanvas = async <T extends { x: number; y: number }>(page: Page, pts: T[]): Promise<T[]> => {
+  const hits = await page.evaluate((ps) => ps.map((p) => document.elementFromPoint(p.x, p.y)?.id === 'view'), pts.map(({ x, y }) => ({ x, y })));
+  return pts.filter((_, i) => hits[i]);
+};
 
 test('hovering a planet shows the pointer, a bracket round it and its tooltip; leaving clears them', async ({ page }) => {
   const { server, layout } = await fixture();
   await page.emulateMedia({ reducedMotion: 'reduce' }); // frame 0 holds: only the hover changes the pixels
   await page.goto(server.url);
-  await page.waitForSelector('#panel:not([hidden]) li button');
-  await page.click('#panel button[data-key="dismiss"]');
-  // a planet clear of the review panel, where the canvas gets the pointer: its centre at frame 0 from the start pose
+  await mapLoaded(page); // map chrome C (#440): the review panel starts closed, so the map itself is the ready signal
+  // a planet the canvas gets the pointer at (no HUD, chip or panel over it): its centre at frame 0 from the start pose
   const model = systemModel(layout);
-  const pose = startPose(model);
-  const panel = await page.$eval('#panel', (p) => { const r = p.getBoundingClientRect(); return { x: r.x, y: r.y, r: r.right, b: r.bottom }; });
-  const spots = model.planets.map((p) => {
-    const at = project(pose, planetCentre(p, 0))!;
-    return { path: p.path, x: ((at.x + 1) / 2) * W, y: ((1 - at.y) / 2) * H };
-  }).filter((s) => !(s.x >= panel.x && s.x <= panel.r && s.y >= panel.y && s.y <= panel.b));
-  expect(spots.length).toBeGreaterThan(0);
+  const spots = await onCanvas(page, model.planets.map((p) => ({ path: p.path, ...screenAt(model, planetCentre(p, 0)) })));
+  expect(spots.length, 'a planet the canvas gets the pointer at').toBeGreaterThan(0);
   const spot = spots[0]!;
   const box = { x: Math.max(0, Math.round(spot.x - 120)), y: Math.max(0, Math.round(spot.y - 120)), width: 240, height: 240 };
   await page.mouse.move(2, H - 2); // on the canvas, over empty space
@@ -90,7 +100,7 @@ test('hovering a planet shows the pointer, a bracket round it and its tooltip; l
   const before = await shot(page, box);
 
   await page.mouse.move(spot.x, spot.y, { steps: 4 });
-  await expect.poll(() => cursor(page)).toBe('pointer');
+  await expect.poll(() => cursor(page), { timeout: 10_000 }).toBe('pointer');
   const text = await tip(page);
   expect(text).toContain(spot.path);
   expect(text).toMatch(/\d+ files?/);
@@ -115,7 +125,7 @@ test('hovering a planet shows the pointer, a bracket round it and its tooltip; l
 
   // leaving the canvas clears the cursor, the tooltip and the bracket: the frame is the one before
   await page.dispatchEvent('#view', 'pointerleave'); // the pointer left the canvas (onto a panel, or off the page)
-  await expect.poll(() => tip(page)).toBeNull();
+  await expect.poll(() => tip(page), { timeout: 10_000 }).toBeNull();
   expect(await cursor(page)).not.toBe('pointer');
   await page.waitForTimeout(300);
   const after = await shot(page, box);
@@ -126,11 +136,16 @@ test('a drag gives no hover, and touch never does', async ({ page }) => {
   const { server, layout } = await fixture();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(server.url);
-  await page.waitForSelector('#panel:not([hidden]) li button');
-  await page.click('#panel button[data-key="dismiss"]');
+  await mapLoaded(page);
   const model = systemModel(layout);
-  const at = project(startPose(model), planetCentre(model.planets[0]!, 0))!;
-  const x = ((at.x + 1) / 2) * W, y = ((1 - at.y) / 2) * H;
+  const [spot] = await onCanvas(page, model.planets.map((p) => screenAt(model, planetCentre(p, 0))));
+  expect(spot, 'a planet the canvas gets the pointer at').toBeDefined();
+  const { x, y } = spot!;
+  // the same point hovers with a mouse and no button: so the two misses below are the drag's and touch's own
+  await page.dispatchEvent('#view', 'pointermove', { pointerType: 'mouse', clientX: x, clientY: y, buttons: 0, isPrimary: true });
+  await expect.poll(() => tip(page), { timeout: 10_000 }).not.toBeNull();
+  await page.dispatchEvent('#view', 'pointerleave');
+  await expect.poll(() => tip(page), { timeout: 10_000 }).toBeNull();
   await page.dispatchEvent('#view', 'pointermove', { pointerType: 'touch', clientX: x, clientY: y, buttons: 0, isPrimary: true });
   await page.waitForTimeout(300);
   expect(await tip(page)).toBeNull();
