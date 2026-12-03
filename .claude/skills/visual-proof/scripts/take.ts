@@ -364,10 +364,11 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   if (!log.stills.length) ctx.fail('it marked no still');
   await settle();
   await Promise.all(bodies);
-  // The privacy scan reads this log: only once it holds every byte the view was handed (Qodo ae7bfb49, #341)
-  const drained = await page.evaluate(() => window.__vpDrainEvents ? window.__vpDrainEvents(5000) : { ok: false, handed: -1, logged: -1 });
-  if (!drained.ok) throw new Stop('privacy', `the event stream's log holds ${drained.logged} of the ${drained.handed} bytes the view was handed, so the privacy scan can't read them all; nothing was composed or kept from this run`);
-  log.events = (await page.evaluate(() => window.__vpEvents ?? [])).join('');
+  // The privacy scan reads this log: only once it holds every byte the view was handed, which stops growing
+  // first, and read in the same call (Qodo ae7bfb49, #341; 49072407)
+  const events = await page.evaluate(() => window.__vpCloseEvents ? window.__vpCloseEvents(5000) : { ok: false, handed: -1, logged: -1, text: '' });
+  if (!events.ok) throw new Stop('privacy', `the event stream's log holds ${events.logged} of the ${events.handed} bytes the view was handed, so the privacy scan can't read them all; nothing was composed or kept from this run`);
+  log.events = events.text;
   log.served.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.body < b.body ? -1 : a.body > b.body ? 1 : 0));
   log.assets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.status - b.status || (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0)));
   return log;
