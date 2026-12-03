@@ -7,7 +7,7 @@ import { canonicalJson } from '../core/canonical-json.js';
 import type { ChartResult } from '../core/contract/api.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
 import type { ChartAction, ChartUnknownHead, FogView, QuizPass } from '../core/contract/fog.js';
-import { isSessionEntry } from '../core/drone-detail-check.js';
+import { sessionsDamaged } from '../core/drone-detail-check.js';
 import { droneDetail, droneView } from '../core/drones.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import {
@@ -364,7 +364,8 @@ export async function readDrones(repoDir: string): Promise<DroneView> {
   const { base } = await openFogSource(repoDir);
   // isSnapshot checks only what fog reads; sessions are the drone view's input, each one an object
   // (a null entry is damaged state, not an internal error; Qodo PR #167 af483acc).
-  if (!Array.isArray(base.snapshot.sessions) || !base.snapshot.sessions.every(isSessionEntry)) throw new CommetError(DAMAGED_SESSIONS, EXIT.state);
+  // Every session as the view checks it, and each key once: a damaged one is damaged state, never a 200 the view refuses (#342).
+  if (sessionsDamaged(base.snapshot.sessions)) throw new CommetError(DAMAGED_SESSIONS, EXIT.state);
   return droneView(base.snapshot, base.home);
 }
 

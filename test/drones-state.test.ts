@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXIT } from '../src/core/errors.js';
 import { fileIdOf, homes } from '../src/core/fog/index.js';
-import type { SnapshotV02 } from '../src/core/snapshot/types.js';
+import type { Session, SnapshotV02 } from '../src/core/snapshot/types.js';
 import { writeAtomic } from '../src/state/io.js';
 import { DETAIL_BUCKETS } from '../src/core/contract/drones.js';
 import { sessionKey } from '../src/core/hash.js';
@@ -82,6 +82,31 @@ describe('readDroneDetail on a scanned repo (#148)', () => {
     const damaged = { exitCode: EXIT.state, message: expect.stringMatching(/damaged.*run `commet scan`/) };
     await expect(readDroneDetail(r.repo.dir, { key: sessionKey('claude-code', SID), at: snap.repo.head })).rejects.toMatchObject(damaged);
     await expect(readDrones(r.repo.dir)).rejects.toMatchObject(damaged);
+  });
+
+  it('a session the view would refuse, or two with one key, is a state error for the list and the detail, never a 200 (#342, Qodo 9258014d, 893fe401)', async () => {
+    const r = setup();
+    expect((await r.run('scan', '--no-root')).code).toBe(0);
+    const file = join(r.state, 'snapshot.json');
+    const good = readFileSync(file, 'utf8');
+    const key = sessionKey('claude-code', SID);
+    const damaged = { exitCode: EXIT.state, message: expect.stringMatching(/damaged.*run `commet scan`/) };
+    const cases: [string, (snap: SnapshotV02) => void][] = [
+      ['no seed', (snap) => { delete (snap.sessions[0] as Partial<Session>).seed; }],
+      ['no tool', (snap) => { delete (snap.sessions[0] as Partial<Session>).tool; }],
+      ['a bad kind', (snap) => { (snap.sessions[0] as unknown as Record<string, unknown>)['kind'] = 'robot'; }],
+      ['an untimed end', (snap) => { snap.sessions[0]!.endedAt = 'yesterday'; }],
+      ['two sessions with one key', (snap) => { snap.sessions.push({ ...snap.sessions.find((x) => x.key === key)! }); }],
+    ];
+    for (const [name, damage] of cases) {
+      const snap = JSON.parse(good) as SnapshotV02;
+      damage(snap);
+      writeAtomic(file, JSON.stringify(snap));
+      await expect(readDrones(r.repo.dir), name).rejects.toMatchObject(damaged);
+      await expect(readDroneDetail(r.repo.dir, { key, at: snap.repo.head }), name).rejects.toMatchObject(damaged);
+    }
+    writeAtomic(file, good);
+    expect((await readDrones(r.repo.dir)).sessions).toHaveLength(2);
   });
 
   it('a snapshot without sessions is a state error, as for the drone list', async () => {

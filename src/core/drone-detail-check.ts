@@ -57,6 +57,48 @@ function bucketProblems(buckets: unknown, total: number | null, name: string, er
 /** A snapshot sessions[] entry that can be read at all: an object with a string key (af483acc). */
 export const isSessionEntry = (x: unknown): boolean => isObj(x) && typeof x['key'] === 'string';
 
+const MAX_TEXT = 200;
+
+/**
+ * What a snapshot session must hold for GET /api/drones to serve it (#342): the fields the drone view copies,
+ * held to the rules the view's own check (web/src/drones/check.ts `checkSession`) applies to what it is sent,
+ * so the server never serves a session the view refuses. Optional texts may be absent (sent as null).
+ */
+export function droneSessionProblems(s: unknown): string[] {
+  if (!isObj(s)) return ['the session must be an object'];
+  const errors: string[] = [];
+  const text = (f: string, optional: boolean) => {
+    const x = s[f];
+    if (optional && (x === undefined || x === null)) return;
+    if (typeof x !== 'string' || x.length === 0 || x.length > MAX_TEXT) errors.push(`${f} must be a non-empty string of at most ${MAX_TEXT} characters`);
+  };
+  const key = s['key'];
+  if (typeof key !== 'string' || !KEY.test(key) || key.length > MAX_TEXT) errors.push('key must be a session key (s_…)');
+  const seed = s['seed'];
+  if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) errors.push('seed must be a uint32');
+  text('tool', false);
+  if (s['kind'] !== 'main' && s['kind'] !== 'subagent') errors.push('kind must be main or subagent');
+  const parent = s['parentKey'];
+  if (parent !== undefined && parent !== null && (typeof parent !== 'string' || !KEY.test(parent))) errors.push('parentKey must be a session key');
+  text('agentType', true);
+  for (const f of ['startedAt', 'endedAt']) if (timeOf(s[f]) === null) errors.push(`${f} must be a UTC time`);
+  text('branch', true);
+  text('model', true);
+  if (typeof s['inferred'] !== 'boolean') errors.push('inferred must be a boolean');
+  return errors;
+}
+
+/** Whether a snapshot's sessions can be served at all: an array of sessions the view takes, each key once (#342). */
+export function sessionsDamaged(sessions: unknown): boolean {
+  if (!Array.isArray(sessions)) return true;
+  const keys = new Set<unknown>();
+  for (const s of sessions) {
+    if (droneSessionProblems(s).length > 0) return true;
+    keys.add((s as Obj)['key']);
+  }
+  return keys.size !== sessions.length;
+}
+
 /**
  * What a snapshot record's #148 fields must hold before a detail is built from it: `'old'` when none is
  * there (scanned before #148), else the problems, [] when there are none. These are the scanner's own

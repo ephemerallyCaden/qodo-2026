@@ -4,7 +4,7 @@
 // unplaced (null), never guessed. droneDetail(snapshot, key) (#148) gives one session's own detail.
 import { byCodepoint } from './canonical-json.js';
 import type { DroneDetail, DroneDetailFile, DroneSession, DroneView } from './contract/drones.js';
-import { droneDetailProblems, isSessionEntry, sessionDetailProblems } from './drone-detail-check.js';
+import { droneDetailProblems, sessionDetailProblems, sessionsDamaged } from './drone-detail-check.js';
 import type { DirId, FileId, Session, SessionKey, SnapshotV02 } from './snapshot/types.js';
 
 type Home = DroneSession['home'];
@@ -92,8 +92,8 @@ export function byFolderThenName(a: string, b: string): number {
  * counts can't be read, so the caller reports damaged state instead of serving a bad detail.
  */
 export function droneDetail(snapshot: Pick<SnapshotV02, 'repo' | 'files' | 'sessions'>, key: SessionKey): DroneDetail | 'damaged' | null {
-  // An entry that isn't a session object means the file is damaged, whichever key is asked (af483acc).
-  if (!snapshot.sessions.every(isSessionEntry)) return 'damaged';
+  // An entry the drone list can't serve, or a key held twice, means the file is damaged, whichever key is asked (af483acc, #342).
+  if (sessionsDamaged(snapshot.sessions)) return 'damaged';
   const s = snapshot.sessions.find((x) => x.key === key);
   if (!s || (s.inferred as boolean)) return null;
   const base = { ok: true, schemaVersion: 'drone-detail.1', head: snapshot.repo.head, key: s.key, startedAt: s.startedAt, endedAt: s.endedAt } as const;
