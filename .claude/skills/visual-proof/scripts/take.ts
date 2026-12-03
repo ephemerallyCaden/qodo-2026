@@ -18,6 +18,7 @@ import { Stop } from './rules.js';
 import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
 import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
+import { installEventTee } from './events.js';
 import { opened } from './lifetime.js';
 import { partDrones, readersOf, readServed } from './served.js';
 
@@ -25,11 +26,11 @@ import { partDrones, readersOf, readServed } from './served.js';
 const MAX_TICK_MS = 100;
 
 declare global {
-  interface Window { __vpStep?: (ts: number) => number; __vpEvents?: string[]; __vpKept?: Uint8ClampedArray; __vpHideDrones?: boolean; __vpHideFog?: boolean }
+  interface Window { __vpStep?: (ts: number) => number; __vpKept?: Uint8ClampedArray; __vpHideDrones?: boolean; __vpHideFog?: boolean }
 }
 
 /**
- * Installed before the view's own script: the stepped clock, the event-stream tee, a seam that skips
+ * Installed before the view's own script, after the event-stream tee (events.ts): the stepped clock, a seam that skips
  * the draws of any WebGL program whose shaders hold `mark` while `__vpHideDrones` is set (measureDrones),
  * and one that draws with every program's `fogOn` uniform at 0 while `__vpHideFog` is set (measureFog).
  */
@@ -39,19 +40,6 @@ function instrument({ mark, fogOn }: { mark: string; fogOn: string }): void {
   window.requestAnimationFrame = (cb) => { const h = ++id; q.set(h, cb); return h; };
   window.cancelAnimationFrame = (h) => { q.delete(h); };
   window.__vpStep = (ts) => { const cbs = [...q.values()]; q.clear(); for (const cb of cbs) cb(ts); return cbs.length; };
-  window.__vpEvents = [];
-  const f = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const res = await f(input, init);
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.includes('/api/events') || !res.body) return res;
-    const [mine, theirs] = res.body.tee();
-    void (async () => {
-      const r = mine.getReader(), dec = new TextDecoder();
-      for (;;) { const { done, value } = await r.read().catch(() => ({ done: true, value: undefined })); if (done) return; window.__vpEvents!.push(dec.decode(value, { stream: true })); }
-    })();
-    return new Response(theirs, { status: res.status, statusText: res.statusText, headers: res.headers });
-  };
   window.__vpHideDrones = false;
   const gl = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   const source = new WeakMap<object, string>(), marked = new WeakSet<object>();
@@ -376,14 +364,20 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   if (!log.stills.length) ctx.fail('it marked no still');
   await settle();
   await Promise.all(bodies);
+  // The privacy scan reads this log: only once it holds every byte the view was handed (Qodo ae7bfb49, #341)
+  const drained = await page.evaluate(() => window.__vpDrainEvents ? window.__vpDrainEvents(5000) : { ok: false, handed: -1, logged: -1 });
+  if (!drained.ok) throw new Stop('privacy', `the event stream's log holds ${drained.logged} of the ${drained.handed} bytes the view was handed, so the privacy scan can't read them all; nothing was composed or kept from this run`);
   log.events = (await page.evaluate(() => window.__vpEvents ?? [])).join('');
   log.served.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.body < b.body ? -1 : a.body > b.body ? 1 : 0));
   log.assets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.status - b.status || (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0)));
   return log;
 }
 
-/** Adds the stepped clock and the event tee to every page of a context, before the view's script runs. */
-export const instrumentPage = async (page: Page): Promise<void> => { await page.addInitScript(instrument, { mark: DRONE_MARK, fogOn: FOG_ON }); };
+/** Adds the event tee, then the stepped clock and the seams, to every page of a context, before the view's script runs. */
+export const instrumentPage = async (page: Page): Promise<void> => {
+  await page.addInitScript(installEventTee);
+  await page.addInitScript(instrument, { mark: DRONE_MARK, fogOn: FOG_ON });
+};
 
 export interface TakeConfig {
   /** The built tree (its dist/ serves this take). */
