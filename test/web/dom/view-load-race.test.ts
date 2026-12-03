@@ -27,7 +27,7 @@ vi.mock('../../../web/src/render/pixel.js', () => ({
       info: { programs: [] },
       compileAsync: () => (gl.gates ? new Promise<void>((r) => gl.gates!.push(r)) : Promise.resolve()),
     };
-    takeShaderErrors() { return []; }
+    shaderErrorsOf() { return []; }
     compileOverlay() {}
   },
 }));

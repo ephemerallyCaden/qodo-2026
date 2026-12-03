@@ -35,7 +35,7 @@ vi.mock('../../../web/src/render/pixel.js', () => ({
     scale = 4;
     canvas = { width: 1280, height: 720, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
     renderer = { info: { programs: [] }, compileAsync: () => (gl.gates ? new Promise<void>((r) => gl.gates!.push(r)) : Promise.resolve()) };
-    takeShaderErrors() { return []; }
+    shaderErrorsOf() { return []; }
     compileOverlay() {}
   },
 }));

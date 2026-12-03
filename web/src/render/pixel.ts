@@ -17,8 +17,12 @@ export class PixelPass {
   width: number = frameWidth(PIXEL_HEIGHT.default);
   height: number = PIXEL_HEIGHT.default;
   scale = 1;
-  /** Compile or link failures since the last takeShaderErrors(). */
-  private shaderErrors: string[] = [];
+  /**
+   * Compile or link failures, by the GL program that failed (#412 Qodo 325bf734): two compiles in flight at once
+   * each read only their own programs' (shaderErrorsOf). Kept while three keeps the program, so a later compile that
+   * reuses a failed program from three's cache still hears of it.
+   */
+  private readonly shaderErrors = new Map<unknown, string>();
   /** #211: the constellation overlay, a nearest-sampled texture the size of the internal target, drawn over the scene into it. */
   private readonly overlayScene = new THREE.Scene();
   private readonly overlayMat: THREE.ShaderMaterial;
@@ -34,7 +38,7 @@ export class PixelPass {
     this.renderer.debug.checkShaderErrors = true;
     this.renderer.debug.onShaderError = (gl, program, vs, fs) => {
       const log = [gl.getProgramInfoLog(program), gl.getShaderInfoLog(vs), gl.getShaderInfoLog(fs)].filter(Boolean).join(' ').trim();
-      this.shaderErrors.push(log.slice(0, 300) || 'a shader program failed to link');
+      this.shaderErrors.set(program, log.slice(0, 300) || 'a shader program failed to link');
     };
     this.renderer.setClearColor(color(palette.world.space), 1);
     this.target = this.makeTarget(this.width, this.height);
@@ -101,11 +105,24 @@ export class PixelPass {
     return { drawCalls: r.info.render.calls, triangles: r.info.render.triangles, width: this.width, height: this.height };
   }
 
-  /** The shader failures since the last call, then clears them. */
-  takeShaderErrors(): string[] {
-    const out = this.shaderErrors;
-    this.shaderErrors = [];
-    return out;
+  /**
+   * The shader failures of the programs `roots` draw with (and the constellation overlay's, with `overlay`), never
+   * another object's. A failure is forgotten once three releases its program.
+   */
+  shaderErrorsOf(roots: readonly THREE.Object3D[], overlay = false): string[] {
+    const live = new Set((this.renderer.info.programs ?? []).map((p) => p.program));
+    for (const p of [...this.shaderErrors.keys()]) if (!live.has(p)) this.shaderErrors.delete(p);
+    const used = new Set<unknown>();
+    for (const root of overlay ? [...roots, this.overlayScene] : roots) {
+      root.traverse((o) => {
+        const m = (o as Partial<THREE.Mesh>).material;
+        for (const mat of Array.isArray(m) ? m : m ? [m] : []) {
+          const p = (this.renderer.properties.get(mat) as { currentProgram?: { program: unknown } }).currentProgram?.program;
+          if (p !== undefined) used.add(p);
+        }
+      });
+    }
+    return [...this.shaderErrors].flatMap(([p, log]) => (used.has(p) ? [log] : []));
   }
 
   /** The internal target's RGBA bytes, row 0 at the top. */

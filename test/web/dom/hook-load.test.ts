@@ -5,7 +5,7 @@
 // renderFrame draws the new layout through the old pose, motion and focus, with neither input's crew. Acceptance
 // (#177): a failed drone load leaves the hook's rendered state entirely as it was (layout, input, pose).
 // The real view and hook over a fake renderer: a compile this test picks reports a shader error, as
-// PixelPass.takeShaderErrors does after a GLSL failure. Fails on session/week1 5ef4ddf (debug/drone-races).
+// PixelPass.shaderErrorsOf does for a program whose GLSL failed. Fails on session/week1 5ef4ddf (debug/drone-races).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RenderInput } from '../../../src/core/contract/api.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
@@ -23,7 +23,8 @@ const gl = vi.hoisted(() => ({
   /** Compiles, numbered as `failAt`, that wait until the test releases them (#371: overlapping loads). */
   holdAt: new Set<number>(),
   held: new Map<number, () => void>(),
-  errors: [] as string[],
+  /** Each failure with the object whose compile reported it, as three ties a link error to its program (#412). */
+  errors: [] as { root: unknown; log: string }[],
 }));
 
 vi.mock('../../../web/src/render/pixel.js', () => ({
@@ -33,14 +34,14 @@ vi.mock('../../../web/src/render/pixel.js', () => ({
     canvas = { width: 1280, height: 720, style: { width: '1280px', height: '720px' }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
     renderer = {
       info: { programs: [] },
-      compileAsync: () => {
+      compileAsync: (root: unknown) => {
         const n = ++gl.compiles;
         const done = gl.holdAt.has(n) ? new Promise<void>((r) => gl.held.set(n, r)) : Promise.resolve();
         // the error is reported when the compile finishes, as three's check after compileAsync finds it
-        return done.then(() => { if (gl.failAt === n) gl.errors.push('ERROR: 0:1: fake compile error'); });
+        return done.then(() => { if (gl.failAt === n) gl.errors.push({ root, log: 'ERROR: 0:1: fake compile error' }); });
       },
     };
-    takeShaderErrors() { const e = gl.errors; gl.errors = []; return e; }
+    shaderErrorsOf(roots: readonly unknown[]) { return gl.errors.filter((x) => roots.includes(x.root)).map((x) => x.log); }
     compileOverlay() {}
     resize(h: number) { this.height = h; }
     pixels() { return { width: 320, height: this.height, data: new Uint8Array(0) }; }
@@ -291,6 +292,28 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     await expect(older).rejects.toThrow(/overtaken/);
     await hook.renderFrame(7);
     expect(drawn.at(-1)).toEqual(want);
+  });
+
+  it('a newer load\'s shader failure reported before an overtaken load resumes is still the newer load\'s (#412 Qodo 325bf734)', async () => {
+    const { hook, drawn, before } = await loaded();
+    gl.compiles = 0;
+    gl.failAt = 2;
+    gl.holdAt = new Set([1, 2]); // 1 the overtaken load's scene; 2 NEWER's scene, which fails
+    const older = hook.load({ ...SECOND, drones: null });
+    older.catch(() => {});
+    await settle();
+    const newer = hook.load(NEWER);
+    newer.catch(() => {});
+    await settle();
+    expect([...gl.held.keys()].sort()).toEqual([1, 2]);
+    // Both compiles end at once: NEWER's failure is reported first, then the overtaken load resumes before NEWER does.
+    gl.held.get(1)!();
+    gl.held.get(2)!();
+    gl.held.clear();
+    await expect(newer, "NEWER's own shader failed: it must say so, not draw it").rejects.toThrow(/could not compile its shaders/);
+    await expect(older).rejects.toThrow(/overtaken/);
+    await hook.renderFrame(7);
+    expect(drawn.at(-1), "NEWER's broken scene never drawn: FIRST's frame, its rollback").toEqual(before);
   });
 
   it('a load overtaken in its last steps (by a load its viewport callback starts) never becomes the one to roll back to (#412 Qodo abccd4e8)', async () => {
