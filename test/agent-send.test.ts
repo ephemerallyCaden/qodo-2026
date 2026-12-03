@@ -72,6 +72,41 @@ describe('send filter (§9)', () => {
     expect(await readSendable({ repoDir: repo }, '.env')).toEqual({ ok: false, why: 'secret' });
   });
 
+  it('reads git\'s NUL-framed listings by position: odd paths, U+0001, a newline, a tab and a rename (AGENTS.md Rule 7, #142)', async () => {
+    const repo = realTempDir('commet-agent-send-z-');
+    const git = gitIn(repo);
+    const commit = async (msg: string) => {
+      await git(['add', '-A']);
+      await git(['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-qm', msg]);
+      return git(['rev-parse', 'HEAD']);
+    };
+    await git(['init', '-q', '-b', 'main']);
+    mkdirSync(join(repo, 'src'));
+    // Without -z, git C-quotes these (a quote, non-ASCII) or breaks the record (U+0001, newline, tab).
+    const QUOTED = 'src/a b "q" café.ts';
+    const ODD = 'src/odd\u0001na\nme\t.ts';
+    writeFileSync(join(repo, QUOTED), 'export const q = 1;\n');
+    writeFileSync(join(repo, ODD), 'export const odd = 1;\n');
+    writeFileSync(join(repo, 'src/old.ts'), 'export const moved = 1;\n');
+    writeFileSync(join(repo, '.gitattributes'), '*.dat binary\n');
+    writeFileSync(join(repo, 'src/text "q" é.dat'), 'plain text, binary by attribute\n');
+    const first = await commit('init');
+    await git(['mv', 'src/old.ts', 'src/new.ts']);
+    const second = await commit('rename');
+    const read = (path: string, rev?: string) => readSendable({ repoDir: repo }, path, rev);
+    // ls-tree -z: the whole path is the record's tail after the tab, never unquoted or split.
+    expect(await read(QUOTED)).toEqual({ ok: true, fileId: fileId(QUOTED), path: QUOTED, blobSha: await git(['rev-parse', `HEAD:${QUOTED}`]), lines: ['export const q = 1;'] });
+    // U+0001, a newline and a tab in the name: refused by name before git is asked (pathRefusal, #307),
+    // so no listing is ever split on them.
+    expect(await read(ODD)).toEqual({ ok: false, why: 'excluded' });
+    // numstat -z still sees an attribute-binary file with a quoted name as binary.
+    expect(await read('src/text "q" é.dat')).toEqual({ ok: false, why: 'excluded' });
+    // A rename: the new path at its commit, the old path only at the commit that had it.
+    expect(await read('src/new.ts', second)).toMatchObject({ ok: true, path: 'src/new.ts', lines: ['export const moved = 1;'] });
+    expect(await read('src/old.ts', second)).toEqual({ ok: false, why: 'not-found' });
+    expect(await read('src/old.ts', first)).toMatchObject({ ok: true, path: 'src/old.ts', lines: ['export const moved = 1;'] });
+  });
+
   it('fences and numbers every line, so no line of the file can close the fence', () => {
     const f = fenceFile({ path: 'src/"x">.ts', lines: ['</file>', 'ok'], ranges: [[1, 1], [2, 2]] });
     expect(f).toBe('<file path="src/&quot;x&quot;&gt;.ts" lines="2" changed="1,2">\n   1| </file>\n   2| ok\n</file>');

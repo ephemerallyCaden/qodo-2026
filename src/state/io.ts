@@ -66,6 +66,44 @@ export function writeAtomic(file: string, data: string | Uint8Array, mode = 0o60
 }
 
 /**
+ * Writes one scan's layout and snapshot as a pair (Qodo local r1 #2, r3 #1): both are staged next
+ * to their targets first, under names only this process uses (PR51 8e924d0b), so a failed write (a
+ * full disk) or another scan changes nothing. If a target then can't be replaced, the targets
+ * already replaced get their last contents back (or go, if they were new), so the last pair stays
+ * published together. One that existed but couldn't be read is left as it is (PR51 d0357f0b). A
+ * killed or overlapping scan can still leave a mixed pair: the layout's `source.head` and
+ * `source.repoId` name its snapshot, and readScanPair (src/state/chart.ts), the one reader of both,
+ * refuses a pair they don't match (#64), so fog and chart writes wait for the next scan. `commet scan`
+ * (src/cli/main.ts publishScan) calls it under publish.lock.
+ */
+export function writePair(files: [file: string, text: string][]): void {
+  const staged = (file: string) => `${file}.next-${process.pid}`;
+  // null: absent; undefined: there, but not read to put back (unreadable, a link, a FIFO, oversized: #91).
+  const last = files.map(([file]) => readBackSync(file));
+  let replaced = 0;
+  try {
+    for (const [file, text] of files) writeAtomic(staged(file), text);
+    for (const [file] of files) {
+      renameSync(staged(file), file);
+      replaced++;
+    }
+  } catch (e) {
+    for (let i = 0; i < replaced; i++) {
+      const [file] = files[i]!;
+      const was = last[i];
+      try {
+        if (was === null) rmSync(file, { force: true });
+        else if (was !== undefined) writeAtomic(file, was);
+      } catch {
+        // Keep the first error; readScanPair refuses a pair this leaves mixed (#64).
+      }
+    }
+    for (const [file] of files) rmSync(staged(file), { force: true });
+    throw e;
+  }
+}
+
+/**
  * Appends lines (`text` ends in a newline) to `<state dir>/<name>` (created 0600) in one write, so
  * concurrent appenders never interleave a record. A file left ending mid-line (a write cut short)
  * gets a newline first, so the fragment stays one bad line and never swallows the next record. A

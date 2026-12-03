@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { installText, removeText } from '../src/hooks/claude-settings.js';
 import { placePath } from '../src/hooks/event.js';
-import { applyInstall, applyRemove, HOOK_MARK, hookScript, planInstall, planRemove } from '../src/hooks/git-hooks.js';
+import { applyInstall, applyRemove, HOOK_MARK, hookScript, planInstall, planRemove } from '../src/state/git-hooks.js';
 import { coalescedRefresh } from '../src/hooks/refresh.js';
 import { EVENTS_FILE, readEvents } from '../src/state/events.js';
 import { claim, tryLock, withLock } from '../src/state/lock.js';

@@ -2,7 +2,7 @@
 // (Claude Code's PostToolUse hook) and `hook refresh` (the git hooks). Install shows exactly what it
 // will write and where, and asks; without a terminal it writes only with --yes. Absolute paths (the
 // CLI's, the repo's) are written into the hooks but never printed: the plan shows placeholders.
-import { lstatSync, mkdirSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -11,13 +11,14 @@ import { installText, removeText, shownGroup } from '../hooks/claude-settings.js
 import { eventsFromPayload, placePath } from '../hooks/event.js';
 import {
   applyInstall, applyRemove, CHAINED, hookScript, hooksTarget, ownHooksDir, planInstall, planRemove, shellQuote, type HookStep, type RemoveStep,
-} from '../hooks/git-hooks.js';
+} from '../state/git-hooks.js';
 import { coalescedRefresh, refreshKey } from '../hooks/refresh.js';
 import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { repoIdOf, worktreePaths } from '../scan/repo.js';
 import { appendEvents, dropRecord } from '../state/events.js';
 import { tryLock } from '../state/lock.js';
-import { readChecked, stateDir, statId, writeAtomic } from '../state/io.js';
+import { readChecked, stateDir } from '../state/io.js';
+import { removeSettings, SETTINGS, writeSettings, type SettingsFile } from '../state/settings-local.js';
 import type { HookAnswer } from '../state/start.js';
 import { loadOrCreateKey } from '../state/key.js';
 import type { Io } from './main.js';
@@ -29,7 +30,6 @@ export const HOOK_USAGE = '       commet hook install [--yes] [--git-only | --cl
   + '               .claude/settings.local.json (records edit hashes to .git/commet/events.jsonl); it asks first,\n'
   + '               and without a terminal installs only with --yes (exit 7: not confirmed, nothing written)\n';
 
-const SETTINGS = '.claude/settings.local.json';
 /** Largest settings.local.json Commet edits. */
 const MAX_SETTINGS_BYTES = 1 << 20;
 /** Largest PostToolUse payload read; a bigger one (an edit to a huge file) is a counted drop. */
@@ -64,10 +64,6 @@ async function openRepo(cwd: string): Promise<Repo> {
   return { git, commonDir: realpathSync.native(common), top: top ? realpathSync.native(top) : null };
 }
 
-/** The settings file as it stands: its text (null when absent), or why Commet won't touch it. */
-/** `id`: the file's identity as read (`statId`; null when absent), checked again before every write or delete. */
-interface SettingsFile { file: string; dir: string; text: string | null; mode: number; ignored: boolean; id: string | null }
-
 async function readSettings(repo: Repo): Promise<SettingsFile | { refused: string }> {
   if (repo.top === null) return { refused: 'this repository has no work tree, so there is no .claude/settings.local.json' };
   const dir = join(repo.top, '.claude');
@@ -80,42 +76,11 @@ async function readSettings(repo: Repo): Promise<SettingsFile | { refused: strin
   if (read === 'link' || read === 'not-file') return { refused: `${SETTINGS} is not a regular file (or is a symlink); Commet won't write through it` };
   if (read === 'too-big') return { refused: `${SETTINGS} is larger than 1 MiB` };
   const git = gitRunner(repo.top);
-  if ((await tryGit(git, ['ls-files', '--error-unmatch', '--', SETTINGS])) !== null) {
+  if ((await tryGit(git, ['ls-files', '-z', '--error-unmatch', '--', SETTINGS])) !== null) {
     return { refused: `${SETTINGS} is committed to this repository; Commet only writes it while it stays local` };
   }
   const ignored = (await tryGit(git, ['check-ignore', '-q', '--', SETTINGS])) !== null;
   return { file, dir, text: read ? read.bytes.toString('utf8') : null, mode: read ? read.mode : 0o600, ignored, id: read ? read.id : null };
-}
-
-/**
- * Writes the settings file atomically, keeping its mode. readSettings refused anything at .claude
- * but a real folder; it's checked again here, just before the write, so a folder swapped for a
- * link since is refused rather than written through.
- */
-function writeSettings(settings: SettingsFile, text: string): void {
-  mkdirSync(settings.dir, { recursive: true, mode: 0o755 });
-  checkSettingsDir(settings);
-  checkSettingsUnchanged(settings);
-  writeAtomic(settings.file, text, settings.mode);
-}
-
-/**
- * The file must still be the one the plan read (AGENTS.md Rule 10, Qodo d868dbbe): its text was taken before
- * the plan's git checks, so an edit made since (or a file put in its place, or one made where there was
- * none) would be lost by a write or delete computed from that text. Checked right before each.
- */
-function checkSettingsUnchanged(settings: SettingsFile): void {
-  const st = lstatSync(settings.file, { bigint: true, throwIfNoEntry: false });
-  if ((st ? statId(st) : null) !== settings.id) {
-    throw new CommetError(`state error: ${SETTINGS} changed while Commet was planning; nothing was written to it. Run the command again`, EXIT.state);
-  }
-}
-
-/** .claude must still be the real folder planned, so nothing is written or deleted through a link swapped in since. */
-function checkSettingsDir(settings: SettingsFile): void {
-  if (!lstatSync(settings.dir).isDirectory() || realpathSync.native(settings.dir) !== settings.dir) {
-    throw new CommetError('state error: .claude changed (now a link); nothing was written to it', EXIT.state);
-  }
 }
 
 const indent = (text: string) => text.replace(/\n$/, '').split('\n').map((l) => `  | ${l}`).join('\n') + '\n';
@@ -437,14 +402,7 @@ async function planRemoveAll(repo: Repo, parts: Parts): Promise<RemovePlan> {
           : 'the file was reformatted since install, so it was rewritten with every other setting kept'}`);
         plan.apply.push(() => {
           if (before.text !== null) return writeSettings(settings, before.text);
-          checkSettingsDir(settings);
-          checkSettingsUnchanged(settings);
-          rmSync(settings.file);
-          try {
-            rmdirSync(settings.dir);
-          } catch {
-            // Other files live in .claude.
-          }
+          removeSettings(settings);
         });
       }
     }

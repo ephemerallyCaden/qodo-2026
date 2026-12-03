@@ -4,7 +4,7 @@
 import { renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { applyInstall, applyRemove, hookScript, planInstall, planRemove } from '../src/hooks/git-hooks.js';
+import { applyInstall, applyRemove, hookScript, planInstall, planRemove } from '../src/state/git-hooks.js';
 import { hookRepo, tempDir, tree } from './fixtures/hooks.js';
 
 vi.mock('node:fs', async (orig) => {

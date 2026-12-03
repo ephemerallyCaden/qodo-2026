@@ -1,7 +1,8 @@
 // Commet's git hooks (R7, design §8): post-commit and post-merge refresh the snapshot in the
 // background. An existing hook is chained, never replaced: it's renamed to `<hook>.commet-chained`
 // and run first, and its exit code is the hook's. `remove` renames it back, so its bytes and mode
-// come back exactly. Hooks are only written inside this repo's git dir (see hooksTarget).
+// come back exactly. Hooks are only written inside this repo's git dir (see hooksTarget). It writes
+// under git's dir, so it lives with the other state writers (AGENTS.md Rule 10).
 import { chmodSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';

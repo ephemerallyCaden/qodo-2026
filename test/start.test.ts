@@ -13,7 +13,7 @@ import { AI_QUESTION, NOT_ASKED, offerAi } from '../src/cli/start-ai.js';
 import { runStart } from '../src/cli/start.js';
 import type { AgentConsent, AgentStatus } from '../src/core/contract/agent.js';
 import { CommetError, EXIT } from '../src/core/errors.js';
-import { HOOK_MARK } from '../src/hooks/git-hooks.js';
+import { HOOK_MARK } from '../src/state/git-hooks.js';
 import { cli, scripted } from './fixtures/cli.js';
 import { fakeCli, git, hook, tree } from './fixtures/hooks.js';
 import { waitFor } from './fixtures/http.js';

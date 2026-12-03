@@ -2,10 +2,10 @@
 // commit, so refreshes coalesce per worktree: one scan runs at a time and requests made meanwhile
 // fold into one more scan after it, never a scan per commit. `commet open`'s own rescans (#95) go
 // through the same lock and request, so a hook's refresh and the open view's never scan side by side.
-import { lstatSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from '../core/hash.js';
-import { tryLock } from '../state/lock.js';
+import { clearRequest, markRequest, tryLock } from '../state/lock.js';
 
 /** A worktree's refresh key: its top level's real path, or the git common dir's in a bare repo. */
 export const refreshKey = (top: string | null, commonDir: string): string => sha256Hex(top ?? commonDir).slice(0, 12);
@@ -20,11 +20,7 @@ export const refreshKey = (top: string | null, commonDir: string): string => sha
 export async function coalescedRefresh(dir: string, key: string, scan: () => Promise<number>, more: () => boolean = () => true): Promise<number> {
   const lock = join(dir, `refresh-${key}.lock`);
   const pending = join(dir, `refresh-${key}.pending`);
-  try {
-    writeFileSync(pending, '', { flag: 'wx', mode: 0o600 });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
-  }
+  markRequest(pending);
   // One more round only when a request came in during the last scan, so this ends once commits stop.
   let code = 0;
   for (;;) {
@@ -32,7 +28,7 @@ export async function coalescedRefresh(dir: string, key: string, scan: () => Pro
     const release = tryLock(lock);
     if (!release) return code;
     try {
-      rmSync(pending, { force: true });
+      clearRequest(pending);
       code = await scan();
     } finally {
       release();
