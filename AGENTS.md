@@ -1,7 +1,7 @@
 # AGENTS.md: Commet house rules
 
 For every coding agent, reviewer and Qodo. Everyone follows Setup, Testing and PRs, then the rules for their work:
-- **Coding rules (1–3, 7–12):** changes to `src/**`, `test/**` or CI. Rule 12 also covers every doc that says what CI, lint or a test enforces.
+- **Coding rules (1–3, 7–15):** changes to `src/**`, `test/**` or CI. Rule 12 also covers every doc that says what CI, lint or a test enforces.
 - **Art rules (4–5):** anything that renders: renderer, shaders, mockups.
 - **Design rules (6):** anything that shapes what the user sees or how Commet motivates them.
 
@@ -211,18 +211,54 @@ Where it differs from the review loop above:
   - Bump the counter on any context change that invalidates in-flight work (a selection change, clearing or closing a view, a layout reload), not only on a new request.
   - A callback, such as an ok handler, re-checks that the context that started it is still showing.
   - Announce an outcome only if it was applied. A dropped or rejected result never reports success.
+  - **One operation, one version (#310).** An operation that pins a version (a commit, a scan head, a starting layout) reads everything that feeds its result at that version. Blob and file readers get the pinned commit, choices come from the stored layout, and related state comes from one snapshot read. A read that can't be pinned compares the live version after each `await` and aborts or retries when it moved. (Drill, debrief and quiz flows: PRs #288, #295, #300.)
 - **Why:** 51 findings in 28 PRs by 2026-12-02, counting the comments on #125 (its body lists the first 8). Its first 8, from #64, #75 and PR #93, are the cases below. Stale fog replaced newer fog. Old diffs reopened under a new planet after the selection changed. A write callback closed a newer diff. A layout load bypassed the apply path. Success was announced after a rejection.
 - **Checked by:** once #125's code lands, a deferred-promise race harness per stream that resolves requests out of order. Until then, review only: any `await` followed by a state write outside that stream's apply function.
 
-### Rule 12: Docs say only what's enforced
-*A doc line about what CI, lint or a test enforces matches the config, or says plainly that it isn't enforced yet.*
+### Rule 12: Docs and checks say only what's enforced
+*A doc line about what CI, lint or a test enforces matches the config, or says plainly that it isn't enforced yet; and every check that enforces something can be shown to fail.*
 - **Applies to:** AGENTS.md, CLAUDE.md, README.md, `docs/**`, and any PR that changes CI, lint config, package scripts or CLI options.
 - **Rule:**
   - Check every "Checked by", "CI runs" and "run before commit" line against its source (`.github/workflows/*`, `eslint.config.js`, `package.json` scripts, the CLI's option parsing), naming the exact steps, paths and commands.
   - If enforcement isn't live, or covers only part of the stated scope, say so and link the tracking issue, or leave the claim out.
   - A PR that changes a script, flag, lint scope or CI step updates the docs that describe it in the same PR. A PR that breaks a rule amends that rule in the same PR.
+  - **A rule's check can fail (#135, #131).** A test, lint or threshold that enforces a rule covers every form a violation takes (every syntax, every channel of a value, such as alpha as well as RGB) and asserts its output is non-trivial (a blank frame fails). It ships a fixture that breaks the rule and must fail. A threshold looser than the rule's stated value changes the rule in the same PR.
+  - **A fix fails on revert (#183).** Each behaviour a fix changes gets a test that fails with only the fix reverted (`/fix-proof`). No stub or mock may skip the fixed branch, and an old test that passes without the fix is rewritten, not left beside a new one.
 - **Why:** 51 findings in 23 PRs by 2026-12-02, across #139 and the proposals folded into it (#179, #163, #302, #151, #188). CI was said to run a check it skips; an ESLint "checked by" line covered paths the rule doesn't reach; a ban was described as live before it landed. Agents trust these lines, so they assume protection that doesn't exist.
-- **Checked by:** once #139's code lands, a test that every backticked path, glob, script and CI job named in a "Checked by:" line exists; prose items such as "in review, …" are allowed.
+- **Checked by:** once #139's code lands, a test that every backticked path, glob, script and CI job named in a "Checked by:" line exists; prose items such as "in review, …" are allowed. Not enforced yet: a violating fixture for every rule's check (#405), and CI running `/fix-proof` on `fix:` commits (#408). Until then, `/fix-proof` by hand before a fix PR (CLAUDE.md).
+- **Why (checks):** 23 findings in 17 PRs (#135, #131): a colour regex missed unquoted hex, the palette check ignored alpha, a blank fade frame passed. 6 findings in 3 PRs (#183): fixes on #30 and #180 had tests that passed with the fix removed.
+
+### Rule 13: Derived values follow their source
+*Anything computed from other data covers every input it reads, and anything that tests what the user sees uses what is actually drawn.*
+- **Applies to:** change detection (signatures, watchers, polled hashes, memo and equality keys, refresh and reframe triggers), selection and focus state with the displays that depend on it, and every picker, hit radius, occluder, orbit bound and label placement in the view (`web/src/**`, the scan's change detection in `src/**`).
+- **Rule:**
+  - **Every input counts (#259).** A signature, watcher, memo or equality key covers every input its consumer reads (indirect readers included) and every path that mutates them, checked after the mutation takes effect. An input left out says why.
+  - **One setter per selection (#144).** A selection or focus change, automatic ones included (focus loss, a reload, a rescan, keyboard cycling), goes through one setter. It updates every dependent display, clears any other kind's selection, and re-renders when any shown field changed, even if the id didn't.
+  - **Pick what is drawn (#157, #220, #258, #233).** Pick spheres, hit radii, occluders, orbit bounds and label positions come from the data the renderer draws with: the layout's membership and sizes, the animated world position, the visible extent (halos and coronas included), every opaque body, in one coordinate space (CSS pixels against the canvas's CSS rect). Fog logic is one shared definition across every layer that draws or counts it.
+- **Why:** 57 Qodo findings in 32 PRs by 2026-12-03 (#259 with #144: 26 in 17; #157 with #220, #258 and #233: 31 in 17). The incidents are in each proposal's findings table: change signatures that missed an input, panels that skipped a re-render because an id was unchanged, and picks or labels computed from a body's orbital centre or a copied size instead of what was drawn.
+- **Checked by:** not enforced by a tool. Each change adds a test that changes only one rarely touched input and expects the refresh. Pick-vs-draw parity tests are tracked in #406's overlap probe and #370. In review: what does this key, or this pick, leave out?
+
+### Rule 14: Work is bounded before it happens
+*Scan and view work is capped by input size before or during the costly step, never filtered after it, and one bad input never sinks the rest.*
+- **Applies to:** the scan over history, files and import syntax (`src/scan/**`, `src/core/imports/**`, `src/core/cochange*`), and view work over lists and scene objects (`web/src/**`).
+- **Rule:**
+  - Work out how time, memory and recursion depth grow with commits, files per commit, file length and nesting depth. Superlinear work (all pairs, rebuilding prefixes, recursion per nesting level) gets a cap applied before or during the costly step. Prefer linear algorithms, explicit stacks or a depth limit.
+  - View work scales with what is visible and what changed, not with everything there is (#217).
+  - A shared limit serves required items first and spends what is left on optional ones (#283).
+  - One input's failure never discards the others' results: count it (Rule 1).
+- **Why:** 15 findings in 10 PRs by 2026-12-03 (#284 with #217 and #283). Co-change kept every file pair before applying its five-partner cap (#211). Java import resolution rebuilt each dotted prefix quadratically, and unbounded recursion through nested Rust braces overflowed the stack and marked every file unread (#212).
+- **Checked by:** not enforced yet: a budget test on a large generated repo (#407). In review: how does this grow with commits, files, length and depth?
+
+### Rule 15: UI state survives a re-render
+*Focus, drafts and dialog semantics survive every refresh, overlays that share the screen are coordinated, and the text views carry what the graphics show.*
+- **Applies to:** every panel, dialog, overlay and text view in `web/src/**`.
+- **Rule:**
+  - **Focus (#146).** Before any path that can detach the focused element (`replaceChildren`, `innerHTML`, hide, close, deselect, a full re-render), check whether focus is inside, before changing the state the render uses. Afterwards, move focus to the equivalent element, the control that opened the panel, or the release path. A routine refresh keeps focus and any draft text.
+  - **Dialogs (#297).** Every modal overlay has full dialog semantics: a role and a label, focus trapped and restored, Escape, and the rest of the page inert.
+  - **Shared screen (#301).** Fixed overlays that share screen area or stacking are placed through one coordinator, and none covers another's controls at 1280×720.
+  - **Text parity (#168).** The text views (the directory tree, the info lines, labels) carry every fact a graphic shows.
+- **Why:** 20 findings in 15 PRs by 2026-12-03 (#146 with #297, #168 and #301). Escape from a diff lost focus to the page body (#75), a live refresh removed the drone panel's focused close button (#30), and the mission and drill panels can open stacked in one spot (#311, by code trace).
+- **Checked by:** not enforced yet: a focus-survives-refresh check, axe on every dialog and the 720p overlap probe (#406). In review: where does focus go when this element leaves the DOM?
 
 ## Art rules
 These cover the main 3D view; the 2D map, terminal mode and status card have their own specs.

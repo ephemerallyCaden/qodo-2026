@@ -28,7 +28,7 @@ You implement one task in the sandbox named in your prompt (`cd` back to it afte
 - Blocked: ask `team-lead` once, with the verbatim error. Toolchain/env problems are the lead's.
 
 ## Before you report
-Walk your diff against AGENTS.md Rules 8–12. For each new `await`, read, check, send or error mapping, answer:
+Walk your diff against AGENTS.md Rules 8–15. For each new `await`, read, check, send or error mapping, answer:
 - If it dies or throws at this `await`, what does a retry see? Durable write before state change; external sends idempotent (#292).
 - If this optional call never resolves or throws, does the required path still finish? Timeout, own catch, not in a required `Promise.all` (#282).
 - Does every spawn and long read get its signal or deadline before any other `await`, and stop on every failure path (#289)?
@@ -43,6 +43,10 @@ Walk your diff against AGENTS.md Rules 8–12. For each new `await`, read, check
 - Does every state, lock or output-path read and write go through `src/state/io.ts` and `src/state/lock.ts`: one atomic call, no symlinks followed, validated where read, published as a set (Rule 10)?
 - Does each async result go through its stream's ticketed apply, re-checked after every `await`, and is success announced only once it was applied (Rule 11)?
 - Does every doc line you touched about CI, lint or tests match the config (Rule 12)?
+- Does each cache key, signature or trigger cover every input it reads, and does every pick or label use what is drawn (Rule 13)?
+- Is any work superlinear in commits, files, length or depth without a cap applied before the costly step (Rule 14)?
+- Where does focus go when an element leaves the DOM, and does each new dialog trap focus and make the page inert (Rule 15)?
+- Does each fix's test fail with only the fix reverted (Rule 12)?
 
 Then run the one local `qodo review` round (AGENTS.md Testing). You run unsandboxed in a worktree the lead made, so the Qodo CLI and the main checkout's `.archive/` are reachable. The agent runner's sandboxed agents don't use this prompt, and they skip this step. Fix valid High and Medium findings with a failing test first, commit, and put the export's path and every finding's disposition in your report.
 
