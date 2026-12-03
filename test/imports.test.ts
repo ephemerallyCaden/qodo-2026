@@ -8,7 +8,9 @@ import { IMPORTS, importLanguage, type UnreadWhy } from '../src/core/contract/im
 import type { FogBase } from '../src/core/fog/index.js';
 import { fileId } from '../src/core/hash.js';
 import { cLikeLines, importsOf, importsProblem, importView, normalise, pythonLines, statementsOf, useTree } from '../src/core/imports/index.js';
+import { codeMask } from '../src/core/imports/patterns.js';
 import type { Imports, SnapshotV02 } from '../src/core/snapshot/types.js';
+import { prng } from './fixtures/fog-model.js';
 
 /** importsOf over a repo of `files` (path → text), with lookups by path. */
 function repo(files: Record<string, string>, unread: string[] | Record<string, UnreadWhy> = []) {
@@ -464,5 +466,92 @@ describe('PR #281 round 1', () => {
     expect(r.out('src/a.rs')).toEqual(['src/a/c.rs', 'src/b/mod.rs']);
     expect(r.statements('src/a.rs', 'src/a/c.rs')).toBe(2); // mod c; and the use after the inline mod
     expect(r.ext('src/a.rs')).toBe(3); // super::c::Thing, self::helpers::H and mod deep; inside it
+  });
+});
+
+describe('#378: long one-line JS (Qodo 78920512)', () => {
+  // The code before #378, verbatim: the reference the linear reader must match byte for byte (Rule 3).
+  const OLD_REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|new|throw|instanceof))\s*$/;
+  function oldRegexEnd(line: string, at: number, before: string): number {
+    const next = line[at + 1];
+    if (next === '/' || next === '*' || next === undefined || !OLD_REGEX_AFTER.test(before)) return -1;
+    let inClass = false;
+    for (let j = at + 1; j < line.length; j++) {
+      const ch = line[j];
+      if (ch === '\\') j++;
+      else if (ch === '[') inClass = true;
+      else if (ch === ']') inClass = false;
+      else if (ch === '/' && !inClass) return j;
+    }
+    return -1;
+  }
+  function oldCLikeLines(text: string, quotes: string, nested = false, regex = false): string[] {
+    let depth = 0;
+    return text.split('\n').map((l) => (l.endsWith('\r') ? l.slice(0, -1) : l)).map((line) => {
+      let out = '';
+      let quote: string | null = null;
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i]!, d = line[i + 1];
+        if (depth > 0) {
+          if (c === '*' && d === '/') { depth--; i++; if (depth === 0) out += ' '; } else if (nested && c === '/' && d === '*') { depth++; i++; }
+          continue;
+        }
+        if (quote !== null) {
+          out += c;
+          if (c === '\\' && d !== undefined) { out += d; i++; } else if (c === quote) quote = null;
+          continue;
+        }
+        if (c === '/' && d === '/') break;
+        if (c === '/' && d === '*') { depth = 1; i++; continue; }
+        const end = regex && c === '/' ? oldRegexEnd(line, i, out) : -1;
+        if (end > 0) { out += line.slice(i, end + 1); i = end; continue; }
+        if (quotes.includes(c)) quote = c;
+        out += c;
+      }
+      return out;
+    });
+  }
+  function oldCodeMask(line: string, quotes: string, regex = false): boolean[] {
+    const mask = new Array<boolean>(line.length).fill(false);
+    let quote: string | null = null;
+    for (let i = 0; i < line.length; i++) {
+      const c = line[i]!;
+      if (quote === null) {
+        const end = regex && c === '/' ? oldRegexEnd(line, i, line.slice(0, i)) : -1;
+        if (end > 0) { mask.fill(true, i, end + 1); i = end; continue; }
+        if (quotes.includes(c)) { quote = c; mask[i] = true; }
+        continue;
+      }
+      mask[i] = true;
+      if (c === '\\') { if (i + 1 < line.length) mask[++i] = true; } else if (c === quote) quote = null;
+    }
+    return mask;
+  }
+
+  it('reads a 1 MB one-line file in bounded time, whatever its slashes', () => {
+    const MB = 1 << 20;
+    // Divisions, closed regex literals, regex openers never closed (an open class), keywords and comments before slashes.
+    for (const unit of ['a=b/c;', 'x=/a/;', '=/[', '(/ ', 'return /**/ /\\/ ', "s='/';t=`/`;", 'x / 2 ; y = /[/]/g ;']) {
+      const line = unit.repeat(Math.ceil(MB / unit.length)).slice(0, MB);
+      const t0 = performance.now();
+      expect(statementsOf('ts', `${line}\nimport './a';`)).toEqual([{ lang: 'ts', spec: './a' }]);
+      expect(performance.now() - t0, unit).toBeLessThan(10_000);
+    }
+  });
+
+  it('is byte-identical to the reader before it on seeded random lines (Rule 3)', () => {
+    const rand = prng(378);
+    const TOKENS = ['/', '/', '/', '/', '*', '[', ']', '\\', "'", '"', '`', '(', ')', '=', ';', ',', '+', '}', '{', '<', '!', '.', ' ', ' ', '\t',
+      '\u00a0', '\u2028', '\ufeff', '\u3000', '\x0b', 'a', 'x', '_', '1', '$', '\u00e9', '\u{1f600}', 'return', 'typeof', 'in', 'of', 'instanceof',
+      'xinstanceof', 'ainstanceofb', 'return_', '$return', 'do', 'undo', 'await', 'case', 'new', 'abcdefghijkreturn', '\n', '\r\n', '/*', '*/', '//',
+      "'x'", '"y"', '`z`', '/a/', '/[/]/', 'a/b', '\\/'];
+    for (let n = 0; n < 5000; n++) {
+      const text = Array.from({ length: rand.int(60) }, () => rand.pick(TOKENS)).join('');
+      for (const [quotes, nested, regex] of [['\'"`', false, true], ['\'"`', false, false], ['"', true, false]] as const) {
+        const lines = cLikeLines(text, quotes, nested, regex);
+        expect(lines, JSON.stringify(text)).toEqual(oldCLikeLines(text, quotes, nested, regex));
+        for (const line of [...lines, ...text.split('\n')]) expect(codeMask(line, quotes, regex), JSON.stringify(line)).toEqual(oldCodeMask(line, quotes, regex));
+      }
+    }
   });
 });

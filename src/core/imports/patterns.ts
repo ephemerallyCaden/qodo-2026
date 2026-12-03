@@ -34,6 +34,9 @@ export function cLikeLines(text: string, quotes: string, nested = false, regex =
   return splitLines(text).map((line) => {
     let out = '';
     let quote: string | null = null;
+    // With `regex`: the line's regex reader, and the index of the last non-space character `out` took from the line (-1: none).
+    const ends = regex ? regexEnds(line) : null;
+    let last = -1;
     for (let i = 0; i < line.length; i++) {
       const c = line[i]!, d = line[i + 1];
       if (depth > 0) {
@@ -42,40 +45,80 @@ export function cLikeLines(text: string, quotes: string, nested = false, regex =
       }
       if (quote !== null) {
         out += c;
-        if (c === '\\' && d !== undefined) { out += d; i++; } else if (c === quote) quote = null;
+        if (c === '\\' && d !== undefined) { out += d; i++; } else if (c === quote) { quote = null; last = i; }
         continue;
       }
       if (c === '/' && d === '/') break;
       if (c === '/' && d === '*') { depth = 1; i++; continue; }
-      const end = regex && c === '/' ? regexEnd(line, i, out) : -1;
-      if (end > 0) { out += line.slice(i, end + 1); i = end; continue; } // a regex literal is text: its quotes and slashes open nothing
+      // `out` is the line with its comments as spaces, so its code before the `/` ends at `last` (see regexMayFollow).
+      const end = ends && c === '/' ? ends(i, last + 1) : -1;
+      if (end > 0) { out += line.slice(i, end + 1); i = end; last = end; continue; } // a regex literal is text: its quotes and slashes open nothing
       if (quotes.includes(c)) quote = c;
       out += c;
+      if (!isSpace(c)) last = i;
     }
     return out;
   });
 }
 
+/** Before a `/`, the keywords that make it a regex literal rather than a division. */
+const REGEX_KEYWORDS = ['return', 'typeof', 'case', 'do', 'else', 'in', 'of', 'void', 'yield', 'await', 'delete', 'new', 'throw', 'instanceof'];
+const KEYWORD_MAX = Math.max(...REGEX_KEYWORDS.map((k) => k.length));
 /** Before a `/`, what makes it a regex literal rather than a division: nothing, an operator or opening punctuation, or a keyword. */
-const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|void|yield|await|delete|new|throw|instanceof))\s*$/;
+const REGEX_AFTER = new RegExp(String.raw`(?:^|[(,=:[!&|?{};+\-*%<>~^]|\b(?:${REGEX_KEYWORDS.join('|')}))\s*$`);
+const SPACE = /\s/;
+const WORD = /\w/;
+/** A character REGEX_AFTER's `\s` matches; most code is printable ASCII, which never is. */
+const isSpace = (c: string): boolean => (c > ' ' && c < '\x7f' ? false : SPACE.test(c));
 
 /**
- * The index of the `/` closing a JS regex literal opened at `at` (escapes and `[…]` classes followed), or -1:
- * the `/` is a division (by what precedes it, `before`: the code so far on the line) or the literal isn't
- * closed on its line.
+ * Whether a `/` after `line.slice(0, end)` may open a regex literal: REGEX_AFTER on that prefix, tested on
+ * its last token only (its last non-space character, or the word it ends with, up to one past the longest
+ * keyword). Each `/` costs the spaces before it and a dozen characters, never the whole prefix (#378).
  */
-function regexEnd(line: string, at: number, before: string): number {
-  const next = line[at + 1];
-  if (next === '/' || next === '*' || next === undefined || !REGEX_AFTER.test(before)) return -1;
-  let inClass = false;
-  for (let j = at + 1; j < line.length; j++) {
+function regexMayFollow(line: string, end: number): boolean {
+  let k = end;
+  while (k > 0 && isSpace(line[k - 1]!)) k--;
+  let w = k;
+  while (w > 0 && k - w <= KEYWORD_MAX && WORD.test(line[w - 1]!)) w--;
+  return REGEX_AFTER.test(w < k ? ` ${line.slice(w, k)}` : line.slice(Math.max(0, k - 1), k));
+}
+
+/**
+ * A line's regex-literal reader: for a `/` at `at` with the code before it ending at `before`, the index of
+ * the `/` closing the JS regex literal it opens (escapes and `[…]` classes followed), or -1: the `/` is a
+ * division, or the literal isn't closed on its line. Where each literal would close is worked out once per
+ * line, from its end, on the first `/` that may open one, so no `/` scans the rest of the line again (#378).
+ */
+function regexEnds(line: string): (at: number, before: number) => number {
+  let closers: Int32Array | null = null;
+  return (at, before) => {
+    const next = line[at + 1];
+    if (next === '/' || next === '*' || next === undefined || !regexMayFollow(line, before)) return -1;
+    closers ??= regexClosers(line);
+    return closers[2 * (at + 1)]!;
+  };
+}
+
+/**
+ * Per index j and state (2j outside a `[…]` class, 2j + 1 inside one), the `/` that closes a regex literal
+ * read on from j: the scan `\` skips one, `[` and `]` enter and leave a class, and the first `/` outside
+ * one closes it; -1 when none does.
+ */
+function regexClosers(line: string): Int32Array {
+  const n = line.length;
+  const r = new Int32Array(2 * (n + 2)).fill(-1);
+  for (let j = n - 1; j >= 0; j--) {
     const ch = line[j];
-    if (ch === '\\') j++;
-    else if (ch === '[') inClass = true;
-    else if (ch === ']') inClass = false;
-    else if (ch === '/' && !inClass) return j;
+    for (let s = 0; s < 2; s++) {
+      r[2 * j + s] = ch === '\\' ? r[2 * (j + 2) + s]!
+        : ch === '[' ? r[2 * (j + 1) + 1]!
+          : ch === ']' ? r[2 * (j + 1)]!
+            : ch === '/' && s === 0 ? j
+              : r[2 * (j + 1) + s]!;
+    }
   }
-  return -1;
+  return r;
 }
 
 /**
@@ -86,10 +129,11 @@ function regexEnd(line: string, at: number, before: string): number {
 export function codeMask(line: string, quotes: string, regex = false): boolean[] {
   const mask = new Array<boolean>(line.length).fill(false);
   let quote: string | null = null;
+  const ends = regex ? regexEnds(line) : null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i]!;
     if (quote === null) {
-      const end = regex && c === '/' ? regexEnd(line, i, line.slice(0, i)) : -1;
+      const end = ends && c === '/' ? ends(i, i) : -1;
       if (end > 0) { mask.fill(true, i, end + 1); i = end; continue; }
       if (quotes.includes(c)) { quote = c; mask[i] = true; }
       continue;
