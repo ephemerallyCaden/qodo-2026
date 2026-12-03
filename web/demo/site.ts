@@ -231,7 +231,7 @@ export function datasetProblems(d: Dataset): string[] {
       if (v && !drones?.sessions.some((s) => s.key === v.session && !s.inferred)) problems.push(`${route}: the dataset has no real session ${v.session}`);
       for (const f of v?.files ?? []) {
         if (fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path} is not file ${f.fileId}`);
-        if (blobId(f.lines) !== f.blobSha) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`);
+        if (!isBlobOf(f.lines, f.blobSha)) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`);
       }
       v?.questions.forEach((q, i) => { if (questionProblem(q, v.files, { change: true })) problems.push(`${route}: question ${i + 1} doesn't hold on the recorded files and changes`); });
       if (v && startQuiz(v.questions).done) problems.push(`${route}: the questions can't make a quiz that passes (a hard one and a point one, at least 3)`);
