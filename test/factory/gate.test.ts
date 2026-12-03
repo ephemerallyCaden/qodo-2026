@@ -34,7 +34,10 @@ const findingsOf = (o: { findings: Json[] }) => o.findings;
 const OWNER = 'ephemerallyCaden';
 const QODO_LABEL = /^(?:(?:merge\s+)?risk:|qodo approved$)/i;
 /** A `labeled` issue event, by Qodo's bot for Qodo's labels and by the owner otherwise, unless `by` says. */
-const labeled = (name: string, by = QODO_LABEL.test(name) ? 'qodo-code-review[bot]' : OWNER) => ({ event: 'labeled', label: { name }, actor: { login: by } });
+/** After #230's last review started (2026-11-26T00:39:20Z), as Qodo labels a PR once it has reviewed it. */
+const AFTER_REVIEW = '2026-11-26T00:52:05Z';
+const labeled = (name: string, by = QODO_LABEL.test(name) ? 'qodo-code-review[bot]' : OWNER, at = AFTER_REVIEW) =>
+  ({ event: 'labeled', label: { name }, actor: { login: by }, created_at: at });
 const RECEIPT = { context: 'qodo-gate/human-read', state: 'success' };
 
 /** A real Merge Risk comment moved onto `head` (its assessed-commit marker and link rewritten). */
@@ -241,7 +244,7 @@ describe('risk tiers (Qodo Merge Risk)', () => {
   it.each<[string, Comment[], string[], GateResult['verdict'], GateResult['tier'], RegExp]>([
     ['Low', LOW, [], 'pass', 'low', /^Merge Risk Low$/],
     ['Medium: a pass, flagged', MEDIUM, [], 'pass', 'medium', /flagged for the lead/],
-    ['Medium with "Qodo approved" counts Low', MEDIUM, ['Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label/],
+    ['Medium with "Qodo approved" counts Low', MEDIUM, ['Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label Qodo applied after reviewing 5448eb7/],
     ['High fails until the human reads it', HIGH, [], 'fail', 'high', /Merge Risk High: the human reads this head first and adds the human-read label/],
     ['High with human-read', HIGH, ['human-read'], 'pass', 'high', /Merge Risk High, read by the human \(human-read\)/],
     ['"Qodo approved" never lowers High', HIGH, ['Qodo approved'], 'fail', 'high', /Merge Risk High: the human reads/],
@@ -283,15 +286,17 @@ describe('risk tiers (Qodo Merge Risk)', () => {
   });
 
   it.each<[string, Comment[], string[], GateResult['verdict'], GateResult['tier'], RegExp]>([
-    ['a Risk label alone', [], ['Risk: Low'], 'pass', 'low', /^Merge Risk Low$/m],
+    ['a Risk label alone never decides (3c90b0f8)', [], ['Risk: Low'], 'fail', 'high', /no Merge Risk assessed on 5448eb7 \(the label alone never decides\), treated as High/],
     ['a Risk label that agrees with the comment', MEDIUM, ['Risk: Medium'], 'pass', 'medium', /^Merge Risk Medium: a pass/m],
-    ['a label lower than the comment: the higher counts', HIGH, ['Risk: Low'], 'fail', 'high', /Merge Risk High \(the label says Low, Qodo's comment on 5448eb7 High; the higher counts\)/],
+    ['a label lower than the comment never lowers it', HIGH, ['Risk: Low'], 'fail', 'high', /^Merge Risk High: the human reads/m],
     ['a label higher than the comment', LOW, ['Risk: High'], 'fail', 'high', /Merge Risk High \(the label says High/],
-    ['a label over an unreadable comment', LOW.map((c) => ({ ...c, body: c.body.replace('🟢 Low', '🟣 Odd') })), ['Risk: Medium'], 'pass', 'medium', /^Merge Risk Medium: a pass/m],
+    ['a label over an unreadable comment is still unknown', LOW.map((c) => ({ ...c, body: c.body.replace('🟢 Low', '🟣 Odd') })), ['Risk: Medium'], 'fail', 'high',
+      /unreadable Merge Risk on 5448eb7 \(the label alone never decides\), treated as High/],
     ['an unreadable Risk label, whatever the comment says', LOW, ['Risk: Critical'], 'fail', 'high', /unreadable Merge Risk label "Risk: Critical", treated as High/],
     ['a lowercase risk label', LOW, ['risk: low'], 'fail', 'high', /unreadable Merge Risk label "risk: low"/],
     ['two Risk labels that disagree', LOW, ['Risk: Low', 'Risk: High'], 'fail', 'high', /unreadable Merge Risk label/],
-    ['a Risk label Medium with "Qodo approved"', [], ['Risk: Medium', 'Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label/],
+    ['a Risk label Medium with "Qodo approved" and no comment', [], ['Risk: Medium', 'Qodo approved'], 'fail', 'high', /the label alone never decides/],
+    ['a Risk label Medium with "Qodo approved" and its comment', MEDIUM, ['Risk: Medium', 'Qodo approved'], 'pass', 'low', /counted Low by the "Qodo approved" label/],
   ])('reads Qodo\'s Risk label first: %s', (_, comments, labels, verdict, tier, reason) => {
     const r = gate(input({ comments, labels }));
     expect(r).toMatchObject({ verdict, tier });
@@ -332,7 +337,18 @@ describe('who stands behind a label (Qodo PR #393 r1)', () => {
       events: [labeled('human-read'), { event: 'unlabeled', label: { name: 'human-read' }, actor: { login: OWNER } }, labeled('human-read')] },
     'pass', 'high', /read by the human/],
     // The label as Qodo publishes it here (#393's events: "Merge Risk: 🟡 Medium" by qodo-code-review[bot]).
-    ['Qodo\'s real "Merge Risk: 🟢 Low" label alone', { comments: [], labels: ['Merge Risk: 🟢 Low'] }, 'pass', 'low', /^Merge Risk Low$/m],
+    ['Qodo\'s real "Merge Risk: 🟢 Low" label alone', { comments: [], labels: ['Merge Risk: 🟢 Low'] }, 'fail', 'high', /the label alone never decides/],
+    ['"Merge Risk: 🟢 Low" with the head\'s Low comment', { comments: LOW, labels: ['Merge Risk: 🟢 Low'] }, 'pass', 'low', /^Merge Risk Low$/m],
+    // 3c90b0f8 itself: a Low label left from an older head, the head reviewed, its risk comment still on the old commit.
+    ['an old Low label after a push, the comment not yet on the new head', { comments: riskOn('pr230.comments.json', 'c'.repeat(40)), labels: ['Merge Risk: 🟢 Low'] },
+      'fail', 'high', /no Merge Risk assessed on 5448eb7 \(the label alone never decides\), treated as High: the human reads this head first/],
+    // The same for "Qodo approved": only as Qodo applied it after its latest review of this head started.
+    ['"Qodo approved" from before the head\'s review', { comments: MEDIUM, labels: ['Qodo approved'], events: [labeled('Qodo approved', 'qodo-code-review[bot]', '2026-11-26T00:39:19Z')] },
+      'pass', 'medium', /^Merge Risk Medium: a pass, flagged/m],
+    ['"Qodo approved" in the second the review started', { comments: MEDIUM, labels: ['Qodo approved'], events: [labeled('Qodo approved', 'qodo-code-review[bot]', '2026-11-26T00:39:20Z')] },
+      'pass', 'low', /counted Low/],
+    ['"Qodo approved" with no time', { comments: MEDIUM, labels: ['Qodo approved'], events: [{ event: 'labeled', label: { name: 'Qodo approved' }, actor: { login: 'qodo-code-review[bot]' } }] },
+      'pass', 'medium', /flagged/],
     ['Qodo\'s real "Merge Risk: 🟡 Medium" label', { comments: LOW, labels: ['Merge Risk: 🟡 Medium'] }, 'pass', 'medium',
       /Merge Risk Medium \(the label says Medium, Qodo's comment on 5448eb7 Low; the higher counts\)/],
     ['"Merge Risk: 🔴 High"', { comments: LOW, labels: ['Merge Risk: 🔴 High'] }, 'fail', 'high', /^Merge Risk High \(the label says High/m],
@@ -372,7 +388,9 @@ describe('GATE_JQ', () => {
     expect(Number(/timeout-minutes: (\d+)/.exec(code)![1])).toBeGreaterThanOrEqual(Number(/POLL_MINUTES: '(\d+)'/.exec(code)![1]) + 5);
     expect(code).toMatch(/if: \(failure\(\) \|\| cancelled\(\)\) && steps\.pr\.outputs\.head != ''/);
     expect(code).toMatch(/^permissions: \{\}$/m);
-    expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n/);
+    expect(code).toMatch(/ {6}statuses: write\n {6}pull-requests: read\n {6}contents: read\n {6}actions: read\n/);
+    expect(code).toMatch(/--max-time 120/);
+    expect(code).toMatch(/timeout 300 sh "\$dir\/install\.sh"/);
     expect(code).toMatch(/vars\.QODO_GATE == 'on'/);
     expect(code).toMatch(/cancel-in-progress: true/);
     expect(code.match(/secrets\.QODO_API_KEY/g)).toHaveLength(1);
@@ -540,6 +558,8 @@ interface Step {
   events?: unknown[];
   /** The head's commit statuses before the step runs, newest first; the stub adds each POST in front. */
   statuses?: Json[];
+  /** This workflow's runs (`id`, `status`) as the Actions API lists them. */
+  runs?: Json[];
   env?: Record<string, string>;
 }
 
@@ -579,6 +599,11 @@ if [ "$method" = POST ]; then
   exit 0
 fi
 case "$ep" in
+  */actions/workflows/*)
+    # This workflow's runs with the status the query asks for.
+    st=$(printf '%s' "$ep" | sed -n 's/.*[?&]status=\\([a-z_]*\\).*/\\1/p')
+    f="$SIM/runs.page"
+    jq --arg st "$st" '{workflow_runs: [.[] | select(.status == $st)]}' "$SIM/runs.json" > "$f" ;;
   */comments*) f="$SIM/comments.json" ;;
   */events*) f="$SIM/events.json" ;;
   */statuses*)
@@ -612,6 +637,7 @@ function runStep(stepId: string, s: Step) {
   write(join(dir, 'comments.json'), JSON.stringify(s.comments ?? LOW));
   write(join(dir, 'events.json'), JSON.stringify(s.events ?? (prs.at(-1)!['labels'] as { name: string }[]).map((l) => labeled(l.name))));
   write(join(dir, 'statuses.json'), JSON.stringify(s.statuses ?? []));
+  write(join(dir, 'runs.json'), JSON.stringify(s.runs ?? [{ id: 100, status: 'in_progress' }]));
   write(join(bin, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n', true);
   write(join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', true);
   write(join(bin, 'gh'), STUB_GH, true);
@@ -644,6 +670,8 @@ cat "$SIM/read.$n.json"\n`, true);
     /** This run's `qodo-gate` (or report-only) statuses, as [state, description]. */
     posts: all.filter(([c]) => c === context).map(([, st, d]) => [st, d]),
     receipts: all.filter(([c]) => c === 'qodo-gate/human-read').map(([, st, d]) => [st, d]),
+    /** Every status posted, as [context, state, description]. */
+    all,
   };
 }
 
@@ -761,7 +789,9 @@ describe.runIf(HAS_JQ)('the workflow\'s Read the PR step', () => {
     const r = runStep('pr', { reads: [], prs: [pr] });
     expect(r.code).toBe(0);
     expect(r.output).toBe(output);
-    expect(r.posts).toEqual([]);
+    // A run that gates shows itself first, before any read (0adf7c57); one that doesn't posts nothing.
+    const context = /context=(.*)\n/.exec(output)?.[1];
+    expect(r.all).toEqual(context ? [[context, 'pending', 'checking Qodo on 5448eb7']] : []);
   });
 });
 
@@ -776,6 +806,17 @@ describe.runIf(HAS_JQ)('the workflow\'s failure mark (d4219877)', () => {
     const r = runStep('mark', { reads: [], statuses });
     expect(r.code).toBe(0);
     expect(r.posts).toEqual(marks ? [['failure', 'the gate run stopped before a verdict (cancelled, failed or timed out); see the run']] : []);
+  });
+
+  it.each<[string, Json[], boolean]>([
+    ['a newer run is queued behind this one (0adf7c57)', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'pending' }], false],
+    ['a newer run has just started', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'in_progress' }], false],
+    ['only this run is going', [{ id: 100, status: 'in_progress' }], true],
+    ['an older run is still queued', [{ id: 90, status: 'queued' }, { id: 100, status: 'in_progress' }], true],
+    ['a newer run already finished (and posted nothing here)', [{ id: 100, status: 'in_progress' }, { id: 130, status: 'completed' }], true],
+  ])('%s', (_, runs, marks) => {
+    const r = runStep('mark', { reads: [], statuses: [status(100)], runs });
+    expect(r.posts.length).toBe(marks ? 1 : 0);
   });
 
   it('never marks a head that moved on', () => {

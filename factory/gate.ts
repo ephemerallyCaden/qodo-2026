@@ -61,7 +61,8 @@ export const HUMAN_READ = 'human-read';
 export const READ_RECEIPT = 'qodo-gate/human-read';
 /**
  * Qodo adds it when a PR matches its approval policy (no Medium-or-higher finding, a src/server/** guard,
- * never on a skip). Supporting evidence only: it counts a Medium Merge Risk as Low, never replaces the review check.
+ * never on a skip). Supporting evidence only: it counts a Medium Merge Risk as Low, and only as Qodo applied it
+ * after its latest review of the head started; it never replaces the review check.
  */
 export const QODO_APPROVED = 'Qodo approved';
 
@@ -91,6 +92,9 @@ const RISK_PREFIX = /^(?:merge\s+)?risk:/i;
 const RANK: Record<RiskLevel, number> = { Low: 0, Medium: 1, High: 2 };
 
 const short = (sha: string) => sha.slice(0, 7);
+/** Whole seconds since the epoch of an ISO time as Qodo and GitHub write them (`…:35.118860Z`, `…:05Z`), else NaN. */
+const ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z$/;
+const epoch = (v: unknown) => (typeof v === 'string' && ISO.test(v) ? Math.floor(Date.parse(v) / 1000) : NaN);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const quoted = (v: unknown) => JSON.stringify(v ?? null).slice(0, 60);
 
@@ -101,10 +105,12 @@ export interface Risk {
 }
 
 /**
- * Qodo's Merge Risk for `head`: its `Risk: <Level>` label first, else the risk block of its PR summary
- * comment (`Merge Risk <code>🟡 Medium</code>`). When both are readable and disagree, the higher counts:
- * the label carries no commit and may be a push behind. A `Risk:` label that isn't one readable level,
- * or two that disagree, is unknown.
+ * Qodo's Merge Risk for `head`, decided by the risk block of its PR summary comment on that commit
+ * (`Merge Risk <code>🟡 Medium</code>`). A label carries no commit and may be a push behind, so it never
+ * decides on its own (Qodo PR #409 3c90b0f8): with no readable block on the head the risk is unknown,
+ * whatever the label says. A readable `Merge Risk:` label Qodo applied can only raise it (the higher of
+ * the two counts); a label of that prefix that someone else applied, that isn't one readable level, or two
+ * that disagree, make the risk unknown.
  */
 export function mergeRisk(comments: readonly unknown[], labels: readonly string[], events: readonly unknown[], head: string, slug: string): Risk {
   const fromComment = commentRisk(comments, head, slug);
@@ -115,21 +121,31 @@ export function mergeRisk(comments: readonly unknown[], labels: readonly string[
   const levels = new Set(tagged.map((l) => RISK_LABEL.exec(l)?.[1] ?? 'unreadable'));
   const [label] = levels as Set<RiskLevel | 'unreadable'>;
   if (levels.size > 1 || label === 'unreadable') return { level: null, why: `unreadable Merge Risk label ${tagged.map(quoted).join(', ')}` };
-  if (!fromComment.level || fromComment.level === label) return { level: label!, why: `Merge Risk ${label!}` };
-  const higher = RANK[fromComment.level] > RANK[label!] ? fromComment.level : label!;
-  return { level: higher, why: `Merge Risk ${higher} (the label says ${label!}, Qodo's comment on ${short(head)} ${fromComment.level}; the higher counts)` };
+  if (!fromComment.level) return { level: null, why: `${fromComment.why} (the label alone never decides)` };
+  if (RANK[label!] <= RANK[fromComment.level]) return fromComment;
+  return { level: label!, why: `Merge Risk ${label!} (the label says ${label!}, Qodo's comment on ${short(head)} ${fromComment.level}; the higher counts)` };
 }
 
-/** Who applied label `name` last, if it is still on: the actor of its last `labeled` event with no `unlabeled` after it. */
-export function appliedBy(events: readonly unknown[], name: string): string | null {
-  let who: string | null = null;
+/**
+ * Label `name`'s current application, if it is still on: the actor and time of its last `labeled` event
+ * with no `unlabeled` after it.
+ */
+export function application(events: readonly unknown[], name: string): { by: string | null; at: string | null } | null {
+  let last: { by: string | null; at: string | null } | null = null;
   for (const e of events) {
     if (!isObject(e) || !isObject(e['label']) || e['label']['name'] !== name) continue;
-    if (e['event'] === 'labeled') who = isObject(e['actor']) && typeof e['actor']['login'] === 'string' ? e['actor']['login'] : null;
-    else if (e['event'] === 'unlabeled') who = null;
+    if (e['event'] === 'labeled') {
+      last = {
+        by: isObject(e['actor']) && typeof e['actor']['login'] === 'string' ? e['actor']['login'] : null,
+        at: typeof e['created_at'] === 'string' ? e['created_at'] : null,
+      };
+    } else if (e['event'] === 'unlabeled') last = null;
   }
-  return who;
+  return last;
 }
+
+/** Who applied label `name` last, if it is still on. */
+export const appliedBy = (events: readonly unknown[], name: string): string | null => application(events, name)?.by ?? null;
 
 /**
  * The human read this head: the label is on, its current application is the repo owner's (anyone else
@@ -208,7 +224,7 @@ function problems(o: unknown, g: GateInput): string[] {
   return out;
 }
 
-interface Run { run_id?: unknown; commit_sha: string; status: string; review_effort?: unknown }
+interface Run { run_id?: unknown; commit_sha: string; status: string; review_effort?: unknown; started_at?: unknown }
 interface Finding { id: string; title?: unknown; action_level: string; attribution_status: string }
 
 /**
@@ -219,10 +235,9 @@ interface Finding { id: string; title?: unknown; action_level: string; attributi
  */
 export function evaluateGate(g: GateInput): GateResult {
   const risk = mergeRisk(g.comments, g.labels, g.events, g.head, g.slug);
-  // Supporting evidence only, and only as Qodo's own label.
-  const approved = g.labels.includes(QODO_APPROVED) && appliedBy(g.events, QODO_APPROVED) === QODO_BOT;
   const read = humanRead(g);
-  const tier: Tier = risk.level === 'Low' ? 'low' : risk.level === 'Medium' ? (approved ? 'low' : 'medium') : 'high';
+  // The tier before "Qodo approved", which needs the head's review to vouch for it (below).
+  let tier: Tier = risk.level === 'Low' ? 'low' : risk.level === 'Medium' ? 'medium' : 'high';
   let o: unknown;
   try {
     o = JSON.parse(g.findings);
@@ -237,7 +252,14 @@ export function evaluateGate(g: GateInput): GateResult {
   if (running) return { verdict: 'pending', reasons: [`Qodo review run ${String(running.run_id)} is still running on ${short(g.head)}`], tier, waiting: true };
 
   const fails: string[] = [];
-  const reviewed = onHead.find((r) => r.status === 'completed' && EFFORTS.has(r.review_effort as string));
+  const reviews = onHead.filter((r) => r.status === 'completed' && EFFORTS.has(r.review_effort as string));
+  const reviewed = reviews[0];
+  // Supporting evidence only: Qodo's own label, applied after its latest review of this head started, so a
+  // label left from an older head never counts for this one (Qodo PR #409 3c90b0f8's sibling).
+  const approval = g.labels.includes(QODO_APPROVED) ? application(g.events, QODO_APPROVED) : null;
+  const reviewedAt = Math.max(...reviews.map((r) => epoch(r.started_at)).filter(Number.isFinite));
+  const approved = approval?.by === QODO_BOT && Number.isFinite(reviewedAt) && epoch(approval.at) >= reviewedAt;
+  if (tier === 'medium' && approved) tier = 'low';
   const skipped = onHead.find((r) => r.status === 'completed' && r.review_effort === 'skip');
   if (!reviewed) {
     fails.push(skipped ? `Qodo skipped the review of ${short(g.head)} (run ${String(skipped.run_id)}): a skip covers nothing`
@@ -264,7 +286,7 @@ export function evaluateGate(g: GateInput): GateResult {
   const reasons = [`Qodo review run ${String(reviewed!.run_id)} (${String(reviewed!.review_effort)}) completed on ${short(g.head)}`, 'no unsettled High or Medium finding'];
   if (low) reasons.push(`${low} Low finding${low === 1 ? '' : 's'} open, listed for the human (never blocks)`);
   if (dismissedHighs.length) reasons.push(`${dismissedHighs.length} dismissed High finding${dismissedHighs.length === 1 ? '' : 's'}, approved by the human's read (${HUMAN_READ})`);
-  if (tier === 'low') reasons.push(risk.level === 'Low' ? risk.why : `${risk.why}, counted Low by the "${QODO_APPROVED}" label`);
+  if (tier === 'low') reasons.push(risk.level === 'Low' ? risk.why : `${risk.why}, counted Low by the "${QODO_APPROVED}" label Qodo applied after reviewing ${short(g.head)}`);
   else if (tier === 'medium') reasons.push(`${risk.why}: a pass, flagged for the lead`);
   else reasons.push(`${risk.level === 'High' ? risk.why : `${risk.why}, treated as High`}, read by the human (${HUMAN_READ})`);
   return { verdict: 'pass', reasons, tier, waiting: false };
@@ -276,13 +298,15 @@ export const GATE_USAGE = `usage: agent-runner gate --pr <N> [--json] [--github 
 
 The qodo gate's verdict for PR N's current head: Qodo's review of that commit, its findings and its
 Merge Risk, and the PR's labels (AGENTS.md "Definition of done"). Reads Qodo and GitHub only.
-Merge Risk comes from Qodo's "Merge Risk: <Level>" label, else its summary comment (the higher if they
-disagree). Qodo's labels count only when Qodo's bot applied them. A High or unknown Merge Risk, or a
-dismissed High finding, fails until the human has read the head: the ${HUMAN_READ} label as the repo owner
-last applied it (only the human adds it) and its ${READ_RECEIPT} receipt on that commit, which the workflow
-posts when the owner adds the label (re-add it after a push). Until the workflow runs from main, the human posts that receipt themselves:
+Merge Risk comes from Qodo's summary comment on the head; its "Merge Risk: <Level>" label can only raise
+it, never decide alone. Qodo's labels count only when Qodo's bot applied them. A High or unknown Merge Risk,
+or a dismissed High finding, fails until the human has read the head: the ${HUMAN_READ} label as the repo
+owner last applied it (only the human adds it) and its ${READ_RECEIPT} receipt on that commit, which the
+workflow posts when the owner adds the label (re-add it after a push). Until the workflow runs from main,
+the human posts that receipt themselves:
   gh api --method POST repos/<owner/repo>/statuses/<head> -f state=success -f context=${READ_RECEIPT}
-"${QODO_APPROVED}" (Qodo's own label) counts a Medium Merge Risk as Low.
+"${QODO_APPROVED}" counts a Medium Merge Risk as Low, only as Qodo applied it after its latest review of
+the head started.
 exit 0 pass, 1 fail, 2 pending or bad usage
 `;
 
