@@ -18,3 +18,13 @@ export function clampCardWidth(w: number, min: number, max: number): number {
   return Math.round(Math.max(min, Math.min(w, max)));
 }
 
+
+/**
+ * The top edge (CSS px) a card docked under the HUD opens below (--hud-bottom, ui/hud.ts): the top-right controls'
+ * bottom (`controls`), or the corner HUD's (`corner`, at the top left) too when even the card at its narrowest (`min`,
+ * at this text size) reaches it: then no width keeps it beside the corner HUD (cardMax), so it goes under it.
+ */
+export function cardTop(viewport: number, min: number, controls: number, corner: { right: number; bottom: number } | null): number {
+  const reaches = corner !== null && viewport - INSET - Math.min(min, viewport - 2 * INSET) < corner.right + INSET;
+  return reaches ? Math.max(controls, corner.bottom) : controls;
+}

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cardMax, clampCardWidth } from '../../web/src/ui/card-width.js';
+import { cardMax, cardTop, clampCardWidth } from '../../web/src/ui/card-width.js';
 
 describe('the side card\'s width', () => {
   it('is clamped between the card\'s 440 px and 70% of the window, and never over the corner HUD', () => {
@@ -37,5 +37,19 @@ describe('the connections panel beside the side card', () => {
   const css = readFileSync(join(import.meta.dirname, '../../web/src/style.css'), 'utf8').replace(/\s+/g, ' ');
   it('leaves the side card\'s drawn width and a gap, whatever the card\'s width (#440: it overlapped the 440 px card)', () => {
     expect(css).toMatch(/#connections \{[^}]*width: min\(96ch, calc\(100vw - var\(--side-card-w, min\(64ch, 42vw\)\) - 32px\)\);/);
+  });
+});
+
+describe('a docked card\'s top (--hud-bottom, ui/hud.ts)', () => {
+  const corner = { right: 290, bottom: 154 }; // the corner HUD at 200% text in a 1024x768 window
+  it('stays under the controls while the card at its narrowest is short of the corner HUD: nothing moves', () => {
+    expect(cardTop(1280, 440, 55, { right: 416, bottom: 120 })).toBe(55); // 100% at 1280: the card's left edge is 832
+    expect(cardTop(1024, 660, 55, corner)).toBe(55); // 150% at 1024: 356, past the corner's 290 + 8
+    expect(cardTop(1024, 880, 55, null)).toBe(55); // no corner HUD
+  });
+  it('opens under the corner HUD too when even its narrowest reaches it, never covering it', () => {
+    expect(cardTop(1024, 880, 55, corner)).toBe(154); // 200% at 1024: the card's left edge is 136
+    expect(cardTop(600, 440, 55, corner)).toBe(154); // a window narrower than the card: it fills the window
+    expect(cardTop(1024, 880, 200, corner)).toBe(200); // controls taller than the corner HUD keep their own bottom
   });
 });
