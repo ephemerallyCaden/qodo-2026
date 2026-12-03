@@ -18,7 +18,7 @@ import { placeLabels } from '../../../../web/src/labels/place.js';
 import { PIXEL_HEIGHT } from '../../../../web/src/model/pixels.js';
 import { planetCentre, type SystemModel } from '../../../../web/src/model/system.js';
 import type { Vec3 } from '../../../../web/src/model/vec.js';
-import { buildShip } from '../../../../web/src/render/ship-spec.js';
+import { buildShip, type ShipSpec } from '../../../../web/src/render/ship-spec.js';
 import { NOTHING_SERVED, type Served } from '../scripts/scene.js';
 
 export interface Point { x: number; y: number }
@@ -39,9 +39,19 @@ export const labelPx = (height: number): number => fontScale(Math.max(1, Math.fl
  * layout's own start pose.
  */
 export function homePose(model: SystemModel, served: Served = NOTHING_SERVED): OrbitPose {
-  const m = served.debris ? withDebrisHomes(model, planDebris(model, drawables(served.debris)).pieces.map((p) => p.home)) : model;
+  const m = servedModel(model, served), ship = servedShip(served);
+  return startPose(m, [...shipCorners(m, ship), ...shellPoints(m)]);
+}
+
+/** The model as the view holds it with `served`'s debris drawn: its debris homes set, so the ship and the drones clear their shells. */
+export function servedModel(model: SystemModel, served: Served): SystemModel {
+  return served.debris ? withDebrisHomes(model, planDebris(model, drawables(served.debris)).pieces.map((p) => p.home)) : model;
+}
+
+/** The ship that seats `served`'s crew; null with no one aboard (or no crew served), when the view draws none. */
+export function servedShip(served: Served): ShipSpec | null {
   const seats = served.crew ? seatCrew(served.crew).seats.length : 0;
-  return startPose(m, [...shipCorners(m, seats > 0 ? buildShip(seats) : null), ...shellPoints(m)]);
+  return seats > 0 ? buildShip(seats) : null;
 }
 
 /**

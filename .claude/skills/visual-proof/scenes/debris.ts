@@ -5,7 +5,9 @@
 // drifts; under reduced motion (the clock at 0), the start view, engine in focus, a piece clicked and its
 // panel open (its branch, age, last commit, creator and the commands to copy), then ui in focus. Where the piece
 // is comes from this checkout's own debris and camera code, from the ids and sizes the scan gives these
-// branches; a build that draws no debris opens no panel there, and the scene notes that instead of failing.
+// branches. The panel still is filmed only once the clicked piece's panel opened: a build that serves no debris
+// for engine, or a click that opens no panel, stops the take as scene-unreachable with the reason (Qodo
+// 0b4a7637, #375), never a still of a panel that isn't there.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -167,8 +169,13 @@ async function panel(s: SceneContext): Promise<void> {
   await s.focusPlanet('engine');
   await s.record(2);
   s.still('engine in focus');
+  // What this build serves on engine: a piece it doesn't serve has no panel to open (Qodo 0b4a7637, #375)
+  const home = s.model.planets[index]!.dirId;
+  const onEngine = s.served.debris?.pieces.filter((p) => p.home === home) ?? [];
+  if (!onEngine.length) s.fail('debris: this build serves no debris piece of engine (no debris routes, or none at its HEAD), so no piece can be clicked');
   const target = clickable(s, 'engine', index, ['old-cache', 'try-shaders', 'parser-rewrite']);
-  const name = nameOf(target.piece);
+  const name = nameOf(target.piece), at = `${Math.round(target.x)},${Math.round(target.y)}`;
+  if (!onEngine.some((p) => p.id === target.piece.id)) s.fail(`debris: this build serves no piece for ${name} on engine, so its click at ${at} can't open a panel`);
   await s.click(target.x, target.y);
   let opened = false;
   for (let i = 0; i < 20 && !opened; i++) {
@@ -176,7 +183,8 @@ async function panel(s: SceneContext): Promise<void> {
     opened = text.includes(name) && (text.includes('copy') || text.includes('no command'));
     if (!opened) await s.advance(1);
   }
-  s.note(`${name} clicked at ${Math.round(target.x)},${Math.round(target.y)}: ${opened ? 'its debris panel opened' : 'no debris panel opened (a build without debris)'}`);
+  if (!opened) s.fail(`debris: ${name} clicked at ${at}, but no debris panel opened, though this build serves ${onEngine.length} pieces on engine`);
+  s.note(`${name} clicked at ${at}: its debris panel opened`);
   await s.record(2);
   s.still(`a stale branch clicked (${name}): its panel`);
   await s.press('Escape');

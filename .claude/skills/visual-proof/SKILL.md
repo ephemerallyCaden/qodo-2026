@@ -228,8 +228,10 @@ of the GIF. In a `run`:
   (`homePose`, Home framing the crew and debris the take serves (`s.served`, `data.served` in `drones`),
   `bracketPose` for the camera after `]` presses from there under reduced motion, `droneAt`,
   `findDrone`, `scriptedDrone`, `scriptedDetail`) and `scenes/parcels.ts` (`parcelsOnScreen`: which
-  file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`). Check the click landed (the panel opened), since the
-  build under test may place things differently.
+  file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`); `servedModel`
+  and `servedShip` give the model and the ship as the take serves them, for a click on the ship (`crew`). Check
+  the click landed (the panel opened), since the build under test may place things differently, and `s.fail`
+  with the reason when it didn't: never film a still named for a panel that isn't open (Qodo 0b4a7637, #375).
 - A scene must be a function of the layout and the frame clock: no wall clock, no randomness. Then run
   `vp.sh try --head <ref> --scene <name>`: it prints each still's boxes and probes and saves its frame.
 
