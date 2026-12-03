@@ -112,6 +112,10 @@ export function machinePaths(c: Config): [string, string][] {
 
 export const ticksFile = (c: Config) => join(c.stateDir, 'ticks.jsonl');
 
+/** GitHub logins are case-insensitive: `ephemerallycaden` is `ephemerallyCaden` (#322). Empty or missing is nobody. */
+export const sameLogin = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  !!a && !!b && a.toLowerCase() === b.toLowerCase();
+
 /** The findings sweep's ledger and log (repeat-findings R2), beside the runner's other state. */
 export const findingsDir = (c: Config) => join(c.stateDir, 'findings');
 

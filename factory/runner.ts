@@ -8,7 +8,7 @@ import {
   agentEnv, agentRecord, claudeArgs, fixPrompt, fixResult, implementPrompt, implementResult, isPrTitle, readClaude,
   systemPrompt, unmetCriteria, type AgentCall, type Disposition, type FixInput, type ImplementResult,
 } from './agent.js';
-import { LABELS, localDenies, machinePaths, ticksFile, type CheckTimeouts, type Config } from './config.js';
+import { LABELS, localDenies, machinePaths, sameLogin, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
 import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf, type Dispute, type ReviewComment } from './dispute.js';
 import { guarded, GuardError } from './guard.js';
@@ -284,7 +284,7 @@ class Tick {
     // The list is a moment old: the owner may have closed or unlabelled the ticket since (a preview may be of anything).
     const gone = cfg.previewIssue === null ? revoked(raw) : null;
     if (gone) return this.skip(n, gone);
-    if (ticket.author !== cfg.owner) return this.refuse(`it was opened by @${ticket.author || 'unknown'}, not the repo owner @${cfg.owner}`);
+    if (!sameLogin(ticket.author, cfg.owner)) return this.refuse(`it was opened by @${ticket.author || 'unknown'}, not the repo owner @${cfg.owner}`);
     const untrusted = this.untrustedLabel(labeler);
     if (untrusted) return this.refuse(untrusted);
     if (criteria === null) return this.refuse('it has no `## Acceptance criteria` section');
@@ -376,7 +376,7 @@ class Tick {
 
   /** Why `ready-for-agent`, last applied by `labeler`, gives no claim: anyone but the owner (R12). */
   private untrustedLabel(labeler: string | null): string | null {
-    return labeler === this.cfg.owner ? null
+    return sameLogin(labeler, this.cfg.owner) ? null
       : `\`${LABELS.ready}\` was applied by ${labeler ? `@${labeler}` : 'nobody visible'}, not the repo owner @${this.cfg.owner}`;
   }
 
@@ -460,7 +460,7 @@ class Tick {
       { name: 'local config', ok: cfg.localConfig, detail: cfg.localConfig ? 'loaded' : 'none; write one ({} for the generic denies only)' },
       credentialCheck(cfg.credentials, hours),
       { name: 'claude', ok: claude, detail: cfg.claude },
-      { name: 'gh', ok: login === cfg.owner, detail: login ? `logged in as @${login}` : 'not logged in' },
+      { name: 'gh', ok: sameLogin(login, cfg.owner), detail: login ? `logged in as @${login}` : 'not logged in' },
       { name: 'qodo', ok: qodo.code === 0, detail: qodo.code === 0 ? 'logged in' : qodo.timedOut ? 'timed out' : `exit ${qodo.code}` },
       { name: 'npm', ok: npm.code === 0, detail: npm.code === 0 ? npm.stdout.trim() : 'not found' },
     ];

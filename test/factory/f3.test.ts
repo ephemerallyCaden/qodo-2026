@@ -3,7 +3,7 @@
 import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LABELS } from '../../factory/config.js';
+import { LABELS, sameLogin } from '../../factory/config.js';
 import { qodoState, type QodoOutput } from '../../factory/review.js';
 import { assertGuardrails, finding, fixDone, implementDone, World } from './world.js';
 
@@ -129,5 +129,34 @@ describe('#335: the runner\'s records are private to its user', () => {
     chmodSync(join(state, 'ticks.jsonl'), 0o644);
     await w.tick();
     expect(mode(join(state, 'ticks.jsonl'))).toBe(0o600);
+  });
+});
+
+describe('#322 sibling: the owner\'s login is matched case-insensitively, as GitHub does', () => {
+  it.each([
+    ['the ticket author', (w: World) => w.addIssue(24, { author: 'OWNER' })],
+    ['the labeller', (w: World) => w.addIssue(24, { labeler: 'Owner' })],
+    ['the gh login', (w: World) => { w.addIssue(24); w.ghUser = 'OWNER'; }],
+  ])('%s differing only in case is still the owner: the ticket is claimed and run', async (_, setup) => {
+    const w = world();
+    setup(w);
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done', issue: 24 });
+  });
+
+  it('a config owner spelled in another case (from the remote or --github) still matches', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    expect(await w.tick({ owner: 'Owner' })).toMatchObject({ state: 'done', issue: 24 });
+  });
+
+  it('another login is still refused', async () => {
+    const w = world();
+    w.addIssue(24, { author: 'owner2' });
+    expect(await w.tick()).toMatchObject({ state: 'refused', reason: expect.stringContaining('opened by @owner2') });
+    expect(sameLogin('', '')).toBe(false);
+    expect(sameLogin(null, 'owner')).toBe(false);
+    expect(sameLogin('ephemerallycaden', 'ephemerallyCaden')).toBe(true);
   });
 });
