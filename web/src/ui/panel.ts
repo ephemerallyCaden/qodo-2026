@@ -227,7 +227,10 @@ export class Panel {
         if (next && retry && gen === this.diffGen) return this.openDiff(file, false);
         return;
       }
+      // #383 (Qodo 54137ee5): the diff shown before (a reload's) goes with the file, and the list comes back.
+      this.open = null;
       this.note = `${file.path} is no longer in the repository at this head.`;
+      if (this.listStale) void this.loadList();
     } catch (e) {
       if (gen === this.diffGen) this.note = say(e);
     }
