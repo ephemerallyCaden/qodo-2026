@@ -43,9 +43,19 @@ export function homePose(model: SystemModel, served: Served = NOTHING_SERVED): O
   return startPose(m, [...shipCorners(m, ship), ...shellPoints(m)]);
 }
 
-/** The model as the view holds it with `served`'s debris drawn: its debris homes set, so the ship and the drones clear their shells. */
+/** servedModel's answers by model, then by the debris served: findDrone asks once per seed and planet (Qodo 5cd0e40f). */
+const servedModels = new WeakMap<SystemModel, WeakMap<object, SystemModel>>();
+
+/** The model as the view holds it with `served`'s debris drawn: its debris homes set, so the ship and the drones clear their shells. Planned once per model and debris view. */
 export function servedModel(model: SystemModel, served: Served): SystemModel {
-  return served.debris ? withDebrisHomes(model, planDebris(model, drawables(served.debris)).pieces.map((p) => p.home)) : model;
+  if (!served.debris) return model;
+  const byDebris = servedModels.get(model) ?? new WeakMap<object, SystemModel>();
+  servedModels.set(model, byDebris);
+  const hit = byDebris.get(served.debris);
+  if (hit) return hit;
+  const m = withDebrisHomes(model, planDebris(model, drawables(served.debris)).pieces.map((p) => p.home));
+  byDebris.set(served.debris, m);
+  return m;
 }
 
 /** The ship that seats `served`'s crew; null with no one aboard (or no crew served), when the view draws none. */

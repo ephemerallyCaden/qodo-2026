@@ -58,3 +58,11 @@ describe("drone-panel's click (#200)", () => {
     expect(notes[0]).toBe('seed 28, frame 0: 420 drone px visible, clicked at their centre 300,500');
   });
 });
+
+describe('servedModel (Qodo 5cd0e40f)', () => {
+  it('plans the debris once for a model and what is served: findDrone asks it for every seed and planet', () => {
+    const model = systemModel(layout), served: Served = { crew: null, debris };
+    expect(servedModel(model, served)).toBe(servedModel(model, served));
+    expect(servedModel(model, NOTHING_SERVED)).toBe(model);
+  });
+});
