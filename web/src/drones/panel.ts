@@ -17,9 +17,11 @@ import { droneRows, utc } from './select.js';
 /**
  * The timeline's internal pixels: each slice a column `cell` wide with a `gap` after it, `rows` cells tall
  * above a 1 px rule. Each internal pixel is shown as `upscale` × the device pixel ratio, rounded to whole
- * device pixels.
+ * device pixels. 3, not the first 2: the card (ui/card.css) sets the panel's text at 18 px, 1.5× the 12 px the
+ * graph was sized for, so the graph grows by the same 1.5 and its axis's two ends still fit under it on one line in
+ * the widest reading font (#191; fonts.spec's OpenDyslexic check at 100%).
  */
-export const TIMELINE = { cell: 3, gap: 1, rows: 12, upscale: 2 } as const;
+export const TIMELINE = { cell: 3, gap: 1, rows: 12, upscale: 3 } as const;
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);

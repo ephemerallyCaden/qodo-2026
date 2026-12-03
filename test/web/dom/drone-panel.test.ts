@@ -100,7 +100,8 @@ describe('the drone panel\'s session detail (#148)', () => {
     const canvas = section().all().find((c) => c.tag === 'canvas')!;
     const { cell, gap, rows } = TIMELINE;
     expect([canvas.width, canvas.height]).toEqual([DETAIL_BUCKETS * (cell + gap) - gap, rows + 1]);
-    expect([canvas.style['width'], canvas.style['height']]).toEqual([`${canvas.width * 2}px`, `${canvas.height * 2}px`]);
+    expect([canvas.style['width'], canvas.style['height']]).toEqual([`${canvas.width * TIMELINE.upscale}px`, `${canvas.height * TIMELINE.upscale}px`]);
+    expect(TIMELINE.upscale, 'the card\'s 18 px text: the graph 1.5× its first 2, so its axis fits under it (#191)').toBe(3);
     expect(canvas.attrs).toMatchObject({ role: 'img', 'aria-label': timelineText(detail) });
     expect(canvas.paints).toEqual([
       { fill: UI_COLOURS.space, x: 0, y: 0, w: canvas.width, h: canvas.height },
@@ -116,8 +117,8 @@ describe('the drone panel\'s session detail (#148)', () => {
     vi.stubGlobal('devicePixelRatio', 1.25);
     open().showDetail({ kind: 'ready', detail });
     const canvas = section().all().find((c) => c.tag === 'canvas')!;
-    // round(2 × 1.25) = 3 device px per internal px
-    expect(canvas.style['width']).toBe(`${(canvas.width * 3) / 1.25}px`);
+    // round(3 × 1.25) = 4 device px per internal px
+    expect(canvas.style['width']).toBe(`${(canvas.width * 4) / 1.25}px`);
   });
 
   it('with no files at HEAD, no "files edited" heading over an empty list: the other files and the timeline stay (#192)', () => {
