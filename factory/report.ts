@@ -189,6 +189,8 @@ export interface MetricsData {
   proposalCap: number;
   /** Only with `--fog`. */
   fog?: FogShare;
+  /** Lists that reached their limit and may be cut off: said under the table, never silent. */
+  partial?: string[];
 }
 
 /** The value at quantile `q` of `xs` (linear between ranks), or null for none. */
@@ -347,6 +349,7 @@ export function metricsReport(d: MetricsData): string {
   }
 
   const window = d.sinceMs === null ? 'all time' : `merged or claimed since ${iso(d.sinceMs).slice(0, 10)}`;
+  const partial = d.partial?.length ? ['', `**Partial:** ${d.partial.join('; ')}.`] : [];
   return [
     '## Factory metrics',
     '',
@@ -355,6 +358,7 @@ export function metricsReport(d: MetricsData): string {
     '| Metric | Value |',
     '|---|---|',
     ...rows.map(([k, v]) => `| ${k} | ${cell(v)} |`),
+    ...partial,
     '',
   ].join('\n');
 }
@@ -367,6 +371,9 @@ export interface MetricsDeps {
   readFog?: () => Promise<unknown>;
   progress?: (line: string) => void;
 }
+
+/** What each gh list reads at most; a list this long may be cut off (#332's sibling). */
+export const LIST_LIMITS = { prs: 1000, issues: 5000, proposals: 1000 } as const;
 
 /** Qodo reads at once: a read takes about 3 s, and a hundred PRs shouldn't take five minutes. */
 const QODO_READS_AT_ONCE = 6;
@@ -387,17 +394,25 @@ export async function gatherMetrics(cfg: Config, deps: MetricsDeps, o: { sinceMs
       return null;
     }
   };
-  const prList = await json(['pr', 'list', '--repo', cfg.slug, '--state', 'merged', '--limit', '1000', '--json', 'number,url,title,body,headRefName,createdAt,mergedAt']);
+  const partial: string[] = [];
+  const full = (list: unknown, limit: number, what: string) => {
+    if (Array.isArray(list) && list.length >= limit) partial.push(`the ${what} list reached gh's ${limit} limit, so older ones may be left out`);
+  };
+  const prList = await json(['pr', 'list', '--repo', cfg.slug, '--state', 'merged', '--limit', String(LIST_LIMITS.prs), '--json', 'number,url,title,body,headRefName,createdAt,mergedAt']);
   if (!Array.isArray(prList)) throw new Error('listing the merged PRs failed');
+  full(prList, LIST_LIMITS.prs, 'merged-PR');
   const prs: MergedPr[] = (prList as Record<string, unknown>[]).filter((p) => Number.isInteger(p['number']) && typeof p['mergedAt'] === 'string').map((p) => ({
     number: p['number'] as number, url: String(p['url'] ?? ''), title: String(p['title'] ?? ''), body: String(p['body'] ?? ''),
     head: String(p['headRefName'] ?? ''), createdAt: String(p['createdAt'] ?? ''), mergedAt: p['mergedAt'] as string,
   }));
-  const issues = await json(['issue', 'list', '--repo', cfg.slug, '--state', 'all', '--limit', '5000', '--json', 'number,createdAt']);
+  const issues = await json(['issue', 'list', '--repo', cfg.slug, '--state', 'all', '--limit', String(LIST_LIMITS.issues), '--json', 'number,createdAt']);
+  full(issues, LIST_LIMITS.issues, 'issue');
   const tickets = new Map<number, string>();
   if (Array.isArray(issues)) for (const i of issues as { number?: unknown; createdAt?: unknown }[]) if (Number.isInteger(i.number) && typeof i.createdAt === 'string') tickets.set(i.number as number, i.createdAt);
-  const open = await json(['issue', 'list', '--repo', cfg.slug, '--label', 'rule-proposal', '--state', 'open', '--limit', '1000', '--json', 'number,author']);
-  const openProposals = Array.isArray(open) ? (open as { author?: { login?: string } }[]).filter((i) => sameLogin(i.author?.login, cfg.owner)).length : null;
+  const open = await json(['issue', 'list', '--repo', cfg.slug, '--label', 'rule-proposal', '--state', 'open', '--limit', String(LIST_LIMITS.proposals), '--json', 'number,author']);
+  // A full list is a lower bound, not a count: unknown.
+  const openProposals = Array.isArray(open) && open.length < LIST_LIMITS.proposals
+    ? (open as { author?: { login?: string } }[]).filter((i) => sameLogin(i.author?.login, cfg.owner)).length : null;
 
   const task = prs.filter((p) => inWindow(p.mergedAt, o.sinceMs) && !isDayPr(p));
   deps.progress?.(`reading Qodo's reviews of ${task.length} merged PR(s)…\n`);
@@ -423,7 +438,7 @@ export async function gatherMetrics(cfg: Config, deps: MetricsDeps, o: { sinceMs
   }
   return {
     nowMs: deps.clock.now(), sinceMs: o.sinceMs, prs, tickets, qodo, runs: readRuns(cfg.stateDir), openProposals, proposalCap: cfg.proposalCap,
-    ...(fog ? { fog } : {}),
+    ...(fog ? { fog } : {}), ...(partial.length ? { partial } : {}),
   };
 }
 

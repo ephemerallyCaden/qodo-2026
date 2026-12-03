@@ -718,8 +718,11 @@ class Sweep {
   private async proposalList(): Promise<ProposalIssue[] | null> {
     if (this.proposals === undefined) {
       const res = await this.shell.gh(proposalListArgs(this.cfg, 'all'));
-      this.proposals = res.code === 0 ? ownerProposals(res.stdout, this.cfg.owner) : null;
-      if (!this.proposals) this.log.event('findings-post-failed', { action: 'list proposals', exit: res.code, retry: 'next sweep' });
+      const list = res.code === 0 ? ownerProposals(res.stdout, this.cfg.owner) : null;
+      // A full list may miss a group's own issue, which would then be opened again: no proposal work this sweep (#332).
+      this.proposals = Array.isArray(list) ? list : null;
+      if (list === 'full') this.log.event('findings-post-failed', { action: 'list proposals', why: `the list reached its ${PROPOSAL_LIST_LIMIT} limit and may be cut off`, retry: 'next sweep' });
+      else if (!list) this.log.event('findings-post-failed', { action: 'list proposals', exit: res.code, retry: 'next sweep' });
     }
     return this.proposals ?? null;
   }
@@ -854,12 +857,15 @@ class Sweep {
   }
 }
 
+/** Proposals one list reads. A list this long may be cut off, so it is never taken as all of them (#332). */
+export const PROPOSAL_LIST_LIMIT = 1000;
+
 /** The read of the owner's proposals: every field the sweep and `factory proposals` use. */
 const proposalListArgs = (cfg: Config, state: 'all' | 'open') =>
-  ['issue', 'list', '--repo', cfg.slug, '--label', LABELS.proposal, '--state', state, '--limit', '1000', '--json', 'number,title,body,author,state,stateReason,closedAt'];
+  ['issue', 'list', '--repo', cfg.slug, '--label', LABELS.proposal, '--state', state, '--limit', String(PROPOSAL_LIST_LIMIT), '--json', 'number,title,body,author,state,stateReason,closedAt'];
 
-/** The owner's issues in a `gh issue list` answer, or null if it isn't one. */
-function ownerProposals(stdout: string, owner: string): ProposalIssue[] | null {
+/** The owner's issues in a `gh issue list` answer; `full` when the list reached its limit (maybe cut off); null if it isn't one. */
+function ownerProposals(stdout: string, owner: string): ProposalIssue[] | 'full' | null {
   let list: unknown;
   try {
     list = JSON.parse(stdout);
@@ -867,6 +873,7 @@ function ownerProposals(stdout: string, owner: string): ProposalIssue[] | null {
     return null;
   }
   if (!Array.isArray(list)) return null;
+  if (list.length >= PROPOSAL_LIST_LIMIT) return 'full';
   return (list as { number?: unknown; title?: unknown; body?: unknown; author?: { login?: unknown }; state?: unknown; stateReason?: unknown; closedAt?: unknown }[])
     .filter((i) => i && Number.isInteger(i.number) && sameLogin(typeof i.author?.login === 'string' ? i.author.login : null, owner))
     .map((i) => ({
@@ -886,6 +893,7 @@ export async function listProposals(cfg: Config, deps: SweepDeps): Promise<{ ok:
   const shell = new Shell(cfg, guarded(deps.exec), deps.clock, () => new RunLog(null, deps.clock, () => {}), deps.env);
   const res = await shell.gh(proposalListArgs(cfg, 'open'));
   const list = res.code === 0 ? ownerProposals(res.stdout, cfg.owner) : null;
+  if (list === 'full') return { ok: false, reason: `the open rule proposals reached the list's ${PROPOSAL_LIST_LIMIT} limit, so a ranking would leave some out` };
   if (!list) return { ok: false, reason: `listing the rule proposals failed (gh exit ${res.code}${res.timedOut ? ', timed out' : ''})` };
   const ledger = readLedgerQuietly(cfg);
   const now = deps.clock.now();

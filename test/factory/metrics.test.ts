@@ -8,7 +8,7 @@ import { main, type CliDeps } from '../../factory/cli.js';
 import type { Exec } from '../../factory/exec.js';
 import type { Finding, QodoOutput, ReviewRun } from '../../factory/review.js';
 import {
-  fogShare, gatherMetrics, metricsReport, quantile, readRuns, runRecord, type MergedPr, type MetricsData, type RunRecord,
+  fogShare, gatherMetrics, LIST_LIMITS, metricsReport, quantile, readRuns, runRecord, type MergedPr, type MetricsData, type RunRecord,
 } from '../../factory/report.js';
 import { readFog } from '../../src/state/chart.js';
 import { removeTree, tempDir } from '../fixtures/tmp.js';
@@ -208,6 +208,23 @@ describe('gathering, read-only', () => {
     const { exec } = fakeExec();
     const d = await gatherMetrics({ ...c, owner: OWNER.toUpperCase() }, { exec, clock: { now: () => NOW, sleep: async () => {} }, env: {} }, { sinceMs: null, fog: false });
     expect(d.openProposals).toBe(1);
+    w.cleanup();
+  });
+
+  it('a gh list at its limit is said to be partial, and a full proposal count is unknown (sibling of #332)', async () => {
+    const { w, cfg: c } = cfg();
+    const prs = Array.from({ length: LIST_LIMITS.prs }, (_, i) => ({
+      number: i + 1, url: `https://github.com/${SLUG}/pull/${i + 1}`, title: 't', body: '', headRefName: 'session/week1', createdAt: '2026-11-24T00:00:00Z', mergedAt: '2026-11-25T00:00:00Z',
+    }));
+    const { exec } = fakeExec({ prList: () => ok(JSON.stringify(prs)) });
+    const many: Exec = (cmd, args, opts) => (args.includes('rule-proposal')
+      ? Promise.resolve(ok(JSON.stringify(Array.from({ length: LIST_LIMITS.proposals }, (_, i) => ({ number: i, author: { login: OWNER } })))))
+      : exec(cmd, args, opts));
+    const d = await gatherMetrics(c, { exec: many, clock: { now: () => NOW, sleep: async () => {} }, env: {} }, { sinceMs: null, fog: false });
+    expect(d.openProposals).toBeNull();
+    const md = metricsReport(d);
+    expect(md).toContain("**Partial:** the merged-PR list reached gh's 1000 limit, so older ones may be left out.");
+    expect(md).toContain('| Open rule proposals | unknown (the list could not be read) |');
     w.cleanup();
   });
 

@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS, sameLogin } from '../../factory/config.js';
 import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
-import { ledgerFile } from '../../factory/repeats.js';
+import { ledgerFile, listProposals, PROPOSAL_LIST_LIMIT, sweepsLog } from '../../factory/repeats.js';
 import { assertGuardrails, finding, kinded, World, type FakeIssue } from './world.js';
 
 const worlds: World[] = [];
@@ -177,5 +177,45 @@ describe('the owner\'s login (#322)', () => {
 
   it('logins match ignoring case only', () => {
     expect([sameLogin('ephemerallyCaden', 'ephemerallycaden'), sameLogin('owner', 'owner2'), sameLogin(undefined, 'owner')]).toEqual([true, false, false]);
+  });
+});
+
+describe('a full proposal list (#332)', () => {
+  /** `n` rule proposals by the owner, closed unless `open`. */
+  const fill = (w: World, n: number, open = false) => {
+    for (let i = 0; i < n; i++) {
+      w.addIssue(1000 + i, {
+        title: `Rule proposal: R${i}`, labels: new Set([LABELS.proposal]), labeler: null, state: open ? 'OPEN' : 'CLOSED',
+        body: `**The shared mistake:** M${i}.\n<!-- commet-rule-proposal g-old${i} -->\n`,
+      });
+    }
+  };
+
+  it('a list at its limit is never taken as every proposal: no issue opens, and the log says why', async () => {
+    const w = world();
+    w.startLedger();
+    fill(w, PROPOSAL_LIST_LIMIT);
+    w.addOwnerPr(3, [kinded('a1', 'framing')]);
+    w.addOwnerPr(20, [kinded('a2', 'framing'), kinded('a3', 'framing')], { ticket: 16 });
+    expect((await w.sweep()).proposed).toEqual([]);
+    expect(w.callsTo('gh').filter((c) => c.args[1] === 'create')).toHaveLength(0);
+    expect(w.readLog(sweepsLog(w.config())).find((e) => e['event'] === 'findings-post-failed'))
+      .toMatchObject({ action: 'list proposals', why: 'the list reached its 1000 limit and may be cut off' });
+  });
+
+  it('one short of it, the sweep proceeds', async () => {
+    const w = world();
+    w.startLedger();
+    fill(w, PROPOSAL_LIST_LIMIT - 1);
+    w.addOwnerPr(3, [kinded('a1', 'framing')]);
+    w.addOwnerPr(20, [kinded('a2', 'framing'), kinded('a3', 'framing')], { ticket: 16 });
+    expect((await w.sweep()).proposed).toHaveLength(1);
+  });
+
+  it('`factory proposals` refuses to rank a full list (sibling)', async () => {
+    const w = world();
+    fill(w, PROPOSAL_LIST_LIMIT, true);
+    const r = await listProposals(w.config(), { exec: w.exec, clock: w.clock, env: {}, print: () => {} });
+    expect(r).toEqual({ ok: false, reason: 'the open rule proposals reached the list\'s 1000 limit, so a ranking would leave some out' });
   });
 });
