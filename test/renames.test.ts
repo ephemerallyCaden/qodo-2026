@@ -74,9 +74,11 @@ describe('pathHistory', () => {
     expect(h.births).toEqual([0, 2, 4].map((seq) => ({ seq, path: 'a.ts', unsure: false })));
   });
 
-  it('pins the same rename limit as git.ts', () => {
+  it('defines the rename limit once: git.ts pins the one in core/renames.ts (#54)', () => {
     const git = readFileSync(join(import.meta.dirname, '../src/scan/git.ts'), 'utf8');
-    expect(git).toContain(`'diff.renameLimit=${RENAME_LIMIT}'`);
+    expect(git).toMatch(/import \{[^}]*\bRENAME_LIMIT\b[^}]*\} from '\.\.\/core\/renames\.js'/);
+    expect(git).toContain('`diff.renameLimit=${RENAME_LIMIT}`');
+    expect(git).not.toMatch(/renameLimit=\d/);
   });
 });
 

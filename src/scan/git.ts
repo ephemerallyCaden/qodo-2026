@@ -1,8 +1,9 @@
 import { execFile, spawn } from 'node:child_process';
+import { RENAME_LIMIT } from '../core/renames.js';
 
 // Pinned so results never depend on the user's git or diff config (design §5).
 const CONFIG = [
-  '-c', 'core.quotepath=off', '-c', 'diff.renameLimit=4000', '-c', 'log.showSignature=false',
+  '-c', 'core.quotepath=off', '-c', `diff.renameLimit=${RENAME_LIMIT}`, '-c', 'log.showSignature=false',
   '-c', 'diff.noprefix=false', '-c', 'diff.mnemonicPrefix=false', '-c', 'diff.relative=false',
   '-c', 'diff.indentHeuristic=true', '-c', 'color.ui=false', '-c', 'i18n.logOutputEncoding=UTF-8',
   // The root commit's patch and numstat are needed; submodules diff as a one-line SHA change.

@@ -4,7 +4,7 @@
 // has to produce the same PathHistory.
 import type { LineageCommit } from './structure.js';
 
-/** git's rename limit, pinned in src/scan/git.ts (`diff.renameLimit`); test/fog.test.ts keeps them equal. */
+/** git's rename limit: src/scan/git.ts pins this one as `diff.renameLimit` (#54). */
 export const RENAME_LIMIT = 4000;
 
 /** The file at `from` was renamed to `to` in first-parent commit `seq`. */
