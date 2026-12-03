@@ -1,10 +1,10 @@
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { configError, defaults, localConfigFile, machinePaths, readLocalConfig, slugFromRemote, ticksFile, withLocalConfig, type Config } from './config.js';
 import type { Exec } from './exec.js';
 import { guarded } from './guard.js';
 import { install, setupLabels, uninstall } from './launchd.js';
-import { redact, RunLog, type Clock } from './log.js';
+import { PRIVATE_DIR, redact, RunLog, type Clock } from './log.js';
 import { runSweep, summaryLines } from './repeats.js';
 import { runTick, type Outcome } from './runner.js';
 import { wisdomPreview } from './wisdom-preview.js';
@@ -204,7 +204,8 @@ export async function main(argv: readonly string[], raw: CliDeps): Promise<numbe
 
   // One run at a time (R1): re-run this tick or sweep under lockf, which the kernel releases if we crash.
   if (!cfg.dryRun && d.env[LOCKED_ENV] !== '1') {
-    mkdirSync(cfg.stateDir, { recursive: true });
+    mkdirSync(cfg.stateDir, PRIVATE_DIR);
+    chmodSync(cfg.stateDir, PRIVATE_DIR.mode);
     const res = await d.exec('/usr/bin/lockf', ['-s', '-t', '0', join(cfg.stateDir, 'lock'), d.node, d.script, ...argv],
       { inherit: true, timeoutMs: RUN_CAP_MS, env: { ...d.env, [LOCKED_ENV]: '1' } });
     if (res.code === LOCK_BUSY) {

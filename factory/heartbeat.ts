@@ -3,7 +3,7 @@
 // `agent-working` with nobody behind it.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { iso } from './log.js';
+import { iso, PRIVATE_FILE } from './log.js';
 
 export const HEARTBEAT = 'heartbeat.json';
 /** How often a live run refreshes its heartbeat between commands. */
@@ -21,7 +21,7 @@ export interface Heartbeat {
 
 export function writeHeartbeat(dir: string, pid: number, nowMs: number, ended = false): void {
   const hb: Heartbeat = { pid, at: iso(nowMs), ms: nowMs, ...(ended ? { ended } : {}) };
-  writeFileSync(join(dir, HEARTBEAT), JSON.stringify(hb) + '\n');
+  writeFileSync(join(dir, HEARTBEAT), JSON.stringify(hb) + '\n', PRIVATE_FILE);
 }
 
 /** The heartbeat in `dir`, or null if there is none or it doesn't parse. */

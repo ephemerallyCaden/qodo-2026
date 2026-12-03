@@ -1,5 +1,7 @@
 // Batch F3 (#320, #323, #325, #335): deferred Qodo findings from PR #93 in the runner, the review
 // read and the logs. Each test failed on the code before its fix.
+import { chmodSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS } from '../../factory/config.js';
 import { qodoState, type QodoOutput } from '../../factory/review.js';
@@ -97,5 +99,35 @@ describe('#325: claimed tickets can\'t hide a ready one', () => {
     expect(await w.tick()).toEqual({ state: 'idle' });
     const lists = w.callsTo('gh').filter((c) => c.args[1] === 'list').map((c) => c.args[c.args.indexOf('--search') + 1]);
     expect(lists).toEqual([`label:${LABELS.working}`, `sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`]);
+  });
+});
+
+describe('#335: the runner\'s records are private to its user', () => {
+  const mode = (path: string) => statSync(path).mode & 0o777;
+
+  it('state, run and sweep dirs are 0700, and every log, run file and heartbeat 0600', async () => {
+    const w = world();
+    w.addIssue(21, { labels: new Set([LABELS.working]) });
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    await w.tick();
+    const state = join(w.commonDir, 'factory');
+    for (const dir of [state, join(state, 'runs'), w.runDir(), join(state, 'sweep')]) expect(mode(dir), dir).toBe(0o700);
+    const files = [join(state, 'ticks.jsonl'), ...readdirSync(w.runDir()).map((f) => join(w.runDir(), f)).filter((f) => statSync(f).isFile())];
+    expect(files.map((f) => f.split('/').at(-1))).toEqual(expect.arrayContaining(['ticks.jsonl', 'log.jsonl', 'ticket.md', 'heartbeat.json', 'agent-1.json']));
+    for (const f of files) expect(mode(f), f).toBe(0o600);
+    for (const f of readdirSync(join(state, 'sweep'), { recursive: true }).map((f) => join(state, 'sweep', String(f)))) {
+      expect(mode(f), f).toBe(statSync(f).isDirectory() ? 0o700 : 0o600);
+    }
+  });
+
+  it('a log written before this change is made private on the next tick', async () => {
+    const w = world();
+    const state = join(w.commonDir, 'factory');
+    mkdirSync(state, { recursive: true });
+    writeFileSync(join(state, 'ticks.jsonl'), '');
+    chmodSync(join(state, 'ticks.jsonl'), 0o644);
+    await w.tick();
+    expect(mode(join(state, 'ticks.jsonl'))).toBe(0o600);
   });
 });

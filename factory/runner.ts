@@ -14,7 +14,7 @@ import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf
 import { guarded, GuardError } from './guard.js';
 import { judgeArgs, readJudge, type JudgeCall, type JudgeResult } from './judge.js';
 import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
-import { iso, redact, RunLog, stamp, type Clock } from './log.js';
+import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
 import { dispositionsComment, prBody, summaryComment, type CheckResult } from './report.js';
 import {
@@ -264,8 +264,8 @@ class Tick {
       await this.post('issue', String(n), `**Orphaned run.** The agent runner stopped mid-run on this ticket (${state.why}) and could not report why. ` +
         `Its log is in \`.git/factory/runs/\` (the latest \`*-issue${n}\`). The runner never re-claims it by itself: re-apply \`${LABELS.ready}\` to retry.`,
       join(sweepDir, `${stamp(now)}-issue${n}`));
-      mkdirSync(dirname(told), { recursive: true });
-      writeFileSync(told, `${iso(now)}\n`);
+      mkdirSync(dirname(told), PRIVATE_DIR);
+      writeFileSync(told, `${iso(now)}\n`, PRIVATE_FILE);
     }
     await this.relabel(LABELS.working, LABELS.help, n);
     return false;
@@ -346,7 +346,7 @@ class Tick {
   /** Before and after every command and poll, and every minute between. Never fails the run. */
   private beat(ended = false): void {
     try {
-      mkdirSync(this.runDir, { recursive: true });
+      mkdirSync(this.runDir, PRIVATE_DIR);
       writeHeartbeat(this.runDir, this.deps.pid ?? process.pid, this.deps.clock.now(), ended);
     } catch {
       // A heartbeat that can't be written reads as stale, and the next tick says so.
@@ -484,7 +484,7 @@ class Tick {
     const { cfg } = this;
     const t = this.ticket!;
     const ghDir = join(this.runDir, 'gh-empty');
-    mkdirSync(ghDir, { recursive: true });
+    mkdirSync(ghDir, PRIVATE_DIR);
     this.agentEnv = agentEnv(this.env, ghDir);
     await this.git(cfg.repoDir, ['fetch', 'origin', cfg.base]);
     this.baseSha = (await this.git(cfg.repoDir, ['rev-parse', `origin/${cfg.base}^{commit}`])).trim();
@@ -1116,9 +1116,9 @@ class Tick {
 
   /** The only writer into the run directory (or the sweep's); everything it writes is redacted. */
   private writeRunFile(name: string, text: string, numbered = true, dir = this.runDir): string {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, PRIVATE_DIR);
     const file = join(dir, numbered ? `${String(++this.files).padStart(2, '0')}-${name}` : name);
-    writeFileSync(file, redact(text, machinePaths(this.cfg)));
+    writeFileSync(file, redact(text, machinePaths(this.cfg)), PRIVATE_FILE);
     return file;
   }
 }

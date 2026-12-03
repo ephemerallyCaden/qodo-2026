@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export interface Clock {
@@ -12,6 +12,13 @@ export const realClock: Clock = {
 };
 
 export const iso = (ms: number) => new Date(ms).toISOString();
+
+/**
+ * The runner's records (ticket snapshots, comments, logs, session ids) are its user's alone, whatever
+ * the umask (Qodo PR #93 6a6d5a45): dirs 0700, files 0600.
+ */
+export const PRIVATE_DIR = { recursive: true, mode: 0o700 } as const;
+export const PRIVATE_FILE = { mode: 0o600 } as const;
 
 /** `20261109T203000Z`: sortable and safe in a file name. */
 export const stamp = (ms: number) => iso(ms).replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
@@ -56,14 +63,18 @@ export class RunLog {
     private print: (line: string) => void,
     private paths: readonly [string, string][] = [],
   ) {
-    if (file) mkdirSync(dirname(file), { recursive: true });
+    if (file) {
+      mkdirSync(dirname(file), PRIVATE_DIR);
+      // A log made before records were private (ticks.jsonl lives across ticks) is made so now.
+      if (existsSync(file)) chmodSync(file, PRIVATE_FILE.mode);
+    }
   }
 
   /** Continues in a new file that starts with every line logged so far (a run's own log). */
   to(file: string): RunLog {
     const next = new RunLog(file, this.clock, this.print, this.paths);
     next.lines = null;
-    appendFileSync(file, (this.lines ?? []).map((l) => l + '\n').join(''));
+    appendFileSync(file, (this.lines ?? []).map((l) => l + '\n').join(''), PRIVATE_FILE);
     return next;
   }
 
@@ -71,7 +82,7 @@ export class RunLog {
     const ts = iso(this.clock.now());
     const line = redact(JSON.stringify({ ts, event: name, ...data }), this.paths);
     this.lines?.push(line);
-    if (this.file) appendFileSync(this.file, line + '\n');
+    if (this.file) appendFileSync(this.file, line + '\n', PRIVATE_FILE);
     const detail = redact(Object.entries(data).map(([k, v]) => `${k}=${short(v)}`).join(' '), this.paths);
     this.print(`${ts} ${name}${detail ? ' ' + detail : ''}\n`);
   }
