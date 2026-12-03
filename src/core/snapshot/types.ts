@@ -261,7 +261,8 @@ export interface DebrisItem {
   /**
    * Its remote-tracking copies (or, remote-only, itself) as a cleanup may delete them: the remote's name, the
    * refname there (`refs/heads/x`) and the commit the scan saw it at (the push delete leases it), sorted. A copy whose remote isn't configured with the standard fetch
-   * refspec (`+refs/heads/*:refs/remotes/<name>/*`) isn't listed: its refname there can't be known.
+   * refspec (`+refs/heads/*:refs/remotes/<name>/*`) isn't listed: its refname there can't be known. Nor is one
+   * another local branch tracks (#365): deleting it would leave that branch's upstream gone.
    */
   remotes: { name: string; ref: string; sha: Sha }[];
   /**

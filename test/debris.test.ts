@@ -185,6 +185,22 @@ describe('which refs are debris (one row per input)', () => {
     expect(cleanup('refs/heads/feature')).not.toContain("'refs/heads/feature'");
   });
 
+  it('never deletes a remote branch another local branch still tracks (Qodo 8689d56d, #365)', () => {
+    const shared = { merged: true, upstream: 'refs/remotes/origin/shared' };
+    // Both trackers are debris; or the other one is too young to be: either way the remote copy stays.
+    for (const other of [row('refs/heads/a', { age: 10, ...shared }), row('refs/heads/keep', { age: 1, ...shared })]) {
+      const d = run({ refs: [other, row('refs/heads/z', { age: 10, ...shared }), row('refs/remotes/origin/shared', { age: 10, merged: true })] });
+      expect(d.items.length).toBeGreaterThan(0);
+      for (const i of d.items) {
+        expect(i.remotes, i.ref ?? '').toEqual([]);
+        expect(debrisCommands(i).cleanup, i.ref ?? '').not.toContain('push --delete');
+      }
+    }
+    // One tracker alone still gets its remote copy deleted with it.
+    const alone = run({ refs: [row('refs/heads/z', { age: 10, ...shared }), row('refs/remotes/origin/shared', { age: 10, merged: true })] });
+    expect(debrisCommands(alone.items[0]!).cleanup).toContain("-- 'origin' 'refs/heads/shared'");
+  });
+
   it('shows and counts every prunable detached worktree, two on one commit included, each with its own command (Qodo PR248 3dd56f8d)', () => {
     const det = (folder: string | null): WorktreeRow => ({ head: 'd'.repeat(40), ref: null, locked: false, prunable: true, folder });
     const d = run({ refs: [], worktrees: [det('a'), det('b'), det(null), det(null)] });

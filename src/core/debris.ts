@@ -136,6 +136,12 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
   const groups = new Map<string, RefRow[]>();
   const byUpstream = new Map<string, string>();
   const upstreamOf = new Map<string, string>();
+  // Every local branch tracking each upstream, HEAD's own included: a remote branch one of them tracks is deleted
+  // only with that branch's own group, never with another's (Qodo 8689d56d, #365).
+  const trackers = new Map<string, Set<string>>();
+  for (const r of g.refs) {
+    if (!r.symref && r.ref.startsWith(HEADS) && r.upstream) trackers.set(r.upstream, (trackers.get(r.upstream) ?? new Set()).add(r.ref));
+  }
   for (const r of rows) {
     if (!r.ref.startsWith(HEADS)) continue;
     groups.set(r.ref, [r]);
@@ -169,17 +175,21 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
       : ageDays >= Math.min(settings.agentDays, settings.abandonedDays) || (upstreamGone && ageDays >= settings.mergedGraceDays);
     // #349: a member whose date can't be read can't be aged, so the group is planned and counted unreadable.
     if (!due && !members.some((m) => m.badDate)) continue;
-    out.push({ key, members, best, merged, ageDays, upstreamGone, remotes: remoteCopies(members, local, g.remotes) });
+    out.push({ key, members, best, merged, ageDays, upstreamGone, remotes: remoteCopies(members, local, g.remotes, trackers) });
   }
   out.sort((a, b) => byCodepoint(a.key, b.key));
   return { settings, defaults, groups: out, worktrees: g.worktrees };
 }
 
-/** Where each remote-tracking member lives on its remote, when that can be known. */
-function remoteCopies(members: readonly RefRow[], local: RefRow | undefined, remotes: readonly RemoteRow[]): DebrisGroup['remotes'] {
+/**
+ * Where each remote-tracking member lives on its remote, when that can be known. A member another local branch
+ * tracks (`trackers`: each upstream's local branches) isn't one: its cleanup would leave that branch's upstream gone.
+ */
+function remoteCopies(members: readonly RefRow[], local: RefRow | undefined, remotes: readonly RemoteRow[],
+  trackers: ReadonlyMap<string, ReadonlySet<string>>): DebrisGroup['remotes'] {
   const out = new Map<string, DebrisGroup['remotes'][number]>();
   for (const m of members) {
-    if (!m.ref.startsWith(REMOTES)) continue;
+    if (!m.ref.startsWith(REMOTES) || [...trackers.get(m.ref) ?? []].some((t) => t !== local?.ref)) continue;
     if (local && m.ref === local.upstream && local.upstreamRemote && local.upstreamRemoteRef.startsWith(HEADS)) {
       out.set(m.ref, { name: local.upstreamRemote, ref: local.upstreamRemoteRef, sha: m.sha });
       continue;
