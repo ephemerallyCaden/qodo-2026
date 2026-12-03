@@ -174,12 +174,109 @@ describe('#45: an edit result with no toolUseResult is a drop, never a silent sk
     }
   });
 
-  it('a failed edit (is_error) or one whose result is a plain error string changed nothing: no drop', async () => {
-    for (const result of [bare(true), (s: ReturnType<typeof session>) => ({ ...s.result('u3', 'a2', at('09:30:01'), {}), toolUseResult: 'Error: String to replace not found' })]) {
+  it('a failed edit (is_error) changed nothing: no drop, with no toolUseResult or a plain error string', async () => {
+    const failed = (s: ReturnType<typeof session>) => ({ ...(bare(true)(s)), toolUseResult: 'Error: String to replace not found' });
+    for (const result of [bare(true), failed]) {
       const { withCase } = await edit('Edit', result);
       expect(withCase.logs.dropped).toBe(0);
       expect(withCase.attr('target')).toMatchObject({ class: 'human' });
     }
+  });
+});
+
+describe('Qodo 1edb0735, 5d04f163: an edit call is never human unless its own tool_result carried the edit', () => {
+  type S = ReturnType<typeof session>;
+  const OVER_CAP = (4 << 20) + 1024;
+  const CANARY = 'CANARY-unread-edit-3b9e';
+  const target = (dir: string) => ({ file_path: join(dir, PATH) });
+  const readmeEdit = (dir: string) => ({ filePath: join(dir, 'README.md'), structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-# Mini fixture', '+# Mini'] }] });
+  const readResult = (dir: string) => ({ type: 'text', file: { filePath: join(dir, 'README.md'), content: CANARY, numLines: 1, startLine: 1, totalLines: 1 } });
+  /** A tool_result entry for use `id` (undefined: none named). */
+  const entry = (id: string | undefined, extra: object = {}) => ({ type: 'tool_result', ...(id === undefined ? {} : { tool_use_id: id }), content: 'ok', ...extra });
+  /** A user record holding `entries`, linked to call record `source`, with `toolUseResult` (left out when undefined). */
+  const answer = (s: S, uuid: string, source: string | undefined, entries: object[], toolUseResult?: unknown, over: object = {}) => {
+    const r = { ...s.resultFor(uuid, '', source === undefined ? {} : { source, parent: source }, at('09:30:01'), {}), message: { role: 'user', content: entries }, ...over } as Record<string, unknown>;
+    if (toolUseResult === undefined) delete r['toolUseResult'];
+    else r['toolUseResult'] = toolUseResult;
+    return r;
+  };
+  /** An assistant record whose tool uses carry no `id`. */
+  const idless = (s: S, uuid: string, uses: { name: string; input: object }[]) => ({ ...s.calls(uuid, at('09:30:00'), []),
+    message: { role: 'assistant', model: 'claude-opus-4-1', content: uses.map((u) => ({ type: 'tool_use', ...u })) } });
+  const editCall = (s: S, dir: string, name = 'Edit', input: object = target(dir)) => s.call('a2', at('09:30:00'), name, input);
+  const pair = (s: S, dir: string) => s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'r1', name: 'Read', input: { file_path: join(dir, 'README.md') } }]);
+
+  // Every way a tool_result can answer an edit call. `unknown`: the edit wasn't positively read, so the
+  // transcript is partial (one drop) and the commit it covers is never human. `human`: read, failed or not ours.
+  const cases: [string, 'unknown' | 'human' | 'agent', (s: S, dir: string) => Row[]][] = [
+    // One record, many results; mixed edit and non-edit (1edb0735).
+    ['an Edit and a Read answered by one record whose toolUseResult is the Read\'s', 'unknown',
+      (s, dir) => [pair(s, dir), answer(s, 'u3', 'a2', [entry('e1'), entry('r1')], readResult(dir))]],
+    ['an Edit and a Read answered by one record whose toolUseResult is an edit of another file', 'unknown',
+      (s, dir) => [pair(s, dir), answer(s, 'u3', 'a2', [entry('e1'), entry('r1')], readmeEdit(dir))]],
+    ['an Edit of ours and a Write elsewhere answered by one record whose toolUseResult is the Write\'s', 'unknown', (s, dir) => [
+      s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'e2', name: 'Write', input: { file_path: '/elsewhere/x.ts' } }]),
+      answer(s, 'u3', 'a2', [entry('e1'), entry('e2')], createResult('/elsewhere/x.ts', ['elsewhere line one']))]],
+    ['an Edit and a failed Write answered by one record with no toolUseResult', 'unknown', (s, dir) => [
+      s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'e2', name: 'Write', input: target(dir) }]),
+      answer(s, 'u3', 'a2', [entry('e1'), entry('e2', { is_error: true })])]],
+    ['a failed Edit and a Read answered by one record whose toolUseResult is the Read\'s', 'human',
+      (s, dir) => [pair(s, dir), answer(s, 'u3', 'a2', [entry('e1', { is_error: true }), entry('r1')], readResult(dir))]],
+    // One result, but its toolUseResult carries no edit of ours.
+    ['an Edit whose toolUseResult is not an edit', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], readResult(dir))]],
+    ['an Edit whose toolUseResult is an edit outside the repo', 'unknown', (s, dir) => [editCall(s, dir),
+      answer(s, 'u3', 'a2', [entry('t-a2')], { ...readmeEdit(dir), filePath: '/elsewhere/x.ts' })]],
+    ['a NotebookEdit, whose result carries no structuredPatch', 'unknown', (s, dir) => [editCall(s, dir, 'NotebookEdit', { notebook_path: join(dir, PATH) }),
+      answer(s, 'u3', 'a2', [entry('t-a2')], { notebook_path: join(dir, PATH), new_source: CANARY, cell_type: 'code', edit_mode: 'replace' })]],
+    ['an Edit whose toolUseResult is null', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], null)]],
+    // Missing toolUseResult, and what counts as an error result.
+    ['a MultiEdit with no toolUseResult', 'unknown', (s, dir) => [editCall(s, dir, 'MultiEdit'), answer(s, 'u3', 'a2', [entry('t-a2')])]],
+    ['a Write with is_error false and no toolUseResult', 'unknown', (s, dir) => [editCall(s, dir, 'Write'), answer(s, 'u3', 'a2', [entry('t-a2', { is_error: false })])]],
+    ['an Edit with is_error "true" (not a boolean) and no toolUseResult', 'unknown',
+      (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2', { is_error: 'true' })])]],
+    ['an Edit whose toolUseResult is a plain string with no is_error', 'unknown',
+      (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], 'Error: String to replace not found')]],
+    ['an Edit with is_error and no toolUseResult', 'human', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2', { is_error: true })])]],
+    // Oversized, unparsable or skipped lines (5d04f163), and no result at all.
+    ['an Edit answered on an oversized tool_result line with no toolUseResult', 'unknown',
+      (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2', { content: 'x'.repeat(OVER_CAP) })])]],
+    ['an Edit answered on a cut-off tool_result line', 'unknown', (s, dir) => [editCall(s, dir), JSON.stringify(answer(s, 'u3', 'a2', [entry('t-a2')])).slice(0, -3)]],
+    ['an Edit answered on a line cut off before its tool_result', 'unknown', (s, dir) => [editCall(s, dir), JSON.stringify(answer(s, 'u3', 'a2', [entry('t-a2')])).slice(0, 40)]],
+    ['an Edit answered by a denied (attachment) record', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], undefined, { type: 'attachment' })]],
+    ['an Edit answered by a record that is not a user record', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], undefined, { type: 'system' })]],
+    ['an Edit with no result at all', 'unknown', (s, dir) => [editCall(s, dir)]],
+    ['an Edit answered readably, then an oversized tool_result line', 'human', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], readmeEdit(dir)),
+      answer(s, 'u5', 'a9', [entry('t-a9', { content: 'x'.repeat(OVER_CAP) })])]],
+    // Results naming a use id no call we parsed issued.
+    ['an Edit, and a result linked to its record naming a use id it never issued', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-zzz')])]],
+    ['an Edit, and an unlinked result naming a use id never issued', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', undefined, [entry('t-zzz')])]],
+    ['an Edit logged without a use id, answered by a result naming one', 'unknown',
+      (s, dir) => [idless(s, 'a2', [{ name: 'Edit', input: target(dir) }]), answer(s, 'u3', 'a2', [entry('t-a2')])]],
+    ['two Edits logged without use ids in one record: one answer read, the other with no toolUseResult', 'unknown', (s, dir) => [
+      idless(s, 'a2', [{ name: 'Edit', input: { file_path: join(dir, 'README.md') } }, { name: 'Edit', input: target(dir) }]),
+      answer(s, 'u3', 'a2', [entry(undefined)], readmeEdit(dir)), answer(s, 'u5', 'a2', [entry(undefined)])]],
+    ['two Edits logged without use ids in one record, each answer read', 'human', (s, dir) => [
+      idless(s, 'a2', [{ name: 'Edit', input: { file_path: join(dir, 'README.md') } }, { name: 'Edit', input: { file_path: join(dir, 'README.md') } }]),
+      answer(s, 'u3', 'a2', [entry(undefined)], readmeEdit(dir)), answer(s, 'u5', 'a2', [entry(undefined)], readmeEdit(dir))]],
+    ['no edit pending, and a result naming a use id never issued', 'human', (s) => [answer(s, 'u3', 'a2', [entry('t-zzz')])]],
+    // Positively read, or not this repo's.
+    ['an Edit whose own result carries it', 'human', (s, dir) => [editCall(s, dir, 'Edit', { file_path: join(dir, 'README.md') }), answer(s, 'u3', 'a2', [entry('t-a2')], readmeEdit(dir))]],
+    ['a MultiEdit whose own result carries it', 'human',
+      (s, dir) => [editCall(s, dir, 'MultiEdit', { file_path: join(dir, 'README.md') }), answer(s, 'u3', 'a2', [entry('t-a2')], { ...readmeEdit(dir), edits: [] })]],
+    ['a Write whose own result carries the commit\'s lines', 'agent', (s, dir) => [editCall(s, dir, 'Write'), answer(s, 'u3', 'a2', [entry('t-a2')], createResult(join(dir, PATH), LINES))]],
+    ['an Edit outside the repo with no toolUseResult', 'human', (s, dir) => [editCall(s, dir, 'Edit', { file_path: '/elsewhere/x.ts' }), answer(s, 'u3', 'a2', [entry('t-a2')])]],
+  ];
+  it.each(cases)('%s: %s', async (_name, expected, rows) => {
+    const { control, withCase } = await controlAndCase((dir, trigger) => {
+      const s = session(SID, dir);
+      return { [IDLE]: idle(dir), [SID]: [s.user('u1', at('09:00:00')), ...(trigger ? rows(s, dir) : []), s.user('u4', at('10:30:00'))] };
+    });
+    expect(control.attr('target')).toMatchObject({ class: 'human' });
+    expect(withCase.logs.dropped).toBe(expected === 'unknown' ? 1 : 0);
+    expect(withCase.attr('target')).toMatchObject(expected === 'unknown' ? { class: 'unknown', tier: 'none' } : { class: expected });
+    // Nothing is read from a result beyond the allowlisted fields (privacy canary).
+    expect(JSON.stringify(withCase.snapshot)).not.toContain(CANARY);
+    expect(JSON.stringify(withCase.logs)).not.toContain(CANARY);
   });
 });
 
