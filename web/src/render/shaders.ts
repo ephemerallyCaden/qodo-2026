@@ -9,6 +9,7 @@ import { DEPTH_RANGE } from '../model/depth.js';
 import { CORONA } from '../model/star.js';
 import { FOG_HAZE, FOG_MOON, FOG_SKY, FOG_SURFACE } from './fog-glsl.js';
 import { HIGHLIGHT, HIGHLIGHT_SKY } from './highlight-glsl.js';
+import { ARTEFACTS_GLSL } from './artefacts-glsl.js';
 
 /**
  * Lava fissures and ice crevasses, and their open plates (lava pools, ice water), from the asset
@@ -434,6 +435,7 @@ const SURFACE = /* glsl */ `
 export const PLANET_FRAG = /* glsl */ `${SURFACE}
   ${FOG_SURFACE}
   ${HIGHLIGHT}
+  ${ARTEFACTS_GLSL}
   void main() {
     vec3 p = normalize(vLocal);
     setScreenScale(p);
@@ -441,8 +443,11 @@ export const PLANET_FRAG = /* glsl */ `${SURFACE}
     int b = band(normalize(vNormalW));
     int hm = hiMark(p);
     vec3 c = surface(p, hiBand(hm, b));
-    if (hm >= 2) { gl_FragColor = hiFile(hm); return; }
     bool glow = gGlow;
+    vec3 a = artefacts(p, b, c); // the glitch sectors (art-direction §9), before any branch: its derivatives stay in uniform control flow
+    if (hm >= 2) { gl_FragColor = hiFile(hm); return; } // a lit file's area draws over them
+    glow = glow && a == c; // a glitched pixel isn't the molten glow: it fades at full strength
+    c = a;
     vec3 f = fog(p, b, c);
     gl_FragColor = vec4(depthFade(f, vPosW, glow && f == c ? 0.5 : 1.0), 1.0);
   }

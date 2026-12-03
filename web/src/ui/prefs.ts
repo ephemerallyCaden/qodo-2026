@@ -55,6 +55,8 @@ const announceChanges: Spec<boolean> = { initial: true, valid: (v): v is boolean
 const reduceMotion: Spec<boolean | null> = { initial: null, valid: (v): v is boolean | null => v === null || isBool(v), apply: none };
 const pauseAnimation: Spec<boolean> = { initial: false, valid: isBool, apply: none };
 const noFlashes: Spec<boolean> = { initial: false, valid: isBool, apply: none };
+/** The planet artefacts (art-direction §9, settings/artefacts.ts): off in the product, on in the demo (its entry default). */
+const artefacts: Spec<boolean> = { initial: false, valid: isBool, apply: none };
 /** Tier 2 (T3, settings/click-bar.ts): click-only mode, shown as `html[data-click-only]`. */
 const clickOnly: Spec<boolean> = {
   initial: false, valid: isBool,
@@ -86,6 +88,7 @@ const SPECS = {
   textSize, spacing, contrast,
   summaryDetail, announceChanges,
   reduceMotion, pauseAnimation, noFlashes,
+  artefacts,
   clickOnly,
   cardWidth,
 };

@@ -111,6 +111,7 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
     view.reducedMotion = next.reducedMotion ?? false; // the constellation draws at once, its beads frozen (#211)
     view.focusFile = next.focus?.fileId ?? null;
     view.highlight = next.highlight ?? null; // file-highlight
+    view.artefacts = next.artefacts ?? false; // the planet artefacts: off unless asked, whatever the page's prefs
     view.setChain(next.chain ?? null); // #204
     view.focusSince = 0; // focused from frame 0: the lines draw in from it
     const vp = viewport();

@@ -183,6 +183,8 @@ export interface RenderInput {
    * planet. Display only. Default: none, as before.
    */
   highlight?: FileId | null;
+  /** The planet artefacts (art-direction §9): their glitch sectors on every planet that holds one. Default false, as before. */
+  artefacts?: boolean;
   /** #204: a running call chain's bodies in the order reached (a planet's dirId or 'star'): its lines between them. Default: none. */
   chain?: (DirId | 'star')[] | null;
   reducedMotion?: boolean;

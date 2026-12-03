@@ -19,6 +19,7 @@ import { BeaconMarkers } from './beacons.js';
 import { DebrisField, type DebrisEntry } from './debris.js';
 import { shellPoints, withDebrisHomes } from '../debris/place.js';
 import { DroneFleet } from './drone-fleet.js';
+import { poseArtefacts } from './artefacts.js';
 import { CrewShip, type Rider } from './ship.js';
 import { MOON_GEO, makePlanet, type PlanetObject } from './planet.js';
 import { STAR, STAR_FRAG, STARFIELD_FRAG, STARFIELD_VERT } from './shaders.js';
@@ -63,6 +64,8 @@ export class SystemScene {
   readonly crew = new CrewShip();
   /** The stale work drifting round its bodies (R13): 3 draw calls for every piece, none when there is no debris. */
   readonly debris = new DebrisField();
+  /** The planet artefacts (art-direction §9): drawn when on (the pref; never in test mode unless asked), held still when still. */
+  artefacts = { on: false, still: false };
   /** The selected piece of debris (its id), drawn with a teal lit band, or null. */
   debrisSelected: string | null = null;
   private readonly starfield = makeStarfield();
@@ -225,6 +228,7 @@ export class SystemScene {
     this.camera.lookAt(0, 0, 0);
     this.camera.updateMatrixWorld(true);
     SHARED.uEye.value.set(eye[0], eye[1], eye[2]);
+    poseArtefacts(frame, pixelHeight, this.artefacts.still); // shared by every scene: set per draw, like the eye
     SHARED.uDepthStretch.value.set(this.depth.squeeze, this.depth.shift); // shared by every scene: set per draw, like the eye
     // The key light is view-relative, so every planet keeps its top-left crescent from any angle.
     SHARED.uLight.value.set(...add(add(scale(b.right, LIGHT_VIEW.x), scale(b.up, LIGHT_VIEW.y)), scale(b.back, LIGHT_VIEW.z))).normalize();
@@ -236,7 +240,7 @@ export class SystemScene {
     const centres = this.centres(frame);
     this.planets.forEach((p, i) => {
       const c = centres[i]!, at = project(view, c);
-      p.update(frame, sub(c, origin), at ? projectedRadius(p.model.radius, at.depth, fovOf(view)) * (pixelHeight / 2) : 0);
+      p.update(frame, sub(c, origin), at ? projectedRadius(p.model.radius, at.depth, fovOf(view)) * (pixelHeight / 2) : 0, this.artefacts.on);
     });
     this.fleet.pose(this.model, frame, fovOf(view), pixelHeight, origin);
     this.crew.pose(this.model, frame, origin);

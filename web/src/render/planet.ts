@@ -11,6 +11,7 @@ import { MOON_RADIUS, moonOffset, planetReach, type PlanetModel } from '../model
 import { dot, normalize, type Vec3 } from '../model/vec.js';
 import { FogClouds, moonFogAttribute, PlanetFog } from './fog.js';
 import { PlanetHighlight } from './highlight.js';
+import { PlanetArtefacts } from './artefacts.js';
 import { LOOKS, type Weather } from './looks.js';
 import { orbitingSpheres, placeSpheres, ramp, shaderMaterial, SHARED, toonMaterial } from './materials.js';
 import { crackMask, crackShare, makeFbm3, nearestCell, poolField, tangentFrame, voronoiCells } from './noise.js';
@@ -84,7 +85,9 @@ export interface PlanetObject {
   moonFog: THREE.InstancedBufferAttribute | null;
   /** The file lit on this surface (file-highlight), over its ground, cloud shadows, clouds and haze. */
   highlight: PlanetHighlight;
-  update(frame: number, centre: Vec3, radiusPx: number): void;
+  /** The glitch sectors on this surface (art-direction §9 planet artefacts), drawn when `artefacts` is on in update. */
+  artefacts: PlanetArtefacts;
+  update(frame: number, centre: Vec3, radiusPx: number, artefacts?: boolean): void;
   dispose(): void;
 }
 
@@ -106,9 +109,10 @@ export function makePlanet(model: PlanetModel): PlanetObject {
   const [a, b, c, g] = look.ramps;
   const fog = new PlanetFog(surfacePlan(model.surface));
   const highlight = new PlanetHighlight(fog.plan, model.surface.settlements.map((s) => s.dirId));
+  const artefacts = new PlanetArtefacts(model);
 
   const surfaceMat = shaderMaterial(PLANET_FRAG, {
-    ...fog.uniforms, ...highlight.uniforms,
+    ...fog.uniforms, ...highlight.uniforms, ...artefacts.uniforms,
     uBiome: { value: look.id },
     uA: { value: ramp(a, 5) }, uB: { value: ramp(b, 5) }, uC: { value: ramp(c, 5) }, uG: { value: ramp(g, 3) },
     uSeedOff: { value: v3(seedOff) }, uSea: { value: sea }, uPoolCut: { value: cut }, uCrackLift: { value: lift },
@@ -193,7 +197,8 @@ export function makePlanet(model: PlanetModel): PlanetObject {
   }
 
   /** radiusPx: the planet's radius on screen in internal px, for the puff level of detail. */
-  function update(frame: number, centreAt: Vec3, radiusPx: number): void {
+  function update(frame: number, centreAt: Vec3, radiusPx: number, artOn = false): void {
+    artefacts.set(artOn, radiusPx);
     root.position.set(centreAt[0], centreAt[1], centreAt[2]);
     if (puffs && puffGeos) {
       puffs.geometry = radiusPx >= PUFF_LOD.nearPx ? puffGeos.near : puffGeos.far;
@@ -220,6 +225,7 @@ export function makePlanet(model: PlanetModel): PlanetObject {
     fog,
     moonFog,
     highlight,
+    artefacts,
     update,
     dispose: () => { for (const d of disposables) d.dispose(); },
   };
