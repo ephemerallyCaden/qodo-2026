@@ -504,6 +504,9 @@ describe('publish (R5)', () => {
     expect(pr.body).toContain('[#24](https://github.com/owner/repo/issues/24)');
     expect(pr.body).toMatch(/^Closes #24$/m);
     expect(pr.body).toContain('only auto-closes on the default branch');
+    // On a session branch the merge closes it (close-fixed.yml), so the note says so, not "by hand" (Qodo PR #419 1e55bd1e).
+    expect(pr.body).toContain(`This PR targets \`${BASE}\`, so close-fixed.yml closes #24 when it merges, linking back here for the evidence`);
+    expect(pr.body).not.toContain('by hand');
     expect(pr.body).toContain('| 1 | A failing-first fixture keeps every file row. | yes | test "keeps every file row" fails before, passes after |');
     expect(pr.body).toContain('| 2 | Parse positionally on NUL. | yes | repo.ts uses the NUL parser |');
     expect(pr.body).toContain('| `npm test` | pass |');

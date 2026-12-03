@@ -7,6 +7,7 @@ import { configError, defaults, LABELS, localDenies, parseLocalConfig, slugFromR
 import { assertGhAllowed, assertGitAllowed, guarded, GuardError } from '../../factory/guard.js';
 import type { Exec } from '../../factory/exec.js';
 import { redact, RunLog } from '../../factory/log.js';
+import { prBody } from '../../factory/report.js';
 import { cookieExpiry } from '../../factory/preflight.js';
 import { ciState, isBlocking, parseQodo, qodoMarker, qodoState, type QodoOutput } from '../../factory/review.js';
 import { Shell } from '../../factory/shell.js';
@@ -29,6 +30,20 @@ describe('acceptanceCriteria (R3)', () => {
     ['the words in a sentence', 'See the acceptance criteria below.\n- It works'],
     ['a heading with other words', '## Acceptance criteria notes\n- x'],
   ])('null for %s', (_, body) => expect(acceptanceCriteria(body)).toBeNull());
+});
+
+describe('the PR body\'s close note (Qodo PR #419 1e55bd1e)', () => {
+  const body = (base: string) => prBody({
+    ticket: { number: 7, title: 't', body: '', url: 'https://github.com/o/r/issues/7', author: 'a' }, base, branch: 'agent/7-t', head: 'a'.repeat(40),
+    summary: 's', criteria: [], evidence: [], checks: [], sessionId: 'x', turns: 1, costUsd: 0,
+  });
+
+  it('says close-fixed.yml closes the ticket on a session branch, and to close it by hand anywhere else', () => {
+    expect(body('session/week2')).toContain('This PR targets `session/week2`, so close-fixed.yml closes #7 when it merges');
+    expect(body('session/week2')).not.toContain('by hand');
+    expect(body('feature/x')).toContain('This PR targets `feature/x`, so close #7 by hand, with the evidence, once it merges.');
+    expect(body('feature/x')).not.toContain('close-fixed.yml');
+  });
 });
 
 describe('slugify, hash, cell', () => {

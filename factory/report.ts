@@ -11,6 +11,17 @@ export interface CheckResult {
 
 const met = (m: boolean | null) => (m === true ? 'yes' : m === false ? 'no' : 'unknown');
 
+/**
+ * How the ticket gets closed. GitHub's `Closes` acts only on the default branch; on a session branch,
+ * .github/workflows/close-fixed.yml closes it at the merge with a link back to this PR and its evidence,
+ * except a rule-proposal, which it leaves for the merge lead (Qodo PR #419 1e55bd1e).
+ */
+function closeNote(n: number, base: string): string {
+  return base.startsWith('session/')
+    ? `> \`Closes\` only auto-closes on the default branch. This PR targets \`${base}\`, so close-fixed.yml closes #${n} when it merges, linking back here for the evidence; a rule-proposal stays open until the merge lead closes it as the rule lands.`
+    : `> \`Closes\` only auto-closes on the default branch. This PR targets \`${base}\`, so close #${n} by hand, with the evidence, once it merges.`;
+}
+
 export function prBody(o: {
   ticket: Ticket; base: string; branch: string; head: string; summary: string;
   criteria: string[]; evidence: CriterionEvidence[]; checks: CheckResult[];
@@ -22,7 +33,7 @@ export function prBody(o: {
     '',
     `Closes #${n}`,
     '',
-    `> \`Closes\` only auto-closes on the default branch. This PR targets \`${o.base}\`, so close #${n} by hand, with the evidence, once it merges.`,
+    closeNote(n, o.base),
     '',
     '## Summary',
     o.summary.trim() || '_The agent gave no summary._',
