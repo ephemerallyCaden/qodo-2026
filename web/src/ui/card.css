@@ -151,6 +151,7 @@ html[data-contrast=high] #card-resize { border-left-color: var(--ink); }
 
 /* No room beside the side card for a readable connections panel (data-side-crowded, ui/card-resize.ts: at a large text
    size in a narrow window): while the connections panel is open the card steps aside, as the review card does for a
-   mission, and comes back when it closes. A card opened meanwhile closes the connections panel instead (the latest
-   asked for wins), so the two never overlap and neither is squeezed past reading. */
+   mission, and comes back when it closes. A mission, drill or chain card opened meanwhile, or the review card from one
+   of its openers, closes the connections panel instead (the latest asked for wins); the review card opened by a focus
+   change (following a connections row) stays aside. So the two never overlap and neither is squeezed past reading. */
 html[data-side-crowded] body:has(> #connections:not([hidden])) :is(#panel, #mission, #drill, #chain) { display: none; }

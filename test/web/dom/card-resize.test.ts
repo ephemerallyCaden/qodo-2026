@@ -43,7 +43,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, v: string) => { saved = v; } });
   vi.stubGlobal('document', {
     body,
-    documentElement: { dataset: {}, style: { setProperty: (k: string, v: string) => { rootStyle.set(k, v); }, removeProperty: (k: string) => { rootStyle.delete(k); } } },
+    documentElement: { dataset: {}, style: { setProperty: (k: string, v: string) => { rootStyle.set(k, v); }, removeProperty: (k: string) => { rootStyle.delete(k); }, getPropertyValue: (k: string) => rootStyle.get(k) ?? '' } },
     createElement: (tag: string) => new FakeEl(tag),
     getElementById: (id: string) => (id === 'panel' ? panel : null),
   });
@@ -189,6 +189,55 @@ describe('the side card\'s width handle (follow-up D)', () => {
     expect(connections.hidden).toBe(true);
     prefs.setPref('textSize', '100');
     expect(dataset['sideCrowded'], 'room again at 100%').toBeUndefined();
+  });
+
+  it('says whether the review card would crowd the connections panel out while it is still closed, for its openers (#440 review: live.ts closeCards)', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} });
+    vi.stubGlobal('innerWidth', 1024);
+    panel.hidden = true; // closed, as it starts (map chrome C)
+    const dataset = (document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    prefs.startPrefs('');
+    const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+    const r = new CardResize({ changed: () => {} });
+    expect(r.wouldCrowd('panel'), '1024 at 100%: 480 px beside its diff').toBe(false);
+    prefs.setPref('textSize', '200');
+    expect(r.crowded, 'no card open, so nothing is crowded yet').toBe(false);
+    expect(dataset['sideCrowded']).toBeUndefined();
+    expect(r.wouldCrowd('panel'), '880 px once open: 112 px beside it').toBe(true);
+    vi.stubGlobal('innerWidth', 1280);
+    prefs.setPref('textSize', '100');
+    expect(r.wouldCrowd('panel'), '1280 at 100%').toBe(false);
+  });
+
+  it('decides the crowding from where card.css puts the card, not its drawn box, which is empty while it steps aside: a kept width never flips it on each pass (#440 review)', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} });
+    vi.stubGlobal('innerWidth', 1024);
+    // the corner HUD at the top left; at 150% even the card's narrowest (660 px) reaches it, so the card opens under it
+    // (hud.ts: --hud-bottom at its bottom) and the corner doesn't bound its width
+    const corner = new FakeEl('div');
+    corner.rect = { left: 8, top: 8, right: 400, bottom: 120, width: 392, height: 112 };
+    rootStyle.set('--hud-bottom', '120px');
+    const connections = new FakeEl('aside'); // open
+    (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) =>
+      (id === 'panel' ? panel : id === 'connections' ? connections : id === 'uncharted' ? corner : null);
+    const dataset = (document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
+    // card.css: the kept width within [660, --card-max], under the HUD; not drawn while crowded with the connections panel open
+    panel.getBoundingClientRect = () => {
+      if ('sideCrowded' in dataset) return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+      const w = Math.max(660, Math.min(716, parseInt(rootStyle.get('--card-max') ?? '716', 10)));
+      return { left: 1016 - w, top: 128, right: 1016, bottom: 700, width: w, height: 572 };
+    };
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    prefs.startPrefs('');
+    prefs.setPref('textSize', '150');
+    prefs.setPref('cardWidth', 716); // dragged to 70% of the window: 276 px beside it, under 300 at 150%
+    const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+    const r = new CardResize({ changed: () => {} });
+    const passes = [dataset['sideCrowded']];
+    for (let i = 0; i < 3; i++) { r.place(); passes.push(dataset['sideCrowded']); } // the ResizeObserver passes that follow
+    expect(passes, 'crowded on every pass: the card stays stepped aside').toEqual(['', '', '', '']);
+    expect(rootStyle.get('--card-max')).toBe('716px');
   });
 });
 
