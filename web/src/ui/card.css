@@ -143,3 +143,6 @@ html[data-contrast=high] #card-resize { border-left-color: var(--ink); }
    long value wraps inside the card rather than running past its edge (fonts.spec, #440). */
 :is(#drone-panel, #crew-panel, #debris-panel) dl { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
 :is(#drone-panel, #crew-panel, #debris-panel) :is(dt, dd) { min-width: 0; overflow-wrap: anywhere; }
+/* A debris row's value keeps its spaces (a branch name's are part of it), but a space at the end of a wrapped line
+   takes its room instead of hanging past the card's edge, as pre-wrap's would (fonts.spec at 200% in OpenDyslexic). */
+#debris-panel dd { white-space: break-spaces; }
