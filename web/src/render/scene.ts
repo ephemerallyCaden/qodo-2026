@@ -181,7 +181,7 @@ export class SystemScene {
     const at = (id: string) => fileFogAt(level(id), events.get(id), frame);
     for (const p of this.planets) {
       const moonIds = p.model.moons.map((m) => m.fileId);
-      p.fog.set(p.fog.plan.fileIds.map(at), planetPulse(p.fog.plan, events, moonIds, planetTally(this.fog, p.model.dirId)?.fogged ?? null, frame));
+      p.fog.set(p.fog.plan.fileIds.map(at), planetPulse(p.fog.plan, events, p.model.moons, planetTally(this.fog, p.model.dirId)?.fogged ?? null, frame));
       if (p.moonFog) setMoonFog(p.moonFog, moonIds.map(at));
     }
     if (this.moonletFog) setMoonFog(this.moonletFog, this.model.star.moonlets.map((m) => at(m.fileId)));

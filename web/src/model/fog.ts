@@ -139,21 +139,33 @@ export interface Pulse { cell: number; progress: number }
 
 /**
  * When the last of a planet's fogged files is charted, a pulse runs over the whole planet from the
- * last parcel charted, once that file's front is done. Only when the fog view says the planet has no
- * fogged file left (`foggedLeft === 0`), counting unplaced files and moons, so a planet with fog
- * nobody can see never claims to be charted (Rule 1). A quiz clearing a hazed file (#201) isn't a
- * chart of a fogged one, so it runs no pulse.
+ * last surface parcel charted, once every front is done. With no surface front, a test moon's: the
+ * parcel of the file it tests, or the planet's first for one off this surface, so a moon charted last
+ * still lands (#388). Only when the fog view says the planet has no fogged file left
+ * (`foggedLeft === 0`), counting unplaced files and moons, so a planet with fog nobody can see never
+ * claims to be charted (Rule 1). A quiz clearing a hazed file (#201) isn't a chart of a fogged one,
+ * so it runs no pulse.
  */
-export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEvent>, moonIds: readonly string[], foggedLeft: number | null, frame: number): Pulse | null {
+export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEvent>, moons: readonly { fileId: string; testOf: string }[], foggedLeft: number | null, frame: number): Pulse | null {
   if (foggedLeft !== 0) return null;
-  let end = -Infinity, cell = -1, cellEnd = -Infinity;
-  for (const id of [...plan.fileIds, ...moonIds]) {
-    const e = events.get(id);
-    if (e?.kind !== 'clear' || e.from !== LEVEL.fogged) continue;
-    end = Math.max(end, eventEnd(e));
-    const k = plan.fileIds.indexOf(id);
-    if (k >= 0 && plan.territory.anchor[k]! >= 0 && eventEnd(e) >= cellEnd) { cellEnd = eventEnd(e); cell = plan.territory.anchor[k]!; }
-  }
+  const anchorOf = (id: string): number => { const k = plan.fileIds.indexOf(id); return k >= 0 ? plan.territory.anchor[k]! : -1; };
+  let end = -Infinity;
+  /** The parcel of the clear front that ended last among `ids`, with `home` its parcel; -1 for none. */
+  const lastCell = (ids: readonly { id: string; home: number }[]): number => {
+    let cell = -1, cellEnd = -Infinity;
+    for (const { id, home } of ids) {
+      const e = events.get(id);
+      if (e?.kind !== 'clear' || e.from !== LEVEL.fogged) continue;
+      end = Math.max(end, eventEnd(e));
+      if (home >= 0 && eventEnd(e) >= cellEnd) { cellEnd = eventEnd(e); cell = home; }
+    }
+    return cell;
+  };
+  const first = plan.territory.anchor.find((a) => a >= 0) ?? -1;
+  const surface = lastCell(plan.fileIds.map((id) => ({ id, home: anchorOf(id) })));
+  // #388 (Qodo 9ae69435): with no surface front, a moon's: its tested file's parcel, else the planet's first
+  const moon = lastCell(moons.map((m) => ({ id: m.fileId, home: anchorOf(m.testOf) >= 0 ? anchorOf(m.testOf) : first })));
+  const cell = surface >= 0 ? surface : moon;
   if (cell < 0 || frame < end || frame >= end + FOG_EVENT_FRAMES.pulse) return null;
   return { cell, progress: (frame - end) / FOG_EVENT_FRAMES.pulse };
 }

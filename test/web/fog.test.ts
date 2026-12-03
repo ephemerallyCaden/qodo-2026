@@ -221,8 +221,17 @@ describe('the planet-clear pulse (F5\'s landing moment)', () => {
 
   it('waits for a moon\'s clear too, and starts from the last surface parcel', () => {
     const withMoon = new Map(events).set('f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 20 });
-    expect(planetPulse(plan, withMoon, ['f_moon'], 0, 49)).toBeNull();
-    expect(planetPulse(plan, withMoon, ['f_moon'], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
+    expect(planetPulse(plan, withMoon, [{ fileId: 'f_moon', testOf: f0! }], 0, 49)).toBeNull();
+    expect(planetPulse(plan, withMoon, [{ fileId: 'f_moon', testOf: f0! }], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
+  });
+
+  it('#388: a moon charted last, with no surface front left, starts it from the parcel of the file it tests (Qodo 9ae69435)', () => {
+    const moonOnly = new Map<string, FogEvent>([['f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 20 }]]);
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f0! }], 0, 49)).toBeNull(); // its front still running
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f0! }], 0, 50)).toEqual({ cell: plan.territory.anchor[0], progress: 0 });
+    // a moon whose file isn't on this surface (an overflow file): the planet's first parcel, never no pulse
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: 'f_elsewhere' }], 0, 50)).toEqual({ cell: plan.territory.anchor[0], progress: 0 });
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f1! }], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
   });
 
   it('#201: a quiz clearing a hazed file is not a chart of a fogged one, so it runs no pulse', () => {
