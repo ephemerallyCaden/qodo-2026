@@ -4,6 +4,7 @@ import type { DirId, FileId, Sha } from '../snapshot/types.js';
 import type { BeaconView } from './beacons.js';
 import type { CoChangeView } from './cochange.js';
 import type { CrewView } from './crew.js';
+import type { DebrisView } from './debris.js';
 import type { DroneView } from './drones.js';
 import type { ChartUnknownHead, FogReason, FogView } from './fog.js';
 import type { LayoutV1 } from './layout.js';
@@ -15,7 +16,11 @@ import type { LayoutV1 } from './layout.js';
  * travels in a header, never in a URL. `unseen` and `diff` (#75) take query parameters: see
  * UnseenQuery and DiffQuery. So does `droneDetail` (#148): see DroneDetailQuery. `cochange` (#211, R9) is
  * the co-change view (GET). `crew` (#207) is the crew view (GET) and `crewDetail` one member's panel: see
- * CrewDetailQuery.
+ * CrewDetailQuery. `debris` (R13) is the debris view (GET) and `debrisDetail` one piece's panel: see
+ * DebrisDetailQuery. `imports` (#212, U14) is the import view behind the connections panel (GET). `tour`
+ * (onboarding O5) says whether this repo's first-run tour was seen (GET), and `tourSeen` records that it was
+ * (POST a TourSeenAction, JSON body; contract/tour.ts). `notices` (#213) says whether the debrief notice is offered
+ * (GET), and `noticesSet` switches it on or off (POST a NoticesAction, JSON body; contract/notices.ts).
  */
 export const API = {
   snapshot: '/api/snapshot',
@@ -29,9 +34,16 @@ export const API = {
   cochange: '/api/cochange',
   crew: '/api/crew',
   crewDetail: '/api/crew-detail',
+  debris: '/api/debris',
+  debrisDetail: '/api/debris-detail',
+  imports: '/api/imports',
   events: '/api/events',
   unseen: '/api/unseen',
   diff: '/api/diff',
+  tour: '/api/tour',
+  tourSeen: '/api/tour-seen',
+  notices: '/api/notices',
+  noticesSet: '/api/notices-set',
 } as const;
 
 /** The per-launch secret goes in this header. The opened URL carries it in the fragment (`#t=<token>`), which browsers never send to the server. */
@@ -122,8 +134,12 @@ export interface DiffView {
   shownLines: number;
 }
 
-/** 200, `ChartUnknownHead` (409: refetch the fog), or 404 for a file that isn't in the snapshot at the current head. */
-export type DiffResult = DiffView | ChartUnknownHead | { ok: false; error: 'no-such-file'; head?: undefined };
+/**
+ * 200, `ChartUnknownHead` (409: refetch the fog), or 404 for a file that isn't in the snapshot at the current head,
+ * or (`unreadable`, #415, also 404) for a diff that needs a blob this partial clone doesn't store: Commet never
+ * fetches it, and shows no diff rather than an empty one.
+ */
+export type DiffResult = DiffView | ChartUnknownHead | { ok: false; error: 'no-such-file' | 'unreadable'; head?: undefined };
 
 // ---- Deterministic render hook (R8) ----
 
@@ -147,6 +163,11 @@ export interface RenderInput {
    * teammates by person id, the rest counted in a "+N" label. Default: none, and no ship.
    */
   crew?: CrewView | null;
+  /**
+   * The debris to draw (R13), of the same scan as the layout: each placed piece near its home, at most 12 a
+   * body (biggest first), the rest counted in a "+N" label. Default: none.
+   */
+  debris?: DebrisView | null;
   /** The beacons to draw (#79), of the same scan as the layout. Default: none. */
   beacons?: BeaconView | null;
   /** The co-change view (#211), of the same scan as the layout: its missing-pair flags, and the lines of `focus`. Default: none. */
@@ -157,6 +178,8 @@ export interface RenderInput {
    * Default: nothing, as before.
    */
   focus?: { dirId: DirId; fileId?: FileId } | null;
+  /** #204: a running call chain's bodies in the order reached (a planet's dirId or 'star'): its lines between them. Default: none. */
+  chain?: (DirId | 'star')[] | null;
   reducedMotion?: boolean;
   /** Internal resolution height in pixels, 120..480. Default 180. */
   pixelHeight?: number;
@@ -175,6 +198,12 @@ export interface RenderStats { drawCalls: number; triangles: number; width: numb
 export interface RenderHook {
   /** Resolves once the renderer and fonts are ready. */
   ready: Promise<void>;
+  /**
+   * Checks the whole input, then makes it what renderFrame draws; a bad input throws and changes nothing. Loads may
+   * overlap, and the newest wins (#371): an older one still running when a newer one begins rejects as overtaken and
+   * changes nothing from then on, even if its compile finishes later, and never waits for or holds up the newer one.
+   * Only the newest rolls back to the last load that finished when one of its steps fails.
+   */
   load(input: RenderInput): Promise<void>;
   /** Draws exactly frame `n` (frame 0 is the start), then resolves with renderer.info figures. */
   renderFrame(n: number): Promise<RenderStats>;

@@ -1,0 +1,487 @@
+{
+  "schemaVersion": "imports.1",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "needsRescan": false,
+  "links": [
+    {
+      "from": "f_0ae3ab276502",
+      "to": "f_210b2012c980",
+      "statements": 1
+    },
+    {
+      "from": "f_0b4afe7d4e0f",
+      "to": "f_0ae3ab276502",
+      "statements": 1
+    },
+    {
+      "from": "f_0b4afe7d4e0f",
+      "to": "f_aa2833cd23c2",
+      "statements": 1
+    },
+    {
+      "from": "f_21f9896491d7",
+      "to": "f_a2a171449d86",
+      "statements": 1
+    },
+    {
+      "from": "f_25664083d8d6",
+      "to": "f_0ae3ab276502",
+      "statements": 1
+    },
+    {
+      "from": "f_25664083d8d6",
+      "to": "f_980d3ba91f4d",
+      "statements": 1
+    },
+    {
+      "from": "f_3485ef5adba8",
+      "to": "f_210b2012c980",
+      "statements": 1
+    },
+    {
+      "from": "f_3485ef5adba8",
+      "to": "f_25664083d8d6",
+      "statements": 1
+    },
+    {
+      "from": "f_394a5bdfe331",
+      "to": "f_aa17e0ec638b",
+      "statements": 1
+    },
+    {
+      "from": "f_421498fcee17",
+      "to": "f_aa2833cd23c2",
+      "statements": 1
+    },
+    {
+      "from": "f_421fedcf0738",
+      "to": "f_210b2012c980",
+      "statements": 1
+    },
+    {
+      "from": "f_4a5dcf6c9fd4",
+      "to": "f_947e1ee9f63e",
+      "statements": 1
+    },
+    {
+      "from": "f_4c98aa80b676",
+      "to": "f_a2a171449d86",
+      "statements": 1
+    },
+    {
+      "from": "f_4f5348f6211c",
+      "to": "f_593d80a0699a",
+      "statements": 1
+    },
+    {
+      "from": "f_4f5348f6211c",
+      "to": "f_980d3ba91f4d",
+      "statements": 1
+    },
+    {
+      "from": "f_5355663a9861",
+      "to": "f_421fedcf0738",
+      "statements": 1
+    },
+    {
+      "from": "f_5355663a9861",
+      "to": "f_947e1ee9f63e",
+      "statements": 1
+    },
+    {
+      "from": "f_593d80a0699a",
+      "to": "f_044e16a3d231",
+      "statements": 1
+    },
+    {
+      "from": "f_593d80a0699a",
+      "to": "f_0ae3ab276502",
+      "statements": 1
+    },
+    {
+      "from": "f_596fa4315bc0",
+      "to": "f_a04ae49e1a85",
+      "statements": 1
+    },
+    {
+      "from": "f_765c97cf2342",
+      "to": "f_25664083d8d6",
+      "statements": 1
+    },
+    {
+      "from": "f_8c2b8d96568b",
+      "to": "f_33286ea64642",
+      "statements": 1
+    },
+    {
+      "from": "f_8c2b8d96568b",
+      "to": "f_c959dec5dbe2",
+      "statements": 1
+    },
+    {
+      "from": "f_947e1ee9f63e",
+      "to": "f_0ae3ab276502",
+      "statements": 1
+    },
+    {
+      "from": "f_947e1ee9f63e",
+      "to": "f_a04ae49e1a85",
+      "statements": 1
+    },
+    {
+      "from": "f_a22dbe4e69ac",
+      "to": "f_cc1ff6b04e25",
+      "statements": 1
+    },
+    {
+      "from": "f_a2a171449d86",
+      "to": "f_303b341066c8",
+      "statements": 1
+    },
+    {
+      "from": "f_a2a171449d86",
+      "to": "f_4f5348f6211c",
+      "statements": 1
+    },
+    {
+      "from": "f_a2a171449d86",
+      "to": "f_947e1ee9f63e",
+      "statements": 1
+    },
+    {
+      "from": "f_aa2833cd23c2",
+      "to": "f_0ef1938598db",
+      "statements": 1
+    },
+    {
+      "from": "f_aa2833cd23c2",
+      "to": "f_980d3ba91f4d",
+      "statements": 1
+    },
+    {
+      "from": "f_aa6b223a20e7",
+      "to": "f_0ae3ab276502",
+      "statements": 1
+    },
+    {
+      "from": "f_c959dec5dbe2",
+      "to": "f_303b341066c8",
+      "statements": 1
+    },
+    {
+      "from": "f_c959dec5dbe2",
+      "to": "f_3b35d7c818c8",
+      "statements": 1
+    },
+    {
+      "from": "f_c97cf5d4896a",
+      "to": "f_593d80a0699a",
+      "statements": 1
+    },
+    {
+      "from": "f_cc1ff6b04e25",
+      "to": "f_303b341066c8",
+      "statements": 1
+    },
+    {
+      "from": "f_dc203112eb44",
+      "to": "f_3b35d7c818c8",
+      "statements": 1
+    },
+    {
+      "from": "f_dc203112eb44",
+      "to": "f_593d80a0699a",
+      "statements": 1
+    },
+    {
+      "from": "f_dc203112eb44",
+      "to": "f_cc1ff6b04e25",
+      "statements": 1
+    },
+    {
+      "from": "f_dc31c45b12f0",
+      "to": "f_044e16a3d231",
+      "statements": 1
+    },
+    {
+      "from": "f_dc31c45b12f0",
+      "to": "f_bdd3e6d94214",
+      "statements": 1
+    },
+    {
+      "from": "f_e493eb049f9f",
+      "to": "f_aa2833cd23c2",
+      "statements": 1
+    },
+    {
+      "from": "f_e493eb049f9f",
+      "to": "f_bdd3e6d94214",
+      "statements": 1
+    },
+    {
+      "from": "f_e861b5a2e81f",
+      "to": "f_aa17e0ec638b",
+      "statements": 1
+    },
+    {
+      "from": "f_ede861bc6f91",
+      "to": "f_33286ea64642",
+      "statements": 1
+    },
+    {
+      "from": "f_f16db3a38a73",
+      "to": "f_421fedcf0738",
+      "statements": 1
+    }
+  ],
+  "external": [
+    {
+      "fileId": "f_421498fcee17",
+      "count": 1
+    },
+    {
+      "fileId": "f_4a5dcf6c9fd4",
+      "count": 1
+    },
+    {
+      "fileId": "f_4c98aa80b676",
+      "count": 1
+    },
+    {
+      "fileId": "f_4f5348f6211c",
+      "count": 1
+    },
+    {
+      "fileId": "f_596fa4315bc0",
+      "count": 1
+    },
+    {
+      "fileId": "f_a22dbe4e69ac",
+      "count": 1
+    },
+    {
+      "fileId": "f_aa6b223a20e7",
+      "count": 1
+    },
+    {
+      "fileId": "f_c97cf5d4896a",
+      "count": 1
+    },
+    {
+      "fileId": "f_e861b5a2e81f",
+      "count": 2
+    },
+    {
+      "fileId": "f_ede861bc6f91",
+      "count": 1
+    },
+    {
+      "fileId": "f_f16db3a38a73",
+      "count": 1
+    }
+  ],
+  "read": 40,
+  "unread": [],
+  "files": [
+    {
+      "fileId": "f_044e16a3d231",
+      "path": "src/api/schema/users.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_0ae3ab276502",
+      "path": "src/core/events.ts",
+      "home": "d_959196e6c98c"
+    },
+    {
+      "fileId": "f_0b4afe7d4e0f",
+      "path": "src/billing/refunds.ts",
+      "home": "d_bf025371b7a3"
+    },
+    {
+      "fileId": "f_0ef1938598db",
+      "path": "src/billing/tax.ts",
+      "home": "d_bf025371b7a3"
+    },
+    {
+      "fileId": "f_210b2012c980",
+      "path": "src/core/errors.ts",
+      "home": "d_959196e6c98c"
+    },
+    {
+      "fileId": "f_21f9896491d7",
+      "path": "scripts/release.ts",
+      "home": "d_bba907628fb5"
+    },
+    {
+      "fileId": "f_25664083d8d6",
+      "path": "src/sync/queue.ts",
+      "home": "d_dc81d89a0568"
+    },
+    {
+      "fileId": "f_303b341066c8",
+      "path": "src/ui/theme.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_33286ea64642",
+      "path": "src/auth/roles.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_3485ef5adba8",
+      "path": "src/sync/offline.ts",
+      "home": "d_dc81d89a0568"
+    },
+    {
+      "fileId": "f_394a5bdfe331",
+      "path": "src/legacy/export.ts",
+      "home": "d_11fd764c8e55"
+    },
+    {
+      "fileId": "f_3b35d7c818c8",
+      "path": "src/ui/components/button.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_421498fcee17",
+      "path": "src/billing/invoice.test.ts",
+      "home": "d_bf025371b7a3"
+    },
+    {
+      "fileId": "f_421fedcf0738",
+      "path": "src/auth/password.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_4a5dcf6c9fd4",
+      "path": "src/auth/session.test.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_4c98aa80b676",
+      "path": "test/e2e/smoke.test.ts",
+      "home": "star"
+    },
+    {
+      "fileId": "f_4f5348f6211c",
+      "path": "src/api/server.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_5355663a9861",
+      "path": "src/api/routes/login.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_593d80a0699a",
+      "path": "src/api/routes/users.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_596fa4315bc0",
+      "path": "src/auth/tokens.test.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_765c97cf2342",
+      "path": "src/sync/conflict.ts",
+      "home": "d_dc81d89a0568"
+    },
+    {
+      "fileId": "f_8c2b8d96568b",
+      "path": "src/ui/pages/settings.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_947e1ee9f63e",
+      "path": "src/auth/session.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_980d3ba91f4d",
+      "path": "src/core/config.ts",
+      "home": "d_959196e6c98c"
+    },
+    {
+      "fileId": "f_a04ae49e1a85",
+      "path": "src/auth/tokens.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_a22dbe4e69ac",
+      "path": "src/ui/components/table.test.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_a2a171449d86",
+      "path": "src/index.ts",
+      "home": "star"
+    },
+    {
+      "fileId": "f_aa17e0ec638b",
+      "path": "src/legacy/xml.ts",
+      "home": "d_11fd764c8e55"
+    },
+    {
+      "fileId": "f_aa2833cd23c2",
+      "path": "src/billing/invoice.ts",
+      "home": "d_bf025371b7a3"
+    },
+    {
+      "fileId": "f_aa6b223a20e7",
+      "path": "src/core/events.test.ts",
+      "home": "d_959196e6c98c"
+    },
+    {
+      "fileId": "f_bdd3e6d94214",
+      "path": "src/api/schema/orders.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_c959dec5dbe2",
+      "path": "src/ui/components/modal.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_c97cf5d4896a",
+      "path": "src/api/routes/users.test.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_cc1ff6b04e25",
+      "path": "src/ui/components/table.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_dc203112eb44",
+      "path": "src/ui/pages/home.ts",
+      "home": "d_c21415684b81"
+    },
+    {
+      "fileId": "f_dc31c45b12f0",
+      "path": "scripts/seed.ts",
+      "home": "d_bba907628fb5"
+    },
+    {
+      "fileId": "f_e493eb049f9f",
+      "path": "src/api/routes/orders.ts",
+      "home": "d_3588a76b7da8"
+    },
+    {
+      "fileId": "f_e861b5a2e81f",
+      "path": "src/legacy/importer.ts",
+      "home": "d_11fd764c8e55"
+    },
+    {
+      "fileId": "f_ede861bc6f91",
+      "path": "src/auth/roles.test.ts",
+      "home": "d_ac56211a9387"
+    },
+    {
+      "fileId": "f_f16db3a38a73",
+      "path": "src/auth/password.test.ts",
+      "home": "d_ac56211a9387"
+    }
+  ]
+}

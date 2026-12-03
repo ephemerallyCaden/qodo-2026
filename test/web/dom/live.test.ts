@@ -3,6 +3,7 @@
 // event can arrive for a layout not drawn yet; the view then keeps the fog it had (or none), says
 // so in the HUD status line, and picks up the matching fog on a later live event. Driven through
 // runLive with a fake view, HUD and data client, since the real ones need WebGL and a DOM.
+import { DebrisState } from '../../../web/src/debris/state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveEvent } from '../../../src/core/contract/api.js';
 import type { FogView } from '../../../src/core/contract/fog.js';
@@ -23,13 +24,30 @@ import { droneView, session } from '../../fixtures/drones.js';
 
 // The review panel (#75) needs a DOM and is tested in the render suite: a no-op here.
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
+vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; constructor(host: unknown) { onboarding.missions.push({ panel: this, host: host as never }); } start(t: unknown) { onboarding.started.push(t); } close() {} } })); // #203; recorded for #213's notice
+vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() { onboarding.chainCloses++; } answer() {} } })); // #204; its closes counted for #213
+vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
+vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
 // The drone panel stub records what its session-detail section is told to show (#148).
 const detailShown = vi.hoisted(() => [] as { kind: string; text?: string; detail?: unknown }[]);
-vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} showDetail(s: { kind: string }) { detailShown.push(s); } } }));
+vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; onDebrief = () => {}; show() {} hide() {} showDetail(s: { kind: string }) { detailShown.push(s); } showDebrief() {} } }));
 // The crew panel (#207) has its own DOM test (crew-panel.test.ts).
 vi.mock('../../../web/src/crew/panel.js', () => ({ CrewPanel: class { onClose = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
+// The debris panel (R13) needs a DOM: a no-op here.
+vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 // The directory view (#209) has its own DOM test (tree.test.ts).
 vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {} setLayout() {} setFog() {} } }));
+// The connections panel (#212) has its own DOM test: a no-op here.
+vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
+// The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
+// Each stand-in records itself, so the debrief notice's tests (#213) can open and close them; the card stub also
+// records each card it is told to show (#367, #369).
+const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; opened(): void; replay: (() => void) | null }[],
+  missions: [] as { panel: { open: boolean }; host: { opened(): void; closed(): void } }[], started: [] as unknown[], chainCloses: 0 }));
+const cardsShown = vi.hoisted(() => [] as { id: string; index: number; count: number }[]);
+vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); }
+  show(step: { id: string }, index: number, count: number) { this.open = true; cardsShown.push({ id: step.id, index, count }); } hide() { this.open = false; } size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; opened = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
 
 const HEAD = miniLayout.source.head;
 const OTHER = 'b'.repeat(40);
@@ -56,8 +74,9 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', () => {});
   els.clear();
   detailShown.length = 0;
+  cardsShown.length = 0;
   activeElement = null;
-  vi.stubGlobal('document', { get activeElement() { return activeElement; }, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: (n) => n === PANEL_BUTTON }); return els.get(id); } }); // the drone HUD line and panel host
+  vi.stubGlobal('document', { get activeElement() { return activeElement; }, querySelector: () => null, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: (n) => n === PANEL_BUTTON }); return els.get(id); } }); // the drone HUD line and panel host
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
   vi.stubGlobal('ResizeObserver', class { observe() {} }); // the open panels' size redraws the labels (#169)
@@ -71,10 +90,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/** runLive against fakes: `layouts` and `fogs` answer each request in turn (a function may wait or throw). */
-async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
-  let head: string = first.layout.source.head;
-  const layouts: (() => Promise<LayoutV1>)[] = [async () => first.layout];
+/**
+ * runLive against fakes: `layouts` and `fogs` answer each request in turn (a function may wait or throw); a first
+ * layout that is an Error fails the first load. `tour`: the server has the first-run tour's routes, not seen yet.
+ */
+async function live(first: { layout: LayoutV1 | Error; fog: FogView | Error; client?: Partial<DataClient>; tour?: boolean }) {
+  const firstLayout = first.layout;
+  let head: string = firstLayout instanceof Error ? HEAD : firstLayout.source.head;
+  const layouts: (() => Promise<LayoutV1>)[] = [async () => { if (firstLayout instanceof Error) throw firstLayout; return firstLayout; }];
   /** Answers for the drone view, in turn; with none queued, an empty one of the layout's head. */
   const droneAnswers: (() => Promise<DroneView>)[] = [];
   let droneCalls = 0;
@@ -98,7 +121,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     drones: () => { droneCalls++; return (droneAnswers.shift() ?? (async () => droneView(head, [])))(); },
     droneDetail: (key, at) => { detailAsked.push({ key, at }); return (detailAnswers.shift() ?? (async () => emptyDetail(key, at)))(); },
     crew: async () => ({ schemaVersion: 'crew.1', head, members: [], total: 0, bots: 0, needsRescan: false }), // #207: nobody aboard
-    crewDetail: async () => ({ ok: false, error: 'no-such-person' }),
+    crewDetail: async () => ({ ok: false, error: 'no-such-person' }), summary: async () => ({ ok: false, error: 'not-found' }), debris: async () => ({ schemaVersion: 'debris.1', head: head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }),
     unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
     diff: async () => ({ ok: false, error: 'no-such-file' }),
     chart: async () => ({ ok: false, error: 'not used' }),
@@ -106,11 +129,14 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     beacon: async () => ({ ok: false, error: 'not used' }),
     cochange: () => { coCalls++; return (coAnswers.shift() ?? (async () => coAt(head)))(); },
     files: async () => ({ head, dirs: [], files: [] }),
+    imports: async () => ({ schemaVersion: 'imports.1', head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
+    ...first.client,
+    ...(first.tour ? { tour: async () => ({ schemaVersion: 'tour.1' as const, seen: false }), tourSeen: async () => ({ schemaVersion: 'tour.1' as const, seen: true }) } : {}),
   };
   let model: SystemModel | null = null;
   const view = {
     pass: { canvas: Object.assign(new EventTarget(), { focused: 0, focus() { this.focused++; }, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }) },
-    labels: { px: 2 },
+    labels: { px: 2, canvas: { width: 0, height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } },
     fog: null as FogView | null,
     get model() { return model; },
     onFog: null as ((f: FogView | null) => void) | null,
@@ -129,6 +155,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     selectedDrone: null as string | null,
     drawn: [] as readonly FleetEntry[],
     setDrones: async (e: readonly FleetEntry[]) => { view.drawn = e; return true; },
+    relabelDrones: (_head: string, label: (e: FleetEntry) => Pick<FleetEntry, 'label' | 'selectedLabel'>) => { view.drawn = view.drawn.map((e) => ({ ...e, ...label(e) })); return true; }, // #213
     selectedPerson: null as string | null,
     selectedName: '',
     setCrew: async () => true,
@@ -148,7 +175,7 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error }) {
     arrowAt: () => view.arrowTo,
     droneAt: null as string | null,
     planetAt: null as number | null,
-    pickDroneAt: () => view.droneAt,
+    pickDroneAt: () => view.droneAt, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null,
     pickAt: () => view.planetAt,
     resize: () => {},
     draw: () => ({}),
@@ -294,6 +321,58 @@ describe('live mode applies a fog only over its own scan\'s layout (#64)', () =>
     const l = await live({ layout: miniLayout, fog: new ViewError('/api/fog answered 500.', ['state error: run `commet scan`']) });
     expect(l.view.fog).toBeNull();
     expect(l.last()).toMatch(/^fog view unavailable: \/api\/fog answered 500\.[\s\S]*run `commet scan`/);
+  });
+});
+
+describe('the first-run tour in live mode (onboarding O4, O5)', () => {
+  const [a] = miniLayout.planets.map((p) => p.dirId);
+  beforeEach(() => { vi.stubGlobal('HTMLElement', class {}); }); // nothing on this fake page is a laid-out element
+
+  it('starts on the first map drawn, when the session\'s first layout load failed (#369)', async () => {
+    const l = await live({ layout: new ViewError('/api/layout answered 500.', ['state error']), fog: fogAt(HEAD), tour: true });
+    await settle();
+    expect(l.status).toContain('error: /api/layout answered 500.');
+    expect(cardsShown, 'no map yet: no card').toEqual([]);
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD }); // the next load works
+    await vi.waitFor(() => expect(cardsShown.map((c) => c.id)).toEqual(['welcome']));
+  });
+
+  it('starts once: a later reload of the same map never starts another over the card on show (#369)', async () => {
+    const l = await live({ layout: new ViewError('/api/layout answered 500.', []), fog: fogAt(HEAD), tour: true });
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD }); // a reload of the same map
+    await settle();
+    expect(cardsShown.map((c) => c.id), 'the card on show stays; no tour starts over it').toEqual(['welcome']);
+  });
+
+  it('rebuilds the running tour\'s stops when a same-head snapshot brings a drone (#367)', async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), tour: true });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    const [shown] = cardsShown;
+    expect(shown!.id).toBe('welcome');
+    l.droneAnswers.push(async () => droneView(HEAD, [session(1, a!)]));
+    l.send({ type: 'snapshot', head: HEAD }); // the same scan, a new drone: no layout load
+    await vi.waitFor(() => expect(l.view.drawn.length).toBe(1));
+    await vi.waitFor(() => expect(cardsShown.at(-1), 'the card on show stays, its count with the drone card').toEqual({ id: 'welcome', index: 0, count: shown!.count + 1 }));
+  });
+
+  it('and leaves out a drone card whose drone a same-head snapshot took away (#367)', async () => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), tour: true });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    l.droneAnswers.push(async () => droneView(HEAD, [session(1, a!)]));
+    l.send({ type: 'snapshot', head: HEAD });
+    await vi.waitFor(() => expect(cardsShown.at(-1)!.count).toBe(cardsShown[0]!.count + 1));
+    l.droneAnswers.push(async () => droneView(HEAD, []));
+    l.send({ type: 'snapshot', head: HEAD }); // the session's gone
+    await vi.waitFor(() => expect(l.view.drawn.length).toBe(0));
+    await vi.waitFor(() => expect(cardsShown.at(-1)!.count).toBe(cardsShown[0]!.count));
   });
 });
 
@@ -511,6 +590,114 @@ describe('drones in live mode (#80)', () => {
     await vi.waitFor(() => expect(l.layouts.length).toBe(0));
     await vi.waitFor(() => expect(l.view.selectedDrone).toBeNull());
     slow.resolve(droneView(OTHER, []));
+  });
+});
+
+describe('the debrief notice waits out the help legend and the tour, which it would cover (#213)', () => {
+  const [a] = miniLayout.planets.map((p) => p.dirId);
+  /** The notice's element as DebriefNotice finds it by id; its text and buttons are made with document.createElement. */
+  type Fake = { textContent: string; className: string; hidden: boolean; children: Fake[]; click: (() => void) | undefined };
+  let notice: Fake;
+  beforeEach(() => {
+    const el = () => ({ textContent: '', className: '', type: '', hidden: true, children: [] as Fake[], click: undefined as (() => void) | undefined,
+      append(...c: Fake[]) { this.children.push(...c); }, replaceChildren(...c: Fake[]) { this.children = c; }, addEventListener(_t: string, fn: () => void) { this.click = fn; } });
+    notice = el();
+    els.set('debrief-notice', notice);
+    Object.assign(document, { createElement: el, querySelector: () => null }); // the notice's parts; the tour finds no marked target here
+    vi.stubGlobal('HTMLElement', class {}); // the tour's card keeps clear of shown panels: no stand-in here is one
+  });
+  const offered = () => !notice.hidden && notice.children[0]?.textContent.startsWith('A new claude-code session changed files on ');
+  /** Live mode whose next drone refresh brings a session it hasn't drawn (the first load drew none). */
+  const withNewSession = async (client: Partial<DataClient> = {}) => {
+    const l = await live({ layout: miniLayout, fog: fogAt(HEAD), client });
+    // what the tour's card avoids reads the label canvas: none laid out here
+    Object.assign(l.view.labels, { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } });
+    const arrive = async () => {
+      l.droneAnswers.push(async () => droneView(HEAD, [session(7, a!)]));
+      l.send({ type: 'snapshot', head: HEAD });
+      await vi.waitFor(() => expect(l.view.drawn.length).toBe(1));
+      await new Promise((r) => setTimeout(r, 10));
+    };
+    return { l, arrive, legend: onboarding.legends.at(-1)!, card: () => onboarding.cards.at(-1)! };
+  };
+
+  it("offers nothing when the repo's stored switch says off, and offers \"don't offer again\" only where the switch is kept (#213 AC 2)", async () => {
+    const off = await withNewSession({ notices: async () => ({ schemaVersion: 'notices.1', debrief: false }), setNotices: async () => null });
+    await off.arrive();
+    expect(offered()).toBe(false);
+    expect(off.l.status.some((t) => t.startsWith('A new'))).toBe(false);
+    const on = await withNewSession({ notices: async () => ({ schemaVersion: 'notices.1', debrief: true }), setNotices: async () => ({ schemaVersion: 'notices.1', debrief: false }) });
+    await on.arrive();
+    expect(offered()).toBe(true);
+    expect(notice.children.find((c) => c.className === 'actions')?.children.map((b) => b.textContent)).toEqual(['debrief it', 'not now', "don't offer again"]);
+  });
+
+  it('"debrief it" closes the call chain panel first, as every mission start does: one panel in the mission spot (#299, #311)', async () => {
+    const { arrive } = await withNewSession();
+    await arrive();
+    const closes = onboarding.chainCloses;
+    notice.children.find((c) => c.className === 'actions')!.children.find((b) => b.textContent === 'debrief it')!.click!();
+    expect(onboarding.chainCloses).toBe(closes + 1);
+    expect(onboarding.started.at(-1)).toMatchObject({ mode: 'debrief', session: session(7, a!).key });
+  });
+
+  it('holds it while the legend is open and shows it once the legend closes', async () => {
+    const { l, arrive, legend } = await withNewSession();
+    legend.isOpen = true;
+    await arrive();
+    expect(offered()).toBe(false);
+    expect(l.status.some((t) => t.startsWith('A new'))).toBe(false);
+    legend.isOpen = false;
+    legend.release(); // it closed
+    await Promise.resolve();
+    expect(offered()).toBe(true);
+    expect(l.last()).toMatch(/^A new claude-code session changed files on /);
+  });
+
+  it('holds it while a tour card is open and shows it once the tour ends', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    legend.replay!(); // the help control's "replay the tour"
+    await arrive();
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
+  });
+
+  it('takes a notice on show down while the legend, a tour card or a mission opens over it, and offers it again once they close (Qodo 21625277)', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    await arrive();
+    expect(offered()).toBe(true);
+    legend.isOpen = true;
+    legend.opened();
+    expect(offered()).toBe(false);
+    legend.isOpen = false;
+    legend.release();
+    await Promise.resolve();
+    expect(offered()).toBe(true);
+    legend.replay!(); // a tour card opens
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
+    const m = onboarding.missions.at(-1)!;
+    m.panel.open = true;
+    m.host.opened();
+    expect(offered()).toBe(false);
+    m.panel.open = false;
+    m.host.closed();
+    expect(offered()).toBe(true);
+  });
+
+  it('a "replay the tour" from the open legend holds it through the tour, not just the legend', async () => {
+    const { arrive, legend, card } = await withNewSession();
+    legend.isOpen = true;
+    await arrive();
+    legend.isOpen = false; // the replay button closes the legend, then starts the tour
+    legend.release();
+    legend.replay!();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(offered()).toBe(false);
+    card().skip();
+    expect(offered()).toBe(true);
   });
 });
 

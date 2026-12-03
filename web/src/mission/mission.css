@@ -1,0 +1,47 @@
+/* The mission panel (#203): crisp DOM over the view, where the review panel sits (it covers it while open),
+   palette colours only (AGENTS.md Rule 5). Nothing transitions, so reduced motion has nothing to stop here. */
+#mission, #drill { position: fixed; z-index: 10; right: 8px; top: calc(var(--hud-bottom, 48px) + 8px); max-height: calc(100vh - var(--hud-bottom, 48px) - 16px); box-sizing: border-box; width: min(64ch, 42vw);
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; overflow: auto; background: var(--space); border: 1px solid var(--rule);
+  color: var(--ink); font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#mission[hidden], #drill[hidden] { display: none; }
+#mission > *, #drill > * { flex-shrink: 0; }
+#mission h2, #drill h2 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+#mission p, #drill p { margin: 0; overflow-wrap: anywhere; }
+#mission .top, #drill .top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#mission .top h2, #drill .top h2 { flex: 1 1 auto; }
+#mission .tag, #drill .tag { color: var(--dim); border: 1px dashed var(--rule); padding: 0 4px; }
+#mission .note, #drill .note { color: var(--ink); }
+#mission .dim, #drill .dim { color: var(--dim); }
+#mission .prompt, #drill .prompt { font-size: 13px; white-space: pre-wrap; }
+#mission .win, #drill .win { font-size: 13px; color: var(--accent); }
+#mission .verdict.right, #drill .verdict.right { color: var(--added); }
+#mission .verdict.wrong, #drill .verdict.wrong { color: var(--removed); }
+#mission .dots, #drill .dots { display: flex; gap: 4px; }
+#mission .dot, #drill .dot { color: var(--dim); }
+#mission .dot.right, #drill .dot.right { color: var(--added); }
+#mission .dot.wrong, #drill .dot.wrong { color: var(--removed); }
+#mission button, #drill button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 3px 6px; cursor: pointer; font: inherit; text-align: left; overflow-wrap: anywhere; }
+#mission button:focus-visible, #mission .file:focus-visible, #mission .lines:focus-visible, #drill button:focus-visible, #drill .file:focus-visible, #drill .lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#mission .choices, #drill .choices { display: flex; flex-direction: column; gap: 4px; }
+#mission .actions, #drill .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The file to point at: line-numbered like the review panel's diff; only it gives way when the panel is full. */
+#mission .point, #drill .point { display: flex; flex-direction: column; gap: 4px; min-height: 0; flex: 1 1 auto; }
+#mission:has(.point) > .point, #drill:has(.point) > .point { flex-shrink: 1; }
+#mission .file, #drill .file { overflow: auto; min-height: 8em; max-height: 46vh; border-top: 1px solid var(--rule); padding: 2px 0; outline: none; }
+#mission .line, #drill .line { display: flex; gap: 1ch; white-space: pre; cursor: pointer; padding: 0 4px; }
+#mission .line .no, #drill .line .no { color: var(--dim); flex: none; user-select: none; }
+#mission .line:hover .text, #mission .line.active .text, #drill .line:hover .text, #drill .line.active .text { color: var(--accent); }
+#mission .line.active, #drill .line.active { outline: 1px solid var(--accent); outline-offset: -1px; }
+#mission .cite .lines, #drill .cite .lines { margin: 2px 0 0; padding: 4px; overflow: auto; max-height: 30vh; border-top: 1px solid var(--rule); white-space: pre; tab-size: 4; }
+@media (max-width: 720px) { #mission, #drill { top: auto; bottom: 8px; left: 8px; width: auto; max-height: 60vh; } }
+/* Today's mission (#205): a chip in the HUD's column, under its controls. */
+#daily { max-width: min(40ch, 40vw); font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#daily[hidden] { display: none; }
+#daily button { background: var(--space); color: var(--ink); border: 1px solid var(--accent); padding: 2px 6px; cursor: pointer; font: inherit; text-align: left; overflow-wrap: anywhere; }
+#daily button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#daily .done { margin: 0; color: var(--dim); overflow-wrap: anywhere; }
+/* The incident drill (#206): the mission panel's look; its error message in monospace; afterwards the real file, scrolling, with the planted change in the review panel's colours. */
+#drill .error { margin: 0; padding: 4px; border: 1px dashed var(--rule); white-space: pre-wrap; overflow-wrap: anywhere; }
+#drill .diff { margin: 0; padding: 2px 4px; overflow: auto; min-height: 6em; max-height: 46vh; flex-shrink: 1; border-top: 1px solid var(--rule); white-space: pre; tab-size: 4; }
+#drill .diff .add { color: var(--added); }
+#drill .diff .del { color: var(--removed); }

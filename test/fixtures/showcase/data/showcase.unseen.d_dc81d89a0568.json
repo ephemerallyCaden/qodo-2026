@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "home": "d_dc81d89a0568",
+  "files": [
+    {
+      "fileId": "f_3485ef5adba8",
+      "path": "src/sync/offline.ts",
+      "since": "3762fc21e0de3e4afcb0af639a00c1b011546442",
+      "reasons": [
+        "agent",
+        "self-committed-agent-written"
+      ]
+    },
+    {
+      "fileId": "f_25664083d8d6",
+      "path": "src/sync/queue.ts",
+      "since": "3762fc21e0de3e4afcb0af639a00c1b011546442",
+      "reasons": [
+        "agent",
+        "self-committed-agent-written"
+      ]
+    }
+  ]
+}

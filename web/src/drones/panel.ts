@@ -3,11 +3,13 @@
 // Below them, the session's own files with their edit counts and its edit timeline (#148): AGENTS.md
 // Rule 6's session-detail exception, one session only, never ranked or compared.
 import type { DroneSession } from '../../../src/core/contract/drones.js';
+import { textPx, textSize } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
-import { detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
+import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
+import { DEBRIEF_BUTTON } from './debrief.js';
 import { DOCK_INSET, type Dock } from './dock.js';
-import { droneRows, utc } from './select.js';
+import { droneRows } from './select.js';
 
 /**
  * The timeline's internal pixels: each slice a column `cell` wide with a `gap` after it, `rows` cells tall
@@ -33,7 +35,8 @@ function timeline(buckets: readonly number[], text: string): HTMLCanvasElement {
   canvas.width = buckets.length * (cell + gap) - gap;
   canvas.height = rows + 1;
   const dpr = globalThis.devicePixelRatio > 0 ? globalThis.devicePixelRatio : 1;
-  const k = Math.max(1, Math.round(TIMELINE.upscale * dpr)); // device px per internal px: a whole number
+  // device px per internal px: a whole number, grown with the reader's text size (S5) so its axis's ends still fit under it
+  const k = textPx(Math.max(1, Math.round(TIMELINE.upscale * dpr)));
   canvas.style.width = `${(canvas.width * k) / dpr}px`;
   canvas.style.height = `${(canvas.height * k) / dpr}px`;
   canvas.setAttribute('role', 'img');
@@ -49,13 +52,25 @@ function timeline(buckets: readonly number[], text: string): HTMLCanvasElement {
   return canvas;
 }
 
-/** The detail section's nodes for `state`. */
+/**
+ * The detail section's nodes for `state`: the edit timeline first, its ends under the graph's ends, so it shows
+ * however long the file list is (#190, #191); then the files; then the timeline in words, which can run to many
+ * lines and which the graph's accessible name says already.
+ */
 function detailNodes(state: DetailState): HTMLElement[] {
   if (state.kind === 'loading') return [el('p', 'loading files…', 'note')];
   if (state.kind !== 'ready') return [el('p', state.text, 'note')];
   const d = state.detail;
-  const out: HTMLElement[] = [el('h3', 'files edited')];
+  const words = timelineText(d);
+  const graph = timeline(d.buckets, words);
+  const axis = el('p', undefined, 'axis');
+  axis.style.width = graph.style.width;
+  const [start, end] = axisEnds(d);
+  axis.append(el('span', start), el('span', end));
+  const out: HTMLElement[] = [el('h3', 'edits over time'), graph, axis];
   const groups = detailGroups(d.files);
+  // A heading only over a list (#192): with no file at HEAD, the other-files line says what there is.
+  if (groups.length > 0) out.push(el('h3', 'files edited'));
   for (const g of groups) {
     out.push(el('p', g.folder, 'folder'));
     const list = el('ul');
@@ -69,12 +84,9 @@ function detailNodes(state: DetailState): HTMLElement[] {
   const other = otherLine(d);
   if (other !== null) out.push(el('p', other, 'note'));
   if (groups.length === 0 && other === null) out.push(el('p', 'no edits recorded', 'note'));
-  const words = timelineText(d);
-  const axis = el('p', undefined, 'axis');
-  axis.append(el('span', utc(d.startedAt)), el('span', utc(d.endedAt)));
   const caption = el('p', words, 'note');
   caption.setAttribute('aria-hidden', 'true'); // the canvas's accessible name says it already
-  out.push(el('h3', 'edits over time'), timeline(d.buckets, words), axis, caption);
+  out.push(caption);
   return out;
 }
 
@@ -86,8 +98,15 @@ export class DronePanel {
   private at: { corner: Dock; top: number } | null = null;
   /** Told when the user closes the panel (its button, or Escape inside it). */
   onClose: () => void = () => {};
+  /** The detail shown, drawn again at a new text size (its timeline grows with it). */
+  private shown: DetailState | null = null;
+  /** #213: told when the user presses "quiz me on what this session changed". */
+  onDebrief: () => void = () => {};
+  /** #213: the debrief row (its button and the debriefed mark), or null for a session that can't be debriefed. */
+  private debriefBox: HTMLElement | null = null;
 
   constructor() {
+    textSize.subscribe(() => { if (this.shown && !this.root.hidden) this.showDetail(this.shown); });
     this.root.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
@@ -95,7 +114,8 @@ export class DronePanel {
     });
   }
 
-  show(session: DroneSession, homeName: string, takeFocus = true): void {
+  /** `debrief`: whether the session can be debriefed (a real session of yours with files at HEAD), and its mark's line (debrief.ts markText), or null. */
+  show(session: DroneSession, homeName: string, takeFocus = true, debrief: { offer: boolean; mark: string | null } = { offer: false, mark: null }): void {
     const title = el('h2', 'agent session');
     const close = el('button', 'close');
     close.type = 'button';
@@ -107,14 +127,32 @@ export class DronePanel {
     // Not a live region: replacing it would make a screen reader re-read the whole list; the controller
     // says each answer in one line instead (Qodo PR #167 ef145633).
     this.section = el('section', undefined, 'detail');
+    this.debriefBox = debrief.offer ? el('div', undefined, 'debrief') : null;
+    if (this.debriefBox) this.fillDebrief(debrief.mark);
     const hadFocus = this.root.contains(document.activeElement); // a refresh rebuilds the panel: the keyboard stays on its button
-    this.root.replaceChildren(top, list, this.section);
+    this.root.replaceChildren(top, list, ...(this.debriefBox ? [this.debriefBox] : []), this.section);
     this.root.hidden = false;
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
   }
 
+  /** #213: the debrief button, and the mark's line (debrief.ts markText: what the fog shows of it), or null for none. */
+  showDebrief(mark: string | null): void {
+    if (this.debriefBox) this.fillDebrief(mark);
+  }
+
+  private fillDebrief(mark: string | null): void {
+    const box = this.debriefBox!;
+    const hadFocus = box.contains(document.activeElement);
+    const button = el('button', DEBRIEF_BUTTON, 'debrief');
+    button.type = 'button';
+    button.addEventListener('click', () => this.onDebrief());
+    box.replaceChildren(button, ...(mark !== null ? [el('p', mark, 'note mark')] : []));
+    if (hadFocus) button.focus({ preventScroll: true });
+  }
+
   /** The session's files and timeline, or why there are none (#148). Text only ever goes in through textContent. */
   showDetail(state: DetailState): void {
+    this.shown = state;
     this.section?.replaceChildren(...detailNodes(state));
   }
 
@@ -127,13 +165,19 @@ export class DronePanel {
     return { w: r.width, h: r.height };
   }
 
+  /** Caps the panel's height (dock.ts dockRoom), CSS px: what it shows past that scrolls inside it (#190, #260). Touches the page only when it changes. */
+  fit(room: number): void {
+    const v = `${room}px`;
+    if (this.root.style.maxHeight !== v) this.root.style.maxHeight = v;
+  }
+
   /**
    * Docks the panel in a corner of the window (#189; dock.ts), at once: never animated, under reduced motion
    * or not. A bottom corner holds its bottom edge and a top one its top, so a list that loads grows it away
-   * from the edge. `topLeft`: the top-left corner's top, CSS px. Touches the page only when it moves.
+   * from the edge. `cornerTop`: a top corner's top (dockBox), CSS px. Touches the page only when it moves.
    */
-  dock(corner: Dock, topLeft: number): void {
-    const top = corner === 'top-left' ? topLeft : DOCK_INSET.top;
+  dock(corner: Dock, cornerTop: number): void {
+    const top = corner.startsWith('top') ? cornerTop : 0;
     if (this.at?.corner === corner && this.at.top === top) return;
     const left = corner.endsWith('left'), bottom = corner.startsWith('bottom');
     const s = this.root.style;
@@ -148,7 +192,8 @@ export class DronePanel {
     this.root.hidden = true;
     this.root.replaceChildren();
     this.section = null;
-    for (const k of ['left', 'right', 'top', 'bottom'] as const) this.root.style[k] = ''; // the next one opens at home again
+    this.debriefBox = null;
+    for (const k of ['left', 'right', 'top', 'bottom', 'maxHeight'] as const) this.root.style[k] = ''; // the next one opens at home again
     this.at = null;
   }
 }

@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "fileId": "f_cc1ff6b04e25",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "8f891b1a2a257bfd1edf68a32af025b62b392256",
+  "base": "3762fc21e0de3e4afcb0af639a00c1b011546442",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "src/ui/components/table.ts",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -29,3 +29,18 @@ const tableCachedStore = new Map<string, TableCached>();",
+          "lines": [
+            " export function loadTableCached(id: string): TableCached | undefined { return tableCachedStore.get(id); }",
+            " export function saveTableCached(item: TableCached): void { tableCachedStore.set(item.id, item); }",
+            " export const tableCachedLimit = 45;",
+            "+export interface TableBatch { id: string; label: string }",
+            "+const tableBatchStore = new Map<string, TableBatch>();",
+            "+export function loadTableBatch(id: string): TableBatch | undefined { return tableBatchStore.get(id); }",
+            "+export function saveTableBatch(item: TableBatch): void { tableBatchStore.set(item.id, item); }",
+            "+export const tableBatchLimit = 52;",
+            "+export interface TableRemote { id: string; label: string }",
+            "+const tableRemoteStore = new Map<string, TableRemote>();",
+            "+export function loadTableRemote(id: string): TableRemote | undefined { return tableRemoteStore.get(id); }",
+            "+export function saveTableRemote(item: TableRemote): void { tableRemoteStore.set(item.id, item); }",
+            "+export const tableRemoteLimit = 59;",
+            "+export interface TableLocal { id: string; label: string }",
+            "+const tableLocalStore = new Map<string, TableLocal>();",
+            "+export function loadTableLocal(id: string): TableLocal | undefined { return tableLocalStore.get(id); }",
+            "+export function saveTableLocal(item: TableLocal): void { tableLocalStore.set(item.id, item); }",
+            "+export const tableLocalLimit = 66;"
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 18
+}

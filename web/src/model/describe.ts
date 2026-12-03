@@ -1,7 +1,7 @@
 // The text the view shows beside the pixels: the info panel and the screen-reader status. Every
 // count the layout caps is shown as "not drawn", never hidden (Rule 1). Repo totals only, no
-// per-person figures and no scores (Rule 6); a planet's mastery (#201, U3) is the share of its own
-// files understood, the human's call (understanding mode, 2026-11-23). Pure.
+// per-person figures and no scores (Rule 6); a planet's mastery (#201 U3, by weight since #210 U12) is
+// the share of its own files understood, the human's call (understanding mode, 2026-11-23). Pure.
 import type { FogView } from '../../../src/core/contract/fog.js';
 import { masteryPercent } from '../../../src/core/mastery.js';
 import { beaconLine, type BeaconSpot } from './beacons.js';
@@ -28,11 +28,12 @@ export const fogLine = (t: FogTally | null): string => (t
   : 'uncharted: unknown, so every file is drawn uncharted');
 
 /**
- * Mastery (#201, U3): the planet's cleared files over all its files, by count, as its fog draws them
- * (clear files have nothing over them). Rounded down, so it never says 100% while a file isn't clear.
+ * Mastery (#201 U3, #210 U12): the weight of the planet's cleared files over all its files' weight (a
+ * file weighs more for its size, its changes and its co-change partners), with the count beside it.
+ * Rounded down, so it never says 100% while a file isn't clear.
  */
 export const masteryLine = (t: FogTally | null): string => (t
-  ? `mastery: ${masteryPercent(t.clear, t.total)}% (${t.clear} of ${plural(t.total, 'file')} understood)`
+  ? `mastery: ${masteryPercent(t.clearWeight, t.weight)}% understood (by weight; ${t.clear} of ${plural(t.total, 'file')} clear)`
   : 'mastery: unknown, so every file is drawn uncharted');
 
 export function planetLines(p: PlanetModel, fog: FogView | null = null): string[] {

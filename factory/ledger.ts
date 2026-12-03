@@ -3,7 +3,7 @@
 // repeats.ts reads the inputs and writes the file.
 import type { ExecResult } from './exec.js';
 import { iso } from './log.js';
-import { firstJson, parseQodo, type Finding, type ReviewRun } from './review.js';
+import { FINDING_ID, firstJson, hasTruncation, parseQodo, type Finding, type ReviewRun } from './review.js';
 
 /** A group becomes a rule proposal at this many findings from this many sources (R5). */
 export const THRESHOLD = { findings: 3, sources: 2 } as const;
@@ -28,6 +28,11 @@ export interface LedgerFinding {
   judgeAttempts: number;
   /** Set aside after MAX_ATTEMPTS garbled answers; every sweep's summary counts these. */
   unjudgeable: boolean;
+  /**
+   * A compact read showed it dismissed, with no reason (#244): it may be a false positive, so it
+   * stays out of groups and judging until an extended read says why.
+   */
+  dismissalUnknown?: boolean;
 }
 
 export interface LedgerPr {
@@ -43,6 +48,11 @@ export interface LedgerPr {
   lastReadAt?: string | null;
   /** The start of its latest real (not skipped) review, for `--seed-through`. */
   lastReviewAt: string | null;
+  /**
+   * A read that failed, or was read only in part, sweep after sweep (#244): why, since when, and
+   * for how many sweeps running. Cleared by a whole read.
+   */
+  stuck?: { why: string; since: string; sweeps: number } | null;
 }
 
 export interface LedgerFile {
@@ -88,6 +98,24 @@ export const emptyLedger = (seedCutoff: string): Ledger => ({ version: 1, seedCu
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+const str = (v: unknown): v is string => typeof v === 'string';
+const strOrNull = (v: unknown) => v === null || str(v);
+const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
+const bool = (v: unknown) => typeof v === 'boolean';
+const strings = (v: unknown) => Array.isArray(v) && v.every(str);
+
+/**
+ * Every field the sweep reads, entry by entry: a damaged entry is a damaged ledger, named as
+ * one, never a crash deeper in (#357: a group with no `reported` threw in propose()).
+ */
+const ENTRY_OK: Record<'prs' | 'files' | 'groups', (v: Record<string, unknown>, key: string) => boolean> = {
+  prs: (p, key) => Number.isInteger(p['number']) && String(p['number']) === key && str(p['head']) && Array.isArray(p['tickets'])
+    && p['tickets'].every(Number.isInteger) && strOrNull(p['readAt'] ?? null) && strOrNull(p['lastReviewAt'] ?? null),
+  files: (f) => typeof f['size'] === 'number' && typeof f['mtimeMs'] === 'number' && bool(f['done']),
+  groups: (g, key) => g['id'] === key && str(g['mistake']) && (g['issue'] === null || Number.isInteger(g['issue'])) && strings(g['reported'])
+    && (g['draft'] === null || isRecord(g['draft'])) && count(g['draftAttempts']),
+};
+
 /** The ledger in `text`, or null if it isn't one (damaged state is reported, never reset). */
 export function parseLedger(text: string): Ledger | null {
   let o: unknown;
@@ -98,11 +126,18 @@ export function parseLedger(text: string): Ledger | null {
   }
   if (!isRecord(o) || o['version'] !== 1 || typeof o['seedCutoff'] !== 'string') return null;
   if (!['prs', 'files', 'findings', 'groups'].every((k) => isRecord(o[k]))) return null;
-  const findings = Object.values(o['findings'] as Record<string, unknown>);
+  for (const kind of ['prs', 'files', 'groups'] as const) {
+    if (!Object.entries(o[kind] as Record<string, unknown>).every(([key, v]) => isRecord(v) && ENTRY_OK[kind](v, key))) return null;
+  }
+  const findings = Object.entries(o['findings'] as Record<string, unknown>);
   const origins = (f: Record<string, unknown>) => Array.isArray(f['origins']) && f['origins'].length > 0 && f['origins'].every((o) => typeof o === 'string');
   const groups = o['groups'] as Record<string, unknown>;
-  const group = (f: Record<string, unknown>) => f['group'] == null || (typeof f['group'] === 'string' && f['group'] in groups);
-  if (!findings.every((f) => isRecord(f) && typeof f['id'] === 'string' && origins(f) && group(f))) return null;
+  // Own keys only: an id like `constructor` must not find Object's (#439).
+  const group = (f: Record<string, unknown>) => f['group'] == null || (typeof f['group'] === 'string' && Object.hasOwn(groups, f['group']));
+  // The fields groupStates, the judge and a post read (sibling of #357).
+  const fields = (f: Record<string, unknown>) => str(f['title']) && str(f['description']) && str(f['category']) && strOrNull(f['file']) && strOrNull(f['reviewedAt'])
+    && bool(f['seed']) && bool(f['falsePositive']) && count(f['judgeAttempts']) && bool(f['unjudgeable']);
+  if (!findings.every(([key, f]) => isRecord(f) && f['id'] === key && origins(f) && group(f) && fields(f))) return null;
   return o as unknown as Ledger;
 }
 
@@ -146,8 +181,11 @@ export type PrRead =
     kind: 'complete'; findings: Finding[]; runs: ReviewRun[]; unfinished: string | null; lastReviewAt: string | null;
     /** When the latest real review of the head started, and that review plus the sorted finding ids: for the settle check. */
     headReviewAt: string | null; settleKey: string;
+    /** Read without `--extended` (#244): no review history and no dismissal reasons. Never settles. */
+    compact?: boolean;
   }
-  | { kind: 'failed'; why: string };
+  /** `truncated`: the read was too big for one call, so the compact read may still get the findings (#244). */
+  | { kind: 'failed'; why: string; truncated?: boolean };
 
 /**
  * Classifies one `qodo read pr-review-session findings --extended --json` result for a PR whose
@@ -158,9 +196,10 @@ export type PrRead =
 export function classifyPrRead(res: ExecResult, head: string): PrRead {
   if (res.timedOut) return { kind: 'failed', why: 'qodo timed out' };
   if (res.code !== 0) return { kind: 'failed', why: `qodo exit ${res.code}` };
+  // Too big for one call, Qodo answers with only the truncation flag and the sizes (PR #93: 617 KB of 262 KB).
+  if (hasTruncation(firstJson(res.stdout))) return { kind: 'failed', why: 'qodo output truncated', truncated: true };
   const parsed = parseQodo(res.stdout);
   if (!parsed) return { kind: 'failed', why: 'qodo output unreadable' };
-  if (parsed.truncated) return { kind: 'failed', why: 'qodo output truncated' };
   const open = parsed.runs.find((r) => !TERMINAL.has(r.status));
   if (open) return { kind: 'failed', why: `a review run is ${open.status}` };
   const at = (r: ReviewRun) => isoTime(r.started_at) ?? '';
@@ -173,6 +212,33 @@ export function classifyPrRead(res: ExecResult, head: string): PrRead {
     kind: 'complete', findings: parsed.findings, runs: parsed.runs, unfinished, lastReviewAt: isoTime(real.at(-1)?.started_at),
     headReviewAt, settleKey: `${headReviewAt}|${parsed.findings.map((f) => f.id).sort().join(',')}`,
   };
+}
+
+/** Why a compact read never settles a PR: what it lacks. */
+export const COMPACT_UNFINISHED = 'its extended read is too big, so it was read without review history or dismissal reasons';
+
+/**
+ * The compact read (`qodo read pr-review-session findings --json`, no `--extended`) of a PR whose
+ * extended read is too big (#244). It has the findings, but only the latest run (`review_session`,
+ * without its effort) and no dismissal reasons, so it is ingested but never settles the PR: a
+ * partial read is never taken as a whole one. Fails closed like the extended read.
+ */
+export function classifyCompactRead(res: ExecResult): PrRead {
+  if (res.timedOut) return { kind: 'failed', why: 'qodo timed out (compact read)' };
+  if (res.code !== 0) return { kind: 'failed', why: `qodo exit ${res.code} (compact read)` };
+  const o = firstJson(res.stdout);
+  if (hasTruncation(o)) return { kind: 'failed', why: 'qodo output truncated, compact read too' };
+  const findings = isRecord(o) ? o['findings'] : null;
+  if (!Array.isArray(findings) || !findings.every((f) => isRecord(f) && typeof f['id'] === 'string' && FINDING_ID.test(f['id']))) {
+    return { kind: 'failed', why: 'qodo output unreadable (compact read)' };
+  }
+  const s = isRecord(o) && isRecord(o['review_session']) ? o['review_session'] : null;
+  const runs: ReviewRun[] = s && typeof s['commit_sha'] === 'string' && typeof s['status'] === 'string'
+    ? [{ commit_sha: s['commit_sha'], status: s['status'], ...(typeof s['started_at'] === 'string' ? { started_at: s['started_at'] } : {}) }]
+    : [];
+  const open = runs.find((r) => !TERMINAL.has(r.status));
+  if (open) return { kind: 'failed', why: `a review run is ${open.status}` };
+  return { kind: 'complete', findings: findings as Finding[], runs, unfinished: COMPACT_UNFINISHED, lastReviewAt: null, headReviewAt: null, settleKey: '', compact: true };
 }
 
 /**
@@ -196,6 +262,26 @@ export type LocalExport =
 /** Named like a local review export (`t16-local/…`, `<branch>-local-r1.json`, `qodo-local-review-r2.json`). */
 export const namedLikeExport = (path: string) => /(^|[-/])local([-./]|$)/.test(path);
 
+/** Text fields a finding may carry: a string, or nothing. */
+const TEXT_FIELDS = ['title', 'description', 'category', 'dismiss_reason', 'git_sha'] as const;
+const absent = (v: unknown) => v === undefined || v === null;
+
+/**
+ * Why an export's finding can't be taken as one, or null. Its id must be the plain token Qodo's
+ * PR reads use (review.ts FINDING_ID): an id becomes a group name, a post's file name and a
+ * space-separated marker (#319, #326). Its text must be text, so nothing downstream throws (#324).
+ */
+function exportFindingProblem(f: unknown): string | null {
+  if (!isRecord(f)) return 'a finding is not an object';
+  if (typeof f['id'] !== 'string') return 'a finding has no id';
+  if (!FINDING_ID.test(f['id'])) return 'a finding id is not a plain token';
+  const field = TEXT_FIELDS.find((k) => !absent(f[k]) && typeof f[k] !== 'string');
+  if (field) return `a finding's ${field} is not text`;
+  const loc = f['location'];
+  if (!absent(loc) && (!isRecord(loc) || (!absent(loc['file_path']) && typeof loc['file_path'] !== 'string'))) return 'a finding\'s location is not a path';
+  return null;
+}
+
 /**
  * A local `qodo review --json` export: `findings` plus `finding_state`. Fails closed: an error
  * export, an incomplete finding state or coverage, a skipped review, or a file named like an
@@ -209,7 +295,8 @@ export function parseLocalExport(text: string, named = false): LocalExport {
   if ('error' in o) return { kind: 'partial', why: 'the review failed' };
   if (!Array.isArray(o['findings']) || !isRecord(o['finding_state'])) return { kind: 'other' };
   const findings = o['findings'] as unknown[];
-  if (!findings.every((f) => isRecord(f) && typeof f['id'] === 'string')) return { kind: 'partial', why: 'a finding has no id' };
+  const problem = findings.map(exportFindingProblem).find((p) => p !== null);
+  if (problem) return { kind: 'partial', why: problem };
   if (o['finding_state']['complete'] !== true) return { kind: 'partial', why: 'finding_state is not complete' };
   const meta = isRecord(o['meta']) ? o['meta'] : {};
   if (!isRecord(meta['coverage']) || meta['coverage']['complete'] !== true) return { kind: 'partial', why: 'coverage is not confirmed complete' };
@@ -229,6 +316,9 @@ function repoPath(p: unknown): string | null {
   return p;
 }
 
+/** A field as text: anything but a string is empty. */
+const text = (v: unknown) => (typeof v === 'string' ? v : '');
+
 /** Bounds on kept text, so one finding can't blow up a judge prompt (passed as one argument) or a post. */
 const MAX_TITLE = 300;
 const MAX_DESCRIPTION = 2000;
@@ -238,22 +328,46 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * Adds a read's findings to the ledger: a new id gets an entry, a known id gains the origin (a
  * later poll, a re-listed id, a local id carried into the PR is the same finding, R2). Returns the
  * new ids. Title and description stay as first seen; dismissal follows the latest read. A finding
- * reviewed at or before the seed cutoff is history (R9).
+ * reviewed at or before the seed cutoff is history (R9); one first seen with no time takes the
+ * first time a later read gives it.
  */
-export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null): string[] {
+export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null, o: { compact?: boolean; held?: string[] } = {}): string[] {
   const added: string[] = [];
   for (const f of findings) {
     const falsePositive = f.dismiss_reason === 'false_positive';
-    const known = l.findings[f.id];
+    // Own keys only: a valid id like `constructor` or `toString` must not find Object's (#439).
+    const known = Object.hasOwn(l.findings, f.id) ? l.findings[f.id] : undefined;
+    // A compact read gives no dismissal reasons (#244). A new dismissed finding waits for a read
+    // that says why; a known one it shows dismissed leaves groups until then. Either way it is
+    // held back and counted in `held`, never dropped silently, nor counted as a possible false positive.
+    const dismissed = f.attribution_status === 'dismissed' || f.dismiss_reason != null;
+    if (o.compact && dismissed) o.held?.push(f.id);
+    if (o.compact && !known && dismissed) continue;
+    if (known && o.compact) {
+      if (!known.origins.includes(origin)) known.origins.push(origin);
+      if (dismissed && !known.falsePositive) known.dismissalUnknown = true;
+      continue;
+    }
     if (known) {
       if (!known.origins.includes(origin)) known.origins.push(origin);
+      // A read with reasons settles what a compact read left open.
+      if (origin.startsWith('pr:')) delete known.dismissalUnknown;
       // Dismissals live on the PR; a local export never carries one, so it can't undo it (PR #99 30ccac80).
       known.falsePositive = origin.startsWith('pr:') ? falsePositive : known.falsePositive || falsePositive;
+      // First seen undated, it was history for want of a time; a read that dates it decides (#329). A known time stays.
+      if (known.reviewedAt === null) {
+        const at = reviewedAt(f);
+        if (at !== null) {
+          known.reviewedAt = at;
+          known.seed = isHistory(l, at);
+        }
+      }
       continue;
     }
     const at = reviewedAt(f);
     l.findings[f.id] = {
-      id: f.id, title: clip(oneLine(f.title ?? ''), MAX_TITLE), description: clip(oneLine(f.description ?? ''), MAX_DESCRIPTION), category: f.category ?? '',
+      // Text only: a PR read's ids are checked (parseQodo) but its other fields aren't, and a non-string would throw here.
+      id: f.id, title: clip(oneLine(text(f.title)), MAX_TITLE), description: clip(oneLine(text(f.description)), MAX_DESCRIPTION), category: text(f.category),
       file: repoPath(f.location?.file_path), reviewedAt: at, origins: [origin],
       seed: isHistory(l, at), falsePositive, group: null, judgeAttempts: 0, unjudgeable: false,
     };
@@ -405,7 +519,7 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V): void {
 /** Each group's counted findings (not false positives), oldest review first. */
 export function membersByGroup(l: Ledger): Map<string, LedgerFinding[]> {
   const m = new Map<string, LedgerFinding[]>();
-  for (const f of Object.values(l.findings).sort(byReview)) if (f.group && !f.falsePositive && !f.unjudgeable) push(m, f.group, f);
+  for (const f of Object.values(l.findings).sort(byReview)) if (f.group && !f.falsePositive && !f.dismissalUnknown && !f.unjudgeable) push(m, f.group, f);
   return m;
 }
 
@@ -426,15 +540,15 @@ export function groupStates(l: Ledger, src: Sources = sources(l)): GroupState[] 
 export const byReview = (a: LedgerFinding, b: LedgerFinding) => cmp(a.reviewedAt ?? '', b.reviewedAt ?? '') || cmp(a.id, b.id);
 
 /** Findings still waiting for the judge, in the order it should see them. */
-export const unjudged = (l: Ledger) => Object.values(l.findings).filter((f) => !f.group && !f.falsePositive && !f.unjudgeable).sort(byReview);
+export const unjudged = (l: Ledger) => Object.values(l.findings).filter((f) => !f.group && !f.falsePositive && !f.dismissalUnknown && !f.unjudgeable).sort(byReview);
 
 /** A new group's id: `g-` and its founding finding's id prefix, so a rebuilt ledger finds its old issue again. */
 export function groupId(l: Ledger, founder: string): string {
   for (const n of [8, 13, founder.length]) {
     const id = `g-${founder.slice(0, n)}`;
-    if (!l.groups[id]) return id;
+    if (!Object.hasOwn(l.groups, id)) return id;
   }
   let k = 2;
-  while (l.groups[`g-${founder}-${k}`]) k++;
+  while (Object.hasOwn(l.groups, `g-${founder}-${k}`)) k++;
   return `g-${founder}-${k}`;
 }

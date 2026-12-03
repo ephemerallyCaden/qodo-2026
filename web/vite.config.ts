@@ -1,5 +1,6 @@
 // Vite build for the web view (#30): `npm run build` writes the static bundle to WEB_DIST (dist/web),
 // which `commet open` (#32) serves at `/`. The bundle holds no repo data; it fetches it with the token.
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { WEB_DIST } from '../src/core/contract/api.js';
@@ -13,7 +14,7 @@ const at = (path: string) => fileURLToPath(new URL(path, new URL('..', import.me
 // Rule 5) and the page never flashes another background before the script runs. A stylesheet, not
 // an inline <style>, so the server's CSP needs no 'unsafe-inline'.
 const PALETTE_CSS = 'virtual:commet-palette.css';
-function paletteCss(): Plugin {
+export function paletteCss(): Plugin {
   const css = `:root {\n${Object.entries(UI_COLOURS).map(([role, hex]) => `  --${role}: ${hex};`).join('\n')}\n}\n`;
   return {
     name: 'commet-palette-css',
@@ -22,12 +23,26 @@ function paletteCss(): Plugin {
   };
 }
 
+/**
+ * The reading font's licence beside it in every build (docs/features/readable-fonts.md R7, OFL FAQ 1.20): the
+ * OFL with its copyright notice, as `assets/OpenDyslexic-OFL.txt` next to the woff2 the stylesheet pulls in.
+ */
+export function fontLicence(): Plugin {
+  return {
+    name: 'commet-font-licence',
+    apply: 'build',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'assets/OpenDyslexic-OFL.txt', source: readFileSync(at('web/src/fonts/OFL.txt'), 'utf8') });
+    },
+  };
+}
+
 const port = Number(process.env['PORT'] ?? 5183);
 
 export default defineConfig({
   root: at('web'),
   base: './',
-  plugins: [paletteCss()],
+  plugins: [paletteCss(), fontLicence()],
   build: {
     outDir: at(WEB_DIST),
     emptyOutDir: true,

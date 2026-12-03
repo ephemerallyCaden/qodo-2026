@@ -352,6 +352,20 @@ describe('lineage-unknown: where a change can\'t be tied to a file for certain, 
     expect(fileAt(fog, 'g.ts')).toMatchObject({ state: 'fogged', reasons: ['lineage-unknown'], since: m.sha(2) });
   });
 
+  it('without lineage, a file with no chart, quiz or baseline is fogged though no change of it shows (#414, Rule 1)', () => {
+    const m = base();
+    m.commit(YOURS, [{ op: 'edit', path: 'src/a.ts' }]);
+    // src/b.ts has no visible change in the window (from seq 1), but without lineage a change can hide behind a
+    // rename or a commit whose rows are missing: no record, no haze.
+    const snap = m.snapshot({ from: 1 });
+    expect(fileAt(fogView(snap, emptyChart(), null), 'src/b.ts')).toEqual({ fileId: fileIdOf('src/b.ts'), state: 'fogged', reasons: ['lineage-unknown'], since: m.sha(1) });
+    // A record of it in the window (a chart, or the baseline) still covers what shows.
+    expect(fileAt(fogView(snap, chartPath(m, emptyChart(), 'src/b.ts', 1), null), 'src/b.ts').state).toBe('haze');
+    expect(fileAt(fogView(snap, act(m, emptyChart(), { kind: 'baseline' }), null), 'src/b.ts').state).toBe('haze');
+    // With lineage, no change in the window is evidence: haze, as fog.2 says.
+    expect(fileAt(fogView(snap, emptyChart(), m.history()), 'src/b.ts').state).toBe('haze');
+  });
+
   it('history that does not cover the window, or ends at another head, counts as none', () => {
     const m = base();
     const short: PathHistory = pathHistory(m.lineage().slice(1), 1);
@@ -365,8 +379,9 @@ describe('lineage-unknown: where a change can\'t be tied to a file for certain, 
     m.commit(YOURS, [{ op: 'edit', path: 'src/a.ts' }]);
     m.commit(YOURS, [{ op: 'add', path: 'g.ts' }]);
     for (const history of [m.history(), null]) {
-      // src/b.ts has no visible change in the window (from seq 1); only the gap at seq 2 can hide one.
-      expect(fileAt(fogView(m.snapshot({ from: 1 }), emptyChart(), history), 'src/b.ts').state).toBe('haze');
+      // src/b.ts has no visible change in the window (from seq 1); only the gap at seq 2 can hide one. Without lineage
+      // that is no evidence either, so with no record it is fogged (#414).
+      expect(fileAt(fogView(m.snapshot({ from: 1 }), emptyChart(), history), 'src/b.ts').state).toBe(history ? 'haze' : 'fogged');
       const fog = fogView(m.snapshot({ from: 1, holes: new Set([2]) }), emptyChart(), history);
       expect(fileAt(fog, 'src/b.ts')).toEqual({ fileId: fileIdOf('src/b.ts'), state: 'fogged', reasons: ['lineage-unknown'], since: m.sha(3) });
       // A file born after the gap can't have been touched by it, when its birth is known.

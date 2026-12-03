@@ -1,0 +1,55 @@
+/* The demo's own parts (live-demo L3): the title screen, the badge and the legend. Crisp DOM outside the
+   pixel pass, in the palette's UI roles only (custom properties from virtual:commet-palette.css, AGENTS.md
+   Rule 5): space for every backing, one rule colour for frames, the [OIII] teal only for the demo label,
+   Play and keyboard focus. No translucency, gradient, shadow or transition. */
+.demo-mono, #demo-title .lede, #demo-title .fine {
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+#demo-title canvas.bitmap, #demo-badge canvas.bitmap { display: block; image-rendering: pixelated; }
+#demo-title a, #demo-badge a { color: var(--ink); text-decoration-color: var(--dim); text-underline-offset: 2px; }
+#demo-title a:focus-visible, #demo-badge a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.noscript { position: fixed; inset: auto 16px 16px; margin: 0; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--ink); text-align: center; }
+
+/* The title's pixels (title.ts, title-logo W1 W4): one layer the view canvas's size, over the card, never taking input;
+   each .title-slot only holds its mark's place in the card. */
+#title-pixels { position: fixed; z-index: 3; pointer-events: none; image-rendering: pixelated; }
+#demo-title .title-slot { display: block; }
+
+/* Title screen: a card over the still first frame, which stays visible around it. */
+#demo-title { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; box-sizing: border-box; z-index: 2; }
+#demo-title[hidden] { display: none; }
+/* Its vertical spacing is in internal pixels of the view (--title-px, set by title.ts: k / dpr CSS px), so the card
+   shrinks with the scene's pixel and fits a short window (title-logo W2); its width doesn't change. Play keeps one more
+   internal pixel above and below, so its focus ring (2 px, 3 px out) stays clear of the text round it at ×2. */
+#demo-title .card { --title-px: 4px; box-sizing: border-box; width: min(52ch, 100%); max-height: 100%; overflow: auto; display: flex; flex-direction: column; align-items: center;
+  gap: calc(2 * var(--title-px)); padding: calc(4 * var(--title-px)) 24px calc(3 * var(--title-px)); background: var(--space); border: 1px solid var(--rule); text-align: center; }
+/* On a wide screen the card stands to the left, so the star and the ship at the centre of the start pose show beside it. */
+@media (min-width: 1100px) { #demo-title { place-items: center start; padding-left: max(16px, 5vw); } }
+#demo-title h1, #demo-title p { margin: 0; }
+#demo-title .lede { color: var(--ink); max-width: 46ch; }
+#demo-title .fine { color: var(--dim); max-width: 46ch; }
+#demo-title #demo-pitch { margin-bottom: var(--title-px); } /* one more internal pixel between the title block and the words under it */
+#demo-label { padding: var(--title-px) 6px; border: 1px solid var(--accent); }
+#demo-play { margin: var(--title-px) 0; padding: calc(2 * var(--title-px)) 18px; background: var(--space); border: 2px solid var(--accent); cursor: pointer; line-height: 0; }
+#demo-play:hover { border-color: var(--ink); }
+#demo-play:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+/* Play's row: the accessibility settings control sits to Play's right, so it adds no line to the card (title-logo W2),
+   clear of Play's focus ring; it goes under Play only when the two don't fit the card's width side by side. */
+#demo-title .play-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: calc(2 * var(--title-px)) 16px; }
+
+/* The permanent badge, bottom centre, clear of the help line (bottom left) and the review panel (right). */
+#demo-badge { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px;
+  padding: 3px 6px; background: var(--space); border: 1px solid var(--accent); z-index: 1; }
+#demo-badge[hidden] { display: none; }
+#demo-badge button { background: var(--space); border: 1px solid var(--rule); padding: 2px 4px; cursor: pointer; line-height: 0; }
+#demo-badge button[aria-expanded=true] { border-color: var(--accent); }
+#demo-badge button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#demo-badge a { line-height: 0; padding: 2px 0; }
+
+/* The legend (the product's help panel, style.css .legend): bottom centre above the badge, so the star stays in view. */
+#help-panel { bottom: 40px; }
+
+/* Reading fonts (docs/features/readable-fonts.md, style.css): the title card's own DOM text in --ui-font. Its bitmap
+   hosts follow style.css's rule for every .bitmap-host; the wordmark (title.ts) stays pixels in every font. */
+html[data-font] :is(#demo-title .lede, #demo-title .fine) { font-family: var(--ui-font); }

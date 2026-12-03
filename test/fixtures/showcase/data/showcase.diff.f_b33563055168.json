@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "fileId": "f_b33563055168",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
+  "base": "93063e24f7fcb278e2ddf907378a6edb95ebd9bb",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "README.md",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -10,3 +10,7 @@ An invented app for the Commet live demo: accounts, orders, billing and offline",
+          "lines": [
+            " ## Layout",
+            " ",
+            " - `src/` holds one folder per area; `docs/` the guides.",
+            "+",
+            "+## Offline mode",
+            "+",
+            "+Changes made offline wait in the outbox and sync when the app reconnects."
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 7
+}

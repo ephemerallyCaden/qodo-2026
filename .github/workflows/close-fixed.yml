@@ -1,0 +1,81 @@
+name: Close fixed issues
+
+# GitHub closes the issues a PR says it fixes ("Fixes #12") only when it merges into the default branch, so
+# issues fixed on a session branch stay open. When a PR merges into session/*, this closes each issue its body
+# names after fix, fixes, fixed, close, closes, closed, resolve, resolves or resolved (any case, an optional
+# colon, then #N on the same line), with a comment saying where the fix landed. Only this repo's bare #N
+# counts (owner/repo#N is someone else's), at most 30 a PR. It never touches a pull request, an issue already
+# closed, or a rule-proposal issue: those stay open until the rule lands in AGENTS.md, and the merge lead
+# closes them by hand then.
+#
+# pull_request, not pull_request_target: nothing here needs the base branch's trust. A fork's PR gets a
+# read-only token whatever this file asks for, so its run can't close anything (its closes fail and say so).
+# The PR body is the author's text: it reaches the script only as $BODY, which jq reads as data.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  close:
+    if: github.event.pull_request.merged == true && startsWith(github.event.pull_request.base.ref, 'session/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      # Reading an issue number that is really a pull request.
+      pull-requests: read
+    steps:
+      - name: Close the issues the PR fixes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          say() { printf '%s\n' "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          # Each issue once, in the order the body names them. A number runs to 9 digits and must end there:
+          # "#12a" is no issue.
+          refs=$(jq -nc 'env.BODY // ""
+            | [scan("(?<![A-Za-z0-9_])(?:fix|fixes|fixed|close|closes|closed|resolve|resolves|resolved):?[ \\t]+#([0-9]{1,9})(?![A-Za-z0-9_])"; "i") | .[0] | tonumber]
+            | reduce .[] as $n ([]; if any(.[]; . == $n) then . else . + [$n] end)')
+          total=$(jq -n --argjson r "$refs" '$r | length')
+          say "### Issues fixed by #$PR"
+          if [ "$total" -gt 30 ]; then
+            echo "::warning::#$PR names $total issues: only the first 30 are handled"
+            say "The body names $total issues: only the first 30 are handled."
+          fi
+          if [ "$total" -eq 0 ]; then
+            say "The body names no issue of this repo after fixes, closes or resolves."
+            exit 0
+          fi
+          failed=0
+          for n in $(jq -nr --argjson r "$refs" '$r[:30][]'); do
+            if ! issue=$(gh api "repos/$REPO/issues/$n" 2> "$RUNNER_TEMP/error"); then
+              echo "::error::can't read #$n: $(head -c 300 "$RUNNER_TEMP/error" | tr '\r\n' '  ')"
+              failed=1
+              continue
+            fi
+            kind=$(jq -r 'if .pull_request then "pr" elif .state == "closed" then "closed" elif .state != "open" then "unknown"
+              elif any(.labels[]?; .name == "rule-proposal") then "rule-proposal" else "open" end' <<< "$issue" 2> /dev/null) || kind=unknown
+            case "$kind" in
+              pr) say "- #$n is a pull request, not an issue: left alone." ;;
+              closed) say "- #$n was already closed." ;;
+              rule-proposal) say "- #$n is a rule-proposal: left open for the merge lead to close when the rule lands." ;;
+              open)
+                if gh issue close "$n" --repo "$REPO" --reason completed --comment "Fixed by #$PR, merged into $BASE_REF at ${MERGE_SHA:0:7}"; then
+                  say "- #$n closed."
+                else
+                  echo "::error::can't close #$n"
+                  failed=1
+                fi ;;
+              *)
+                echo "::error::can't tell whether #$n is an open issue from the API's answer"
+                failed=1 ;;
+            esac
+          done
+          exit "$failed"

@@ -44,7 +44,7 @@ export function firstJson(text: string): unknown {
   }
 }
 
-function hasTruncation(v: unknown, depth = 0): boolean {
+export function hasTruncation(v: unknown, depth = 0): boolean {
   if (!v || typeof v !== 'object' || depth > 4) return false;
   for (const [k, x] of Object.entries(v)) {
     if (k === 'qar_operation_result_truncated' && x) return true;
@@ -55,7 +55,7 @@ function hasTruncation(v: unknown, depth = 0): boolean {
 
 /** Parses `qodo read pr-review-session findings --extended --json`; null if it isn't that shape. */
 /** Qodo's ids are UUIDs; anything else that isn't one plain token makes the whole read unreadable, never clean. */
-const FINDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+export const FINDING_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export function parseQodo(stdout: string): QodoOutput | null {
   const o = firstJson(stdout);
@@ -97,6 +97,20 @@ export function qodoMarker(commentBodies: string, slug: string): string | null {
   return last;
 }
 
+/**
+ * Qodo's Merge Risk tier ("Low", "Medium", "High"…) from the bodies of its PR comments, the last
+ * one shown (`<summary>Merge Risk <code>🟡 Medium</code></summary>`), or null. A minimal read: the
+ * one place to swap for a fuller gate (factory/gate.ts) later.
+ */
+export function qodoMergeRisk(commentBodies: string): string | null {
+  let last: string | null = null;
+  for (const m of commentBodies.matchAll(/<summary>\s*Merge Risk\s*<code>([^<]{1,40})<\/code>/gi)) {
+    const words = m[1]!.replace(/[^A-Za-z -]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (words) last = words;
+  }
+  return last;
+}
+
 export type QodoState =
   | { kind: 'pending'; why: string; ids?: string[] }
   | { kind: 'skipped'; run: ReviewRun }
@@ -115,9 +129,29 @@ export function qodoState(
   if (!q) return { kind: 'pending', why: 'qodo output unreadable' };
   const onHead = q.runs.filter((r) => r.commit_sha === head);
   if (!onHead.length) return { kind: 'pending', why: 'no review run on head yet' };
-  const run = onHead.reduce((a, b) => ((Date.parse(b.started_at ?? '') || 0) > (Date.parse(a.started_at ?? '') || 0) ? b : a));
-  if (run.review_effort === 'skip') return { kind: 'skipped', run };
-  if (run.status !== 'completed') return { kind: 'pending', why: `run status ${run.status}` };
+  // Order by started_at; a run without a usable one can't be placed. The newest run (an undated one
+  // counting as newest, an unfinished one winning a tie) says whether the review was skipped. The
+  // review is the newest completed run, and it counts only if every unfinished run on the head is
+  // shown older than it, both dated (Qodo PR #93 6475fa12, PR #417 1fbe938e): an undated pending run
+  // never loses to a completed one, nor a dated pending run to an undated completed one.
+  const at = (r: ReviewRun) => {
+    const t = Date.parse(r.started_at ?? '');
+    return Number.isFinite(t) ? t : null;
+  };
+  const rank = (r: ReviewRun) => at(r) ?? Infinity;
+  const newest = (rs: ReviewRun[]) => {
+    const top = Math.max(...rs.map(rank));
+    const tied = rs.filter((r) => rank(r) === top);
+    return tied.find((r) => r.status !== 'completed') ?? tied[0]!;
+  };
+  const latest = newest(onHead);
+  if (latest.review_effort === 'skip') return { kind: 'skipped', run: latest };
+  const done = onHead.filter((r) => r.status === 'completed');
+  if (!done.length) return { kind: 'pending', why: `run status ${latest.status}` };
+  const run = newest(done);
+  const older = (u: ReviewRun) => at(u) !== null && at(run) !== null && at(u)! < at(run)!;
+  const open = onHead.find((r) => r.status !== 'completed' && !older(r));
+  if (open) return { kind: 'pending', why: `run status ${open.status}` };
   if (q.truncated) return { kind: 'pending', why: 'qodo output truncated' };
   if (marker !== head) return { kind: 'pending', why: `comment marker on ${marker ? shortSha(marker) : 'none'}` };
   const ids = q.findings.map((f) => f.id).sort();

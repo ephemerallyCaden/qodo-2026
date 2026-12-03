@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "beacons.1",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "beacons": [
+    {
+      "fileId": "f_947e1ee9f63e",
+      "path": "src/auth/session.ts",
+      "home": "d_ac56211a9387",
+      "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+      "text": "Token refresh lives here, not in the client."
+    },
+    {
+      "fileId": "f_0ef1938598db",
+      "path": "src/billing/tax.ts",
+      "home": "d_bf025371b7a3",
+      "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+      "text": "Ask Juno before changing the rounding rules."
+    },
+    {
+      "fileId": "f_e861b5a2e81f",
+      "path": "src/legacy/importer.ts",
+      "home": "d_11fd764c8e55",
+      "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+      "text": "Frozen: the sync planet replaces this next quarter."
+    }
+  ],
+  "unplaced": 0
+}

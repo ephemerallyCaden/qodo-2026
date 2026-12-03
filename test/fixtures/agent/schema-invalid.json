@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "4b7d5dd6d2d02ce54aa426624e50be4a7ee94648be1c5fabad98e06fb985295f",
+  "exitCode": 1,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "error_max_structured_output_retries",
+    "is_error": true,
+    "num_turns": 3,
+    "result": "",
+    "total_cost_usd": 0.0021,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {
+        "inputTokens": 1800,
+        "outputTokens": 900,
+        "costUSD": 0.0006
+      }
+    }
+  }
+}

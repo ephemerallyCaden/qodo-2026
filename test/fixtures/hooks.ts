@@ -1,7 +1,7 @@
-// Fixtures for `commet hook` (R7): throwaway repos with git's own config isolated (no system or
-// global config, so a machine-wide core.hooksPath such as a security tool's never applies, and no
-// global ignore file), and a fake CLI that logs how the hooks called it. Temp dirs come from
-// tmp.ts, which removes them when the test file ends.
+// Fixtures for `commet hook` (R7): throwaway repos with git's own config isolated (no system config
+// and a global one that only turns off auto-maintenance, so a machine-wide core.hooksPath such as a
+// security tool's never applies, and no global ignore file), and a fake CLI that logs how the hooks
+// called it. Temp dirs come from tmp.ts, which removes them when the test file ends.
 import { execFileSync } from 'node:child_process';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,9 +16,15 @@ import { realTempDir } from './tmp.js';
 export const tempDir = realTempDir;
 
 const sandbox = tempDir('commet-hooks-env-');
-/** Git config for every git this suite runs, the CLI's included: none but the repo's own. */
+/**
+ * Git config that leaves `.git` still once a git command returns (#130): every `git commit` otherwise
+ * starts a detached `git maintenance run --auto`, and since git 2.55 that child keeps
+ * `objects/maintenance.lock` (and may write) after the commit returns, so a `tree()` of `.git` races it.
+ */
+export const NO_AUTO_MAINTENANCE = '[maintenance]\n\tauto = false\n';
+/** Git config for every git this suite runs, the CLI's included: none but the repo's own, and no background maintenance. */
 export const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(sandbox, 'gitconfig'), XDG_CONFIG_HOME: join(sandbox, 'xdg') };
-writeFileSync(GIT_ENV.GIT_CONFIG_GLOBAL, '');
+writeFileSync(GIT_ENV.GIT_CONFIG_GLOBAL, NO_AUTO_MAINTENANCE);
 Object.assign(process.env, GIT_ENV);
 // The suite may run inside a Claude Code session: its project dir must never route events to a real repo.
 delete process.env['CLAUDE_PROJECT_DIR'];

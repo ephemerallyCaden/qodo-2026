@@ -30,6 +30,11 @@ export class DroneFleet {
 
   get entries(): readonly FleetEntry[] { return this.items.map((i) => i.entry); }
 
+  /** New label texts for the drones drawn (#213: a debriefed mark changed); the drones themselves stay. */
+  relabel(label: (e: FleetEntry) => Pick<FleetEntry, 'label' | 'selectedLabel'>): void {
+    for (const it of this.items) it.entry = { ...it.entry, ...label(it.entry) };
+  }
+
   /** Drones as picking spheres at a frame, in `entries` order; a drone whose home is gone from the layout is null. */
   spheres(model: SystemModel, frame: number): (Sphere | null)[] {
     return this.items.map(({ entry }) => {

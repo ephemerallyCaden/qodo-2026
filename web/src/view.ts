@@ -13,9 +13,9 @@ import { focusedNotes, infoLines, HELP, type BeaconInfo } from './model/describe
 import { systemModel, type SystemModel } from './model/system.js';
 import { LabelLayer, labelBox, lineHeight, type Label } from './labels/overlay.js';
 import { textWidth } from './labels/font.js';
-import { clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
+import { clearEach, clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
 import { coChangeIndex, coChangeLines, focusFor, shortName, type CoIndex, type Focus } from './cochange/model.js';
-import { OVERLAY_COLOURS, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
+import { OVERLAY_COLOURS, planChain, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
 import { FPS, LOOP_SECONDS, loopPhase } from './model/motion.js';
 import { BEACON_MARK } from './render/beacons.js';
 import { SHARED } from './render/materials.js';
@@ -23,9 +23,11 @@ import { PixelPass } from './render/pixel.js';
 import { DroneFleet, type FleetEntry } from './render/drone-fleet.js';
 import { CrewShip, type Rider } from './render/ship.js';
 import type { ShipSpec } from './render/ship-spec.js';
-import { belowShip, hullOccluders, placeShip, portholes, shipCorners } from './crew/place.js';
+import { belowShip, hullOccluders, placeShip, portholes } from './crew/place.js';
 import { capLabels } from './drones/select.js';
 import { SystemScene } from './render/scene.js';
+import { DebrisState } from './debris/state.js';
+import type { Drawable, Piece } from './debris/place.js';
 import { starOccluders } from './render/corona.js';
 
 import { UI_COLOURS } from './ui/colours.js';
@@ -48,11 +50,18 @@ const OVERLAY_RGB = OVERLAY_COLOURS.map((c) => (c === null ? null : [1, 3, 5].ma
 
 /** A crew member's smallest clickable porthole, as a share of half the frame height (a drone's is 0.015). */
 const CREW_MIN_NDC = 0.015;
+/** No drones or crew: one array, so View.load can tell a setter that came during its compile by identity. */
+const NONE: readonly never[] = [];
 
 /** The star's disc and corona at a frame: they hide the planets and drones behind them from picking and labels. */
 const starBlockers = (s: SystemScene, frame: number): Occluder[] => starOccluders(s.model.star.radius, frame);
 /** The crew's ship hides the planets and drones behind it from picking (#207, Qodo PR #227). */
 const hullBlockers = (s: SystemScene, frame: number): Occluder[] => hullOccluders(s.model, s.crew.spec, frame);
+/** The debris drawn at rest, at its pieces' real size, hides the drones and portholes behind it from picking (#370). */
+const debrisBlockers = (s: SystemScene, frame: number): Sphere[] => s.debris.spheres(s.model, frame).filter((p): p is Sphere => p !== null);
+
+/** Whether a label box overlaps any of the open panels' boxes (#169), label canvas device px. */
+const underAny = (b: Rect, covers: readonly Rect[]): boolean => covers.some((c) => b.x < c.x + c.w && c.x < b.x + b.w && b.y < c.y + c.h && c.y < b.y + b.h);
 
 export class View {
   readonly pass: PixelPass;
@@ -62,6 +71,13 @@ export class View {
   private readonly fogs = new FogLedger();
   private lastFrame = 0;
   private reduced = false;
+  /** "No flashes" (noFlashes). */
+  private calm = false;
+  /**
+   * R13: the bodies drawing debris changed (a body's first piece came, or its last one was swept), so the start pose
+   * that frames their shells moved: a camera still at Home should go there again.
+   */
+  onHomeMoved?: () => void;
   /** Called once each time a fog is applied (applyFog, or load()'s own fog when it wins), never for a stale one. */
   onFog?: (fog: FogView | null) => void;
   /** The drones drawn (#80), kept across layout reloads, and the selected one's session key. */
@@ -69,6 +85,8 @@ export class View {
   /** The head the kept drones belong to, and the head of the layout drawn: drones only ever show over their own scan's layout. */
   private dronesHead: string | null = null;
   private layoutHead: string | null = null;
+  /** setDrones calls so far: only the latest one draws its fleet (#229). */
+  private droneCalls = 0;
   selectedDrone: string | null = null;
   /** The crew aboard (#207: `seats[i]` rides in seat i, null empty), kept across layout reloads of the same scan, its head, and the crew the seats leave out (+N). */
   private crewSeats: readonly (Rider | null)[] = [];
@@ -79,6 +97,8 @@ export class View {
   /** The selected crew member's person id, and the name shown under their porthole while selected. */
   selectedPerson: string | null = null;
   selectedName = '';
+  /** The debris drawn (R13), kept across layout reloads of the same scan, its sweeps and the selected piece. */
+  readonly debris = new DebrisState();
   /** The beacons drawn (#79), kept across layout reloads of the same scan, and the head they belong to. */
   private beaconView: BeaconView | null = null;
   private beaconHead: string | null = null;
@@ -94,6 +114,8 @@ export class View {
   /** The per-pixel depth fade (RenderInput.depthFade); off leaves only palette colours. */
   depthFade = true;
   showHelp = true;
+  /** The info lines in the top left (the system's or the focused planet's). The public demo hides them under its title screen. */
+  showInfo = true;
   /** The parts of the label canvas the open panels cover (#169), read every frame: note and drone labels move out from under them. */
   covered: () => readonly Rect[] = () => [];
   constructor(viewCanvas: HTMLCanvasElement, labelCanvas: HTMLCanvasElement) {
@@ -108,6 +130,17 @@ export class View {
     const m = this.system?.model;
     return m && this.beaconView && this.beaconHead === this.layoutHead ? beaconSpots(this.beaconView, m) : null;
   }
+
+  /** #204: the bodies a running call chain has reached, by home (a planet's dirId or 'star'), in order; empty when none runs. */
+  private chainHomes: readonly string[] = [];
+
+  /** #204: the chain's bodies so far; null when it ends. Each frame draws them on the map drawn (a body not on it is left out). */
+  setChain(homes: readonly string[] | null): void {
+    this.chainHomes = homes ?? [];
+  }
+
+  /** #212: the co-change view drawn over the current layout (the connections panel's "changes together"), or null. */
+  get coChange(): CoChangeView | null { return this.coView && this.coHead === this.layoutHead ? this.coView : null; }
 
   /** The fog drawn: the last one applied. null: no usable fog view, so every file is drawn fogged (Rule 1). */
   get fog(): FogView | null { return this.fogs.fog; }
@@ -127,7 +160,25 @@ export class View {
    */
   set reducedMotion(on: boolean) {
     this.reduced = on;
+    this.settleOneShots(on);
+  }
+
+  /**
+   * "No flashes" (accessibility settings S8): fog changes and debris snap to their end, with no fronts, no
+   * planet-clear pulse and no sweep, as under reduced motion, while every looped layer keeps moving.
+   */
+  set noFlashes(on: boolean) {
+    this.calm = on;
+    this.settleOneShots(on);
+  }
+
+  /** Whether a change may play as a one-shot event (a fog front and its pulse, a debris sweep). */
+  private get oneShots(): boolean { return !this.reduced && !this.calm; }
+
+  /** Turning reduced motion or no flashes on ends any front or sweep in progress. */
+  private settleOneShots(on: boolean): void {
     if (on && this.fogs.settle()) this.pushFog();
+    if (on && this.debris.settle(this.system, this.layoutHead)) this.onHomeMoved?.(); // a sweep cuts to its end; a body's last piece took its shell (#372)
   }
 
   /** Take one before sending any request whose answer carries a FogView (GET /api/fog, POST /api/chart's ChartResult.fog). */
@@ -135,14 +186,16 @@ export class View {
 
   /**
    * Applies a fog answer: the one entry point for every fog change (#74; #75's chart panel calls it
-   * with ChartResult.fog). `fog: null` means no usable fog view, drawn as all fogged (Rule 1), and so
-   * is a fog from another scan than the layout. Files whose state changed get a clear or refog front
-   * from the last drawn frame (none under reduced motion). Returns false, and changes nothing, when
-   * an answer to a later ticket was already applied, so an older answer never lands over a newer
-   * one. Calls onFog when applied; wake the loop afterwards to redraw.
+   * with ChartResult.fog). `fog: null` means no usable fog view, drawn as all fogged (Rule 1). A fog
+   * from another scan than the layout drawn (the server rescanned; the layout may be compiling) is held,
+   * never drawn over it, and drawn when its own layout loads (#120). Files whose state changed get a
+   * clear or refog front from the last drawn frame (none under reduced motion). Returns false, and
+   * changes nothing drawn, when it was held or an answer to a later ticket was already applied, so an
+   * older answer never lands over a newer one. Calls onFog when applied; wake the loop afterwards to redraw.
    */
   applyFog(fog: FogView | null, ticket: number): boolean {
-    return this.applyWith(fog, ticket, !this.reduced);
+    if (this.fogs.hold(fog, ticket)) return false;
+    return this.applyWith(fog, ticket, this.oneShots);
   }
 
   private applyWith(fog: FogView | null, ticket: number, animate: boolean): boolean {
@@ -158,48 +211,77 @@ export class View {
    * Builds the scene for a layout and compiles its shaders, so the first frame draws fully. `fog` is
    * the answer to `ticket` (take it before fetching): it goes through applyFog, so a newer fog
    * already applied wins. `animate: false` (the render hook) snaps any change, so a frame stays a
-   * pure function of its input.
+   * pure function of its input. The scene draws the drones, crew, beacons and debris kept for this
+   * scan as they are when it is swapped in, so a setter landing during the compile is drawn too. A
+   * failed load throws and changes nothing: the old scene and everything it draws stay. So does one
+   * whose `current` says, once the compile ends, that its caller no longer wants it (the render hook's
+   * overtaken loads, #371): its scene is dropped.
    */
-  async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean } = {}): Promise<void> {
+  async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean; current?: () => boolean } = {}): Promise<void> {
     const ticket = opts.ticket ?? this.fogTicket();
-    const animate = opts.animate !== false && !this.reduced;
+    const animate = opts.animate !== false && this.oneShots;
+    const head = layout.source.head;
     const next = new SystemScene(systemModel(layout));
+    let takeDebris: () => void;
     try {
-      next.fleet.set(this.dronesHead === layout.source.head ? this.drones : []);
-      next.setCrew(this.crewHead === layout.source.head ? this.crewSeats : []);
-      next.beacons.set(this.beaconHead === layout.source.head ? beaconSpots(this.beaconView, next.model).spots : []);
+      const kept = this.kept(head);
+      next.fleet.set(kept.drones);
+      next.setCrew(kept.seats);
+      next.beacons.set(beaconSpots(kept.beacons, next.model).spots);
+      takeDebris = this.debris.stage(next, head); // R13: this scan's pieces and its sweeps still running, taken only if the load succeeds
       next.pose(0, startPose(next.model), this.pass.height);
       // Compile every program up front, hidden ones (small planets' cloud shadows) included, and force
       // three's error check, which it otherwise defers to a program's first draw.
-      this.pass.takeShaderErrors();
       next.scene.traverse((o) => { o.visible = true; });
       await this.pass.renderer.compileAsync(next.scene, next.camera);
+      // #371: a newer load came while it compiled: dropped. Shader failures are read by program (#412 Qodo 44d5e174,
+      // 325bf734), so this load never takes the newer one's, and the newer one never reads this one's.
+      if (opts.current && !opts.current()) { next.dispose(); return; }
       this.pass.compileOverlay(); // #211: the constellation overlay's one program
       for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
-      const failed = this.pass.takeShaderErrors();
+      const failed = this.pass.shaderErrorsOf([next.scene], true);
       if (failed.length > 0) throw new ViewError('The view could not compile its shaders.', failed);
+      // A setter of this scan that landed while it compiled drew on the scene being replaced: this one draws it too.
+      // Set before the old scene goes, whose objects keep the programs they compiled alive for these.
+      const now = this.kept(head);
+      if (now.drones !== kept.drones) next.fleet.set(now.drones);
+      if (now.seats !== kept.seats) next.setCrew(now.seats);
+      if (now.beacons !== kept.beacons) next.beacons.set(beaconSpots(now.beacons, next.model).spots);
     } catch (e) {
-      next.dispose(); // a failed load never leaks its half-built scene; the old one stays shown
+      next.dispose(); // a failed load never leaks its half-built scene; the old one, and its debris, stay shown
       throw e;
     }
+    takeDebris();
     this.system?.dispose();
     this.system = next;
-    this.layoutHead = layout.source.head;
+    this.layoutHead = head;
     this.coIndex = this.coView && this.coHead === this.layoutHead ? coChangeIndex(this.coView, next.model) : null;
     // The fog already drawn stays when it is newer than this load's, but only for the same scan;
-    // fronts in progress carry over, by file.
+    // fronts in progress carry over, by file. A newer fog of this scan given while it loaded (held by applyFog) is drawn instead (#120).
     const dropped = this.fogs.setLayout(layout.source.head, animate);
     this.pushFog();
-    if (!this.applyWith(fog, ticket, animate) && dropped) this.onFog?.(null);
+    const answer = this.fogs.answer(fog, ticket);
+    if (!this.applyWith(answer.fog, answer.ticket, animate) && dropped) this.onFog?.(null);
+  }
+
+  /** The drones, crew and beacons kept for a layout of the scan `head`: none of another scan. */
+  private kept(head: string): { drones: readonly FleetEntry[]; seats: readonly (Rider | null)[]; beacons: BeaconView | null } {
+    return {
+      drones: this.dronesHead === head ? this.drones : NONE,
+      seats: this.crewHead === head ? this.crewSeats : NONE,
+      beacons: this.beaconHead === head ? this.beaconView : null,
+    };
   }
 
   /**
    * Draws these drones (#80), which belong to the scan `head`, compiling their shader first. Returns false,
-   * changing nothing, when the drawn layout is of another scan or was replaced while compiling (the
-   * caller's answer is then stale). A compile failure throws a ViewError and keeps the old drones.
+   * changing nothing, when the drawn layout is of another scan or was replaced while compiling, a newer
+   * setDrones came meanwhile (#229), or `current` says the caller's answer went stale while it compiled
+   * (then even a failed compile is just stale, #412).
+   * A compile failure throws a ViewError and keeps the old drones.
    */
-  async setDrones(entries: readonly FleetEntry[], head: string): Promise<boolean> {
-    const s = this.system;
+  async setDrones(entries: readonly FleetEntry[], head: string, current: () => boolean = () => true): Promise<boolean> {
+    const s = this.system, call = ++this.droneCalls;
     if (!s) { this.drones = entries; this.dronesHead = head; return true; }
     if (head !== this.layoutHead) return false;
     // Compile on a fleet that isn't in the scene, so a failure (or a stale answer) never reaches a drawn frame.
@@ -208,14 +290,16 @@ export class View {
     try {
       if (entries.length > 0) {
         probe.set(entries);
-        this.pass.takeShaderErrors();
         probe.group.traverse((o) => { o.visible = true; });
         await this.pass.renderer.compileAsync(probe.group, s.camera);
+        if (!current()) return false; // stale, failed or not: its result is dropped, as View.load's (#412)
         for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
-        const failed = this.pass.takeShaderErrors();
+        const failed = this.pass.shaderErrorsOf([probe.group]);
         if (failed.length > 0) throw new ViewError('The view could not compile the drone shader.', failed);
       }
-      if (this.system !== s || head !== this.layoutHead) return false; // a layout reload replaced the scene meanwhile
+      // a layout reload replaced the scene meanwhile, or a newer fleet came: the newest call wins, so an older one
+      // that finishes compiling later never puts its drones back over it (#229, as setCrew for the crew)
+      if (this.system !== s || head !== this.layoutHead || call !== this.droneCalls || !current()) return false;
       s.fleet.set(entries);
     } finally {
       probe.dispose();
@@ -226,13 +310,26 @@ export class View {
   }
 
   /**
+   * New label texts for the drones of `head` drawn now (#213: a debriefed mark changed). Nothing is rebuilt or
+   * compiled, so a setDrones still compiling is never dropped by it (Qodo 9c85ccbd). False when the drones
+   * drawn are of another head.
+   */
+  relabelDrones(head: string, label: (e: FleetEntry) => Pick<FleetEntry, 'label' | 'selectedLabel'>): boolean {
+    if (this.dronesHead !== head) return false;
+    this.drones = this.drones.map((e) => ({ ...e, ...label(e) }));
+    this.system?.fleet.relabel(label);
+    return true;
+  }
+
+  /**
    * Draws this crew (#207): `seats[i]` rides in seat i (seat 0 the captain's; null empty), `extra` more are
    * counted in a "+N" label; they belong to the scan `head`. The ship's shaders are compiled first, on a ship
    * that isn't in the scene. Returns false, changing nothing, when the drawn layout is of another scan or was
-   * replaced while compiling, or a newer setCrew came meanwhile; a compile failure throws a ViewError and keeps
-   * the old crew.
+   * replaced while compiling, a newer setCrew came meanwhile, or `current` says the caller's answer went stale
+   * while it compiled (then even a failed compile is just stale, #412); a compile failure throws a ViewError and
+   * keeps the old crew.
    */
-  async setCrew(seats: readonly (Rider | null)[], extra: number, head: string): Promise<boolean> {
+  async setCrew(seats: readonly (Rider | null)[], extra: number, head: string, current: () => boolean = () => true): Promise<boolean> {
     const s = this.system, call = ++this.crewCalls;
     if (!s) { this.crewSeats = seats; this.crewExtra = extra; this.crewHead = head; return true; }
     if (head !== this.layoutHead) return false;
@@ -241,16 +338,16 @@ export class View {
       if (seats.length > 0) {
         probe.set(seats);
         probe.pose(s.model, this.lastFrame);
-        this.pass.takeShaderErrors();
         probe.group.traverse((o) => { o.visible = true; });
         await this.pass.renderer.compileAsync(probe.group, s.camera);
+        if (!current()) return false; // stale, failed or not: its result is dropped, as View.load's (#412)
         for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
-        const failed = this.pass.takeShaderErrors();
+        const failed = this.pass.shaderErrorsOf([probe.group]);
         if (failed.length > 0) throw new ViewError("The view could not compile the crew's ship.", failed);
       }
       // a layout reload replaced the scene meanwhile, or a newer crew came: the newest call wins, so an older
       // one that finishes compiling later never puts its crew back over it (Qodo PR #227 24038926)
-      if (this.system !== s || head !== this.layoutHead || call !== this.crewCalls) return false;
+      if (this.system !== s || head !== this.layoutHead || call !== this.crewCalls || !current()) return false;
       s.setCrew(seats);
     } finally {
       probe.dispose();
@@ -259,6 +356,18 @@ export class View {
     this.crewExtra = extra;
     this.crewHead = head;
     return true;
+  }
+
+  /**
+   * Draws the debris of the scan `head` (R13; debris/state.ts). Over a layout of that scan, a piece drawn before and
+   * gone now breaks apart from the last frame drawn (D6), unless `animate` is off or reduced motion is on. Returns
+   * false, changing nothing, when the drawn layout is of another scan; the debris shader is built with the scene.
+   */
+  setDebris(items: readonly Drawable[], head: string, opts: { animate?: boolean } = {}): boolean {
+    const before = this.system?.model;
+    const ok = this.debris.set(this.system, this.layoutHead, items, head, this.lastFrame, opts.animate !== false && this.oneShots);
+    if (ok && this.system && this.system.model !== before) this.onHomeMoved?.();
+    return ok;
   }
 
   /**
@@ -332,12 +441,19 @@ export class View {
     SHARED.uDepthOn.value = this.depthFade;
     this.lastFrame = frame;
     if (this.fogs.prune(frame)) this.pushFog();
+    if (this.debris.prepare(s, this.layoutHead!, frame)) this.onHomeMoved?.(); // a body's last piece swept: its shell went
     s.pose(frame, pose, this.pass.height);
     // #211: the constellation's geometry first (its labels go with the others), then the scene, then the
     // overlay fitted around what the scene drew and every label, then the labels.
     const scale = this.pass.scale, px = this.labels.px;
     const plan = planConstellation({ model: s.model, index: this.coIndex, focus: this.focusOf(focus), frame, pose, W: this.pass.width, H: this.pass.height,
       textW: (t) => (textWidth(t) * px) / scale });
+    // #204: a running call chain's lines, body to body, drawn after the constellation's (their ranks follow its own)
+    const chainBodies = this.chainHomes.flatMap((h) => (h === 'star' ? [-1] : [s.model.planets.findIndex((p) => p.dirId === h)].filter((i) => i >= 0)));
+    if (chainBodies.length > 1) {
+      const lines = planChain({ model: s.model, bodies: chainBodies, frame, pose, W: this.pass.width, H: this.pass.height });
+      plan.lines.push(...lines.map((l) => ({ ...l, rank: l.rank + plan.lines.length })));
+    }
     const labels = this.labelsFor(s, frame, pose, focus, plan);
     const boxes = labels.map((l) => { const b = labelBox(l, px); return { x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale }; });
     const since = Math.max(0, frame - this.focusSince) / FPS;
@@ -358,12 +474,22 @@ export class View {
     const out: Label[] = [];
     const beacons = this.beacons;
     const covers = this.covered();
-    infoLines(s.model, focus, this.fogs.fog, beacons).forEach((text, k) => out.push({ text, x: 2 * px, y: 2 * px + k * lh, align: 'left', colour: k === 0 && focus !== null ? mark : ink }));
+    if (this.showInfo) infoLines(s.model, focus, this.fogs.fog, beacons).forEach((text, k) => out.push({ text, x: 2 * px, y: 2 * px + k * lh, align: 'left', colour: k === 0 && focus !== null ? mark : ink }));
     if (this.showHelp) out.push({ text: HELP, x: 2 * px, y: H - lh, align: 'left', colour: dim });
     out.push(...this.clear(this.noteLabels(s, frame, pose, focus, beacons, H, lh), covers, W, H));
-    // drone labels come first in the budget (a few at most), so a busy system never drops a selected drone's name
-    const drones = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS).map((l) => this.clear([l], covers, W, H)[0]!);
-    const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length);
+    // drone labels come first in the budget (a few at most), so a busy system never drops a selected drone's name;
+    // one moved clear of a panel moves clear of the other drone labels too (#186)
+    const lone = this.droneLabels(s, frame, pose, W, H, 2 * px, MAX_DRONE_LABELS);
+    const moves = clearEach(lone.map((l) => labelBox(l, px)), covers, W, H, 2 * px);
+    const drones = lone.map((l, k) => ({ ...l, x: l.x + moves[k]!.dx, y: l.y + moves[k]!.dy }));
+    // a planet label under an open panel moves clear of it too (#198), and the constellation names stacked under it follow;
+    // one clear of every panel stays exactly where placeLabels put it
+    const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
+      const label: Label = { text: s.model.planets[l.i]!.path, x: l.x, y: l.y, align: 'centre', colour: ink };
+      if (!underAny(labelBox(label, px), covers)) return l;
+      const [moved] = this.clear([label], covers, W, H);
+      return { ...l, x: moved!.x, y: moved!.y };
+    });
     // #211: the constellation's names, stacked under the planet labels they belong to; the farthest planet labels give way to them
     const co = this.coLabels(s, pose, plan, placed, W, H, px, lh, covers);
     const anchors = new Set([focus, ...plan.lines.map((l) => l.body)]);
@@ -374,6 +500,7 @@ export class View {
     const plain = (l: Label & { arrow?: number }): Label => ({ text: l.text, x: l.x, y: l.y, align: l.align, colour: l.colour });
     out.push(...co.slice(0, Math.max(0, MAX_LABELS - out.length - drones.length)).map(plain), ...drones);
     out.push(...this.crewLabels(s, frame, pose, W, H, px).map((l) => this.clear([l], covers, W, H)[0]!));
+    out.push(...this.debris.labels(s, frame, pose, W, H, px).slice(0, Math.max(0, MAX_LABELS - out.length)).map((l) => this.clear([l], covers, W, H)[0]!));
     // the arrows' click boxes (#211): the glyph and its name
     const scale = this.pass.scale;
     this.arrows = plan.arrows.map((a, k) => {
@@ -405,7 +532,11 @@ export class View {
       return { x: ((at.x + 1) / 2) * W, y: ((1 - at.y) / 2) * H + projectedRadius(s.model.star.radius, at.depth, fovOf(pose)) * (H / 2) + 2 * px };
     };
     const stack = (at: { x: number; y: number } | null, lines: [string, string][]) => {
-      if (at) lines.forEach(([text, colour], k) => out.push({ text, x: at.x, y: at.y + k * lh, align: 'centre', colour }));
+      if (!at) return;
+      const group = lines.map(([text, colour], k): Label => ({ text, x: at.x, y: at.y + k * lh, align: 'centre', colour }));
+      // a name wider than the planet label it hangs under can reach under an open panel that label is clear of: then the
+      // stack moves clear as one, like the label (#198, Qodo c7c25156); one clear of every panel stays where it is
+      out.push(...(group.some((l) => underAny(labelBox(l, px), covers)) ? this.clear(group, covers, W, H) : group));
     };
     const f = plan.focus;
     const file = f?.file ? this.coIndex.files.get(f.file) : undefined;
@@ -520,11 +651,12 @@ export class View {
 
   /**
    * The start pose of the system drawn, at `frame` (startPoseAt), with the crew's ship fitted in when one is
-   * drawn (#207: Home always frames it); exactly the layout's own start pose without one. Null before a layout.
+   * drawn (#207: Home always frames it), and every debris shell (R13); exactly the layout's own start pose without
+   * either. Null before a layout.
    */
   homePose(frame = 0): OrbitPose | null {
     const s = this.system;
-    return s ? startPoseAt(s.model, frame, shipCorners(s.model, s.crew.spec)) : null;
+    return s ? startPoseAt(s.model, frame, s.startExtras()) : null; // R13: and every debris shell
   }
 
   /** The ship drawn (#207), or null when nobody is aboard. */
@@ -537,7 +669,7 @@ export class View {
   /**
    * The person id of the crew member whose porthole is under a point of the view canvas, or null. A porthole
    * turned away from the eye can't be clicked (the hull hides it), and everything drawn in front hides it
-   * (planets, moons, moonlets, the star and its corona), as for drones.
+   * (planets, moons, moonlets, the star and its corona, and debris, #370), as for drones.
    */
   pickCrewAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
     const s = this.system, spec = s?.crew.spec;
@@ -551,7 +683,7 @@ export class View {
       return h !== undefined && dot(h.normal, sub(eye, h.centre)) > 0;
     });
     const spheres = riders.map((r) => ({ centre: holes[r.seat]!.centre, radius: holes[r.seat]!.radius }));
-    const hit = pick(pose, ndc, spheres, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame)], CREW_MIN_NDC);
+    const hit = pick(pose, ndc, spheres, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...debrisBlockers(s, frame)], CREW_MIN_NDC);
     return hit === null ? null : riders[hit]!.rider.person;
   }
 
@@ -566,7 +698,7 @@ export class View {
 
   /**
    * The session key of the drone under a point of the view canvas, or null. Everything drawn in front hides it
-   * (planets, moons, moonlets, the star and its corona, at their real size), and a drone is only as clickable as its own
+   * (planets, moons, moonlets, the star and its corona, the crew's ship and debris, #370, at their real size), and a drone is only as clickable as its own
    * pick sphere plus a small screen minimum: the planets' bigger floor would let a click beside it select it.
    */
   pickDroneAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
@@ -576,8 +708,22 @@ export class View {
     const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
     const at = s.fleet.spheres(s.model, frame);
     const drawn = at.flatMap((d, i) => (d ? [i] : []));
-    const hit = pick(pose, ndc, drawn.map((i) => at[i]!), [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame)], DRONE_MIN_NDC);
+    const hit = pick(pose, ndc, drawn.map((i) => at[i]!), [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame), ...debrisBlockers(s, frame)], DRONE_MIN_NDC);
     return hit === null ? null : s.fleet.entries[drawn[hit]!]!.key;
+  }
+
+  /** The piece of debris drawn at rest with this id, or null (gone, sweeping, or not on this layout). */
+  debrisPiece(id: string | null): Piece | null {
+    return this.system?.debris.entries.find((e) => e.piece.id === id && e.sweep === null)?.piece ?? null;
+  }
+
+  /** The id of the piece of debris under a point of the view canvas, or null; everything drawn in front hides it, as for drones. */
+  pickDebrisAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
+    const s = this.system;
+    if (!s || s.debris.entries.length === 0) return null;
+    const c = this.pass.canvas.getBoundingClientRect();
+    const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
+    return this.debris.pickAt(s, pose, ndc, frame, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame)]);
   }
 
   /** What focusing planet i targets: its sphere at this frame (the hero framing fills 45% of the frame with it). */

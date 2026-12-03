@@ -71,7 +71,9 @@ export async function install(cfg: Config, d: InstallDeps, intervalSec: number):
   const plist = plistPath(cfg.home);
   const text = renderPlist({ cfg, node: d.node, user: d.user, intervalSec });
   if (cfg.dryRun) {
-    d.print(`would copy the compiled runner to ${bin}\nwould write ${plist}:\n${text}would run launchctl bootstrap gui/${d.uid} ${plist}\n`);
+    // Shown with `$USER` for the user name: output never names the machine's user (#121).
+    const shown = renderPlist({ cfg, node: d.node, user: '$USER', intervalSec });
+    d.print(`would copy the compiled runner to ${bin}\nwould write ${plist}:\n${shown}would run launchctl bootstrap gui/${d.uid} ${plist}\n`);
     return 0;
   }
   let files: string[];

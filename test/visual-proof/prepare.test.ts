@@ -104,7 +104,8 @@ describe('bundleOf', () => {
     const b = bundleOf(dest);
     expect(b.files).toEqual(['assets/a.js', 'index.html']);
     const sha = (t: string) => createHash('sha256').update(t).digest('hex');
-    expect(b.contents).toEqual([{ path: 'assets/a.js', sha256: sha('x;\n'), text: 'x;\n' }, { path: 'index.html', sha256: sha('<!doctype html>\n'), text: '<!doctype html>\n' }]);
+    const b64 = (s: string) => Buffer.from(s).toString('base64');
+    expect(b.contents).toEqual([{ path: 'assets/a.js', sha256: sha('x;\n'), base64: b64('x;\n') }, { path: 'index.html', sha256: sha('<!doctype html>\n'), base64: b64('<!doctype html>\n') }]);
   });
   it('stops on a link the build made in dist/web, which this process would read through outside the sandbox', () => {
     const secret = join(tempDir('commet-vp-prep-'), 'id');
@@ -169,6 +170,32 @@ describe('makeFixtureRepo', () => {
     ]);
     expect(readFileSync(join(root, 'a', 'aa', 'new.ts'), 'utf8')).toBe('new\nagain\n');
     expect(lines.join('\n')).toContain('2 commits, oldest first: 2 files at 2024-03-01T09:00:00Z (aa/new.ts, aa/old.ts); 1 files at 2026-10-10T09:00:00Z (aa/new.ts)');
+  });
+  it("refuses, before it writes anything, a file key that would land outside the repo or in its git dir (Qodo ae6469e5, #336)", () => {
+    const root = tempDir('commet-vp-prep-');
+    const at = '2026-10-10T09:00:00Z';
+    const bad: Record<string, string> = {
+      '../escape.txt': 'parent', 'aa/../../escape2.txt': 'parent via a folder', '/abs.txt': 'absolute', '.git/hooks/post-commit': '#!/bin/sh\ntouch ../hooked\n',
+      'aa/.git/config': 'nested git dir', '.Git/hooks/post-commit': 'case-folded, on APFS', '.GIT/config': 'case-folded', '.g\u200cit/config': 'an HFS-ignorable mark', 'aa//b.ts': 'empty segment', 'aa\\b.ts': 'backslash', './aa.ts': 'dot segment', '': 'empty',
+    };
+    for (const [key, text] of Object.entries(bad)) {
+      const dest = join(root, `repo-${Object.keys(bad).indexOf(key)}`);
+      let got: unknown;
+      try { makeFixtureRepo({ 'ok.ts': 'ok\n', [key]: text }, at, dest); } catch (e) { got = e; }
+      expect(got, key).toBeInstanceOf(Stop);
+      expect((got as Stop).code, key).toBe('bad-input');
+      expect((got as Stop).message, key).toBe(`a scene fixture's file ${JSON.stringify(key)} isn't a plain relative path inside its repo: no "..", ".", empty or ".git" part (in any case), no leading "/" or backslash`);
+      expect(existsSync(dest), `${key}: nothing written, not even the repo`).toBe(false);
+    }
+    expect(readdirSync(root).filter((f) => !f.startsWith('repo-'))).toEqual([]);
+    // a name that only starts like it is a file like any other
+    makeFixtureRepo({ '.gitignore': 'dist/\n', 'aa/.github/x.yml': 'x\n' }, at, join(root, 'fine'));
+    expect(existsSync(join(root, 'fine', '.gitignore'))).toBe(true);
+    // an earlier commit's keys are checked too
+    let got: unknown;
+    try { makeFixtureRepo({ 'ok.ts': 'ok\n' }, at, join(root, 'later'), [{ at: '2024-01-01T00:00:00Z', files: { '../early.txt': 'x' } }]); } catch (e) { got = e; }
+    expect((got as Stop).code).toBe('bad-input');
+    expect(existsSync(join(root, 'early.txt'))).toBe(false);
   });
 });
 

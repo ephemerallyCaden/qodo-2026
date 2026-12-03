@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "fileId": "f_596fa4315bc0",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "c40b309cc83e5a709bfec3fa90d6669ec750bcd0",
+  "base": "ade5e13e2e8fe1c0e5809561db15662a7e8ea332",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "src/auth/tokens.test.ts",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -9,3 +9,9 @@ test('token pending has a positive limit', () => { expect(tokenPendingLimit).toB",
+          "lines": [
+            " test('token active is empty for a missing id', () => { expect(loadTokenActive('missing')).toBeUndefined(); });",
+            " test('token active saves and loads', () => { saveTokenActive({ id: 'a', label: 'A' }); expect(loadTokenActive('a')?.label).toBe('A'); });",
+            " test('token active has a positive limit', () => { expect(tokenActiveLimit).toBeGreaterThan(0); });",
+            "+test('token archived is empty for a missing id', () => { expect(loadTokenArchived('missing')).toBeUndefined(); });",
+            "+test('token archived saves and loads', () => { saveTokenArchived({ id: 'a', label: 'A' }); expect(loadTokenArchived('a')?.label).toBe('A'); });",
+            "+test('token archived has a positive limit', () => { expect(tokenArchivedLimit).toBeGreaterThan(0); });",
+            "+test('token shared is empty for a missing id', () => { expect(loadTokenShared('missing')).toBeUndefined(); });",
+            "+test('token shared saves and loads', () => { saveTokenShared({ id: 'a', label: 'A' }); expect(loadTokenShared('a')?.label).toBe('A'); });",
+            "+test('token shared has a positive limit', () => { expect(tokenSharedLimit).toBeGreaterThan(0); });"
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 9
+}

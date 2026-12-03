@@ -7,7 +7,7 @@ import { canonicalJson } from '../core/canonical-json.js';
 import type { ChartResult } from '../core/contract/api.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../core/contract/drones.js';
 import type { ChartAction, ChartUnknownHead, FogView, QuizPass } from '../core/contract/fog.js';
-import { isSessionEntry } from '../core/drone-detail-check.js';
+import { sessionsDamaged } from '../core/drone-detail-check.js';
 import { droneDetail, droneView } from '../core/drones.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import {
@@ -16,7 +16,8 @@ import {
 } from '../core/fog/index.js';
 import { pathHistory, type PathHistory } from '../core/renames.js';
 import { isCanonicalRoot, parseRoots } from '../core/roots.js';
-import type { SnapshotV02 } from '../core/snapshot/types.js';
+import { isSha } from '../core/sha.js';
+import type { FileId, SnapshotV02 } from '../core/snapshot/types.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { gitRunner, tryGit } from '../scan/git.js';
 import { lineageLog } from '../scan/structure.js';
@@ -69,17 +70,17 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 const all = (v: unknown, ok: (x: Record<string, unknown>) => boolean) => Array.isArray(v) && v.every((x) => isObject(x) && ok(x));
 const str = (v: unknown): v is string => typeof v === 'string';
-/** A full commit SHA. Anything else (an option such as `--output=…`, a rev like `HEAD~1`) never reaches git. */
-const sha = (v: unknown): v is string => typeof v === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
 
 /** The fields fog reads, checked so a damaged snapshot is a state error, never an internal one. */
 function isSnapshot(v: unknown): v is SnapshotV02 {
   if (!isObject(v) || v['schemaVersion'] !== '0.2' || !isObject(v['repo'])) return false;
   const repo = v['repo'];
-  return sha(repo['head']) && str(repo['repoId']) && Array.isArray(repo['selfPersonIds']) && repo['selfPersonIds'].every(str)
+  return isSha(repo['head']) && str(repo['repoId']) && Array.isArray(repo['selfPersonIds']) && repo['selfPersonIds'].every(str)
     && all(v['files'], (f) => str(f['id']) && str(f['path']) && typeof f['isTest'] === 'boolean' && (f['testOf'] === null || str(f['testOf'])))
+    // each file id once: every map over the files (the drone detail's paths, the fog's) would keep only the last (Qodo e5a31a4c)
+    && new Set((v['files'] as Record<string, unknown>[]).map((f) => f['id'])).size === (v['files'] as unknown[]).length
     && all(v['dirs'], (d) => str(d['id']) && str(d['path']) && Number.isInteger(d['depth']))
-    && all(v['commits'], (c) => Number.isInteger(c['seq']) && sha(c['sha']) && str(c['author']) && isObject(c['attribution'])
+    && all(v['commits'], (c) => Number.isInteger(c['seq']) && isSha(c['sha']) && str(c['author']) && isObject(c['attribution'])
       && str(c['attribution']['class']) && typeof c['attribution']['selfCommittedAgentWritten'] === 'boolean'
       && Array.isArray(c['files']) && c['files'].every((r) => Array.isArray(r) && str(r[0]) && Number.isInteger(r[1]) && Number.isInteger(r[2])));
 }
@@ -98,8 +99,27 @@ export async function readSnapshot(dir: string): Promise<SnapshotV02> {
   return v;
 }
 
-/** What fog reads from layout.json: the scan it came from and its content roots (#71). */
-interface LayoutSource { head: string; repoId: string; roots: string[] }
+/**
+ * What fog reads from layout.json: the scan it came from, its content roots (#71) and (#210) the files it
+ * draws (settlements, test moons, moonlets), null when the layout doesn't list them well-formed.
+ */
+interface LayoutSource { head: string; repoId: string; roots: string[]; drawn: Set<FileId> | null }
+
+/** #210: the file ids a layout draws: every settlement, test moon and star moonlet. Null when any list is missing or malformed. */
+function drawnFiles(v: Record<string, unknown>): Set<FileId> | null {
+  const out = new Set<FileId>();
+  const take = (list: unknown): boolean => Array.isArray(list) && list.every((x) => {
+    if (!isObject(x) || typeof x['fileId'] !== 'string' || !x['fileId'].startsWith('f_')) return false;
+    out.add(x['fileId'] as FileId);
+    return true;
+  });
+  const star = v['star'], planets = v['planets'];
+  if (!isObject(star) || !take(star['moonlets']) || !Array.isArray(planets)) return null;
+  for (const p of planets) {
+    if (!isObject(p) || !isObject(p['surface']) || !take(p['surface']['settlements']) || !take(p['moons'])) return null;
+  }
+  return out;
+}
 
 /** The layout's `source`, or null when there is no layout yet. A layout from before roots has none. */
 async function readLayoutSource(dir: string): Promise<LayoutSource | null> {
@@ -119,14 +139,14 @@ async function readLayoutSource(dir: string): Promise<LayoutSource | null> {
     const set = parseRoots(rs, new Set(rs));
     return 'roots' in set && set.roots.join('\0') === rs.join('\0');
   };
-  if (!sha(head) || !str(repoId) || !Array.isArray(roots) || !canonical(roots)) {
+  if (!isSha(head) || !str(repoId) || !Array.isArray(roots) || !canonical(roots)) {
     throw new CommetError(`state error: .git/commet/${LAYOUT_FILE} is damaged or from another commet version; run \`commet scan\``, EXIT.state);
   }
-  return { head, repoId, roots };
+  return { head, repoId, roots, drawn: drawnFiles(v as Record<string, unknown>) };
 }
 
-/** A snapshot and the content roots of the layout from the same scan. */
-export interface ScanPair { snapshot: SnapshotV02; roots: string[] }
+/** A snapshot and the content roots of the layout from the same scan, and (#210) the files it draws (null: unknown). */
+export interface ScanPair { snapshot: SnapshotV02; roots: string[]; drawn: Set<FileId> | null }
 
 /** Reads of the pair before a mismatch is believed, while scans keep replacing the files mid-read. */
 const PAIR_TRIES = 3;
@@ -146,9 +166,9 @@ export async function readScanPair(dir: string): Promise<ScanPair> {
     const key = snapshotKey(dir);
     const snapshot = await readSnapshot(dir);
     const layout = await readLayoutSource(dir);
-    if (layout === null) return { snapshot, roots: [] };
+    if (layout === null) return { snapshot, roots: [], drawn: null };
     const { head, repoId } = snapshot.repo;
-    if (layout.head === head && layout.repoId === repoId) return { snapshot, roots: layout.roots };
+    if (layout.head === head && layout.repoId === repoId) return { snapshot, roots: layout.roots, drawn: layout.drawn };
     if (tries < PAIR_TRIES && snapshotKey(dir) !== key) continue;
     const other = layout.head === head ? ", another repository's" : '';
     throw new CommetError(`state error: the snapshot (of ${short(head)}) and the layout (of ${short(layout.head)}${other}) come from different `
@@ -176,7 +196,9 @@ async function readHistory(repoDir: string, s: SnapshotV02): Promise<PathHistory
   if (s.commits.length === 0) return null;
   const first = s.commits.reduce((a, c) => (c.seq < a.seq ? c : a));
   try {
-    const log = await lineageLog(gitRunner(repoDir), first.seq > 0 ? `${first.sha}^..${s.repo.head}` : s.repo.head);
+    // Renames found as the scan found them: by blob id alone where a partial clone lacked a blob (#353).
+    const log = await lineageLog(gitRunner(repoDir), first.seq > 0 ? `${first.sha}^..${s.repo.head}` : s.repo.head,
+      s.unreadable.blobs?.exactRenames ?? false);
     if (log.at(-1)?.sha !== s.repo.head || !s.commits.every((c) => log[c.seq - first.seq]?.sha === c.sha)) return null;
     const excluded = (p: string) => exclusionOf(p) !== null;
     return { ...pathHistory(log, first.seq, excluded), unrowed: unrowedChanges(s, log, first.seq, excluded) };
@@ -223,8 +245,8 @@ export async function openFogSource(repoDir: string): Promise<FogSource> {
   const dir = stateDir(common);
   const key = snapshotKey(dir);
   if (key !== null && loaded?.key === key) return { repoDir, dir, base: await loaded.base, key };
-  const { snapshot, roots } = await readScanPair(dir);
-  const base = historyFor(repoDir, dir, snapshot).then((h) => fogBase(snapshot, h, roots));
+  const { snapshot, roots, drawn } = await readScanPair(dir);
+  const base = historyFor(repoDir, dir, snapshot).then((h) => fogBase(snapshot, h, roots, drawn));
   // Stat before read: the cached content is never older than its key.
   const entry = key === null ? null : { key, base };
   loaded = entry;
@@ -289,9 +311,19 @@ export const writeChart = (src: FogSource, action: ChartAction): Promise<ChartWr
 /**
  * Records a passed quiz (#201), as writeChart records a chart: under the chart lock, at the pass's
  * own `at`. No route or CLI command calls it: the quiz (#203) does, once it has checked the answers
- * (AGENTS.md Rule 6: fog clears only when a question is answered).
+ * (AGENTS.md Rule 6: fog clears only when a question is answered). Several passes (a debrief's files)
+ * are all or nothing, in one write under the one lock: when any can't be placed, none is written
+ * (Qodo 3f60a407).
  */
-export const writeQuizPass = (src: FogSource, pass: QuizPass): Promise<ChartWrite> => writeWith(src, (base, prev) => applyQuizPass(base, prev, pass));
+export const writeQuizPass = (src: FogSource, pass: QuizPass | readonly QuizPass[]): Promise<ChartWrite> => writeWith(src, (base, prev) => {
+  let chart = prev;
+  for (const p of Array.isArray(pass) ? pass : [pass as QuizPass]) {
+    const applied = applyQuizPass(base, chart, p);
+    if (!applied.ok) return applied;
+    chart = applied.chart;
+  }
+  return { ok: true, chart };
+});
 
 async function writeWith(src: FogSource, apply: (base: FogBase, prev: ChartState) => ChartApplied): Promise<ChartWrite> {
   for (let tries = 1; ; tries++) {
@@ -334,7 +366,8 @@ export async function readDrones(repoDir: string): Promise<DroneView> {
   const { base } = await openFogSource(repoDir);
   // isSnapshot checks only what fog reads; sessions are the drone view's input, each one an object
   // (a null entry is damaged state, not an internal error; Qodo PR #167 af483acc).
-  if (!Array.isArray(base.snapshot.sessions) || !base.snapshot.sessions.every(isSessionEntry)) throw new CommetError(DAMAGED_SESSIONS, EXIT.state);
+  // Every session as the view checks it, and each key once: a damaged one is damaged state, never a 200 the view refuses (#342).
+  if (sessionsDamaged(base.snapshot.sessions)) throw new CommetError(DAMAGED_SESSIONS, EXIT.state);
   return droneView(base.snapshot, base.home);
 }
 

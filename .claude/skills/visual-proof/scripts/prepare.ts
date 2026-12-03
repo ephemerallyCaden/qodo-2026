@@ -5,11 +5,11 @@
 // CLAUDE_CONFIG_DIR (R12): never this repo's own .git/commet.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { deniedReads, type Denied } from '../../../../factory/sandbox.js';
 import { tokenRuns } from './privacy.js';
-import { Stop, type Bundle, type StopCode } from './rules.js';
+import { ended, LIMITS, readRegular, Stop, type Bundle, type StopCode } from './rules.js';
 import type { FixtureCommit } from './scene.js';
 
 const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -109,17 +109,20 @@ export function addNodeModules(top: string, dest: string): string[] {
 export function buildTree(dest: string, log: string, side: string, profile: string): { ms: number } {
   const t0 = Date.now();
   const c = contained('npm', ['run', 'build'], profile);
-  const r = spawnSync(c.cmd, c.args, { cwd: dest, encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
+  const r = spawnSync(c.cmd, c.args, { cwd: dest, encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.build, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
   if (r.status !== 0) {
     const tail = `${r.stdout ?? ''}${r.stderr ?? ''}`.trimEnd().split('\n').slice(-15);
-    throw new Stop('build-failed', `the ${side} build failed (npm run build, exit ${r.status ?? r.signal})`, tail);
+    throw new Stop('build-failed', `the ${side} build failed (npm run build, ${ended(r, LIMITS.build)})`, tail);
   }
   return { ms: Date.now() - t0 };
 }
 
-/** What one build wrote into dist/web: the digest and file list, and each file's sha256 and its bytes as text (for the privacy scan). */
-export interface BuiltBundle extends Bundle { contents: { path: string; sha256: string; text: string }[] }
+/**
+ * What one build wrote into dist/web: the digest and file list, and each file's sha256 (the served-bytes check) and
+ * its bytes in base64, which the privacy scan decodes and hashes itself (a pinned binary, readable-fonts R8).
+ */
+export interface BuiltBundle extends Bundle { contents: { path: string; sha256: string; base64: string }[] }
 
 /**
  * dist/web, every file's path and bytes digested in codepoint order of path, each file read once. Files
@@ -148,7 +151,7 @@ export function bundleOf(dest: string): BuiltBundle {
   const contents = files.map((path) => {
     const bytes = readFileSync(join(root, path));
     h.update(`${path}\0`).update(bytes).update('\0');
-    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), text: bytes.toString('utf8') };
+    return { path, sha256: createHash('sha256').update(bytes).digest('hex'), base64: bytes.toString('base64') };
   });
   return { digest: h.digest('hex'), files, contents };
 }
@@ -161,11 +164,11 @@ export function bundleOf(dest: string): BuiltBundle {
  */
 export function sandboxedBundle(self: string, dest: string, side: string, profile: string): BuiltBundle {
   const c = contained(process.execPath, [self, 'bundle', dest], profile);
-  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 30, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
+  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 30, timeout: LIMITS.step, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
   if (r.status === 0) return JSON.parse(r.stdout) as BuiltBundle;
   const stop = /^STOP ([a-z-]+): (.*)$/m.exec(r.stdout ?? '');
   if (stop) throw new Stop(stop[1] as StopCode, stop[2]!);
-  throw new Stop('build-failed', `the ${side} build's dist/web couldn't be read under the sandbox (exit ${r.status ?? r.signal}): a file in it is one the sandbox denies, or it changed while it was read`);
+  throw new Stop('build-failed', `the ${side} build's dist/web couldn't be read under the sandbox (${ended(r, LIMITS.step)}): a file in it is one the sandbox denies, or it changed while it was read`);
 }
 
 /**
@@ -192,11 +195,41 @@ export function makeClone(main: string, sha: string, dest: string): string[] {
 }
 
 /**
+ * Code points HFS+ leaves out when it compares names (git's own is_hfs_dotgit list): `.g\u200cit` is `.git` there.
+ */
+const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+
+/**
+ * Whether a path part names the repo's git dir on some file system: `.git` in any case (APFS and HFS+ are
+ * case-insensitive by default, so `.GIT/config` is `.git/config`: Qodo 47404715), with the marks HFS+ ignores
+ * left out, in either Unicode form, and NTFS's short name `git~1`. `.gitignore` and `.github` are files like any other.
+ */
+function isDotGit(part: string): boolean {
+  const name = part.normalize('NFC').replace(HFS_IGNORED, '').toLowerCase();
+  return name === '.git' || name === 'git~1';
+}
+
+/**
+ * A fixture file's key as a path inside its repo: plain relative parts only. A `..`, `.`, empty or `.git` part,
+ * a leading `/` or a backslash is refused (bad-input): joined to the repo it could write outside it, or into
+ * its git dir, where a hook would run at the commit (Qodo ae6469e5, #336).
+ */
+function fixturePath(key: string): string {
+  const parts = key.split('/');
+  if (!key || key.includes('\\') || parts.some((p) => p === '' || p === '.' || p === '..' || isDotGit(p))) {
+    throw new Stop('bad-input', `a scene fixture's file ${JSON.stringify(key)} isn't a plain relative path inside its repo: no "..", ".", empty or ".git" part (in any case), no leading "/" or backslash`);
+  }
+  return key;
+}
+
+/**
  * A scene's own repo: the `earlier` commits, oldest first, then these files in one commit at `at`, each
  * commit by a fixed author at its own date, so the same files always give the same SHA. Its git dir is
  * its own, like the clone's.
  */
 export function makeFixtureRepo(files: Readonly<Record<string, string>>, at: string, dest: string, earlier: readonly FixtureCommit[] = []): string[] {
+  // Every key, of every commit, before anything is written: this runs in the run's own process, unsandboxed (Qodo ae6469e5, #336)
+  for (const c of [...earlier, { files }]) for (const path of Object.keys(c.files)) fixturePath(path);
   mkdirSync(dest, { recursive: true });
   git(dest, 'init', '-q', '-b', 'main');
   for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']] as const) git(dest, 'config', k, v);
@@ -217,27 +250,51 @@ export function makeFixtureRepo(files: Readonly<Record<string, string>>, at: str
 export function scanClone(cli: string, clone: string, roots: readonly string[], claudeDir: string, profile: string): string[] {
   const args = [cli, 'scan', '--no-ingest', ...(roots.length ? roots.flatMap((r) => ['--root', r]) : ['--no-root'])];
   const c = contained(process.execPath, args, profile);
-  const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
-  if (r.status !== 0) throw new Stop('build-failed', `commet scan in the data clone failed (exit ${r.status ?? r.signal})`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-10));
+  const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', timeout: LIMITS.scan, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+  if (r.status !== 0) throw new Stop('build-failed', `commet scan in the data clone failed (${ended(r, LIMITS.scan)})`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-10));
   return [`CLAUDE_CONFIG_DIR=${claudeDir} sandbox-exec node ${args.join(' ')}`, ...`${r.stdout}`.trimEnd().split('\n').map((l) => `  ${l}`)];
 }
 
-/** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). */
-export function snapshotSessions(state: string): number {
-  const s = JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) as { sessions?: unknown[] };
+/**
+ * The state folder every take starts from: a copy of `state`, which the revision's scan and CLI steps wrote.
+ * Folders are made again and each file is read as readRegular reads it under `root` (the scratch dir), so a
+ * link or other special file there stops the run before anything is read through it (#241's sibling).
+ */
+export function copyState(state: string, dest: string, root: string): void {
+  mkdirSync(dest, { mode: 0o700 });
+  for (const e of readdirSync(state).sort(byCodepoint)) {
+    const from = join(state, e), to = join(dest, e);
+    if (lstatSync(from).isDirectory()) copyState(from, to, root);
+    else writeFileSync(to, readRegular(root, from, 'the state file'), { mode: 0o600 });
+  }
+}
+
+/** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). Read as readRegular reads it, under `root` (#241). */
+export function snapshotSessions(state: string, root = state): number {
+  const s = JSON.parse(readRegular(root, join(state, 'snapshot.json'), "the data clone's snapshot").toString('utf8')) as { sessions?: unknown[] };
   return s.sessions?.length ?? 0;
 }
 
-/** sha256 of each file in a state dir, for the record (which state every take started from). */
+/**
+ * sha256 of each file in a state dir, for the record (which state every take started from). Folders are left
+ * out; anything else that isn't a regular file (a link the revision's scan or CLI left) stops the run (#241).
+ */
 export function stateDigest(state: string): string[] {
-  return readdirSync(state).filter((f) => lstatSync(join(state, f)).isFile()).sort(byCodepoint)
-    .map((f) => `${createHash('sha256').update(readFileSync(join(state, f))).digest('hex').slice(0, 16)}  ${f}`);
+  return readdirSync(state).filter((f) => !lstatSync(join(state, f)).isDirectory()).sort(byCodepoint)
+    .map((f) => `${createHash('sha256').update(readRegular(state, join(state, f), 'the state file')).digest('hex').slice(0, 16)}  ${f}`);
 }
 
 /** The run's scratch dir, readable by this user only (0700): its raw takes hold page text and API bodies (PR #199 868113ad). */
 export function makeScratch(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  // Not recursive: a dir already there is never this run's, so it throws (EEXIST) and is left as it was;
+  // and the one it made goes again when its mode can't be set (Qodo aa13036f, PR #423)
+  mkdirSync(dir, { mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
 }
 
 /** The environment a revision's code gets: these names only, so no token or key reaches a build, a scan or a take (PR #199 6683b8a2). */

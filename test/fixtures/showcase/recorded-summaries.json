@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "recorded-summaries.1",
+  "promptVersion": "summary.1",
+  "summaries": {
+    "p_13896572004f": {
+      "renderedSha256": "b9aad37c7ba4fb5c66a9188d140e9e253ed179556bee8cdf9748967f4e0c2fc9",
+      "model": "claude-haiku-5-5",
+      "bullets": [
+        "Created `src/legacy/export.ts` and `src/legacy/importer.ts` with per-type in-memory store, load, and save functions for row types.",
+        "Created `src/legacy/xml.ts` with in-memory store functions for `XmlNodeDraft` through `XmlNodeRecent`, plus a namespace FIXME comment.",
+        "Added `ImportRowPrimary` to `src/legacy/importer.ts` and `ExportRowPrimary` to `src/legacy/export.ts` with store functions and limits.",
+        "Changed `exportRowArchivedLimit` from 31 to 80 and added `ExportRowRetry` and `ExportRowExpired` in `src/legacy/export.ts`.",
+        "Added `XmlNodeSigned` store functions to `src/legacy/xml.ts`, plus two HACK comments in `src/legacy/export.ts`."
+      ]
+    },
+    "p_22c0ac0ea593": {
+      "renderedSha256": "4c86b2131d5ef22150dcca5fc89a8c14a5310b9febae5582f2d2b58747fb864f",
+      "model": "claude-haiku-5-5",
+      "bullets": [
+        "Added `button.ts`, `modal.ts` and `theme.ts` under `src/ui`, each with draft, pending, active and archived in-memory stores.",
+        "Added `table.ts` in `src/ui/components` and `home.ts` in `src/ui/pages`, with shared and cached stores in each.",
+        "Added `settings.ts` in `src/ui/pages` with settings pane draft, pending, active, archived and shared stores.",
+        "Added a shared store to `button.ts`, an archived store to `theme.ts` and a cached store to `home.ts`.",
+        "Added six tests in `table.test.ts` for the table draft and pending stores."
+      ]
+    },
+    "p_2402d3b4c57d": {
+      "renderedSha256": "95f85d1285bc8b72e42fba7d075cef3bf642597028a6a5d5b707a7300a150b02",
+      "model": "claude-haiku-5-5",
+      "bullets": [
+        "Added `src/billing/invoice.ts` and `src/billing/tax.ts` with stores and limits for draft, pending, active and archived.",
+        "Added `src/billing/refunds.ts` with stores and limits for draft, pending, active, archived, shared, cached, batch, remote and local.",
+        "Added `InvoiceDaily` and `InvoiceWeekly` stores to `src/billing/invoice.ts` with load, save and limit exports.",
+        "Added `TaxRateRetry` and `TaxRateExpired` stores to `src/billing/tax.ts`, following the same load, save and limit pattern.",
+        "Changed `invoiceActiveLimit` from 24 to 60, added `InvoiceManual` and `TaxRatePrimary` stores, and a rounding TODO."
+      ]
+    },
+    "p_6dcd19a841dc": {
+      "renderedSha256": "f45ca0f5b244ef0d75158c58ae43d7045c92927f4768e2b804c38ca948630787",
+      "model": "claude-haiku-5-5",
+      "bullets": [
+        "Added `src/api/routes/users.ts`, `src/api/schema/users.ts` and `src/api/server.ts` with draft, pending, active and archived in-memory stores.",
+        "Added order route and schema modules in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, plus `test/fixtures/orders.json` fixture data.",
+        "Added shared and cached stores to `src/api/routes/users.ts`, `src/api/routes/orders.ts` and `src/api/server.ts`, plus batch and remote user stores.",
+        "Changed `userRouteDraftLimit` from 10 to 25 and `userRouteActiveLimit` from 24 to 40 in `src/api/routes/users.ts`.",
+        "Added tests for draft, pending and active user route stores in `src/api/routes/users.test.ts`."
+      ]
+    },
+    "p_700f3911cf39": {
+      "renderedSha256": "9fbf9833d44fb03c4efbdc777c68f1462333ee762904aa80373801d619135591",
+      "model": "claude-haiku-5-5",
+      "bullets": [
+        "Added `scripts/release.ts` with in-memory draft, pending and active stores, and `scripts/seed.ts` with draft and pending stores.",
+        "Added `docs/architecture.md` and `docs/guide.md` with draft, pending, active and archived module and guide sections.",
+        "Added `docs/changelog.md` with draft, pending, active and archived release sections, each with a checklist line.",
+        "Added shared and cached module sections to `docs/architecture.md`, and a shared guide section to `docs/guide.md`.",
+        "Added an archived releases section to `docs/changelog.md` and a Layout section to `README.md`."
+      ]
+    }
+  }
+}

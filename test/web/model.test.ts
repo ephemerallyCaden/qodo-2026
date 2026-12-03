@@ -273,14 +273,18 @@ describe('info text', () => {
     expect(summaryText(m, null, miniFog)).toContain('uncharted: 2 of 37 files');
   });
 
-  it('#201 (U3): a planet\'s panel shows its mastery, cleared files over its files by count, rounded down, as its fog counts them', () => {
+  it('#210 (U12): a planet\'s panel shows its mastery by weight, its clear files\' weight over all its files\', rounded down, with the count beside it', () => {
     const docs = m.planets.find((p) => p.path === 'docs')!;
-    expect(planetLines(docs, miniFog)).toContain('mastery: 66% (2 of 3 files understood)'); // 2/3, never rounded up
-    expect(planetLines(m.planets.find((p) => p.path === 'src')!, miniFog)).toContain('mastery: 100% (4 of 4 files understood)');
-    const none = { ...miniFog, planets: miniFog.planets.map((p) => ({ ...p, haze: p.haze + p.clear, clear: 0 })) };
-    expect(planetLines(docs, none)).toContain('mastery: 0% (0 of 3 files understood)');
+    // docs: 11 + 9 of 26 clear, the misted overflow file weighs 6: 20/26 is 76.9%, never rounded up
+    expect(planetLines(docs, miniFog)).toContain('mastery: 76% understood (by weight; 2 of 3 files clear)');
+    expect(planetLines(m.planets.find((p) => p.path === 'src')!, miniFog)).toContain('mastery: 100% understood (by weight; 4 of 4 files clear)');
+    // web: the one fogged file weighs 30 of 126, so 24 clear moons of 25 files are 76% by weight, not 96%
+    expect(planetLines(m.planets.find((p) => p.path === 'web')!, miniFog)).toContain('mastery: 76% understood (by weight; 24 of 25 files clear)');
+    const none = { ...miniFog, planets: miniFog.planets.map((p) => ({ ...p, haze: p.haze + p.clear, clear: 0 })),
+      mastery: { ...miniFog.mastery, planets: miniFog.mastery.planets.map((p) => ({ ...p, clearWeight: 0 })) } };
+    expect(planetLines(docs, none)).toContain('mastery: 0% understood (by weight; 0 of 3 files clear)');
     expect(planetLines(docs)).toContain('mastery: unknown, so every file is drawn uncharted');
-    expect(masteryLine({ fogged: 0, haze: 1, clear: 199, total: 200 })).toBe('mastery: 99% (199 of 200 files understood)');
+    expect(masteryLine({ fogged: 0, haze: 1, clear: 199, total: 200, weight: 1000, clearWeight: 999 })).toBe('mastery: 99% understood (by weight; 199 of 200 files clear)');
   });
 
   it('gives screen readers everything the canvas shows: the info panel and every planet name', () => {

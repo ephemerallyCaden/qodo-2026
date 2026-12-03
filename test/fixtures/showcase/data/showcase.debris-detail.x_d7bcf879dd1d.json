@@ -1,0 +1,37 @@
+{
+  "ok": true,
+  "schemaVersion": "debris-detail.1",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "id": "x_d7bcf879dd1d",
+  "cls": "branch",
+  "name": "spike/remote-config",
+  "remoteOnly": false,
+  "ageDays": 190,
+  "lastCommit": {
+    "sha": "9e999ccf62948724abb29f559a078352a0662dcf",
+    "short": "9e999cc",
+    "subject": "spike: cache remote settings",
+    "date": "2026-05-12T10:00:00Z"
+  },
+  "aheadCount": 2,
+  "lines": 35,
+  "creator": {
+    "displayName": "Theo Park",
+    "captain": false,
+    "agent": false
+  },
+  "sessions": [],
+  "planets": [
+    "d_959196e6c98c"
+  ],
+  "home": "d_959196e6c98c",
+  "filesOutside": 1,
+  "worktree": {
+    "prunable": true,
+    "locked": false
+  },
+  "rebased": false,
+  "cleanup": "git worktree remove -- 'harbor-spike' && git branch -d -- 'spike/remote-config'",
+  "inspect": "git log --oneline HEAD..'refs/heads/spike/remote-config' --",
+  "warning": "HEAD doesn't have this work: git branch -d refuses it unless HEAD or its upstream has every commit; inspect it first"
+}

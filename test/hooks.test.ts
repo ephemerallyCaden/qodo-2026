@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { installText, removeText } from '../src/hooks/claude-settings.js';
 import { placePath } from '../src/hooks/event.js';
-import { applyInstall, HOOK_MARK, hookScript, planInstall } from '../src/hooks/git-hooks.js';
+import { applyInstall, applyRemove, HOOK_MARK, hookScript, planInstall, planRemove } from '../src/hooks/git-hooks.js';
 import { coalescedRefresh } from '../src/hooks/refresh.js';
 import { EVENTS_FILE, readEvents } from '../src/state/events.js';
 import { claim, tryLock, withLock } from '../src/state/lock.js';
@@ -343,6 +343,52 @@ describe('git hooks', () => {
     chmodSync(join(dir, '.claude'), 0o755);
     expect(r.code).toBe(1);
     expect(work(dir)).toEqual(before);
+  });
+
+  it('never overwrites a hook or a chained copy created after planning: nothing is written (Qodo 89f30c29, #355)', () => {
+    // A hook the plan saw as absent, created by another tool before the write.
+    const dir = hookRepo();
+    const hooks = join(dir, '.git/hooks');
+    const steps = planInstall(hooks, process.execPath, '/x/cli.js');
+    expect(steps.map((s) => s.action)).toEqual(['write', 'write']);
+    writeFileSync(join(hooks, 'post-commit'), '#!/bin/sh\necho theirs\n', { mode: 0o755 });
+    expect(() => applyInstall(hooks, steps)).toThrow('post-commit appeared after the plan; nothing was written');
+    expect(readFileSync(join(hooks, 'post-commit'), 'utf8')).toBe('#!/bin/sh\necho theirs\n');
+    expect(existsSync(join(hooks, 'post-merge'))).toBe(false);
+    // A hook to chain, whose chained copy another tool made before the move.
+    const other = hookRepo();
+    const ohooks = join(other, '.git/hooks');
+    writeFileSync(join(ohooks, 'post-commit'), '#!/bin/sh\necho mine\n', { mode: 0o755 });
+    const chain = planInstall(ohooks, process.execPath, '/x/cli.js');
+    expect(chain[0]!.action).toBe('chain-and-write');
+    writeFileSync(join(ohooks, 'post-commit.commet-chained'), '#!/bin/sh\necho theirs\n', { mode: 0o755 });
+    expect(() => applyInstall(ohooks, chain)).toThrow('post-commit.commet-chained appeared after the plan; nothing was written');
+    expect(readFileSync(join(ohooks, 'post-commit'), 'utf8')).toBe('#!/bin/sh\necho mine\n');
+    expect(readFileSync(join(ohooks, 'post-commit.commet-chained'), 'utf8')).toBe('#!/bin/sh\necho theirs\n');
+    expect(existsSync(join(ohooks, 'post-merge'))).toBe(false);
+    expect(readdirSync(ohooks).filter((f) => f.includes('.commet-') && !f.endsWith('.commet-chained'))).toEqual([]); // no staged copy left
+  });
+
+  it('remove touches nothing in a hooks folder swapped for a link after planning (Qodo 7f8c98a5, #361)', () => {
+    const dir = hookRepo();
+    const hooks = join(dir, '.git/hooks');
+    applyInstall(hooks, planInstall(hooks, process.execPath, '/x/cli.js'));
+    const steps = planRemove(hooks);
+    expect(steps.map((s) => s.action)).toEqual(['delete', 'delete']);
+    // Commet-marked hooks and a chained one in the folder the link points at: none of them is the plan's.
+    const elsewhere = tempDir('commet-hooks-swap-remove-');
+    for (const h of ['post-commit', 'post-merge'] as const) writeFileSync(join(elsewhere, h), hookScript(h, '/n', '/c'), { mode: 0o755 });
+    writeFileSync(join(elsewhere, 'post-commit.commet-chained'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const before = tree(elsewhere);
+    renameSync(hooks, join(dir, '.git/hooks-moved'));
+    symlinkSync(elsewhere, hooks);
+    expect(() => applyRemove(hooks, steps)).toThrow('the hooks folder changed (now a link); nothing more was removed');
+    expect(tree(elsewhere)).toEqual(before);
+    // the same plan on the folder as planned still removes
+    rmSync(hooks);
+    renameSync(join(dir, '.git/hooks-moved'), hooks);
+    applyRemove(hooks, steps);
+    expect(existsSync(join(hooks, 'post-commit'))).toBe(false);
   });
 
   it('refuses to write into a hooks folder swapped for a link after planning', () => {

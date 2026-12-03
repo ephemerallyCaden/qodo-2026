@@ -1,19 +1,22 @@
 // The review panel (#75, R5): the unseen files of the focused planet (or of the star when none is
 // focused), a file's unseen diff, and Chart, plus the first-run baseline. Crisp UI outside the pixel
-// pass: titles and buttons in the bitmap font with their names in DOM text, diff lines and notes in
-// plain monospace in palette colours (principle 4). Text only ever goes in through textContent. A
+// pass: titles and buttons in the bitmap font (or the reader's reading font, font-pref.ts) with their names
+// in DOM text, diff lines and notes in plain monospace in palette colours (principle 4); the notes follow a
+// reading font too, the diff and the command never. Text only ever goes in through textContent. A
 // diff lives in memory while it's shown, and nowhere else (Rule 2). Charting can leave a one-line
-// captain's log note (#79), which becomes a beacon on the planet.
+// captain's log note (#79), which becomes a beacon on the planet. Above the list, the body's "start
+// here" order (#210, U12): its heaviest files not yet understood, each of which focuses it on the map.
 import type { DiffView, UnseenFile } from '../../../src/core/contract/api.js';
 import { beaconTextProblem, cleanBeaconText } from '../../../src/core/beacon-text.js';
 import { BEACON_TEXT_MAX, type BeaconView } from '../../../src/core/contract/beacons.js';
-import type { ChartAction, FogView } from '../../../src/core/contract/fog.js';
-import type { DirId } from '../../../src/core/snapshot/types.js';
+import type { ChartAction, FogView, StartFile } from '../../../src/core/contract/fog.js';
+import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { textCanvas } from '../labels/overlay.js';
+import { startFiles } from '../model/fog.js';
 import { baselineState, diffFreshness, diffNotes, fogKey, gitDiffCommand, lineKind, sectionTitle, seenOnOpen, shortSha } from '../model/review.js';
 import { UI_COLOURS } from './colours.js';
 import { byId } from './dom.js';
+import { onFontChange, readingFont, uiText } from './font-pref.js';
 
 export interface PanelHost {
   client: Pick<DataClient, 'fog' | 'unseen' | 'diff' | 'chart' | 'beacon'>;
@@ -29,6 +32,16 @@ export interface PanelHost {
   applyBeacons(view: BeaconView, ticket: number): void;
   /** #211: the file whose diff is open (null: none) changed: the map draws its constellation. */
   focusFile?(fileId: string | null): void;
+  /** #210: a "start here" file was opened: the map focuses it on its body (`home`, null: the star). */
+  openStart?(file: StartFile, home: DirId | null): void;
+  /** #212: opens the connections panel on a file (what it imports, what imports it, what changes with it). */
+  connections?(file: { fileId: FileId; path: string }): void;
+  /** #203: start a mission on this body's top file (`file` null), or on the file whose diff is open. */
+  startMission?(home: DirId | null, file: { fileId: FileId; path: string } | null): void;
+  /** #206: start an incident drill (the bug may be anywhere: finding its planet is the first step). */
+  startDrill?(): void;
+  /** #204: a call-chain mission from the open diff's file. */
+  startChain?(file: { fileId: FileId; path: string }): void;
 }
 
 const STAR_NAME = 'the star: root files and unmatched tests';
@@ -41,7 +54,35 @@ const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went 
  * once (they never depend on the text scale, and a rebuild must keep what the user typed). `seen`
  * (#201): opening it charted the file at the diff's head, so it is haze now.
  */
-interface OpenDiff { file: UnseenFile; view: DiffView; pre: HTMLPreElement; log: HTMLInputElement; seen: boolean }
+interface OpenDiff { file: UnseenFile; view: DiffView; pre: HTMLPreElement; log: HTMLInputElement; seen: boolean; anchor: LineAnchor | null }
+
+/**
+ * #196: where an open diff is scrolled, as a line rather than a pixel offset: the first line in view (each is
+ * one span of the diff), how far into it the view starts (0–1), and the diff's scrollHeight when read.
+ */
+interface LineAnchor { line: number; frac: number; height: number }
+
+/** The first line in view of a scrolled diff, read from its layout; null at the top. */
+function anchorOf(pre: HTMLElement): LineAnchor | null {
+  if (pre.scrollTop <= 0) return null;
+  const lines = pre.children, top = pre.getBoundingClientRect().top + pre.clientTop;
+  let lo = 0, hi = lines.length - 1, at = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (lines[mid]!.getBoundingClientRect().bottom > top) { at = mid; hi = mid - 1; } else lo = mid + 1;
+  }
+  if (at < 0) return null;
+  const r = lines[at]!.getBoundingClientRect();
+  return { line: at, frac: r.height > 0 ? Math.min(1, Math.max(0, (top - r.top) / r.height)) : 0, height: pre.scrollHeight };
+}
+
+/** Scrolls `pre` so the anchor's line is first in view again, as far into it as before. */
+function scrollToLine(pre: HTMLElement, a: LineAnchor): void {
+  const line = pre.children[a.line];
+  if (!line) return;
+  const r = line.getBoundingClientRect();
+  pre.scrollTop += r.top + a.frac * r.height - (pre.getBoundingClientRect().top + pre.clientTop);
+}
 
 export class Panel {
   private readonly root = byId<HTMLElement>('panel');
@@ -57,6 +98,8 @@ export class Panel {
   private listStale = false;
   private open: OpenDiff | null = null;
   private note = '';
+  /** #384: the note the list's last failed request left, so the next one that works takes it down. */
+  private listNote = '';
   private busy = false;
   /** The baseline offer was turned down: not offered again this launch (Rule 6: no nagging). */
   private dismissed = false;
@@ -71,6 +114,11 @@ export class Panel {
   private told: string | null = null;
   /** #201: the write that charts a diff as it opens, while it's out; Chart waits for it, so the two never race. */
   private seenWrite: Promise<void> | null = null;
+  /**
+   * #166: captain's log notes typed and not yet left, by file. A rebuild of that file's diff (Reload diff, a
+   * 409, a fog outage) gets its draft back; another file never does. Dropped once left, or with another planet.
+   */
+  private readonly drafts = new Map<string, string>();
 
   constructor(private readonly host: PanelHost) {
     this.root.addEventListener('keydown', (e) => {
@@ -79,6 +127,7 @@ export class Panel {
       if (this.open) this.back();
       else this.close();
     });
+    onFontChange(() => this.render());
   }
 
   /** The bitmap text scale (device px per font px), as the HUD's. */
@@ -95,6 +144,11 @@ export class Panel {
     if (fog !== null && this.fog !== null && key === this.fogSeen) return;
     this.fog = fog;
     this.fogSeen = key;
+    if (fog !== null && this.drafts.size > 0) {
+      // #166: a file gone at this head takes its draft with it, so it never comes back with a file of the same path.
+      const there = new Set<string>(fog.files.map((f) => f.fileId));
+      for (const id of this.drafts.keys()) if (!there.has(id)) this.drafts.delete(id);
+    }
     // No usable fog view: nothing can be listed or charted, and nothing is shown as clear (Rule 1).
     this.unavailable = fog === null;
     if (fog === null) {
@@ -115,12 +169,14 @@ export class Panel {
       if (title !== this.home.name) { this.home = { id, name: title }; this.render(); }
       return;
     }
+    // #166: drafts go with another planet only, never on a reselect of this one after a close (Qodo bd3c4661).
+    if (id !== this.home.id) this.drafts.clear();
     this.home = { id, name: title };
     this.open = null;
     // A diff still loading for the old selection must not open under the new one (Qodo local r1 #2).
     this.diffGen++;
     this.closed = false;
-    this.note = '';
+    this.note = this.listNote = '';
     this.files = [];
     this.shown = LIST_PAGE;
     void this.loadList();
@@ -163,16 +219,21 @@ export class Panel {
     try {
       const r = await this.host.client.unseen(this.home.id, fog.head);
       if (gen !== this.listGen) return;
-      if (r.ok) this.files = r.files;
-      else if (r.head !== undefined) {
-        if (retry) await this.refetchFog();
+      if (r.ok) {
+        this.files = r.files;
+        // #384 (Qodo 5172a149): an earlier failure's note is out of date now; a note something else left stays.
+        if (this.listNote !== '' && this.note === this.listNote) this.note = '';
+        this.listNote = '';
+      } else if (r.head !== undefined) {
+        // #428 (Qodo abc4a242): a failed refetch's error is this list's too, so the next list that loads clears it
+        if (retry && (await this.refetchFog()) === null) this.listNote = this.note;
         return;
       } else {
         this.files = [];
-        this.note = 'This planet is no longer in the layout.';
+        this.note = this.listNote = 'This planet is no longer in the layout.';
       }
     } catch (e) {
-      if (gen === this.listGen) this.note = say(e);
+      if (gen === this.listGen) this.note = this.listNote = say(e);
     }
     if (!this.open) this.render();
   }
@@ -187,7 +248,8 @@ export class Panel {
       const r = await this.host.client.diff(file.fileId, fog.head);
       if (gen !== this.diffGen) return;
       if (r.ok) {
-        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(), seen: false };
+        const o: OpenDiff = { file, view: r, pre: this.lines(r, file.path), log: this.logField(file.fileId), seen: false, anchor: null };
+        o.pre.addEventListener('scroll', () => { o.anchor = anchorOf(o.pre); }, { passive: true }); // read before any reflow (#196)
         this.open = o;
         this.note = '';
         this.render('chart');
@@ -201,7 +263,13 @@ export class Panel {
         if (next && retry && gen === this.diffGen) return this.openDiff(file, false);
         return;
       }
-      this.note = `${file.path} is no longer in the repository at this head.`;
+      // #383 (Qodo 54137ee5): the diff shown before (a reload's) goes with the file, and the list comes back.
+      // #415: a partial clone lacks a version of the file the diff needs, and Commet never fetches it.
+      this.open = null;
+      this.note = r.error === 'unreadable'
+        ? `${file.path}'s unseen diff needs file versions this partial clone doesn't store; Commet never fetches them. Fetch them with git, then open it again.`
+        : `${file.path} is no longer in the repository at this head.`;
+      if (this.listStale) void this.loadList();
     } catch (e) {
       if (gen === this.diffGen) this.note = say(e);
     }
@@ -284,7 +352,8 @@ export class Panel {
     if (this.seenWrite) await this.seenWrite;
     if (!this.fog || diffFreshness(o.view, this.fog, o.seen) === 'stale') return;
     // #79: an invalid note stops the chart before anything is written, so the user can fix it.
-    const note = cleanBeaconText(o.log.value);
+    const typed = o.log.value;
+    const note = cleanBeaconText(typed);
     const problem = note === '' ? null : beaconTextProblem(note);
     if (problem) {
       this.note = `Nothing was charted: ${problem}.`;
@@ -305,17 +374,19 @@ export class Panel {
     // Focus follows only when this diff closed; otherwise it stays where the user moved it. Done before
     // the note is sent, so its round trip never moves focus after the user has moved on (Qodo 9a76b01a).
     this.render(closed ? 'list' : undefined);
-    // The note is left on the file just charted, at the head the chart was recorded at.
-    if (r === 'ok' && note !== '') await this.leaveBeacon(o, note);
+    // The note is left on the file just charted, at the head the chart was recorded at. Its draft goes once
+    // that is done, unless it was typed on meanwhile (Qodo 09654b78); a note that wasn't left stays a draft for this file (#166).
+    const id = o.file.fileId;
+    if (r === 'ok' && (note === '' || (await this.leaveBeacon(o, note))) && (this.drafts.get(id) ?? '') === typed) this.drafts.delete(id);
   }
 
   /**
    * #79: one note, after its chart was written. A refusal or failure is always said in the status line;
    * it's written in the panel only while the panel still shows what the chart left (no diff opened or
    * closed, no other planet chosen since), so it never lands on another review (Qodo 9a76b01a). The
-   * chart stands either way.
+   * chart stands either way. True when the beacon was left.
    */
-  private async leaveBeacon(o: OpenDiff, text: string): Promise<void> {
+  private async leaveBeacon(o: OpenDiff, text: string): Promise<boolean> {
     const gen = this.diffGen;
     const ticket = this.host.beaconTicket();
     let failed: string;
@@ -324,16 +395,17 @@ export class Panel {
       if (r.ok) {
         this.host.applyBeacons(r.beacons, ticket);
         this.host.announce(`charted ${o.file.path} and left a beacon: ${text}`);
-        return;
+        return true;
       }
       failed = `Charted, but the beacon was not left: ${r.head !== undefined ? 'the repository moved on' : r.error}.`;
     } catch (e) {
       failed = `Charted, but the beacon was not left: ${say(e)}`;
     }
     this.host.announce(failed);
-    if (gen !== this.diffGen) return;
+    if (gen !== this.diffGen) return false;
     this.note = failed;
     this.render();
+    return false;
   }
 
   // ---- DOM ----
@@ -341,11 +413,16 @@ export class Panel {
   /**
    * The captain's log field of an open diff: plain text, one line; Enter charts. No `maxLength`: it
    * counts UTF-16 units and would cut a note of emoji at half the limit, so the shared rule alone
-   * decides and says why when it refuses (Qodo 68bd470a).
+   * decides and says why when it refuses (Qodo 68bd470a). It starts with the file's draft and keeps it (#166).
    */
-  private logField(): HTMLInputElement {
+  private logField(fileId: string): HTMLInputElement {
     const input = document.createElement('input');
     input.type = 'text';
+    input.value = this.drafts.get(fileId) ?? '';
+    input.addEventListener('input', () => {
+      if (input.value === '') this.drafts.delete(fileId);
+      else this.drafts.set(fileId, input.value);
+    });
     input.dataset['key'] = 'note';
     input.autocomplete = 'off';
     input.placeholder = 'what did you learn? (optional)';
@@ -360,12 +437,19 @@ export class Panel {
     return input;
   }
 
-  private bitmap(text: string, colour: string = UI_COLOURS.ink): HTMLCanvasElement {
-    return textCanvas(text, this.px, this.dpr, colour);
+  private bitmap(text: string, colour: string = UI_COLOURS.ink, spoken = false): HTMLElement {
+    return uiText(text, this.px, this.dpr, colour, spoken);
   }
 
-  /** `el` with `text` drawn in the bitmap font, and `name` as its DOM text for assistive tech. */
+  /**
+   * `el` with `text` drawn in the bitmap font, and `name` as its DOM text for assistive tech. In a reading font,
+   * text that is its own name (a heading) is shown once as that name, with no second copy.
+   */
   private labelled<T extends HTMLElement>(el: T, text: string, name: string, colour: string = UI_COLOURS.ink): T {
+    if (text === name && readingFont()) {
+      el.append(this.bitmap(text, colour, true));
+      return el;
+    }
     const sr = document.createElement('span');
     sr.className = 'sr';
     sr.textContent = name;
@@ -411,6 +495,30 @@ export class Panel {
         this.button('undo', 'undo baseline', `Undo the baseline at ${at}`,
           () => void this.write({ kind: 'baseline-undo', at: fog.head }, 'baseline undone').then(() => this.render('baseline'))));
     }
+    return box;
+  }
+
+  /**
+   * #210 (U12): the body's "start here" order, the fog view's own list (learningOrder: its heaviest files
+   * not yet clear, trivial ones left out), each a button that focuses the file on the map. None: no box.
+   */
+  private startBox(fog: FogView): HTMLElement | null {
+    const start = startFiles(fog, this.home.id);
+    if (start.length === 0 || !this.host.openStart) return null;
+    const box = document.createElement('div');
+    box.className = 'start';
+    box.dataset['tour'] = 'start-here'; // the first-run tour's last step points here (onboarding O4)
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Start here: the heaviest files not yet understood, in order');
+    box.append(this.bitmap('start here (heaviest not yet understood)', UI_COLOURS.dim));
+    // Rows, not list items: the unseen list's `li button`s stay the panel's first file to fall back to (render).
+    start.forEach((f, k) => {
+      const row = document.createElement('div');
+      const level = f.state === 'haze' ? 'misted' : 'fogged';
+      row.append(this.button(`start:${f.fileId}`, `${k + 1}. ${f.path}`, `Start here, ${k + 1} of ${start.length}: ${f.path}, ${level}, weight ${f.weight}. Focus it on the map.`,
+        () => this.host.openStart?.(f, this.home.id)), this.text(`${level} · weight ${f.weight}`, 'note dim'));
+      box.append(row);
+    });
     return box;
   }
 
@@ -492,9 +600,28 @@ export class Panel {
         : `Chart ${o.file.path}: mark this change reviewed, up to ${shortSha(v.at)}`, () => void this.chart(), stale));
     }
     if (stale) actions.append(this.button('reload', 'reload diff', 'Reload the diff', () => void this.openDiff(o.file)));
+    const connections = this.host.connections;
+    if (connections) {
+      actions.append(this.button('connections', 'connections', `Connections of ${o.file.path}: what it imports, what imports it and what changes with it`,
+        () => connections({ fileId: o.file.fileId, path: o.file.path })));
+    }
+    if (this.host.startMission) actions.append(this.missionButton({ fileId: o.file.fileId, path: o.file.path }));
+    const startChain = this.host.startChain;
+    if (startChain) {
+      actions.append(this.button('chain', 'trace a chain from here', `Trace a call chain from ${o.file.path}: find where its flow goes next, hop by hop`,
+        () => startChain({ fileId: o.file.fileId, path: o.file.path })));
+    }
     actions.append(this.button('back', 'back', 'Back to the list of unseen files', () => this.back()));
     box.append(actions, o.pre);
     return box;
+  }
+
+  /** #203: "start mission", on the body's top file (`file` null) or on the open diff's file. */
+  private missionButton(file: { fileId: FileId; path: string } | null): HTMLButtonElement {
+    const home = this.home.id;
+    return file
+      ? this.button('mission-file', 'start mission on this file', `Start a mission: a quiz on ${file.path}`, () => this.host.startMission?.(home, file))
+      : this.button('mission', 'start mission', `Start a mission on ${this.home.name}: a quiz on its foggiest file`, () => this.host.startMission?.(home, null));
   }
 
   /**
@@ -519,20 +646,29 @@ export class Panel {
     const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('#panel') ? document.activeElement : null;
     // Moving the diff's lines into the new box resets their scroll offsets, so a redraw (a refused
     // note, a newer fog, a new text scale) would put the reader back at the top (#170). Read them
-    // first, while the lines are still shown.
+    // first, while the lines are still shown; a reflow goes back by line instead (#196).
     const pre = this.open?.pre;
     const kept = pre?.isConnected ? { pre, top: pre.scrollTop, left: pre.scrollLeft } : null;
     const top = document.createElement('div');
     top.className = 'top';
-    top.append(this.heading(this.home.name, 'h2'), this.button('close', 'close', 'Close the review panel', () => this.close()));
+    // #203: no "start mission" where the start list is empty: nothing there is left to understand (Qodo e7e4a5a3).
+    const mission = this.host.startMission && !this.open && startFiles(fog, this.home.id).length > 0;
+    top.append(this.heading(this.home.name, 'h2'), ...(mission ? [this.missionButton(null)] : []),
+      ...(this.host.startDrill && !this.open ? [this.button('drill', 'incident drill', 'Start an incident drill: find a planted bug from its symptom', () => this.host.startDrill?.())] : []),
+      this.button('close', 'close', 'Close the review panel', () => this.close()));
     const parts: HTMLElement[] = [top];
+    const start = this.open ? null : this.startBox(fog); // #210: first under the title
+    if (start) parts.push(start);
     const b = this.baselineBox(fog);
     if (b) parts.push(b);
     parts.push(this.open ? this.diffBox(this.open, fog) : this.listBox());
     if (this.note) parts.push(this.text(this.note));
     this.root.replaceChildren(...parts);
     if (kept) {
-      kept.pre.scrollTop = kept.top;
+      // #196: a new text size reflows the lines, so the same pixel offset would show others: the same line then.
+      const a = this.open?.pre === kept.pre ? this.open.anchor : null;
+      if (a && kept.pre.scrollHeight !== a.height) scrollToLine(kept.pre, a);
+      else kept.pre.scrollTop = kept.top;
       kept.pre.scrollLeft = kept.left;
     }
     // Focus inside the panel never drops to the page: a control without a key (the diff text, after

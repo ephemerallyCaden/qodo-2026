@@ -58,6 +58,11 @@ const smoothstep = (u: number) => { const x = Math.min(1, Math.max(0, u)); retur
  * orbits the planet, the wheel zooms, and any fly key returns to free flight.
  */
 export class FreeFlightRig implements CameraRig {
+  /**
+   * The reader's camera and mouse speed (accessibility settings T1): scales how far a drag turns, the wheel zooms
+   * and the fly keys fly, never a glide. The slowest flight stays MIN_FLY_SPEED, so the camera still outruns an orbit.
+   */
+  speed = 1;
   private current: OrbitPose;
   private target: Sphere | null = null;
   private glide: { from: OrbitPose; to: OrbitPose; ms: number } | null = null;
@@ -117,21 +122,22 @@ export class FreeFlightRig implements CameraRig {
     if (!acting) return false;
     if (keys.size > 0 && this.target) this.target = null; // flying away leaves the focus
     let p = this.current;
+    const look = LOOK_RAD_PER_PX * this.speed, zoom = WHEEL_ZOOM * this.speed;
     if (this.target) {
       // orbit the focused body
-      p = { ...p, yaw: p.yaw - drag[0] * LOOK_RAD_PER_PX, pitch: clampPitch(p.pitch + drag[1] * LOOK_RAD_PER_PX) };
-      p = { ...p, dist: Math.max(zoomLimit(this.target.radius), p.dist * Math.exp(wheel * WHEEL_ZOOM)) };
+      p = { ...p, yaw: p.yaw - drag[0] * look, pitch: clampPitch(p.pitch + drag[1] * look) };
+      p = { ...p, dist: Math.max(zoomLimit(this.target.radius), p.dist * Math.exp(wheel * zoom)) };
     } else {
       // turn around the eye, then move the eye
       if (drag[0] !== 0 || drag[1] !== 0) {
         const eye = eyeOf(p);
-        const yaw = p.yaw - drag[0] * LOOK_RAD_PER_PX;
-        const pitch = clampPitch(p.pitch + drag[1] * LOOK_RAD_PER_PX);
+        const yaw = p.yaw - drag[0] * look;
+        const pitch = clampPitch(p.pitch + drag[1] * look);
         p = { yaw, pitch, dist: p.dist, target: add(eye, scale(basis(yaw, pitch).fwd, p.dist)) };
       }
       const b = basis(p.yaw, p.pitch);
-      const speed = Math.max(MIN_FLY_SPEED, p.dist * FLY_RATE) * (dtMs / 1000);
-      let move: Vec3 = scale(b.fwd, -wheel * WHEEL_ZOOM * p.dist);
+      const speed = Math.max(MIN_FLY_SPEED, p.dist * FLY_RATE * this.speed) * (dtMs / 1000);
+      let move: Vec3 = scale(b.fwd, -wheel * zoom * p.dist);
       const axis = (k: FlyKey, v: Vec3, s: number) => { if (keys.has(k)) move = add(move, scale(v, s)); };
       axis('forward', b.fwd, speed);
       axis('back', b.fwd, -speed);

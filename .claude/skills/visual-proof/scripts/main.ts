@@ -7,18 +7,19 @@
 // Exit: 0 done, 2 usage, 3 stopped (STOP <code>: the user decides), 1 internal error.
 // Nothing leaves the machine (R6): no push, no PR or issue edit, no upload; the images stay local.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { chromium } from '@playwright/test';
 import { SCENES } from '../scenes/index.js';
 import { checkTakes, settleScratch, type TakeFailed } from './checks.js';
-import { compose, GITHUB_IMAGE_LIMIT } from './compose.js';
-import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
+import { compose, copyStills, GITHUB_IMAGE_LIMIT } from './compose.js';
+import { addNodeModules, buildTree, bundleOf, changedFiles, contained, copyState, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
-import { RunRecord, redact, uniqueName, type Literal } from './record.js';
-import { DATA_PATHS, dataPathsTouched, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
-import { partsOf, type Scene, type ScenePart, type TakeLog } from './scene.js';
+import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
+import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, readRegular, Stop, takeFailure, takeLogOf } from './rules.js';
+import { partsOf, type Scene, type ScenePart, type Served, type TakeLog } from './scene.js';
+import { preflightDrones, readersOf, readServed } from './served.js';
 import { summaryText, type RunSummary } from './summary.js';
 import { takeMain, type TakeConfig } from './take.js';
 
@@ -48,6 +49,17 @@ function parseRun(argv: string[], mode: RunArgs['mode']): RunArgs | string {
 }
 
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+/** What one build serves that moves Home, read by its own readers under the sandbox (`main.js served`), as its takes read it. */
+function sandboxedServed(self: string, build: string, clone: string, side: string, profile: string, claudeDir: string): Served {
+  const c = contained(process.execPath, [self, 'served', build, clone], profile);
+  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.step, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+  if (r.status === 0) return JSON.parse(r.stdout) as Served;
+  throw new Stop('build-failed', `the ${side} build's crew and debris readers couldn't run under the sandbox (${ended(r, LIMITS.step)})`, `${r.stderr ?? ''}`.trimEnd().split('\n').slice(-5));
+}
+
+/** Counts only: never a name (the crew view holds the authors' names). */
+const servedWords = (x: Served) => `${x.crew ? `a crew of ${x.crew.total}` : 'no crew'}, ${x.debris ? `${x.debris.placed} debris pieces placed` : 'no debris'}`;
 const block = (lines: readonly string[]) => ['```', ...lines, '```'];
 
 async function run(a: RunArgs): Promise<number> {
@@ -73,7 +85,6 @@ async function run(a: RunArgs): Promise<number> {
   const tmp = realpathSync('/tmp');
   while (existsSync(join(tmp, id))) id = uniqueName(evidence, `${id}-r`, ['.md', '']);
   const scratch = join(tmp, id);
-  makeScratch(scratch);
   const out = join(evidence, id);
   const literals: Literal[] = [
     { name: '$SCRATCH', value: scratch }, { name: '$SCRATCH', value: join('/tmp', id) },
@@ -84,14 +95,14 @@ async function run(a: RunArgs): Promise<number> {
   const changed = trying ? null : changedFiles(top, base, head);
   const early = privacyHits(runTexts({ base, head, scene, refs: [...(a.base ? [a.base] : []), a.head ?? '--worktree'], branch, ...(changed ? { changed } : {}) }), { literals });
   if (early.length) {
-    rmSync(scratch, { recursive: true, force: true });
     process.stdout.write(`STOP privacy: ${early.length} hit${early.length === 1 ? '' : 's'} in what the run would write; nothing was written\n`);
     for (const h of early) process.stdout.write(`  ${h.rule} in ${h.where}: ${h.excerpt}\n`);
     return 3;
   }
-  const command = `.claude/skills/visual-proof/scripts/vp.sh ${a.mode}${trying ? '' : ` --base ${a.base}`} ${a.worktree ? '--worktree' : `--head ${a.head}`} --scene ${scene.name}`;
+  // The record's command runs the run again as given, --out and --keep too; the summary's leaves out --out (Qodo be4d46f6, #333)
+  const command = commandLine(a, 'summary');
   const record = RunRecord.create(join(evidence, `${id}.md`), trying ? `visual-proof try: ${head.short}, scene ${scene.name}` : `visual-proof: ${base.short} → ${head.short}, scene ${scene.name}`, [
-    `Command: \`${command}\``,
+    `Command: \`${commandLine(a, 'record', top, cwd)}\``,
     ...(trying ? ['A try: one build and one take, to check the scene; no before, no comparison, no GIF.'] : [`Base (before): \`${base.sha}\` ${base.subject}`]),
     `Head (after): ${head.worktree ? `the working tree on \`${head.sha}\` (changes sha256 ${head.diffHash})` : `\`${head.sha}\``} ${head.subject}`,
     `Scene: ${scene.name}: ${scene.summary}`,
@@ -108,7 +119,13 @@ async function run(a: RunArgs): Promise<number> {
   const machinePaths = literals.map((l) => ({ name: `this machine's path (${l.name})`, value: l.value }));
   const refuse = (hits: readonly Hit[]) => { const leak = privacyStop(hits); if (leak) throw leak; };
   process.stdout.write(`record: ${record.path}\n`);
+  // Made only now, with the record, and inside the try, so every exit from here on goes through the catch below
+  // (Qodo 2abd3347, #330; aa13036f): which settles the scratch dir only once this run made it (makeScratch never
+  // takes over a dir that is there, and removes its own when it can't finish it)
+  let scratchMade = false;
   try {
+    makeScratch(scratch);
+    scratchMade = true;
     // 1. Tools
     const node = process.versions.node.split('.').map(Number);
     const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
@@ -147,7 +164,7 @@ async function run(a: RunArgs): Promise<number> {
       const { ms } = buildTree(trees[side], join(scratch, `build-${side}.log`), side, profile);
       // Read under the sandbox: a process the build left could swap a link in (Qodo af83b6b5)
       bundles[side] = sandboxedBundle(self, trees[side], side, profile);
-      refuse(bundleHits(side, bundles[side].contents, { literals: machinePaths, library }));
+      refuse(bundleHits(side, bundles[side].contents.map((f) => ({ path: f.path, bytes: Buffer.from(f.base64, 'base64') })), { literals: machinePaths, library }));
       record.step(`Build ${side} (${rev.short})`, [...block(screened([...cmds, `sandbox-exec npm run build   # in ${trees[side]}, ${secs(ms)}, output in $SCRATCH/build-${side}.log`], `the ${side} build step`)),
         `dist/web: ${bundles[side].files.join(', ')}; sha256 ${bundles[side].digest}`]);
     }
@@ -169,7 +186,8 @@ async function run(a: RunArgs): Promise<number> {
     const repoAt = resolveRev(clone, 'HEAD');
     const dataCmds = [...made, ...scanClone(cli, clone, scene.roots ?? ['src'], claudeDir, profile)];
     const state = join(clone, '.git', 'commet');
-    const layout = JSON.parse(readFileSync(join(state, 'layout.json'), 'utf8')) as import('../../../../src/core/contract/layout.js').LayoutV1;
+    // What the revision's scan wrote, read only as regular files under the scratch dir (#241)
+    const layout = JSON.parse(readRegular(scratch, join(state, 'layout.json'), "the data clone's layout").toString('utf8')) as import('../../../../src/core/contract/layout.js').LayoutV1;
     const setupCmds: string[] = [];
     const sceneStep = <T>(what: string, f: () => T): T => {
       try { return f(); } catch (e) { if (e instanceof Stop) throw e; throw new Stop('scene-unreachable', `scene ${scene.name} ${what}: ${e instanceof Error ? e.message : String(e)}`); }
@@ -179,24 +197,28 @@ async function run(a: RunArgs): Promise<number> {
       cli: (...args) => {
         setupCmds.push(`node ${cli} ${args.join(' ')}`);
         const c = contained(process.execPath, [cli, ...args], profile);
-        const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
-        if (r.status !== 0) throw new Stop('scene-unreachable', `scene setup: commet ${args[0]} exited ${r.status}`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-5));
+        const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', timeout: LIMITS.step, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+        if (r.status !== 0) throw new Stop('scene-unreachable', `scene setup: commet ${args[0]} ${r.status === null ? ended(r, LIMITS.step) : `exited ${r.status}`}`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-5));
         return r.stdout;
       },
     }));
-    const sessions = snapshotSessions(state);
-    cpSync(state, stateStart, { recursive: true });
+    const sessions = snapshotSessions(state, scratch);
+    copyState(state, stateStart, scratch); // each file as readRegular reads it: never through a link (#241)
     const files = git(clone, 'ls-files', '-z').split('\0').filter(Boolean);
     const filesJson = join(scratch, 'files.json');
     writeFileSync(filesJson, JSON.stringify(files));
     const parts = sceneStep('parts', () => partsOf(scene));
-    const drones = sceneStep('drones', () => Math.max(0, ...parts.map((p) => (p.drones ?? scene.drones)?.({ layout, files }).view.sessions.length ?? 0)));
+    // What each build serves that moves Home (the crew's ship, the debris shells), read by its own readers under the
+    // sandbox as its takes will read it: the scene's drones are placed from each build's own Home (Qodo efca26c0, #374)
+    const served = Object.fromEntries(sides.map((side) => [side, sandboxedServed(self, trees[side], clone, side, profile, claudeDir)]));
+    const drones = sceneStep('drones', () => preflightDrones(scene, parts, { layout, files }, served));
     // The repo's subject, and the roots and state files the base build's scan wrote: scanned before the record names them (Qodo 878c1941)
     const roots = JSON.stringify(layout.source.roots), startState = stateDigest(stateStart);
     refuse(privacyHits(dataTexts({ subject: repoAt.subject, roots, state: startState }), { literals: [...machinePaths, { name: 'the data clone path', value: clone }] }));
     record.step('The data (R12)', [...block(screened([...dataCmds, ...setupCmds], 'the data step')),
       `${scene.fixture || scene.repo ? "the scene's own repo" : 'clone'} at \`${repoAt.sha}\` ${repoAt.subject}; ${layout.planets.length} planets; roots ${roots}; ${files.length} files`,
       `snapshot sessions: ${sessions} (--no-ingest, CLAUDE_CONFIG_DIR empty); scripted drones: ${drones}`,
+      `what moves Home, as each build serves it: ${Object.entries(served).map(([side, x]) => `${side}: ${servedWords(x)}`).join('; ')}`,
       'state every take starts from:', ...block(startState)]);
     if (sessions) throw new Stop('data-change', `the scan read ${sessions} agent sessions; it must read none (--no-ingest)`);
 
@@ -211,18 +233,20 @@ async function run(a: RunArgs): Promise<number> {
         writeFileSync(join(dir, 'take.json'), JSON.stringify(cfg, null, 1));
         const t0 = Date.now();
         const c = contained(process.execPath, [self, 'take', join(dir, 'take.json')], profile);
-        const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+        // A take that never exits (a server left listening) is stopped at its limit, not waited on (Qodo 593417e0, #340)
+        const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.take, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
         const ms = Date.now() - t0;
         let log: TakeLog | null = null;
         if (r.status === 0) {
-          try { log = JSON.parse(readFileSync(join(dir, 'log.json'), 'utf8')) as TakeLog; } catch { log = null; }
+          // a log swapped for a link stops the run (#241); one that isn't JSON is a take that wrote no readable log
+          try { log = takeLogOf<TakeLog>(dir, scratch); } catch (e) { if (e instanceof Stop) throw e; log = null; }
         }
         if (!log) {
           // its output goes into the record only if the privacy scan passes it (PR #199 10bde0e3); its dir goes in step 7
           const tail = `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-12);
-          record.step(`Take ${name}`, [`sandbox-exec node <tools>/main.js take $SCRATCH/takes/${name}/take.json: exit ${r.status} after ${secs(ms)}${r.status === 0 ? ', no readable log' : ''}`,
+          record.step(`Take ${name}`, [`sandbox-exec node <tools>/main.js take $SCRATCH/takes/${name}/take.json: ${ended(r, LIMITS.take)} after ${secs(ms)}${r.status === 0 ? ', no readable log' : ''}`,
             ...block(screened(tail, `take ${name}`))]);
-          failed = { name, dir, error: r.status === 0 ? new Error(`take ${name} wrote no readable log`) : takeFailure(name, r.status, r.stdout ?? '') };
+          failed = { name, dir, error: r.status === 0 ? new Error(`take ${name} wrote no readable log`) : r.status === null && r.error ? new Error(`take ${name} ${ended(r, LIMITS.take)}`) : takeFailure(name, r.status, r.stdout ?? '') };
           break takes;
         }
         takes[name] = { side, dir, log, ms };
@@ -243,7 +267,7 @@ async function run(a: RunArgs): Promise<number> {
     for (const dir of [stateStart, state]) {
       for (const f of STATE_FILES) {
         if (!existsSync(join(dir, f))) continue;
-        const text = readFileSync(join(dir, f), 'utf8');
+        const text = readRegular(scratch, join(dir, f), `the ${dir === state ? 'state after the takes' : 'start state'}'s ${f}`).toString('utf8');
         items.push(...servedTexts({ path: `${dir === state ? 'state after the takes' : 'start state'}: ${f}`, body: text }).map((x) => ({ ...x, where: x.where.replace(/^GET /, '') })));
         stateFiles++;
       }
@@ -252,7 +276,7 @@ async function run(a: RunArgs): Promise<number> {
       done, ...(failed ? { failed } : {}), items,
       pairs: trying || failed ? [] : SIDES.map((side) => [side, `${side}-1`, `${side}-2`] as const),
       ctx: { literals: [...machinePaths, { name: 'the data clone path', value: clone }] },
-      tokenHits: done.reduce((n, t) => n + (t.log.tokenHits ?? 0), 0),
+      tokenHits: done.reduce((n, t) => n + (t.log.tokenHits ?? 0), 0), root: scratch,
     });
     const texts = done.reduce((n, t) => n + t.log.texts.length, 0), responses = done.reduce((n, t) => n + t.log.served.length, 0), assets = done.reduce((n, t) => n + t.log.assets.length, 0);
     record.step('Privacy (R5)', [`scanned ${texts} page texts, ${responses} API responses, ${done.length} event streams and ${stateFiles} state files of ${done.length} finished take(s), and checked ${assets} static files served against the bundle scan: ${checked.hits.length} hits`,
@@ -274,7 +298,7 @@ async function run(a: RunArgs): Promise<number> {
     // 9. Before → after: shots, images, GIF
     const caption = (side: 'before' | 'after', rev: Rev) => `${side.toUpperCase()} ${rev.short} ${rev.subject}`.slice(0, 96);
     const c = compose(id, { take: takes['before-1']!.dir, log: takes['before-1']!.log, caption: caption('before', base) }, { take: takes['after-1']!.dir, log: takes['after-1']!.log, caption: caption('after', head) },
-      scene.report, out, scene.gifScale ?? 1, (i) => parts[i]?.gif !== false);
+      scene.report, out, scene.gifScale ?? 1, (i) => parts[i]?.gif !== false, scratch);
     record.step('Before → after (R3, R4)', [
       ...c.shots.flatMap((s, i) => [`shot ${i + 1}, ${s.name} (frame ${s.k}): ${s.px} px changed${s.box ? `, box x ${s.box.x0}-${s.box.x1}, y ${s.box.y0}-${s.box.y1}` : ''}; ${s.where.map((w) => `${w.name} ${w.px}`).join(', ')}`,
         ...s.probes.map((p) => `  ${p.name}: ${p.before} before, ${p.after} after`)]),
@@ -309,7 +333,7 @@ async function run(a: RunArgs): Promise<number> {
       // A privacy stop's words are masked hits already; any other stop's may carry a build's or a scene's output
       const words = e.code === 'privacy' ? [e.message, ...e.detail] : screened([e.message, ...e.detail], `the ${e.code} stop`);
       const [message, ...detail] = words.length === 1 + e.detail.length ? words : [words[0]!];
-      const keepScratch = settleScratch(e, a.keep, scratch);
+      const keepScratch = scratchMade && settleScratch(e, a.keep, scratch);
       record.step(`STOP: ${e.code}`, [message!, ...detail.map((d) => `- ${d}`), '',
         keepScratch ? 'The scratch dir is kept for a look: $SCRATCH (remove it with `rm -rf` when done).'
           : e.code === 'privacy' ? 'The scratch dir, with the raw takes that held it, was removed.' : 'Nothing was captured; the scratch dir (two builds) was removed.']);
@@ -320,11 +344,18 @@ async function run(a: RunArgs): Promise<number> {
       return 3;
     }
     const msg = e instanceof Error ? e.message : String(e);
-    record.step('Internal error', block(screened((e instanceof Error ? (e.stack ?? msg) : msg).split('\n').slice(0, 12), 'the internal error')));
+    // It may have come before the privacy scan read the raw takes: the scratch dir goes unless --keep, and the record says which (Qodo 2abd3347, #330)
+    const kept = scratchMade && settleScratch(e instanceof Error ? e : new Error(msg), a.keep, scratch);
+    const scratchLine = !scratchMade ? 'No scratch dir was made: this run never had one (a dir already at $SCRATCH is left as it was).'
+      : kept ? 'The scratch dir is kept (--keep): $SCRATCH. It may hold raw takes no privacy scan read: look, then remove it with `rm -rf`.'
+      : 'The scratch dir (the builds, the data clone, any raw takes) was removed: an internal error may have come before the privacy scan.';
+    record.step('Internal error', [...block(screened((e instanceof Error ? (e.stack ?? msg) : msg).split('\n').slice(0, 12), 'the internal error')), '', scratchLine]);
     const first = screened([msg.split('\n')[0] ?? ''], 'the internal error')[0];
-    record.finish(`incomplete: internal error after step ${at}: ${first}`);
+    record.finish(`incomplete: internal error after step ${at}: ${first}; scratch ${!scratchMade ? 'never made' : kept ? 'kept at $SCRATCH (--keep)' : 'removed'}`);
     where(`record: ${record.path}`);
     say(`ERROR: ${first}`);
+    if (kept) where(`scratch kept (--keep): ${scratch}`);
+    else say(scratchMade ? 'scratch removed' : 'no scratch dir was made');
     return 1;
   }
 }
@@ -340,10 +371,11 @@ function viewAndMotion(scene: Scene, parts: readonly ScenePart[]): { viewport: s
 /** A try's result: each still's frame, boxes and probes, and the take's notes, for whoever is writing the scene. */
 function tryResult(t: { dir: string; log: TakeLog }, id: string, out: string, main: string, record: RunRecord, scratch: string, keep: boolean, say: (l: string) => void, where: (l: string) => void): number {
   const lines: string[] = [], stills: string[] = [];
+  // each still's frame as readRegular reads it, all before any is written: never through a link (#241, bar-raiser on PR #423)
+  const copied = copyStills(t.dir, t.log.stills, id, out, scratch);
   t.log.stills.forEach((s, i) => {
     const file = `${id}-still${i + 1}.png`;
-    cpSync(join(t.dir, 'raw', `${String(s.k).padStart(4, '0')}.png`), join(out, file));
-    stills.push(join(out, file));
+    stills.push(copied[i]!);
     const f = t.log.frames[s.k]!;
     const box = (b: { x: number; y: number; w: number; h: number }) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}`;
     lines.push(`still ${i + 1}, ${s.name} (take frame ${s.k}, view frame ${f.frame}): ${relative(main, join(out, file))}`,
@@ -379,6 +411,11 @@ async function cliMain(argv: string[]): Promise<number> {
       if (e instanceof Stop) { process.stdout.write(`STOP ${e.code}: ${e.message}\n`); return 3; }
       throw e;
     }
+  }
+  // what one build serves that moves Home, read by its own readers inside the sandbox the run starts this in (sandboxedServed)
+  if (cmd === 'served' && rest.length === 2) {
+    process.stdout.write(JSON.stringify(await readServed(await readersOf(rest[0]!), rest[1]!)));
+    return 0;
   }
   if (cmd === 'take' && rest.length === 1) {
     try {

@@ -42,7 +42,9 @@ then runs it. No image tool, no new dependency: the PNG reader, GIF writer and c
 .claude/skills/visual-proof/scripts/vp.sh try --head <ref> --scene <scene>   # one build, one take
 ```
 Add `--keep` to keep the scratch dir (`/tmp/visual-proof-<id>`: both builds, the data clone, the raw
-takes); `--out <dir>` writes the record elsewhere. Exit codes: 0 done, 3 `STOP <code>: …` (stop and ask),
+takes); `--out <dir>` writes the record elsewhere. The record's `Command:` line runs it again as given, from
+this checkout's top: `--out` and `--keep` included, `--out` named relative to the checkout (one outside it isn't
+named), every value shell-quoted (the summary's leaves out `--out`). Exit codes: 0 done, 3 `STOP <code>: …` (stop and ask),
 2 usage, 1 internal error; the last line printed always says which (`vp.sh: exit <code> (…)`). A run takes
 1 to 5 minutes (`drone-panel`, at 1920x1080, about 5); a negative (no view change) about 20 seconds.
 
@@ -74,7 +76,13 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    `tool-missing`; so is a shell that is sandboxed itself, where sandbox-exec can't nest). Each build,
    the data scan, the scene's CLI steps and every take run the revisions' own code, so all of them run
    under sandbox-exec: no credential store read, nothing written outside the scratch and temp dirs,
-   nothing reached but localhost, and an allowlisted environment (no tokens).
+   nothing reached but localhost, and an allowlisted environment (no tokens). The sandbox is the
+   boundary. Reads of what a revision's code wrote happen under it (each build's `dist/web`, what it
+   serves, every take) or, in the run's own process, only as regular files reached through real
+   folders, checked on the fd that is read (the data clone's layout, snapshot and state files, each
+   take's `log.json` and raw frames): a symlink or other file there stops the run as `privacy`,
+   before a byte is read through it (#241). The page-text, response and asset scans guard against
+   accidents (a path or a token that slipped into the view), not against a revision written to hide one.
 2. **The change**: the paths base → head (privacy-scanned with the commit subjects, before the record
    is even created); any under `src/scan/`, `src/attrib/`, `src/core/layout/`,
    `src/core/snapshot/`, `src/core/contract/`, or what serves the data to each side (`src/state/`,
@@ -98,7 +106,10 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    commits at theirs, the same SHA every run),
    scanned once with `--no-ingest` and an empty `CLAUDE_CONFIG_DIR` (0 sessions, or `data-change`), then
    the scene's setup (a beacon, a chart). Every take starts from a copy of that state. Drones come only from the
-   scene's script, through the server's hooks: no agent log is read (R12). The data repo's commit
+   scene's script, through the server's hooks: no agent log is read (R12). Each build's own readers say what it
+   serves that moves Home (the crew's ship, the debris shells; `main.js served`, under the sandbox, as its takes
+   read it), and the scene's drones are placed from each build's own Home before any take: one it can't place
+   stops with `scene-unreachable`, naming the build (Qodo efca26c0, #374). The data repo's commit
    subject, the layout's roots and the start state's file names are privacy-scanned before the record
    names them.
 6. **Takes**: four, each in its own process and browser: before twice, after twice. Each build serves
@@ -111,7 +122,9 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    (text nodes, attributes, input values), every API response and request path, every static file
    request (its path and query, decoded, placed by the take alone) and every static file the page was
    served (each 200's bytes must be a file step 3 scanned: the take serves the build's own tree, which a
-   process the build left can change after the scan), the event stream, the state files, the
+   process the build left can change after the scan; a response or file whose bytes couldn't be read
+   back stops the run as `privacy`), the event stream (logged as the view is handed each byte, across
+   a reload too, and closed in the call that reads it, else `privacy`), the state files, the
    page errors, the scene's notes and still names, and both commit subjects (those before the record is
    even created), for absolute paths, `~/`, `file:` URLs, the launch URL or token, token-like strings
    (three's WebGL names too: step 3's exemption is the bundle scan's alone), secret prefixes,
@@ -173,7 +186,10 @@ code, its message and detail lines, and ask the user what to do:
 - `bad-input`: a ref that isn't a commit, an unknown scene, no folder for the record (`--out`).
 
 Exit 1 is a bug in the skill (or a take that crashed without a STOP: Playwright, or the build's server):
-report the record's `Internal error` step and the take's output above it.
+report the record's `Internal error` step and the take's output above it. No child process is waited on
+for ever: a take that runs over 20 minutes, a build over 15, the scan over 10 or any other step over 5 is
+stopped, and its stop or error says it "ran over its limit". A take closes its server whatever happens,
+also when its page couldn't be opened.
 
 ## Where things go
 
@@ -187,7 +203,8 @@ mask. The record's start lines say where both are.
 ## Stopping (early or not)
 
 The run cleans up after itself: on `DONE` it removes the scratch dir (unless `--keep`), and on
-`no-view-change` too; on `privacy` always. On any other stop it keeps it for a look; once you've reported, remove it:
+`no-view-change` and an internal error (exit 1, which may come before the privacy scan) too; on `privacy`
+always. On any other stop it keeps it for a look; the record's last step says which. Once you've reported, remove it:
 `rm -rf /tmp/visual-proof-<id>` (the id is the record's name). The run never touches a branch, the
 worktree or this repo's `.git/commet`; `git status` is as it was.
 
@@ -222,10 +239,15 @@ of the GIF. In a `run`:
 - `s.focusPlanet(path)`, `s.click(x, y)`, `s.press(key)`, `s.dismissOffer()`, `s.cli(…)` (the build's
   CLI in the clone, mid-take; then `s.waitFor` its effect), `s.waitFor(what, check)`, `s.fail(why)`.
 - Where things are on screen comes from this checkout's own camera and drone code: `scenes/helpers.ts`
-  (`homePose`, `bracketPose` for the camera after `]` presses under reduced motion, `droneAt`,
+  (`homePose`, Home framing the crew and debris the take serves (`s.served`, `data.served` in `drones`),
+  `bracketPose` for the camera after `]` presses from there under reduced motion, `droneAt` (where the
+  view's picking looks for a drone, placed with the served debris; not its drawn pixels' centre, which
+  `locateDrone` finds, #200),
   `findDrone`, `scriptedDrone`, `scriptedDetail`) and `scenes/parcels.ts` (`parcelsOnScreen`: which
-  file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`). Check the click landed (the panel opened), since the
-  build under test may place things differently.
+  file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`); `servedModel`
+  and `servedShip` give the model and the ship as the take serves them, for a click on the ship (`crew`). Check
+  the click landed (the panel opened), since the build under test may place things differently, and `s.fail`
+  with the reason when it didn't: never film a still named for a panel that isn't open (Qodo 0b4a7637, #375).
 - A scene must be a function of the layout and the frame clock: no wall clock, no randomness. Then run
   `vp.sh try --head <ref> --scene <name>`: it prints each still's boxes and probes and saves its frame.
 

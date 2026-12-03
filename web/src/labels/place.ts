@@ -62,3 +62,21 @@ export function clearOf(box: Rect, covers: readonly Rect[], W: number, H: number
   }
   return { dx: best.dx, dy: best.dy };
 }
+
+/**
+ * clearOf for labels that must not land on each other (#186, Qodo 82d96bd2): each box clearOf would leave where it
+ * is stays exactly there, and each one it would move (under a cover, or out of the frame) moves, in the order given,
+ * clear of the covers and of every box already settled, so two moved boxes don't take the same spot (where the frame
+ * has room for both: with none, clearOf's least covered place).
+ */
+export function clearEach(boxes: readonly Rect[], covers: readonly Rect[], W: number, H: number, gap: number): { dx: number; dy: number }[] {
+  const alone = boxes.map((b) => clearOf(b, covers, W, H, gap));
+  const stays = (d: { dx: number; dy: number }) => d.dx === 0 && d.dy === 0;
+  const settled = boxes.filter((_, k) => stays(alone[k]!));
+  return boxes.map((b, k) => {
+    if (stays(alone[k]!)) return alone[k]!;
+    const d = clearOf(b, [...covers, ...settled], W, H, gap);
+    settled.push({ ...b, x: b.x + d.dx, y: b.y + d.dy });
+    return d;
+  });
+}

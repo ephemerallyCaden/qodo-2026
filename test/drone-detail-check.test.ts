@@ -31,6 +31,21 @@ const served = (): DroneDetail => ({
 
 const BIG = Number.MAX_SAFE_INTEGER + 1;
 
+describe('#173: the shared rules have no gaps a damaged snapshot or a big valid scan falls through', () => {
+  it('refuses an impossible date that Date.parse would roll over (2026-02-31, 24:00), in a record and in a detail (Qodo 04eaa7d6)', () => {
+    for (const t of ['2026-02-31T00:00:00Z', '2026-04-31T10:00:00Z', '2026-11-01T24:00:00Z', '2026-11-01T10:60:00Z', '2026-13-01T00:00:00Z']) {
+      expect(sessionDetailProblems({ ...record(), startedAt: t }), t).toContain('startedAt must be a UTC time');
+      expect(droneDetailProblems({ ...served(), endedAt: t }), t).toContain('endedAt must be a UTC time');
+    }
+    expect(droneDetailProblems({ ...served(), startedAt: '2026-11-01T00:00:00.250Z', spanMs: 3_600_000 })).toEqual([]); // a real time with milliseconds still reads
+  });
+
+  it('serves a session that edited more than 20,000 files at HEAD: a valid scan is never damaged state (Qodo a36c900f)', () => {
+    const files = Array.from({ length: 20_001 }, (_, i) => ({ fileId: f(i + 1), path: `src/f${i}.ts`, edits: 1 }));
+    expect(droneDetailProblems({ ...served(), files, otherFiles: 1, otherEdits: 2, buckets: slices([0, 20_003]) })).toEqual([]);
+  });
+});
+
 describe('sessionDetailProblems: what a snapshot record must hold to be served', () => {
   it('a record as the scanner writes it has no problem; one from before #148 is old', () => {
     expect(sessionDetailProblems(record())).toEqual([]);

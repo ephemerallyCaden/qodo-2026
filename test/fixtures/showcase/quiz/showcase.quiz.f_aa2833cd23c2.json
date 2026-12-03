@@ -1,0 +1,220 @@
+{
+  "schemaVersion": "demo-quiz.1",
+  "fileId": "f_aa2833cd23c2",
+  "path": "src/billing/invoice.ts",
+  "blobSha": "a8545071552ac7e101897d63140775b122d941fd",
+  "lines": [
+    "import { loadTaxRateDraft } from './tax.js';",
+    "import { loadSettingDraft } from '../core/config.js';",
+    "export interface InvoiceDraft { id: string; label: string }",
+    "const invoiceDraftStore = new Map<string, InvoiceDraft>();",
+    "export function loadInvoiceDraft(id: string): InvoiceDraft | undefined { return invoiceDraftStore.get(id); }",
+    "export function saveInvoiceDraft(item: InvoiceDraft): void { invoiceDraftStore.set(item.id, item); }",
+    "export const invoiceDraftLimit = 10;",
+    "export interface InvoicePending { id: string; label: string }",
+    "const invoicePendingStore = new Map<string, InvoicePending>();",
+    "export function loadInvoicePending(id: string): InvoicePending | undefined { return invoicePendingStore.get(id); }",
+    "export function saveInvoicePending(item: InvoicePending): void { invoicePendingStore.set(item.id, item); }",
+    "export const invoicePendingLimit = 17;",
+    "export interface InvoiceActive { id: string; label: string }",
+    "const invoiceActiveStore = new Map<string, InvoiceActive>();",
+    "export function loadInvoiceActive(id: string): InvoiceActive | undefined { return invoiceActiveStore.get(id); }",
+    "export function saveInvoiceActive(item: InvoiceActive): void { invoiceActiveStore.set(item.id, item); }",
+    "export const invoiceActiveLimit = 60;",
+    "export interface InvoiceArchived { id: string; label: string }",
+    "const invoiceArchivedStore = new Map<string, InvoiceArchived>();",
+    "export function loadInvoiceArchived(id: string): InvoiceArchived | undefined { return invoiceArchivedStore.get(id); }",
+    "export function saveInvoiceArchived(item: InvoiceArchived): void { invoiceArchivedStore.set(item.id, item); }",
+    "export const invoiceArchivedLimit = 31;",
+    "export interface InvoiceShared { id: string; label: string }",
+    "const invoiceSharedStore = new Map<string, InvoiceShared>();",
+    "export function loadInvoiceShared(id: string): InvoiceShared | undefined { return invoiceSharedStore.get(id); }",
+    "export function saveInvoiceShared(item: InvoiceShared): void { invoiceSharedStore.set(item.id, item); }",
+    "export const invoiceSharedLimit = 38;",
+    "export interface InvoiceCached { id: string; label: string }",
+    "const invoiceCachedStore = new Map<string, InvoiceCached>();",
+    "export function loadInvoiceCached(id: string): InvoiceCached | undefined { return invoiceCachedStore.get(id); }",
+    "export function saveInvoiceCached(item: InvoiceCached): void { invoiceCachedStore.set(item.id, item); }",
+    "export const invoiceCachedLimit = 45;",
+    "export interface InvoiceBatch { id: string; label: string }",
+    "const invoiceBatchStore = new Map<string, InvoiceBatch>();",
+    "export function loadInvoiceBatch(id: string): InvoiceBatch | undefined { return invoiceBatchStore.get(id); }",
+    "export function saveInvoiceBatch(item: InvoiceBatch): void { invoiceBatchStore.set(item.id, item); }",
+    "export const invoiceBatchLimit = 52;",
+    "export interface InvoiceRemote { id: string; label: string }",
+    "const invoiceRemoteStore = new Map<string, InvoiceRemote>();",
+    "export function loadInvoiceRemote(id: string): InvoiceRemote | undefined { return invoiceRemoteStore.get(id); }",
+    "export function saveInvoiceRemote(item: InvoiceRemote): void { invoiceRemoteStore.set(item.id, item); }",
+    "export const invoiceRemoteLimit = 59;",
+    "export interface InvoiceLocal { id: string; label: string }",
+    "const invoiceLocalStore = new Map<string, InvoiceLocal>();",
+    "export function loadInvoiceLocal(id: string): InvoiceLocal | undefined { return invoiceLocalStore.get(id); }",
+    "export function saveInvoiceLocal(item: InvoiceLocal): void { invoiceLocalStore.set(item.id, item); }",
+    "export const invoiceLocalLimit = 66;",
+    "export interface InvoiceRecent { id: string; label: string }",
+    "const invoiceRecentStore = new Map<string, InvoiceRecent>();",
+    "export function loadInvoiceRecent(id: string): InvoiceRecent | undefined { return invoiceRecentStore.get(id); }",
+    "export function saveInvoiceRecent(item: InvoiceRecent): void { invoiceRecentStore.set(item.id, item); }",
+    "export const invoiceRecentLimit = 73;",
+    "export interface InvoiceSigned { id: string; label: string }",
+    "const invoiceSignedStore = new Map<string, InvoiceSigned>();",
+    "export function loadInvoiceSigned(id: string): InvoiceSigned | undefined { return invoiceSignedStore.get(id); }",
+    "export function saveInvoiceSigned(item: InvoiceSigned): void { invoiceSignedStore.set(item.id, item); }",
+    "export const invoiceSignedLimit = 80;",
+    "export interface InvoiceQueued { id: string; label: string }",
+    "const invoiceQueuedStore = new Map<string, InvoiceQueued>();",
+    "export function loadInvoiceQueued(id: string): InvoiceQueued | undefined { return invoiceQueuedStore.get(id); }",
+    "export function saveInvoiceQueued(item: InvoiceQueued): void { invoiceQueuedStore.set(item.id, item); }",
+    "export const invoiceQueuedLimit = 87;",
+    "export interface InvoiceRetry { id: string; label: string }",
+    "const invoiceRetryStore = new Map<string, InvoiceRetry>();",
+    "export function loadInvoiceRetry(id: string): InvoiceRetry | undefined { return invoiceRetryStore.get(id); }",
+    "export function saveInvoiceRetry(item: InvoiceRetry): void { invoiceRetryStore.set(item.id, item); }",
+    "export const invoiceRetryLimit = 94;",
+    "export interface InvoiceExpired { id: string; label: string }",
+    "const invoiceExpiredStore = new Map<string, InvoiceExpired>();",
+    "export function loadInvoiceExpired(id: string): InvoiceExpired | undefined { return invoiceExpiredStore.get(id); }",
+    "export function saveInvoiceExpired(item: InvoiceExpired): void { invoiceExpiredStore.set(item.id, item); }",
+    "export const invoiceExpiredLimit = 11;",
+    "export interface InvoicePrimary { id: string; label: string }",
+    "const invoicePrimaryStore = new Map<string, InvoicePrimary>();",
+    "export function loadInvoicePrimary(id: string): InvoicePrimary | undefined { return invoicePrimaryStore.get(id); }",
+    "export function saveInvoicePrimary(item: InvoicePrimary): void { invoicePrimaryStore.set(item.id, item); }",
+    "export const invoicePrimaryLimit = 18;",
+    "export interface InvoiceBackup { id: string; label: string }",
+    "const invoiceBackupStore = new Map<string, InvoiceBackup>();",
+    "export function loadInvoiceBackup(id: string): InvoiceBackup | undefined { return invoiceBackupStore.get(id); }",
+    "export function saveInvoiceBackup(item: InvoiceBackup): void { invoiceBackupStore.set(item.id, item); }",
+    "export const invoiceBackupLimit = 25;",
+    "export interface InvoiceDaily { id: string; label: string }",
+    "const invoiceDailyStore = new Map<string, InvoiceDaily>();",
+    "export function loadInvoiceDaily(id: string): InvoiceDaily | undefined { return invoiceDailyStore.get(id); }",
+    "export function saveInvoiceDaily(item: InvoiceDaily): void { invoiceDailyStore.set(item.id, item); }",
+    "export const invoiceDailyLimit = 32;",
+    "export interface InvoiceWeekly { id: string; label: string }",
+    "const invoiceWeeklyStore = new Map<string, InvoiceWeekly>();",
+    "export function loadInvoiceWeekly(id: string): InvoiceWeekly | undefined { return invoiceWeeklyStore.get(id); }",
+    "export function saveInvoiceWeekly(item: InvoiceWeekly): void { invoiceWeeklyStore.set(item.id, item); }",
+    "export const invoiceWeeklyLimit = 39;",
+    "export interface InvoiceManual { id: string; label: string }",
+    "const invoiceManualStore = new Map<string, InvoiceManual>();",
+    "export function loadInvoiceManual(id: string): InvoiceManual | undefined { return invoiceManualStore.get(id); }",
+    "export function saveInvoiceManual(item: InvoiceManual): void { invoiceManualStore.set(item.id, item); }",
+    "export const invoiceManualLimit = 46;"
+  ],
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveInvoiceDraft do when called with an item whose id is already stored?",
+      "choices": [
+        "It replaces the existing entry for that id in invoiceDraftStore with the new item.",
+        "It appends the item as a second entry, so both versions remain retrievable.",
+        "It throws, because the id is already present in the Map.",
+        "It rejects the save once the count reaches invoiceDraftLimit."
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 6,
+        "endLine": 6
+      },
+      "explanation": "Map.set with an existing key overwrites the value. The function has no duplicate check and no limit check."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What role does the exported constant invoiceDraftLimit play in this file?",
+      "choices": [
+        "loadInvoiceDraft refuses to return records once the Map holds more than 10 entries.",
+        "saveInvoiceDraft evicts the oldest entry when the Map exceeds 10 entries.",
+        "It is declared but nothing in this file reads it, so enforcement must live in importing code.",
+        "It sets the expiry time for draft records held in the Map."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 4,
+        "endLine": 7
+      },
+      "explanation": "The limit is just an exported number. The save and load functions never compare against it, so enforcement must live in callers."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that creates the in-memory store used only for InvoiceCached records.",
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 29,
+        "endLine": 29
+      },
+      "explanation": "Each invoice type gets its own module-level Map. The cached store is the one declared on line 29, separate from the draft and pending stores."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "What is the effect of the two imports on lines 1 and 2 on this file's behavior?",
+      "choices": [
+        "They register the tax and settings loaders so invoices are validated against them on save.",
+        "They are unused in this file, so they have no effect on invoice storage or lookup.",
+        "They make invoice records load tax rates and settings automatically when fetched by id.",
+        "They cause a circular dependency that prevents the module from loading."
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 1,
+        "endLine": 2
+      },
+      "explanation": "loadTaxRateDraft and loadSettingDraft are imported but never referenced in the file. The file does no tax or settings work."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "InvoiceDraft and InvoicePending have identical shapes. If code passes a value typed as InvoiceDraft into saveInvoicePending, what happens?",
+      "choices": [
+        "TypeScript rejects it, because the two named interfaces are distinct types.",
+        "It compiles and is stored in invoicePendingStore, so loadInvoiceDraft will not find it.",
+        "It compiles and is stored in both maps, so either loader finds it.",
+        "It throws at runtime because the object's type tag does not match InvoicePending."
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 3,
+        "endLine": 11
+      },
+      "explanation": "TypeScript uses structural typing, so the two interfaces are interchangeable at compile time. Storage is still per-map, so the record lands only in the pending store."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If saveInvoiceActive is called 61 times with 61 distinct ids, what happens in this file?",
+      "choices": [
+        "The 61st call throws because it exceeds invoiceActiveLimit of 60.",
+        "The oldest entry is evicted so the Map never holds more than 60 items.",
+        "All 61 entries are stored, since nothing in this file checks invoiceActiveLimit.",
+        "The 61 calls are silently dropped after the 60th succeeds."
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 14,
+        "endLine": 17
+      },
+      "explanation": "The limit is exported but never enforced here. saveInvoiceActive unconditionally calls Map.set, so every call succeeds."
+    },
+    {
+      "kind": "point",
+      "difficulty": 3,
+      "prompt": "Click the line where saving an item whose id already exists silently replaces the previously stored record for InvoiceShared.",
+      "cite": {
+        "path": "src/billing/invoice.ts",
+        "startLine": 26,
+        "endLine": 26
+      },
+      "explanation": "The write on line 26 uses Map.set with the item's id as the key, so an existing entry for that id is overwritten with no error or warning."
+    }
+  ]
+}

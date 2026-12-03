@@ -2,6 +2,7 @@
 // the state files behind them) for what AGENTS.md Rule 2 keeps out of any output: absolute paths,
 // tokens and secrets, agent-log fields. Any hit stops the run. A hit says its rule and where it was, and
 // shows only the first characters of what it matched, so the report never repeats the private text.
+import { createHash } from 'node:crypto';
 
 export interface Scanned { where: string; text: string }
 export interface Hit { rule: string; where: string; excerpt: string }
@@ -135,16 +136,36 @@ export function dataTexts(r: { subject: string; roots: string; state: readonly s
 }
 
 /**
+ * The reviewed binaries a bundle may ship, by the SHA-256 of their exact bytes (docs/features/readable-fonts.md R8).
+ * A binary read as text is a byte lottery: random bytes can spell a path or a token, so the scan can't judge one.
+ * These, and only these, are clean by review: their contents are skipped, never their names. One byte different
+ * is another file, scanned as every file is. bundleHits hashes the bytes itself; no caller can vouch for a file.
+ * Each entry names what it is and where its source note lives.
+ */
+export const PINNED_BINARIES: ReadonlyMap<string, string> = new Map([
+  ['0441bc21071e42db57c217f93fbc48d3b55a2987c02814c94dc93621c42e8695', 'OpenDyslexic-Regular.woff2 v0.990, unmodified upstream (web/src/fonts/SOURCE.md)'],
+]);
+
+/** A built file to scan: its text, or its exact bytes as read, which the scan decodes itself. Only bytes can be a pinned binary. */
+export type BundleFile = { path: string; text: string; bytes?: undefined } | { path: string; bytes: Uint8Array };
+
+/**
  * What a build wrote into dist/web, scanned before it is served, filmed or named in the record (Qodo
  * 648df95e, 878c1941): a build can copy any file the sandbox lets it read into the view, and a take scans
  * only what the page shows and the API answers. The file names first: a hit's place is printed unmasked,
- * so a file is named by its path only once every path is clean.
+ * so a file is named by its path only once every path is clean. A file given as bytes is skipped only when
+ * the SHA-256 of those very bytes, taken here, is pinned (PINNED_BINARIES); else they are scanned as UTF-8
+ * text like any file. No hash, name or flag from the caller counts (readable-fonts R8).
  */
-export function bundleHits(side: string, files: readonly { path: string; text: string }[], ctx: PrivacyContext): Hit[] {
+export function bundleHits(side: string, files: readonly BundleFile[], ctx: PrivacyContext): Hit[] {
   const where = `the ${side} build's dist/web`;
   const names = privacyHits([{ where: `${where} file names`, text: files.map((f) => f.path).join('\n') }], ctx);
   if (names.length) return names;
-  return privacyHits(files.map((f) => ({ where: `${where}/${f.path}`, text: f.text })), ctx);
+  return privacyHits(files.flatMap((f): Scanned[] => {
+    if (f.bytes === undefined) return [{ where: `${where}/${f.path}`, text: f.text }];
+    if (PINNED_BINARIES.has(createHash('sha256').update(f.bytes).digest('hex'))) return [];
+    return [{ where: `${where}/${f.path}`, text: Buffer.from(f.bytes).toString('utf8') }];
+  }), ctx);
 }
 
 /** The dist/web file a static request names: `/` is index.html (the server's own bundleKey), null for bad percent-encoding. */

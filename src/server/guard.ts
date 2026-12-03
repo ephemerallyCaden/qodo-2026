@@ -1,12 +1,7 @@
-// Request gates for `commet open` (R14, docs/contracts/phase2.md "Local HTTP surface"). Pure checks,
-// so each one has a direct unit test as well as the real-socket round trips in test/server.test.ts.
+// Request gates for `commet open` (R14, docs/contracts/phase2.md "Local HTTP surface"), and the shared
+// validators every feature's exact query and body parsers use (src/server/routes/). Pure checks, so each
+// one has a direct unit test as well as the real-socket round trips in test/server/.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { STAR_HOME, type DiffQuery, type UnseenQuery } from '../core/contract/api.js';
-import type { BeaconAction } from '../core/contract/beacons.js';
-import type { CrewDetailQuery } from '../core/contract/crew.js';
-import type { DroneDetailQuery } from '../core/contract/drones.js';
-import type { ChartAction } from '../core/contract/fog.js';
-import type { DirId, FileId, PersonId, SessionKey } from '../core/snapshot/types.js';
 
 /** The only address the server binds. Deliberately not configurable (CONSTITUTION, "Requires human approval"). */
 export const BIND_HOST = '127.0.0.1';
@@ -50,14 +45,16 @@ export function tokenMatches(given: string | string[] | undefined, token: string
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const FILE_ID = /^f_[0-9a-f]{12,64}$/;
-const DIR_ID = /^d_[0-9a-f]{12,64}$/;
+/** A file id: `f_` and hex. */
+export const FILE_ID = /^f_[0-9a-f]{12,64}$/;
+/** A folder (planet or continent) id: `d_` and hex. */
+export const DIR_ID = /^d_[0-9a-f]{12,64}$/;
 /** A session key: `s_` and hex (14 from the scanner; the contract fixtures use 12). */
-const SESSION_KEY = /^s_[0-9a-f]{12,64}$/;
+export const SESSION_KEY = /^s_[0-9a-f]{12,64}$/;
 /** A person id: `p_` and hex (12 from the scanner). */
-const PERSON_ID = /^p_[0-9a-f]{12,64}$/;
-/** A full commit SHA: 40 hex, or 64 in a SHA-256 repo. */
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+export const PERSON_ID = /^p_[0-9a-f]{12,64}$/;
+/** A quiz id as quizRoutes mints them (16 random bytes, base64url); a call chain's id too (#204). */
+export const QUIZ_ID = /^[A-Za-z0-9_-]{22}$/;
 /** Longest query string the read routes take; theirs are two ids. */
 const MAX_QUERY = 256;
 
@@ -65,7 +62,7 @@ const MAX_QUERY = 256;
  * The query parameters of a request target (`/api/diff?fileId=…&at=…`) as exactly the keys `keys`,
  * each once, or null: no other key, no repeat, no fragment, nothing past MAX_QUERY.
  */
-function exactQuery<K extends string>(target: string, keys: readonly K[]): Record<K, string> | null {
+export function exactQuery<K extends string>(target: string, keys: readonly K[]): Record<K, string> | null {
   const q = target.indexOf('?');
   const search = q < 0 ? '' : target.slice(q + 1);
   if (search.length > MAX_QUERY || search.includes('#')) return null;
@@ -75,60 +72,9 @@ function exactQuery<K extends string>(target: string, keys: readonly K[]): Recor
   return Object.fromEntries(keys.map((k) => [k, params.get(k)!])) as Record<K, string>;
 }
 
-/** `GET /api/diff` parameters (#75): a file id and the head the view shows. Null for anything else. */
-export function parseDiffQuery(target: string): DiffQuery | null {
-  const q = exactQuery(target, ['fileId', 'at']);
-  return q && FILE_ID.test(q.fileId) && SHA.test(q.at) ? { fileId: q.fileId as FileId, at: q.at } : null;
-}
+/** The keys of a JSON body object, sorted and joined, or null when it isn't a plain object. */
+export const bodyKeys = (value: unknown): string | null =>
+  typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.keys(value).sort().join(',') : null;
 
-/** `GET /api/unseen` parameters (#75): a planet's DirId or `star`, and the head the view shows. */
-export function parseUnseenQuery(target: string): UnseenQuery | null {
-  const q = exactQuery(target, ['home', 'at']);
-  if (!q || !SHA.test(q.at)) return null;
-  if (q.home === STAR_HOME) return { home: null, at: q.at };
-  return DIR_ID.test(q.home) ? { home: q.home as DirId, at: q.at } : null;
-}
-
-/** `GET /api/drone-detail` parameters (#148): a session key and the head the view shows. Null for anything else. */
-export function parseDroneDetailQuery(target: string): DroneDetailQuery | null {
-  const q = exactQuery(target, ['key', 'at']);
-  return q && SESSION_KEY.test(q.key) && SHA.test(q.at) ? { key: q.key as SessionKey, at: q.at } : null;
-}
-
-/** `GET /api/crew-detail` parameters (#207): a person id and the head the view shows. Null for anything else. */
-export function parseCrewDetailQuery(target: string): CrewDetailQuery | null {
-  const q = exactQuery(target, ['person', 'at']);
-  return q && PERSON_ID.test(q.person) && SHA.test(q.at) ? { person: q.person as PersonId, at: q.at } : null;
-}
-
-/**
- * A `ChartAction` with exactly the contract's keys, or null. Anything else is refused, not coerced.
- * Every kind carries `at`, the head the view was showing (#58).
- */
-export function parseChartAction(value: unknown): ChartAction | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const o = value as Record<string, unknown>;
-  const keys = Object.keys(o).sort().join(',');
-  const at = o['at'];
-  if (typeof at !== 'string' || !SHA.test(at)) return null;
-  if (o['kind'] === 'chart') {
-    const fileId = o['fileId'];
-    return keys === 'at,fileId,kind' && typeof fileId === 'string' && FILE_ID.test(fileId)
-      ? { kind: 'chart', fileId: fileId as FileId, at } : null;
-  }
-  if (o['kind'] === 'baseline' || o['kind'] === 'baseline-undo') return keys === 'at,kind' ? { kind: o['kind'], at } : null;
-  return null;
-}
-
-/**
- * A `BeaconAction` (#79) with exactly the contract's keys, or null: a file id, the head the view
- * shows and a string note. The note's own rule (length, one plain line) is beaconTextProblem's.
- */
-export function parseBeaconAction(value: unknown): BeaconAction | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
-  const o = value as Record<string, unknown>;
-  if (Object.keys(o).sort().join(',') !== 'at,fileId,text') return null;
-  const { at, fileId, text } = o;
-  return typeof at === 'string' && SHA.test(at) && typeof fileId === 'string' && FILE_ID.test(fileId) && typeof text === 'string'
-    ? { fileId: fileId as FileId, at, text } : null;
-}
+/** A whole number from 0 to `max`. */
+export const smallInt = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;

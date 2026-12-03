@@ -45,3 +45,7 @@ JOURNAL.md
 
 # Agent and feature worktrees (each is its own checkout)
 .sandboxes/
+
+# Stryker mutation testing (stryker.config.mjs): its sandboxes and reports
+.stryker-tmp/
+reports/mutation/

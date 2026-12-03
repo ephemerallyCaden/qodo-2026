@@ -35,6 +35,8 @@ You look down at a small, softly lit solar system that loops on its own. Clouds 
 - **No outlines and no dithering.** Shapes are defined by colour bands, light and silhouette alone.
 - **Deterministic.** The same seed and time always give the same pixels. No `Math.random` in render code.
 - **Labels and UI** are drawn at native resolution **outside** the pixel pass, in a crisp bitmap pixel font (Planetarium-style tiny lowercase).
+- **Reading font (opt-in):** a reader can switch UI text to a reading font, OpenDyslexic or the system sans-serif. It's drawn crisp at the screen's native resolution, still outside the pixel pass and never into the low-resolution target. The default stays the bitmap font. Planet and scene labels on the label canvas stay bitmap for now (human, 2026-12-02, `docs/features/readable-fonts.md`).
+- **Wordmark:** the Commet wordmark and its comet emblem are the one piece of UI drawn on the scene's grid: one wordmark pixel is one internal pixel, at the current upscale. They aren't drawn at native resolution in the label font. They're code-drawn pixel shapes in palette colours, under one top-left key light, with the clouds' two flat bands and 1 px offset shadow (concept E, `mockups/logo-lab/` on `feature/logo-lab`; human, 2026-12-02, `docs/features/title-logo.md`). The 16 px comet is the favicon.
 
 ## 4. Colour
 
@@ -212,7 +214,7 @@ Files that usually change in the same commit (R9, #211; the human picked option 
 - **Focus follows the orbit:** clicking a planet, or `[` / `]`, locks the camera onto it. The camera glides in, then moves with the planet along its orbit without turning, so the planet stays centred at the angle and zoom the user chose while the star and the other planets turn past behind it. Escape, or any fly key, returns to free flight from wherever the camera is, and the planet orbits on out of the centre. Home returns to the start pose turned with the orbits, so it frames the system exactly as it first appeared, with every planet as far from the eye (the depth fade of §5 holds).
 - **Parallax order:** stars are static, then ring, surface, small moon and large moon, each moving faster.
 - **Seamless test:** the difference between the last frame and the first must be no more than a normal frame-to-frame difference, for every loop-locked layer. One loop on (frame 1440) is no longer frame 0 for planets, so render tests pin the frames they compare: they follow a planet with the camera, as focus does, or compare across one whole orbit (`test/render/orbits.spec.ts`).
-- **Reduced motion** freezes every layer, orbits included, on the frame where it was switched on (frame 0 when it is on from the start), and switching it off resumes from there, so switching it never moves a planet. Focus cuts instead of gliding.
+- **Reduced motion** freezes every layer, orbits included, on the frame where it was switched on (frame 0 when it is on from the start), and switching it off resumes from there, so switching it never moves a planet. Focus cuts instead of gliding. The accessibility settings add two more: **pause all animation** holds the clock (the camera still glides), and **no flashes** snaps fog fronts and pulses and debris sweeps (`View.noFlashes`), while the loop runs on (human, 2026-12-02, `docs/features/accessibility-settings.md` S8).
 
 ## 8. Astronauts (the crew)
 
@@ -270,7 +272,7 @@ Files that usually change in the same commit (R9, #211; the human picked option 
 | Motion | 48 s loop lock (surface 2 : clouds 3, #174); 72 s 3:4 alternative; planets orbit once per 12 min, off the loop, and focus follows them (#60, #174); reduced motion freezes |
 | Astronaut | Chibi SDF, 4:3 screen visor, ApprenticeHack V2 eyes, BLK 36 |
 | Code layer | Filter-style glyphs; planet artefacts adopted as a toggle |
-| Labels and UI | Bitmap pixel font at native resolution, outside the pixel pass |
+| Labels and UI | Bitmap pixel font at native resolution, outside the pixel pass; an opt-in reading font (OpenDyslexic or system sans-serif) for UI text, default bitmap (human, 2026-12-02) |
 | Constellations | Option B "signal" (#211): focus only; a dim 2 px rail with 1–3 beads by strength in the starfield's colours, only over empty space, 1 px clear of everything; 0.7 s draw-in, at once under reduced motion; edge arrows; the teal missing-pair flag, always visible (§6 "Constellations") |
 
 **Not designed yet:** per-agent drones (the base drone D-final is picked on `feature/drone-lab`), captain's log beacons, the suspicious-silence flag, many moons at a glance, warp transitions, and the label/UI layout.

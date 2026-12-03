@@ -121,6 +121,15 @@ describe('checkTakes', () => {
     expect(existsSync(done[0]!.dir)).toBe(true);
   });
 
+  it('an internal error removes the scratch dir, or keeps it with --keep, and says which (Qodo 2abd3347, #330)', () => {
+    const scratch = tempDir('commet-vp-checks-');
+    writeFileSync(join(scratch, 'unscanned.png'), 'a raw take nobody scanned');
+    expect(settleScratch(new Error('boom'), true, scratch)).toBe(true);
+    expect(existsSync(scratch)).toBe(true);
+    expect(settleScratch(new TypeError('x is not a function'), false, scratch)).toBe(false);
+    expect(existsSync(scratch)).toBe(false);
+  });
+
   it('clean takes that differ stop as takes-differ and keep the scratch dir; clean equal takes go on', async () => {
     const scratch = tempDir('commet-vp-checks-');
     const differ = await checkTakes({ done: [take(scratch, 'before-1', 'a'), take(scratch, 'before-2', 'a', true)], pairs, items: [], ctx });

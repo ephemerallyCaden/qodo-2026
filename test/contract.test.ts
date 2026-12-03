@@ -5,10 +5,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { canonicalJson } from '../src/core/canonical-json.js';
 import { fibonacciCell } from '../src/core/contract/layout.js';
-import { miniCrew, miniDrones, miniFog, miniLayout } from './fixtures/contract/mini.js';
+import { miniCrew, miniDebris, miniDrones, miniFog, miniLayout } from './fixtures/contract/mini.js';
 
 const DIR = join(import.meta.dirname, 'fixtures/contract');
-const twins = [['mini.layout.json', miniLayout], ['mini.fog.json', miniFog], ['mini.drones.json', miniDrones], ['mini.crew.json', miniCrew]] as const;
+const twins = [['mini.layout.json', miniLayout], ['mini.fog.json', miniFog], ['mini.drones.json', miniDrones], ['mini.crew.json', miniCrew], ['mini.debris.json', miniDebris]] as const;
 
 describe('Phase 2 contract fixtures', () => {
   for (const [name, value] of twins) {
@@ -44,6 +44,26 @@ describe('Phase 2 contract fixtures', () => {
     for (const c of [...miniFog.planets, miniFog.star]) expect(c.fogged + c.haze + c.clear).toBe(c.total);
     for (const level of ['fogged', 'haze', 'clear'] as const) {
       expect(miniFog.files.filter((f) => f.state === level).length, level).toBe(miniFog.star[level] + miniFog.planets.reduce((n, p) => n + p[level], 0));
+    }
+  });
+
+  it('fog mastery (#210) weighs every file once, in order, and the bodies add up', () => {
+    const m = miniFog.mastery;
+    expect(m.files.map((f) => f.fileId)).toEqual(miniFog.files.map((f) => f.fileId));
+    expect(m.planets.map((p) => p.dirId)).toEqual(miniFog.planets.map((p) => p.dirId));
+    for (const f of m.files) expect(f.weight).toBeGreaterThanOrEqual(1);
+    const weightOf = new Map(m.files.map((f) => [f.fileId, f.weight]));
+    const stateOf = new Map(miniFog.files.map((f) => [f.fileId, f.state]));
+    const total = (key: 'weight' | 'clearWeight') => m.star[key] + m.planets.reduce((n, p) => n + p[key], 0);
+    expect(total('weight')).toBe(m.files.reduce((n, f) => n + f.weight, 0));
+    expect(total('clearWeight')).toBe(m.files.filter((f) => stateOf.get(f.fileId) === 'clear').reduce((n, f) => n + f.weight, 0));
+    for (const b of [...m.planets, m.star]) {
+      expect(b.clearWeight).toBeLessThanOrEqual(b.weight);
+      for (const s of b.start) {
+        expect(s.weight).toBe(weightOf.get(s.fileId));
+        expect(s.state).toBe(stateOf.get(s.fileId));
+      }
+      expect(b.start.map((s) => s.weight)).toEqual([...b.start.map((s) => s.weight)].sort((x, y) => y - x));
     }
   });
 

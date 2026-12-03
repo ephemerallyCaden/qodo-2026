@@ -273,3 +273,25 @@ export function rasterise(plan: Plan, r: RasterInput): Uint8Array | null {
   for (const t of plan.ticks) drawShape(ov, W, H, TICK, t.x, t.y, { R: INK.flagRing });
   return ov;
 }
+
+/**
+ * #204: a call chain's lines while its mission runs, body to body in the order reached (`bodies`: planet
+ * indices, -1 the star), drawn like a constellation's rails: only over empty space, stopping short of bodies
+ * and labels. Consecutive steps on one body draw nothing between them. Pure, like planConstellation.
+ */
+export function planChain(i: { model: SystemModel; bodies: readonly number[]; frame: number; pose: OrbitPose; W: number; H: number }): PlannedLine[] {
+  const { model, bodies, frame, pose, W, H } = i;
+  const disc = (body: number) => discOf(pose, centreOf(model, body, frame), radiusOf(model, body), W, H);
+  const out: PlannedLine[] = [];
+  for (let k = 1; k < bodies.length; k++) {
+    const a = bodies[k - 1]!, b = bodies[k]!;
+    if (a === b) continue;
+    const from = disc(a);
+    const end = from && farEnd(pose, centreOf(model, a, frame), centreOf(model, b, frame), W, H);
+    const cut = from && end ? clipSegment(from, end, 0, 0, W, H) : null;
+    if (!from || !cut) continue;
+    const samples = resample(cut, 1);
+    out.push({ body: b, rank: k - 1, step: 1, strengthMilli: 1000, files: [], samples, span: span(samples, from, disc(b)) });
+  }
+  return out;
+}

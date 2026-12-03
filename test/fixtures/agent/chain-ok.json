@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "chain",
+  "promptVersion": "chain.1",
+  "inputSha256": "45b23c9c9e1ce451f0da8cc512b2de7b82879ff4f1eaed333a8b9b176ef96706",
+  "exitCode": 0,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "result": "",
+    "structured_output": {
+      "start": {
+        "path": "src/app.ts",
+        "symbol": "handle",
+        "why": "A request enters the app here.",
+        "startLine": 3,
+        "endLine": 5
+      },
+      "hops": [
+        {
+          "path": "src/router.ts",
+          "symbol": "route",
+          "why": "handle passes the request to route.",
+          "startLine": 2,
+          "endLine": 4
+        },
+        {
+          "path": "src/db.ts",
+          "symbol": "findUser",
+          "why": "route looks the user up with findUser.",
+          "startLine": 1,
+          "endLine": 3
+        }
+      ]
+    },
+    "total_cost_usd": 0.0123,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {}
+    },
+    "terminal_reason": "completed"
+  }
+}

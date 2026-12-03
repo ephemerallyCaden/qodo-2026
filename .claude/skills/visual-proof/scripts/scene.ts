@@ -5,6 +5,8 @@
 // the layout and the frame clock: no wall clock, no randomness, no reading of the page to decide what
 // to do beyond checking it reached the state it needs (else `fail`).
 import type { Page } from '@playwright/test';
+import type { CrewView } from '../../../../src/core/contract/crew.js';
+import type { DebrisView } from '../../../../src/core/contract/debris.js';
 import type { DroneDetailQuery, DroneDetailResult, DroneView } from '../../../../src/core/contract/drones.js';
 import type { LayoutV1 } from '../../../../src/core/contract/layout.js';
 import type { SystemModel } from '../../../../web/src/model/system.js';
@@ -13,8 +15,19 @@ import type { Box } from './frames.js';
 /** One commit of a scene's own repo: these files written (added or changed) at `at`. */
 export interface FixtureCommit { files: Readonly<Record<string, string>>; at: string }
 
-/** What every take of a run sees: the clone's layout and its files at the pinned commit. */
-export interface SceneData { layout: LayoutV1; files: readonly string[] }
+/**
+ * What the take's server serves that moves the view's Home (View.homePose): the crew aboard the ship and the
+ * debris round its planets, as its own readers answer them; null for one it doesn't serve (or can't read).
+ */
+export interface Served { crew: CrewView | null; debris: DebrisView | null }
+export const NOTHING_SERVED: Served = { crew: null, debris: null };
+
+/**
+ * What every take of a run sees: the clone's layout and its files at the pinned commit, and what its server serves
+ * (NOTHING_SERVED for a build without those routes). `served` is required: a drone pick without it would be made
+ * from another Home than the take's (Qodo efca26c0, #374).
+ */
+export interface SceneData { layout: LayoutV1; files: readonly string[]; served: Served }
 
 export interface SetupContext {
   /** Runs the base build's own CLI in the data clone (no shell); returns its stdout. Throws on a nonzero exit. */
@@ -95,6 +108,8 @@ export interface SceneContext {
   files: readonly string[];
   /** systemModel(layout), from this checkout's web/src: for working out where a body or drone is on screen. */
   model: SystemModel;
+  /** The crew and debris the take serves, for the view's Home (helpers homePose, bracketPose). */
+  served: Served;
   width: number;
   height: number;
   reducedMotion: boolean;

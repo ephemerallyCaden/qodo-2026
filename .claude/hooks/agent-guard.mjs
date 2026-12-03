@@ -4,7 +4,10 @@
 //   feature   a ban list against accidents, not against an agent set on getting round it: no `git push` or
 //             send-pack, no git alias, no moving or deleting a branch (update-ref, branch -f|-m|-d, fetch x:main, …),
 //             gh only from scout's read-only list, no npm publish however abbreviated, and no text handed on to
-//             git/gh/npm at run time (`git -c alias.…`, `bash -c 'git "$@"' _ push`, `xargs git`).
+//             git/gh/npm at run time (`git -c alias.…`, `bash -c 'git "$@"' _ push`, `xargs git`). Edit/Write never
+//             touch governance files (a checkout's AGENTS.md, CLAUDE.md, CONSTITUTION.md, JOURNAL.md, REVIEW.md,
+//             .pr_agent.toml, .mcp.json, any folder's CLAUDE.md or AGENTS.md, .claude/ but its skills' scenes and scripts,
+//             .github/, .git/; ~/.claude/ but projects/), by any path that resolves there (#328).
 //   readonly  (scout, bar-raiser) an allowlist: Bash runs only the programs, subcommands and options in READ;
 //             anything else, an abbreviated option too, is blocked. The one write is a shell redirect into a temp
 //             dir outside any checkout.
@@ -680,6 +683,41 @@ function checkFeature(src, ctx) {
   return null;
 }
 
+// ---- feature: file tools. Governance files are the lead's (feature-agent.md, #328); everything else is open.
+
+/** A checkout's own: its rule and config files at the root, and any folder's agent instructions (lower case). */
+const GOVERNANCE_ROOT = new Set(['agents.md', 'claude.md', 'claude.local.md', 'constitution.md', 'journal.md', 'review.md', '.pr_agent.toml', '.mcp.json']);
+const INSTRUCTIONS = new Set(['agents.md', 'claude.md', 'claude.local.md']);
+const GOVERNANCE_DIRS = new Set(['.claude', '.github', '.git']);
+/** Code under .claude/skills that feature agents keep (visual-proof's scenes and scripts), reviewed like any code. */
+const SKILL_CODE = /^\.claude\/skills\/[^/]+\/(scenes|scripts)\//;
+
+/** The governance file `abs` (a real path) is, as its checkout or ~/.claude names it, or null. Case-blind, as macOS is. */
+function governance(abs) {
+  // Case-blind here too: realpath keeps the case it was given, so `~/.CLAUDE/x` is ~/.claude/x on macOS (Qodo e37f8c68).
+  const lower = abs.toLowerCase();
+  for (const dir of [join(homedir(), '.claude'), process.env.CLAUDE_CONFIG_DIR].filter(Boolean).map((d) => real(resolve(d))?.toLowerCase())) {
+    // Claude Code's own session data and memory under projects/ stay open.
+    if (dir && within(lower, dir) && !within(lower, join(dir, 'projects'))) return `~/.claude${abs.slice(dir.length)}`;
+  }
+  const repo = repoRoot(abs);
+  if (repo === null || abs === repo) return null;
+  const rel = abs.slice(repo.length + 1);
+  const parts = rel.toLowerCase().split(sep);
+  if (parts.length === 1 && GOVERNANCE_ROOT.has(parts[0])) return rel;
+  if (INSTRUCTIONS.has(parts.at(-1))) return rel;
+  if (GOVERNANCE_DIRS.has(parts[0]) && !SKILL_CODE.test(parts.join('/'))) return rel;
+  return null;
+}
+
+function featureFile(path, ctx) {
+  const abs = pathOf(path, ctx);
+  if (abs === null) return `the guard can't place ${show(path)}, so the call is blocked.`;
+  const g = governance(abs);
+  return g === null ? null : `feature-agent never edits governance files (${g}): AGENTS.md, CLAUDE.md, CONSTITUTION.md, JOURNAL.md, REVIEW.md, `
+    + '.pr_agent.toml, .claude/, .github/, .git/ and ~/.claude/ are the team lead\'s. Say in your report what is now inaccurate (AGENTS.md).';
+}
+
 // ---- The tool call.
 
 const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -691,9 +729,10 @@ function check(role, call) {
     if (typeof input.command !== 'string') return 'the Bash call has no command.';
     return role === 'feature' ? checkFeature(input.command, { role, cwd, depth: 0 }) : checkAllowed(input.command, { role, cwd });
   }
-  if (role === 'debugger' && FILE_TOOLS.has(call.tool_name)) {
+  if ((role === 'debugger' || role === 'feature') && FILE_TOOLS.has(call.tool_name)) {
     const path = input.file_path ?? input.notebook_path;
     if (typeof path !== 'string') return 'the call has no file path.';
+    if (role === 'feature') return featureFile(path, { role, cwd, relOk: true });
     return writeOk(path, { role, cwd, relOk: true }) ? null : writeMsg(role, path);
   }
   return null;

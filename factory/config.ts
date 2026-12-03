@@ -1,4 +1,5 @@
-import { lstatSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 export const LABELS = {
@@ -45,7 +46,20 @@ export interface Config {
   fixMaxTurns: number;
   maxBudgetUsd: number;
   fixMaxBudgetUsd: number;
-  timeouts: { gh: number; git: number; npmCi: number; check: number; agent: number; fix: number; qodo: number; judge: number };
+  timeouts: { gh: number; git: number; agent: number; fix: number; qodo: number; judge: number };
+  /**
+   * Hard timers on the runner's own checks (`npmCi` also covers `npm rebuild`). One that runs out
+   * kills the check's process group and stops the run: "check timed out: <name>".
+   */
+  checkTimeouts: CheckTimeouts;
+  /** Open PRs into `base` at which a tick claims nothing and logs `idle: wip`; 0 is off. */
+  wipLimit: number;
+  /** An `agent-working` ticket whose run's heartbeat is older than this is an orphaned run, even with its PID alive. */
+  heartbeatStaleMs: number;
+  /** The pre-build Codebase Wisdom check (factory/wisdom.ts): its read cap (0 is off), time and judge budgets. */
+  wisdom: { maxReads: number; budgetMs: number; budgetUsd: number };
+  /** How long a run waits for Qodo to answer a dispute (factory/dispute.ts) before it logs "no reply". */
+  disputeWaitMs: number;
   /** Local `qodo review --json` exports the findings sweep reads (repeat-findings R1). */
   evidenceDir: string;
   /** LLM calls (judge and draft) one sweep may make (repeat-findings R10); `sweep --max-calls` sets it. */
@@ -59,12 +73,22 @@ export interface Config {
   prListLimit: number;
   /** A settled closed PR is still read again after this long. */
   prRereadMs: number;
+  /** No new `rule-proposal` issue while this many are open: a repeat comments on its match or waits in the ledger. */
+  proposalCap: number;
+  /** A mistake matching a closed proposal is proposed again only after this many findings arrive after the close. */
+  reproposeAfter: number;
+  /** A finding's weight in a proposal's score halves every this many days. */
+  scoreHalfLifeDays: number;
   dryRun: boolean;
   /** Dry-run preview of one issue as if the owner had just labelled it. */
   previewIssue: number | null;
 }
 
 const MIN = 60_000;
+
+/** The runner's own checks, each with its own timer. */
+export const TIMED_CHECKS = ['npmCi', 'build', 'typecheck', 'lint', 'test'] as const;
+export type CheckTimeouts = Record<(typeof TIMED_CHECKS)[number], number>;
 
 export function defaults(home: string, repoDir: string, commonDir: string, slug: string): Config {
   return {
@@ -73,25 +97,63 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
     localConfig: false, credentials: null, denyReads: [],
     maxFixRounds: 2, pollMs: MIN, reviewTimeoutMs: 30 * MIN, settleMs: 3 * MIN,
     maxTurns: 120, fixMaxTurns: 80, maxBudgetUsd: 15, fixMaxBudgetUsd: 8,
-    timeouts: { gh: MIN, git: 2 * MIN, npmCi: 10 * MIN, check: 15 * MIN, agent: 90 * MIN, fix: 30 * MIN, qodo: 2 * MIN, judge: 5 * MIN },
+    timeouts: { gh: MIN, git: 2 * MIN, agent: 90 * MIN, fix: 30 * MIN, qodo: 2 * MIN, judge: 5 * MIN },
+    checkTimeouts: { npmCi: 10 * MIN, build: 10 * MIN, typecheck: 10 * MIN, lint: 10 * MIN, test: 20 * MIN }, wipLimit: 0,
+    heartbeatStaleMs: 30 * MIN, wisdom: { maxReads: 20, budgetMs: 8 * MIN, budgetUsd: 1 }, disputeWaitMs: 10 * MIN,
     evidenceDir: join(repoDir, '.archive/docs/hackathon/evidence'),
     sweepMaxCalls: 4, judgeBatch: 20, judgeBudgetUsd: 1, sweepBudgetMs: 20 * MIN, prListLimit: 1000, prRereadMs: 24 * 60 * MIN,
+    proposalCap: 10, reproposeAfter: 3, scoreHalfLifeDays: 14,
     dryRun: false, previewIssue: null,
   };
 }
 
 /**
+ * Temp roots shared by every user and the same on every machine (Linux's TMPDIR), as given and as this
+ * machine resolves them (macOS: `/private/tmp`, `/private/var/tmp`, Qodo 084e90c9): they name no one.
+ */
+export const SHARED_TEMP_DIRS: readonly string[] = [...new Set(['/tmp', '/var/tmp'].flatMap((d) => {
+  try {
+    return [d, realpathSync(d)];
+  } catch {
+    return [d];
+  }
+}))];
+
+/**
+ * The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox
+ * self-test works; only as given when it can't be resolved (a deleted TMPDIR, Qodo 44010008). A shared
+ * root is left as it is, so `/tmp/commet-fullsuite.lock` reads the same on Linux as on macOS.
+ */
+function tempDirs(): string[] {
+  const dir = tmpdir();
+  let dirs = [dir];
+  try {
+    dirs = [...new Set([dir, realpathSync(dir)])];
+  } catch {
+    // Kept as given.
+  }
+  return dirs.filter((d) => !SHARED_TEMP_DIRS.includes(d));
+}
+
+/**
  * Machine paths that logs, CLI output and GitHub posts show as `.` and `~` instead, plus the agent
- * CLI's dir as `<agent-cli-dir>` when the local config puts it outside both (Qodo PR #235 87229e71).
+ * CLI's dir as `<agent-cli-dir>` when the local config puts it outside both (Qodo PR #235 87229e71),
+ * and a per-user OS temp dir as `<tmp>` (the sandbox self-test's scratch dirs, #121).
  */
 export function machinePaths(c: Config): [string, string][] {
   const paths: [string, string][] = [[c.repoDir, '.'], [c.home, '~']];
+  const inside = (dir: string) => paths.some(([p]) => dir === p || dir.startsWith(`${p}/`));
   const cliDir = dirname(c.claude);
-  if (!paths.some(([p]) => cliDir === p || cliDir.startsWith(`${p}/`))) paths.push([cliDir, '<agent-cli-dir>']);
+  if (!inside(cliDir)) paths.push([cliDir, '<agent-cli-dir>']);
+  for (const dir of tempDirs()) if (!inside(dir)) paths.push([dir, '<tmp>']);
   return paths;
 }
 
 export const ticksFile = (c: Config) => join(c.stateDir, 'ticks.jsonl');
+
+/** GitHub logins are case-insensitive: `ephemerallycaden` is `ephemerallyCaden` (#322). Empty or missing is nobody. */
+export const sameLogin = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
 /** The findings sweep's ledger and log (repeat-findings R2), beside the runner's other state. */
 export const findingsDir = (c: Config) => join(c.stateDir, 'findings');
@@ -139,12 +201,16 @@ export interface LocalConfig {
   credentials?: CredentialCheck;
   /** Absolute paths both sandboxes deny, each with everything under it. */
   denyReads?: string[];
+  /** Overrides for the checks' timers, in minutes, by check (`TIMED_CHECKS`). */
+  checkTimeoutMinutes?: Partial<CheckTimeouts>;
+  /** Overrides `Config.wipLimit`. */
+  wipLimit?: number;
 }
 
 /** Beside the runner's other state, which neither sandbox can write, and outside every work tree. */
 export const localConfigFile = (c: Config) => join(c.stateDir, 'local.json');
 
-const LOCAL_KEYS = ['agentCli', 'credentials', 'denyReads'];
+const LOCAL_KEYS = ['agentCli', 'credentials', 'denyReads', 'checkTimeoutMinutes', 'wipLimit'];
 const CHECK_KEYS = ['cookieJar', 'domain', 'cookie', 'minHours'];
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -199,6 +265,29 @@ export function parseLocalConfig(text: string): LocalConfig | string {
     if (!Array.isArray(list) || !list.every(isAbsPath)) return '"denyReads" must be a list of absolute, normalised paths';
     out.denyReads = [...list];
   }
+  if ('checkTimeoutMinutes' in v) {
+    const t = parseCheckTimeouts(v['checkTimeoutMinutes']);
+    if (typeof t === 'string') return t;
+    out.checkTimeoutMinutes = t;
+  }
+  if ('wipLimit' in v) {
+    const n = v['wipLimit'];
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) return '"wipLimit" must be a whole number of open PRs, 0 for off';
+    out.wipLimit = n;
+  }
+  return out;
+}
+
+/** Each a number of minutes above 0 and at most 120, for a known check. */
+function parseCheckTimeouts(v: unknown): Partial<CheckTimeouts> | string {
+  if (!isRecord(v)) return '"checkTimeoutMinutes" must be an object';
+  const extra = unknownKeys(v, [...TIMED_CHECKS]);
+  if (extra) return `"checkTimeoutMinutes" ${extra}`;
+  const out: Partial<CheckTimeouts> = {};
+  for (const [k, m] of Object.entries(v)) {
+    if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0 || m > 120) return `"checkTimeoutMinutes.${k}" must be a number of minutes, above 0 and at most 120`;
+    out[k as keyof CheckTimeouts] = m;
+  }
   return out;
 }
 
@@ -216,7 +305,12 @@ export function readLocalConfig(file: string): LocalConfig | null | string {
 }
 
 export function withLocalConfig(c: Config, l: LocalConfig): Config {
-  return { ...c, localConfig: true, claude: l.agentCli ?? c.claude, credentials: l.credentials ?? null, denyReads: l.denyReads ?? [] };
+  const checkTimeouts = { ...c.checkTimeouts };
+  for (const [k, m] of Object.entries(l.checkTimeoutMinutes ?? {})) checkTimeouts[k as keyof CheckTimeouts] = m * MIN;
+  return {
+    ...c, localConfig: true, claude: l.agentCli ?? c.claude, credentials: l.credentials ?? null, denyReads: l.denyReads ?? [], checkTimeouts,
+    wipLimit: l.wipLimit ?? c.wipLimit,
+  };
 }
 
 /** What both sandboxes deny on top of the generic list: the local denies and the checked cookie jar. */

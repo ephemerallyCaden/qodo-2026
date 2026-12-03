@@ -9,11 +9,11 @@
 import type { FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import { ViewError, type DataClient } from '../data/client.js';
-import { textCanvas } from '../labels/overlay.js';
 import { fogLine } from '../model/describe.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { byId } from '../ui/dom.js';
-import { buildTree, openText, parentPath, rowLabel, rowTag, treeFog, visibleRows, type Place, type Row, type TreeDir, type TreeFog, type TreeMore, type TreeSource } from './model.js';
+import { onFontChange, uiText } from '../ui/font-pref.js';
+import { buildTree, openText, parentPath, rowLabel, rowTag, treeFog, visibleRows, type Place, type Row, type TreeDir, type TreeFile, type TreeFog, type TreeMore, type TreeSource } from './model.js';
 
 export interface TreeHost {
   client: Pick<DataClient, 'files'>;
@@ -23,6 +23,10 @@ export interface TreeHost {
   announce(text: string): void;
   /** Hands keyboard focus back to the 3D view. */
   release(): void;
+  /** #212: opens the connections panel on a file (the button above the rows, or C on a file row). */
+  connections?(file: TreeFile): void;
+  /** #204: a file opened while something wants one picked (a call chain's hop): true when it took it, so the map isn't moved. */
+  pick?(file: TreeFile): boolean;
 }
 
 const say = (e: unknown) => (e instanceof ViewError ? e.title : 'something went wrong');
@@ -39,6 +43,8 @@ export class TreePanel {
   private readonly toggle = byId<HTMLButtonElement>('tree-toggle');
   private readonly toggleName = el('span', 'directory view', 'sr');
   private readonly closeButton = el('button', 'close');
+  /** #212: the connections of the active file row; disabled on a folder. */
+  private readonly connectionsButton = el('button', 'connections');
   private readonly note = el('p', '', 'note');
   private readonly list = el('div', undefined, 'rows');
   private layout: LayoutV1 | null = null;
@@ -58,6 +64,9 @@ export class TreePanel {
   private gen = 0;
   /** Opened before its rows existed: the keyboard moves into them when they arrive. */
   private enterRows = false;
+  /** The label scale the toggle was last drawn at, to draw it again in a new font. */
+  private px = 2;
+  private dpr = 1;
 
   constructor(private readonly host: TreeHost) {
     this.toggle.type = 'button';
@@ -68,7 +77,13 @@ export class TreePanel {
     this.closeButton.type = 'button';
     this.closeButton.addEventListener('click', () => this.close(true));
     const top = el('div', undefined, 'top');
-    top.append(el('h2', 'files'), this.closeButton);
+    top.append(el('h2', 'files'));
+    if (host.connections) {
+      this.connectionsButton.type = 'button';
+      this.connectionsButton.addEventListener('click', () => this.showConnections());
+      top.append(this.connectionsButton);
+    }
+    top.append(this.closeButton);
     this.list.setAttribute('role', 'tree');
     this.list.setAttribute('aria-label', 'folders and files, with their fog');
     this.list.addEventListener('keydown', (e) => this.key(e));
@@ -78,14 +93,20 @@ export class TreePanel {
       this.close(true);
     });
     this.root.replaceChildren(top, this.note, this.list);
+    onFontChange(() => this.scale(this.px, this.dpr));
   }
+
+  /** #212: called each time the tree opens, however it was opened (the toggle, or a panel handing back), so what shares its corner can close. */
+  onOpen?: () => void;
 
   get isOpen(): boolean { return !this.root.hidden; }
 
-  /** The toggle's bitmap text at the label scale (device px per font px), as the HUD's. */
+  /** The toggle's bitmap text (or reading font, font-pref.ts) at the label scale (device px per font px), as the HUD's. */
   scale(px: number, dpr: number): void {
-    const art = textCanvas('files', px, dpr, UI_COLOURS.ink);
-    art.className = 'bitmap';
+    this.px = px;
+    this.dpr = dpr;
+    const art = uiText('files', px, dpr, UI_COLOURS.ink);
+    art.classList.add('bitmap');
     this.toggle.replaceChildren(art, this.toggleName);
   }
 
@@ -106,6 +127,7 @@ export class TreePanel {
   }
 
   open(): void {
+    this.onOpen?.();
     this.root.hidden = false;
     this.toggle.setAttribute('aria-expanded', 'true');
     this.render();
@@ -189,6 +211,7 @@ export class TreePanel {
     this.rows = t ? visibleRows(t, this.expanded, this.shown) : [];
     const active = this.activeIndex();
     this.activePath = this.rows[active]?.node.path ?? this.activePath;
+    this.syncConnections();
     this.rowEls = fog ? this.rows.map((r, i) => this.rowEl(r, i, i === active, fog)) : [];
     this.list.replaceChildren(...this.rowEls);
     if (this.rows.length === 0 && t) this.list.append(el('p', 'no files', 'note'));
@@ -226,6 +249,24 @@ export class TreePanel {
     return row;
   }
 
+  /** The active row's file, or null on a folder or "more" row. */
+  private activeFile(): TreeFile | null {
+    const n = this.rows[this.activeIndex()]?.node;
+    return n?.kind === 'file' ? n : null;
+  }
+
+  /** #212: the connections button names the active file, and is off on a folder. */
+  private syncConnections(): void {
+    const f = this.activeFile();
+    this.connectionsButton.disabled = f === null;
+    this.connectionsButton.setAttribute('aria-label', f ? `Connections of ${f.path}: what it imports, what imports it and what changes with it (C)` : 'Connections: choose a file first');
+  }
+
+  private showConnections(): void {
+    const f = this.activeFile();
+    if (f && this.host.connections) this.host.connections(f);
+  }
+
   /** Moves the keyboard's row to `i` (roving tabindex); `focus` also moves the page's focus there. */
   private moveTo(i: number, focus: boolean): void {
     const next = this.rowEls[i], r = this.rows[i];
@@ -233,6 +274,7 @@ export class TreePanel {
     const prev = this.rowEls[this.activeIndex()];
     if (prev && prev !== next) { prev.tabIndex = -1; prev.removeAttribute('aria-selected'); }
     this.activePath = r.node.path;
+    this.syncConnections();
     next.tabIndex = 0;
     next.setAttribute('aria-selected', 'true');
     if (focus) next.focus(); // instant scroll into view: nothing glides, under reduced motion or not
@@ -251,6 +293,7 @@ export class TreePanel {
     this.moveTo(i, false);
     const n = r.node;
     if (n.kind === 'more') { this.showMore(n); return; }
+    if (n.kind === 'file' && this.host.pick?.(n)) return;
     const said = openText(n, this.rowFog(t), layout);
     if (n.kind === 'dir' && !this.expanded.has(n.path)) this.setExpanded(n.path, true);
     this.host.open(n.place, said);
@@ -283,6 +326,10 @@ export class TreePanel {
         else if (r.parent >= 0) this.moveTo(r.parent, true);
         break;
       case 'Enter': this.openRow(i); break;
+      case 'c': case 'C':
+        if (n.kind !== 'file' || !this.host.connections) return;
+        this.host.connections(n);
+        break;
       default: return;
     }
     e.preventDefault();

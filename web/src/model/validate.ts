@@ -4,6 +4,8 @@
 import type { ChartResult, DiffResult, UnseenResult } from '../../../src/core/contract/api.js';
 import { FOG_LEVELS, type FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
+import { MASTERY } from '../../../src/core/mastery.js';
+import { isSha } from '../../../src/core/sha.js';
 import type { TreeSource } from '../tree/model.js';
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -51,6 +53,13 @@ class Checker {
   }
   nullableStr(v: unknown, at: string): void {
     if (v !== null) this.str(v, at);
+  }
+  /** #270: a full commit id, by the one check the server and the state readers use (src/core/sha.ts). */
+  sha(v: unknown, at: string): void {
+    if (!isSha(v)) this.fail(at, 'must be a full commit id (40 or 64 lowercase hex digits)');
+  }
+  nullableSha(v: unknown, at: string): void {
+    if (v !== null) this.sha(v, at);
   }
   /** FogCounts: total and a count per level (#201), the levels adding up to total. */
   counts(o: Obj, at: string): void {
@@ -144,7 +153,7 @@ export function checkLayout(v: unknown): Checked<LayoutV1> {
   const source = c.obj(l['source'], 'layout.source');
   if (source) {
     c.str(source['repoId'], 'layout.source.repoId');
-    c.str(source['head'], 'layout.source.head');
+    c.sha(source['head'], 'layout.source.head');
     // Content roots (#71): accepted and checked, not drawn differently yet.
     c.arr(source['roots'], 'layout.source.roots').forEach((r, i) => c.str(r, `layout.source.roots[${i}]`));
   }
@@ -184,8 +193,8 @@ export function checkFog(v: unknown): Checked<FogView> {
     c.fail('fog.schemaVersion', `must be "fog.2" (got ${JSON.stringify(f['schemaVersion'])})`);
     return c.result(v);
   }
-  c.str(f['head'], 'fog.head');
-  c.nullableStr(f['baseline'], 'fog.baseline');
+  c.sha(f['head'], 'fog.head');
+  c.nullableSha(f['baseline'], 'fog.baseline');
   if (typeof f['charted'] !== 'boolean') c.fail('fog.charted', 'must be a boolean');
   c.arr(f['files'], 'fog.files').forEach((x, i) => {
     const at = `fog.files[${i}]`;
@@ -194,7 +203,7 @@ export function checkFog(v: unknown): Checked<FogView> {
     c.str(o['fileId'], `${at}.fileId`, 'f_');
     c.oneOf(o['state'], `${at}.state`, FOG_STATES);
     c.arr(o['reasons'], `${at}.reasons`).forEach((r, k) => c.oneOf(r, `${at}.reasons[${k}]`, FOG_REASONS));
-    c.nullableStr(o['since'], `${at}.since`);
+    c.nullableSha(o['since'], `${at}.since`);
   });
   c.arr(f['planets'], 'fog.planets').forEach((x, i) => {
     const o = c.obj(x, `fog.planets[${i}]`);
@@ -204,7 +213,80 @@ export function checkFog(v: unknown): Checked<FogView> {
   });
   const star = c.obj(f['star'], 'fog.star');
   if (star) c.counts(star, 'fog.star');
+  mastery(c, f);
   return c.result(v);
+}
+
+/** #210: a body's mastery by weight: its weights, the clear files' share at most the whole, and its "start here" files. */
+function bodyMastery(c: Checker, v: unknown, at: string): void {
+  const o = c.obj(v, at);
+  if (!o) return;
+  c.int(o['weight'], `${at}.weight`);
+  c.int(o['clearWeight'], `${at}.clearWeight`);
+  if (typeof o['weight'] === 'number' && typeof o['clearWeight'] === 'number' && o['clearWeight'] > o['weight']) c.fail(`${at}.clearWeight`, 'must not exceed weight');
+  const start = c.arr(o['start'], `${at}.start`);
+  if (start.length > MASTERY.start) c.fail(`${at}.start`, `must hold at most ${MASTERY.start} files`);
+  start.forEach((x, i) => {
+    const s = c.obj(x, `${at}.start[${i}]`);
+    if (!s) return;
+    c.str(s['fileId'], `${at}.start[${i}].fileId`, 'f_');
+    c.str(s['path'], `${at}.start[${i}].path`);
+    c.oneOf(s['state'], `${at}.start[${i}].state`, ['fogged', 'haze']);
+    c.int(s['weight'], `${at}.start[${i}].weight`, 1);
+  });
+}
+
+/** #210: the fog's mastery block: one weight per file of `files` and one body per planet of `planets`, each in the same order, and the star's. */
+function mastery(c: Checker, f: Obj): void {
+  const m = c.obj(f['mastery'], 'fog.mastery');
+  if (!m) return;
+  const files = Array.isArray(f['files']) ? f['files'] : [];
+  const weights = c.arr(m['files'], 'fog.mastery.files');
+  if (weights.length !== files.length) c.fail('fog.mastery.files', 'must hold one weight per file of fog.files');
+  weights.forEach((x, i) => {
+    const o = c.obj(x, `fog.mastery.files[${i}]`);
+    if (!o) return;
+    if (o['fileId'] !== (isObj(files[i]) ? files[i]['fileId'] : undefined)) c.fail(`fog.mastery.files[${i}].fileId`, 'must be fog.files\' file at the same place');
+    c.int(o['weight'], `fog.mastery.files[${i}].weight`, 1);
+  });
+  const planets = Array.isArray(f['planets']) ? f['planets'] : [];
+  const bodies = c.arr(m['planets'], 'fog.mastery.planets');
+  if (bodies.length !== planets.length) c.fail('fog.mastery.planets', 'must hold one entry per planet of fog.planets');
+  bodies.forEach((x, i) => {
+    const at = `fog.mastery.planets[${i}]`;
+    if (isObj(x) && x['dirId'] !== (isObj(planets[i]) ? planets[i]['dirId'] : undefined)) c.fail(`${at}.dirId`, 'must be fog.planets\' planet at the same place');
+    bodyMastery(c, x, at);
+  });
+  bodyMastery(c, m['star'], 'fog.mastery.star');
+  if (c.errors.length === 0) reconcile(c, f as unknown as FogView);
+}
+
+/**
+ * #210 (Qodo 448eb51f): a well-formed mastery block that disagrees with the fog's own files is refused too.
+ * The bodies' weights add up to the files' weights and their clear weights to the clear files', each body
+ * weighs at least 1 per file and per clear file it counts, and every start file is one of `fog.files` not yet
+ * clear, at that file's own level and weight, listed once, heaviest first. (Which body a file is on needs the
+ * server's map, so that isn't checked here.)
+ */
+function reconcile(c: Checker, fog: FogView): void {
+  const m = fog.mastery;
+  const file = new Map(fog.files.map((x, i) => [x.fileId as string, { state: x.state, weight: m.files[i]!.weight }]));
+  let weight = 0, clear = 0;
+  m.files.forEach((x, i) => { weight += x.weight; if (fog.files[i]!.state === 'clear') clear += x.weight; });
+  const bodies = [...m.planets.map((b, i) => ({ b, counts: fog.planets[i]!, at: `fog.mastery.planets[${i}]` })), { b: m.star, counts: fog.star, at: 'fog.mastery.star' }];
+  if (bodies.reduce((n, x) => n + x.b.weight, 0) !== weight) c.fail('fog.mastery', 'the bodies\' weights must add up to the files\' weights');
+  if (bodies.reduce((n, x) => n + x.b.clearWeight, 0) !== clear) c.fail('fog.mastery', 'the bodies\' clear weights must add up to the clear files\' weights');
+  for (const { b, counts, at } of bodies) {
+    if (b.weight < counts.total || b.clearWeight < counts.clear) c.fail(at, 'must weigh at least 1 per file and per clear file');
+    const seen = new Set<string>();
+    b.start.forEach((s, k) => {
+      const x = file.get(s.fileId);
+      if (!x || x.state === 'clear' || x.state !== s.state || x.weight !== s.weight) c.fail(`${at}.start[${k}]`, 'must be a file of fog.files not yet clear, at its level and weight');
+      else if (seen.has(s.fileId)) c.fail(`${at}.start[${k}]`, 'must not repeat a file');
+      seen.add(s.fileId);
+    });
+    if (b.start.some((s, k) => k > 0 && s.weight > b.start[k - 1]!.weight)) c.fail(`${at}.start`, 'must be heaviest first');
+  }
 }
 
 // ---- #75: the unseen list, the diff and chart write results ----
@@ -212,10 +294,11 @@ export function checkFog(v: unknown): Checked<FogView> {
 const DIFF_STATUSES = ['modified', 'added', 'deleted', 'renamed', 'mode'];
 const LINE_MARKS = [' ', '+', '-', '\\'];
 
-/** A refusal the view acts on: `unknown-head` (409, with the current head) or a fixed error (400/404). */
+/** A refusal the view acts on: `unknown-head` (409, with the current head) or a fixed error (400/404). It says `ok: false` (Qodo 92f5f157). */
 function refusal(c: Checker, o: Obj, at: string): void {
+  if (o['ok'] !== false) c.fail(`${at}.ok`, 'must be true or false');
   c.str(o['error'], `${at}.error`);
-  if (o['head'] !== undefined) c.str(o['head'], `${at}.head`);
+  if (o['head'] !== undefined) c.sha(o['head'], `${at}.head`);
 }
 
 export function checkUnseen(v: unknown): Checked<UnseenResult> {
@@ -223,7 +306,7 @@ export function checkUnseen(v: unknown): Checked<UnseenResult> {
   const o = c.obj(v, 'unseen');
   if (!o) return c.result(v);
   if (o['ok'] !== true) { refusal(c, o, 'unseen'); return c.result(v); }
-  c.str(o['at'], 'unseen.at');
+  c.sha(o['at'], 'unseen.at');
   c.nullableStr(o['home'], 'unseen.home');
   c.arr(o['files'], 'unseen.files').forEach((x, i) => {
     const at = `unseen.files[${i}]`;
@@ -231,7 +314,7 @@ export function checkUnseen(v: unknown): Checked<UnseenResult> {
     if (!f) return;
     c.str(f['fileId'], `${at}.fileId`, 'f_');
     c.str(f['path'], `${at}.path`);
-    c.str(f['since'], `${at}.since`);
+    c.sha(f['since'], `${at}.since`);
     c.arr(f['reasons'], `${at}.reasons`).forEach((r, k) => c.oneOf(r, `${at}.reasons[${k}]`, FOG_REASONS));
   });
   return c.result(v);
@@ -243,9 +326,9 @@ export function checkDiff(v: unknown): Checked<DiffResult> {
   if (!o) return c.result(v);
   if (o['ok'] !== true) { refusal(c, o, 'diff'); return c.result(v); }
   c.str(o['fileId'], 'diff.fileId', 'f_');
-  c.str(o['at'], 'diff.at');
-  c.nullableStr(o['since'], 'diff.since');
-  c.nullableStr(o['base'], 'diff.base');
+  c.sha(o['at'], 'diff.at');
+  c.nullableSha(o['since'], 'diff.since');
+  c.nullableSha(o['base'], 'diff.base');
   if (typeof o['truncated'] !== 'boolean') c.fail('diff.truncated', 'must be a boolean');
   c.int(o['shownLines'], 'diff.shownLines');
   c.arr(o['sections'], 'diff.sections').forEach((x, i) => {
@@ -301,7 +384,7 @@ export function checkTreeSource(v: unknown): Checked<TreeSource> {
     return c.result(v);
   }
   const repo = c.obj(s['repo'], 'snapshot.repo');
-  c.str(repo?.['head'], 'snapshot.repo.head');
+  c.sha(repo?.['head'], 'snapshot.repo.head');
   const entries = <P extends string>(key: 'dirs' | 'files', prefix: P): { id: `${P}${string}`; path: string }[] => {
     const ids = new Set<unknown>(), paths = new Set<unknown>();
     return c.arr(s[key], `snapshot.${key}`).flatMap((x, i) => {

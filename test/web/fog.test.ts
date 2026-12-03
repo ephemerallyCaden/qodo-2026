@@ -221,8 +221,34 @@ describe('the planet-clear pulse (F5\'s landing moment)', () => {
 
   it('waits for a moon\'s clear too, and starts from the last surface parcel', () => {
     const withMoon = new Map(events).set('f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 20 });
-    expect(planetPulse(plan, withMoon, ['f_moon'], 0, 49)).toBeNull();
-    expect(planetPulse(plan, withMoon, ['f_moon'], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
+    expect(planetPulse(plan, withMoon, [{ fileId: 'f_moon', testOf: f0! }], 0, 49)).toBeNull();
+    expect(planetPulse(plan, withMoon, [{ fileId: 'f_moon', testOf: f0! }], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
+  });
+
+  it('#388: a moon charted last, with no surface front left, starts it from the parcel of the file it tests (Qodo 9ae69435)', () => {
+    const moonOnly = new Map<string, FogEvent>([['f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 20 }]]);
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f0! }], 0, 49)).toBeNull(); // its front still running
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f0! }], 0, 50)).toEqual({ cell: plan.territory.anchor[0], progress: 0 });
+    // a moon whose file isn't on this surface (an overflow file): the planet's first parcel, never no pulse
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: 'f_elsewhere' }], 0, 50)).toEqual({ cell: plan.territory.anchor[0], progress: 0 });
+    expect(planetPulse(plan, moonOnly, [{ fileId: 'f_moon', testOf: f1! }], 0, 50)).toEqual({ cell: plan.territory.anchor[1], progress: 0 });
+  });
+
+  it('#428 Qodo 79faed59: deciding the pulse is linear in the planet\'s files, with no search per file per frame', () => {
+    // A cleared planet asks every frame while any front runs anywhere; searching the file list for each of its
+    // files made that quadratic. The plan's list counts its searches.
+    class Counted extends Array<string> { searches = 0; override indexOf(x: string, from?: number): number { this.searches++; return super.indexOf(x, from); } }
+    const n = 2000;
+    const big = surfacePlan({ cells: 4096, settlements: Array.from({ length: n }, (_, i) => ({ fileId: `f_${i.toString(16).padStart(12, '0')}`, cell: i })) });
+    const ids = new Counted(...big.fileIds);
+    const counted = { ...big, fileIds: ids };
+    const moons = [{ fileId: 'f_moon', testOf: big.fileIds[7]! }];
+    expect(planetPulse(counted, new Map(), moons, 0, 100), 'no front on this planet: no pulse').toBeNull();
+    const last = new Map<string, FogEvent>([[big.fileIds[n - 1]!, { fileId: big.fileIds[n - 1]!, kind: 'clear', from: 2, start: 0 }]]);
+    expect(planetPulse(counted, last, moons, 0, 30)).toEqual({ cell: big.territory.anchor[n - 1], progress: 0 });
+    const moonOnly = new Map<string, FogEvent>([['f_moon', { fileId: 'f_moon', kind: 'clear', from: 2, start: 0 }]]);
+    expect(planetPulse(counted, moonOnly, moons, 0, 30)).toEqual({ cell: big.territory.anchor[7], progress: 0 });
+    expect(ids.searches, 'at most one search per moon with a front, never one per surface file').toBeLessThanOrEqual(1);
   });
 
   it('#201: a quiz clearing a hazed file is not a chart of a fogged one, so it runs no pulse', () => {
@@ -233,10 +259,10 @@ describe('the planet-clear pulse (F5\'s landing moment)', () => {
 
 describe('fog counts in words (F2, exact)', () => {
   it('reads each planet\'s and the whole repo\'s counts by level from the view, and nothing without one', () => {
-    expect(planetTally(miniFog, 'd_00000000000c')).toEqual({ fogged: 1, haze: 0, clear: 24, total: 25 });
-    expect(planetTally(miniFog, 'd_00000000000d')).toEqual({ fogged: 0, haze: 1, clear: 2, total: 3 });
+    expect(planetTally(miniFog, 'd_00000000000c')).toEqual({ fogged: 1, haze: 0, clear: 24, total: 25, weight: 126, clearWeight: 96 }); // #210: with its weights
+    expect(planetTally(miniFog, 'd_00000000000d')).toEqual({ fogged: 0, haze: 1, clear: 2, total: 3, weight: 26, clearWeight: 20 });
     expect(planetTally(miniFog, 'd_ffffffffffff')).toBeNull();
-    expect(systemTally(miniFog)).toEqual({ fogged: 2, haze: 2, clear: 33, total: 37 });
+    expect(systemTally(miniFog)).toEqual({ fogged: 2, haze: 2, clear: 33, total: 37, weight: 256, clearWeight: 208 });
     expect(systemTally(null)).toBeNull();
   });
 });
@@ -266,6 +292,22 @@ describe('the view\'s fog ledger (tickets, the head check, fronts)', () => {
     expect(l.fog).toBeNull();
   });
 
+  it('#387: a fog of another scan, or none, drops the fronts running too: no front draws a level the fog no longer shows (Qodo 88f94b60)', () => {
+    for (const unusable of [{ ...charted, head: '2'.repeat(40) }, null]) {
+      const l = new FogLedger();
+      l.setLayout(HEAD, true);
+      l.apply(miniFog, l.ticket(), ids, 0, true);
+      l.apply(charted, l.ticket(), ids, 40, true);
+      expect(l.events.map((e) => [e.fileId, e.kind])).toEqual([['f_000000000003', 'clear']]); // its front is running
+      expect(l.apply(unusable, l.ticket(), ids, 45, true)).toBe(true);
+      expect(l.fog, 'drawn as no view: every file fogged (Rule 1)').toBeNull();
+      expect(l.events, 'and no front left drawing f_000000000003 part way to haze').toEqual([]);
+      // the next usable fog is still measured against the last one drawn (#128): its own change rolls in
+      expect(l.apply(miniFog, l.ticket(), ids, 50, true)).toBe(true);
+      expect(l.events).toEqual([{ fileId: 'f_000000000003', kind: 'refog', from: 1, start: 50 }]);
+    }
+  });
+
   it('forgets the last change when a new layout drops its fog, so a reload never announces it again (Qodo local r1)', () => {
     const l = new FogLedger();
     l.setLayout(HEAD, true);
@@ -291,6 +333,75 @@ describe('the view\'s fog ledger (tickets, the head check, fronts)', () => {
     l.apply(null, l.ticket(), ids, 20, true);
     l.apply(miniFog, l.ticket(), ids, 30, true);
     expect(l.events.filter((e) => e.start === 30)).toEqual([]);
+  });
+
+  it('#120: holds an answer of another scan (hold), never drawing it or dropping the fog drawn, and gives it to that scan\'s layout when newer', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    l.apply(charted, l.ticket(), ids, 0, true);
+    const reload = l.ticket();
+    const next = { ...miniFog, head: NEXT };
+    expect(l.hold(next, l.ticket())).toBe(true);
+    expect([l.fog, l.mismatch]).toEqual([charted, false]);
+    expect(l.hold(charted, l.ticket()), 'a fog of the layout drawn is applied, not held').toBe(false);
+    expect(l.hold(null, l.ticket()), 'and so is no view').toBe(false);
+    l.setLayout(NEXT, true);
+    expect(l.answer({ ...next }, reload).fog, 'the held answer is newer than the reload\'s').toBe(next);
+    expect(l.answer(null, reload), 'taken once').toEqual({ fog: null, ticket: reload });
+  });
+
+  it('#120: the held answer stands in for a load\'s answer that isn\'t of its scan; one held for another scan is dropped with the next layout', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    const next = { ...miniFog, head: NEXT };
+    const ticket = l.ticket();
+    l.hold(next, ticket);
+    l.setLayout(NEXT, true);
+    const later = l.ticket();
+    expect(l.answer(null, later)).toEqual({ fog: next, ticket });
+    const FIVE = '5'.repeat(40);
+    expect(l.hold({ ...miniFog, head: FIVE }, l.ticket())).toBe(true);
+    l.setLayout('4'.repeat(40), true); // a layout of yet another scan: the answer held for FIVE is stale now
+    l.setLayout(FIVE, true);
+    expect(l.answer(null, l.ticket()).fog).toBeNull();
+  });
+
+  it('#120: a newer ticket applied over the layout replaced never bars the new layout\'s own answer', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    const reload = l.ticket();
+    l.apply(charted, l.ticket(), ids, 0, true); // an answer of the outgoing scan, landing while the reload compiles
+    l.setLayout(NEXT, true);
+    expect(l.apply({ ...miniFog, head: NEXT }, reload, ids, 0, true)).toBe(true);
+    expect(l.fog?.head).toBe(NEXT);
+    // within one scan the order still holds
+    expect(l.apply({ ...charted, head: NEXT }, reload, ids, 0, true)).toBe(false);
+  });
+
+  it('#128: no usable view in between keeps the last usable fog to measure against, so the refog still rolls in', () => {
+    const NEXT = '3'.repeat(40);
+    const l = new FogLedger();
+    l.setLayout(HEAD, true);
+    l.apply(charted, l.ticket(), ids, 0, true);
+    l.setLayout(NEXT, true);
+    l.apply(null, l.ticket(), ids, 5, true); // the reload's fog fetch failed
+    expect(l.change).toEqual({ cleared: 0, refogged: 0 });
+    expect(l.apply({ ...miniFog, head: NEXT }, l.ticket(), ids, 10, true)).toBe(true);
+    expect(l.events).toEqual([{ fileId: 'f_000000000003', kind: 'refog', from: 1, start: 10 }]);
+    expect(l.change).toEqual({ cleared: 0, refogged: 1 });
+    // the same layout losing its fog, then getting it back changed
+    l.apply(null, l.ticket(), ids, 20, true);
+    l.apply({ ...charted, head: NEXT }, l.ticket(), ids, 30, true);
+    expect(l.change).toEqual({ cleared: 1, refogged: 0 });
+    // a first fog ever still snaps: nothing to measure against
+    const first = new FogLedger();
+    first.setLayout(HEAD, true);
+    first.apply(null, first.ticket(), ids, 0, true);
+    first.apply(miniFog, first.ticket(), ids, 10, true);
+    expect([first.events, first.change]).toEqual([[], { cleared: 0, refogged: 0 }]);
   });
 
   it('starts fronts at the frame seen, only when animating, and counts the change either way', () => {

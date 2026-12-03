@@ -2,6 +2,7 @@
 // so the token travels in a header, never in a URL (contract). Chunks may split anywhere, including
 // inside a line or a CRLF. Each event's data is one LiveEvent; anything else is counted, not used.
 import type { LiveEvent, ResourceEvent } from '../../../src/core/contract/api.js';
+import { isSha } from '../../../src/core/sha.js';
 
 const TYPES = ['snapshot', 'layout', 'fog', 'beacons'];
 /** A runaway line (no newline for this long) is dropped rather than buffered forever. */
@@ -71,6 +72,7 @@ export function parseLiveEvent(text: string): LiveEvent | null {
     return typeof o['ok'] === 'boolean' && typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 255
       ? { type: 'rescan', ok: o['ok'], exitCode: code } : null;
   }
-  if (typeof o['type'] !== 'string' || !TYPES.includes(o['type']) || typeof o['head'] !== 'string') return null;
+  // #270: the head is a full commit id, checked as the server checks it (src/core/sha.ts)
+  if (typeof o['type'] !== 'string' || !TYPES.includes(o['type']) || !isSha(o['head'])) return null;
   return { type: o['type'] as ResourceEvent['type'], head: o['head'] };
 }

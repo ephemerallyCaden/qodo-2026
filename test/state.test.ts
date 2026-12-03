@@ -1,4 +1,4 @@
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { writeAtomic } from '../src/state/io.js';
@@ -74,5 +74,89 @@ describe('Qodo PR10 #3: a parallel first scan creating .git/commet first', () =>
     const stateDir = await stateDirRacing((p) => symlinkSync(target, p));
     expect(() => stateDir(common)).toThrow(/symlink/);
     expect(statSync(target).mode & 0o777).toBe(0o755);
+  });
+});
+
+describe('#28: permissions are set on the opened handle, never by path after a check', () => {
+  /**
+   * Loads io.js with `after` run right after every call of `fn` in node:fs (the check a path-based chmod
+   * would follow), once: what an attacker swapping the path for a link between check and chmod does.
+   */
+  async function ioRacing(fns: string[], after: () => void) {
+    vi.resetModules();
+    let raced = false;
+    vi.doMock('node:fs', async (orig) => {
+      const fs = await orig<typeof import('node:fs')>();
+      const wrapped: Record<string, unknown> = {};
+      for (const name of fns) {
+        const real = (fs as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!;
+        wrapped[name] = (...a: unknown[]) => {
+          const r = real(...a);
+          if (!raced) { raced = true; after(); }
+          return r;
+        };
+      }
+      return { ...fs, ...wrapped };
+    });
+    try {
+      return await import('../src/state/io.js');
+    } finally {
+      vi.doUnmock('node:fs');
+    }
+  }
+
+  it('stateDir: a link swapped in after the check is never chmodded through', async () => {
+    const common = tempDir('commet-28-');
+    const dir = join(common, 'commet');
+    mkdirSync(dir, { mode: 0o755 });
+    const target = tempDir('commet-28-target-');
+    chmodSync(target, 0o755);
+    const { stateDir } = await ioRacing(['lstatSync', 'fstatSync'], () => {
+      renameSync(dir, `${dir}.moved`);
+      symlinkSync(target, dir);
+    });
+    try {
+      stateDir(common);
+    } catch {
+      // refusing is fine too; what matters is the target
+    }
+    expect(statSync(target).mode & 0o777).toBe(0o755);
+    expect(statSync(`${dir}.moved`).mode & 0o777).toBe(0o700);
+  });
+
+  it('writeAtomic: a link swapped in for the temp file after it is written is never chmodded through', async () => {
+    const dir = tempDir('commet-28w-');
+    const target = join(tempDir('commet-28w-target-'), 'victim');
+    writeFileSync(target, 'theirs', { mode: 0o644 });
+    chmodSync(target, 0o644);
+    const file = join(dir, 'x.json');
+    const { writeAtomic: write } = await ioRacing(['writeFileSync', 'writeSync'], () => {
+      const tmp = readdirSync(dir).find((n) => n.startsWith('x.json.tmp-'))!;
+      renameSync(join(dir, tmp), join(dir, `${tmp}.moved`));
+      symlinkSync(target, join(dir, tmp));
+    });
+    try {
+      write(file, 'ours');
+    } catch {
+      // refusing is fine too
+    }
+    expect(statSync(target).mode & 0o777).toBe(0o644);
+    expect(readFileSync(target, 'utf8')).toBe('theirs');
+  });
+
+  it('stateDir still makes the dir 0700, and refuses a link or a file there', async () => {
+    vi.resetModules();
+    const { stateDir } = await import('../src/state/io.js');
+    const common = tempDir('commet-28s-');
+    mkdirSync(join(common, 'commet'), { mode: 0o755 });
+    chmodSync(join(common, 'commet'), 0o755);
+    expect(stateDir(common)).toBe(join(common, 'commet'));
+    expect(statSync(join(common, 'commet')).mode & 0o777).toBe(0o700);
+    const linked = tempDir('commet-28s-');
+    symlinkSync(tempDir('commet-28s-target-'), join(linked, 'commet'));
+    expect(() => stateDir(linked)).toThrow('state error: .git/commet is a symlink; refusing to write through it');
+    const file = tempDir('commet-28s-');
+    writeFileSync(join(file, 'commet'), '');
+    expect(() => stateDir(file)).toThrow('state error: .git/commet is not a directory');
   });
 });

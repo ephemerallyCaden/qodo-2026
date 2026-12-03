@@ -2,7 +2,7 @@
 // background. An existing hook is chained, never replaced: it's renamed to `<hook>.commet-chained`
 // and run first, and its exit code is the hook's. `remove` renames it back, so its bytes and mode
 // come back exactly. Hooks are only written inside this repo's git dir (see hooksTarget).
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
 import { tryGit, type Git } from '../scan/git.js';
@@ -146,61 +146,125 @@ export function planInstall(dir: string, node: string, cli: string): HookStep[] 
   });
 }
 
-/** Writes `text` at `target` by renaming a staged copy over it, with `mode` whatever the umask. */
-function putScript(dir: string, target: string, text: string, beforeRename: () => void = () => undefined, mode = 0o755): void {
-  const staged = join(dir, `.${basename(target)}.commet-${process.pid}`);
+/**
+ * Writes `text` at `name` (a file in the current folder: see `inFolder`) from a staged copy beside it
+ * (exclusive create, `mode` whatever the umask), which `place` puts there: by default renamed over it.
+ */
+function putScript(name: string, text: string, place: (staged: string) => void = (staged) => renameSync(staged, name), mode = 0o755): void {
+  const staged = `.${name}.commet-${process.pid}`;
   rmSync(staged, { force: true });
   writeFileSync(staged, text, { mode, flag: 'wx' });
   try {
     chmodSync(staged, mode);
-    beforeRename();
-    renameSync(staged, target);
+    place(staged);
   } finally {
     rmSync(staged, { force: true });
   }
 }
 
 /**
+ * Runs `create`, an atomic create that fails with EEXIST when `name` is there (AGENTS.md Rule 10: one step,
+ * never a check and then a write): something made it after the plan, so nothing is written (#355).
+ */
+function createNew<T>(name: string, create: () => T): T {
+  try {
+    return create();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new CommetError(`state error: ${name} appeared after the plan; nothing was written`, EXIT.state);
+    throw e;
+  }
+}
+
+/** A file's identity: what a check compares, so a file put in another's place is told apart. */
+interface FileIdentity { dev: number; ino: number }
+
+/** Claims `name` with an empty file by an exclusive create; its identity comes from the handle that made it. */
+function claimName(name: string): FileIdentity {
+  const fd = openSync(name, 'wx', 0o600);
+  try {
+    const st = fstatSync(fd);
+    return { dev: st.dev, ino: st.ino };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether `name` is still the file `id` names (a claim another writer replaced is not). */
+const stillOurs = (name: string, id: FileIdentity): boolean => {
+  const st = lstatSync(name, { throwIfNoEntry: false });
+  return st !== undefined && st.dev === id.dev && st.ino === id.ino;
+};
+
+/**
+ * Runs `fn` inside the hooks folder `dir` (AGENTS.md Rule 10, Qodo 54c42fc4): chdir opens the folder, `.`
+ * must be the one planned, and `fn` names its files relative to it, so every rename and delete acts in that
+ * folder even if a link is swapped in at `dir` while it runs (Node has no renameat or unlinkat). `fn` is
+ * synchronous, and the working directory is back before anything else runs. `stopped` ends the refusal.
+ */
+function inFolder<T>(dir: string, stopped: string, fn: () => T): T {
+  const back = process.cwd();
+  process.chdir(dir);
+  try {
+    if (realpathSync.native('.') !== dir) throw new CommetError(`state error: the hooks folder changed (now a link); ${stopped}`, EXIT.state);
+    return fn();
+  } finally {
+    process.chdir(back);
+  }
+}
+
+/**
  * Writes the planned hooks and returns how to undo them. The hooks dir must still be the one
- * planned (a real folder, not swapped for a link). Each new script is staged beside its target
- * (exclusive create, mode 0755), so a failure before the rename leaves the original where it was;
- * if any hook fails, the ones already written are undone, so an install either happens or doesn't.
+ * planned (a real folder, not swapped for a link), and every write and undo happens inside it
+ * (`inFolder`). Each new script is staged beside its target (exclusive create, mode 0755), so a
+ * failure before the rename leaves the original where it was; if any hook fails, the ones already
+ * written are undone, so an install either happens or doesn't.
  */
 export function applyInstall(dir: string, steps: HookStep[]): () => void {
   mkdirSync(dir, { recursive: true, mode: 0o755 });
-  if (realpathSync.native(dir) !== dir) throw new CommetError('state error: the hooks folder changed (now a link); nothing was written', EXIT.state);
   const undo: (() => void)[] = [];
   const undoAll = () => {
     for (const u of undo.splice(0).reverse()) u();
   };
-  try {
-    for (const step of steps) {
-      const target = join(dir, step.hook);
-      if (step.action === 'write') {
-        putScript(dir, target, step.script);
-        undo.push(() => rmSync(target, { force: true }));
-      } else if (step.action === 'chain-and-write') {
-        let moved = false;
-        try {
-          putScript(dir, target, step.script, () => {
-            renameSync(target, target + CHAINED);
-            moved = true;
-          });
-        } catch (e) {
-          if (moved) renameSync(target + CHAINED, target);
-          throw e;
+  inFolder(dir, 'nothing was written', () => {
+    try {
+      for (const step of steps) {
+        const hook = step.hook;
+        const chained = hook + CHAINED;
+        if (step.action === 'write') {
+          // The plan saw no hook here: the staged copy is hard-linked in, which never replaces one made since (#355).
+          putScript(hook, step.script, (staged) => createNew(hook, () => linkSync(staged, hook)));
+          undo.push(() => rmSync(hook, { force: true }));
+        } else if (step.action === 'chain-and-write') {
+          const claim: { id?: FileIdentity } = {};
+          let moved = false;
+          try {
+            putScript(hook, step.script, (staged) => {
+              // The chained name is claimed by an exclusive create first, so a copy made since the plan is never
+              // replaced (#355); the hook itself (a link as the link) is then renamed onto the claim.
+              claim.id = createNew(chained, () => claimName(chained));
+              renameSync(hook, chained);
+              moved = true;
+              renameSync(staged, hook);
+            });
+          } catch (e) {
+            if (moved) renameSync(chained, hook);
+            // Only the claim itself is taken back: a file another writer put in its place stays (Qodo c6a3c0ae).
+            else if (claim.id && stillOurs(chained, claim.id)) rmSync(chained, { force: true });
+            throw e;
+          }
+          undo.push(() => renameSync(chained, hook));
+        } else if (step.action === 'rewrite') {
+          putScript(hook, step.script);
+          undo.push(() => putScript(hook, step.previous, undefined, step.previousMode));
         }
-        undo.push(() => renameSync(target + CHAINED, target));
-      } else if (step.action === 'rewrite') {
-        putScript(dir, target, step.script);
-        undo.push(() => putScript(dir, target, step.previous, undefined, step.previousMode));
       }
+    } catch (e) {
+      undoAll();
+      throw e;
     }
-  } catch (e) {
-    undoAll();
-    throw e;
-  }
-  return undoAll;
+  });
+  // Undone later (the settings couldn't be written) inside the folder that was checked, never through a link put there since.
+  return () => inFolder(dir, 'nothing was undone', undoAll);
 }
 
 export type RemoveStep =
@@ -220,21 +284,25 @@ export function planRemove(dir: string): RemoveStep[] {
 
 /**
  * Undoes install: the chained hook is renamed back over Commet's (bytes and mode as they were).
- * A hooks dir left empty is taken away too (install creates one only when there was none; git
- * treats an empty hooks dir and a missing one alike).
+ * Every rename and delete happens inside the hooks dir as planned (`inFolder`, Rule 10, #361, Qodo
+ * 54c42fc4), never through a link swapped in. A hooks dir left empty is taken away too (install
+ * creates one only when there was none; git treats an empty hooks dir and a missing one alike).
  */
 export function applyRemove(dir: string, steps: RemoveStep[]): void {
-  let changed = false;
-  for (const step of steps) {
-    const target = join(dir, step.hook);
-    if (step.action === 'restore') renameSync(target + CHAINED, target);
-    else if (step.action === 'delete') rmSync(target);
-    else continue;
-    changed = true;
-  }
+  const changed = inFolder(dir, 'nothing more was removed', () => {
+    let any = false;
+    for (const step of steps) {
+      if (step.action === 'restore') renameSync(step.hook + CHAINED, step.hook);
+      else if (step.action === 'delete') rmSync(step.hook);
+      else continue;
+      any = true;
+    }
+    return any;
+  });
   if (!changed) return;
+  // By its path, only while it is still the folder planned: rmdir never follows a link and takes only an empty folder.
   try {
-    rmdirSync(dir);
+    if (realpathSync.native(dir) === dir) rmdirSync(dir);
   } catch {
     // Not empty: other hooks live there.
   }

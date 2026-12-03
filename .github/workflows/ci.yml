@@ -33,7 +33,8 @@ jobs:
     # R8 render tests (#31). Goldens are authoritative only in this image: test/render/README.md.
     # Bump the tag together with @playwright/test, and re-pin the digest with it.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The suite alone took 14:56 of the old 15 minutes on 2026-12-02 (#271; #272 was cancelled at 15:00).
+    timeout-minutes: 35
     container:
       image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d
     steps:
@@ -45,7 +46,7 @@ jobs:
       - run: npm run test:render
       # On a failure, rerun the failed tests with UPDATE_GOLDEN=1 in this image and upload what it wrote, so
       # a deliberate update needs no Docker (test/render/README.md). A blank or over-budget frame fails this
-      # step too. Only the failed tests: the whole suite twice no longer fits the job's 15 minutes (#225).
+      # step too. Only the failed tests: the whole suite twice would not fit the job's time limit (#225).
       - run: UPDATE_GOLDEN=1 npx playwright test --last-failed
         id: update
         if: failure()
@@ -55,16 +56,62 @@ jobs:
           name: render-goldens
           path: test/golden/render/
 
+  monitoring:
+    # The public demo's Checkly monitor (monitoring/checkly, live-demo L7), its own npm project: its typecheck,
+    # and its check's spec and the drill's test against a fresh dist/demo on 127.0.0.1 (never the live site,
+    # so a PR never depends on what's published). No Checkly key here: nothing is deployed from CI.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:6e3fb709361521eb27161606e6da6d2674e5e89fa16516cb37d6fdd91372273d
+    defaults:
+      run:
+        working-directory: monitoring/checkly
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22 # the checkly CLI needs 22.13 or later
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            monitoring/checkly/package-lock.json
+      # The repo's own packages: the demo build (vite) that test:local serves.
+      - run: npm ci
+        working-directory: .
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm run test:local
+
   goldens:
-    # Every commit that changes test/golden/ needs a `Golden-Update: <reason>` line (AGENTS.md Testing).
-    if: github.event_name == 'pull_request'
+    # Every commit that changes test/golden/ needs a `Golden-Update: <reason>` line (AGENTS.md Testing): a PR's
+    # own commits, and the commits a push brings to main or a session branch, which no PR checked (#389).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: sh .github/scripts/golden-update.sh "$BASE" "$HEAD"
+      - name: Golden-Update lines
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          if [ "$EVENT" = pull_request ]; then
+            BASE=$PR_BASE HEAD=$PR_HEAD
+          else
+            BASE=$BEFORE HEAD=$GITHUB_SHA
+            # A new branch has no previous tip: check what it adds to main.
+            if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then BASE=$(git merge-base origin/main "$HEAD"); fi
+            # A force-push's old tip can be on no branch: fetch it. If that fails too, the script fails on the
+            # unreadable range rather than checking nothing.
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --quiet origin "$BASE" || true
+          fi
+          sh .github/scripts/golden-update.sh "$BASE" "$HEAD"

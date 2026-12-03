@@ -1,12 +1,13 @@
 // #95: `commet open` keeps the view live without git hooks. It watches HEAD and the branches
 // (read-only) and runs one coalesced child `commet scan` per burst of ref changes, through the same
 // lock and request as `commet hook refresh`. Git's config is isolated here (fixtures/hooks.ts: no
-// system or global config), and one case sets a shared core.hooksPath like git-defender's.
+// system config, a global one without auto-maintenance), and one case sets a shared core.hooksPath
+// like git-defender's.
 import { createRequire } from 'node:module';
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { basename, dirname, join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import { runOpen, type OpenControl } from '../../src/cli/open.js';
 import { startRescans, type RescanCommand, type RescanResult } from '../../src/cli/rescan.js';
 import { API, TOKEN_HEADER } from '../../src/core/contract/api.js';
@@ -14,8 +15,44 @@ import { refreshKey } from '../../src/hooks/refresh.js';
 import { watchRefs } from '../../src/server/refs.js';
 import { tryLock } from '../../src/state/lock.js';
 import { cli } from '../fixtures/cli.js';
-import { git, GIT_ENV, hookRepo, mkdirp, tempDir, tree } from '../fixtures/hooks.js';
+import { git, GIT_ENV, hookRepo, mkdirp, NO_AUTO_MAINTENANCE, tempDir, tree } from '../fixtures/hooks.js';
 import { liveEvents, openStream, req, waitFor } from '../fixtures/http.js';
+
+/**
+ * A slow check of layout.json, on demand (#223). The watcher announces a scan's pair as two events from one
+ * check: `snapshot`, then, after awaiting layout.json's lstat and read, `layout`. Once armed, the first lstat
+ * of a `commet/layout.json` after its snapshot.json was replaced (a new inode) waits `ms`, as a check on a
+ * loaded runner can; `settled` resolves when that wait ends. Unarmed, or after that one wait, lstat is the real one.
+ */
+const layoutHold = vi.hoisted(() => {
+  const h = { snapshotIno: -1, ms: 0, held: 0, settled: Promise.resolve() };
+  return Object.assign(h, {
+    arm(snapshotIno: number, ms: number) {
+      Object.assign(h, { snapshotIno, ms, held: 0 });
+    },
+    disarm() {
+      h.snapshotIno = -1;
+    },
+  });
+});
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const real = await importOriginal<typeof import('node:fs/promises')>();
+  const { lstatSync: lstatNow } = await import('node:fs');
+  const lstat = (async (file: Parameters<typeof real.lstat>[0], ...rest: unknown[]) => {
+    const p = String(file);
+    if (layoutHold.snapshotIno >= 0 && basename(p) === 'layout.json' && basename(dirname(p)) === 'commet') {
+      const snap = lstatNow(join(dirname(p), 'snapshot.json'), { throwIfNoEntry: false });
+      if (snap && snap.ino !== layoutHold.snapshotIno) {
+        layoutHold.disarm();
+        layoutHold.held++;
+        layoutHold.settled = new Promise((r) => setTimeout(r, layoutHold.ms));
+        await layoutHold.settled;
+      }
+    }
+    return (real.lstat as (...a: unknown[]) => ReturnType<typeof real.lstat>)(file, ...rest);
+  }) as typeof real.lstat;
+  return { ...real, lstat, default: { ...real, lstat } };
+});
 
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude') };
 const URL_LINE = /^Commet is open at http:\/\/127\.0\.0\.1:(\d+)\/#t=([A-Za-z0-9_-]{43})$/m;
@@ -400,7 +437,7 @@ describe('commet open rescans on its own (#95)', () => {
     mkdirp(join(defender, 'hooks'));
     writeFileSync(join(defender, 'hooks', 'post-commit'), '#!/bin/sh\necho ran >> "$(dirname "$0")/../ran.log"\n', { mode: 0o755 });
     const globalConfig = join(defender, 'gitconfig');
-    writeFileSync(globalConfig, `[core]\n\thooksPath = ${join(defender, 'hooks')}\n`);
+    writeFileSync(globalConfig, `${NO_AUTO_MAINTENANCE}[core]\n\thooksPath = ${join(defender, 'hooks')}\n`);
     const runEnv = { ...env, GIT_CONFIG_GLOBAL: globalConfig };
     // Roots saved by a scan at a terminal's say-so: the rescans must use them and never write config.json.
     expect((await cli(['scan', '--no-ingest', '--root', 'src'], dir, runEnv)).code).toBe(0);
@@ -465,17 +502,25 @@ describe('commet open rescans on its own (#95)', () => {
       late.close();
 
       writeFileSync(configFile, saved);
+      // The good scan's layout check is slow (#223), so its `layout` event comes well after its `snapshot`.
+      layoutHold.arm(lstatSync(join(dir, '.git', 'commet', 'snapshot.json')).ino, 500);
       const head = commit(dir, 'src/c.ts');
       await waitFor(() => s.events().some((e) => e.type === 'snapshot' && e.head === head), 60_000, 'the good rescan');
+      expect(layoutHold.held).toBe(1);
       await waitFor(() => s.events().filter((e) => e.type === 'rescan').length === 2, 10_000, 'the recovery event');
       expect(s.events().filter((e) => e.type === 'rescan')[1]).toEqual({ type: 'rescan', ok: true, exitCode: 0 });
       expect(s.out()).toContain('commet: the automatic rescan works again');
+      // The scan is announced once its layout is too; a view that connects after that hears nothing more, even
+      // once the slow check is long done: the recovery is news, not state.
+      await waitFor(() => s.events().some((e) => e.type === 'layout' && e.head === head), 10_000, 'the good rescan\'s layout');
       const after = openStream(s.port, API.events, s.auth);
       await waitFor(() => after.text().includes(': commet live updates'), 10_000, 'a view after the recovery');
+      await layoutHold.settled;
       await sleep(100);
       expect(liveEvents(after.text())).toEqual([]);
       after.close();
     } finally {
+      layoutHold.disarm();
       expect(await s.stop()).toBe(0);
     }
   }, 240_000);
@@ -498,6 +543,46 @@ describe('commet open rescans on its own (#95)', () => {
       expect(await s.stop()).toBe(0);
     }
   });
+
+  it('a ref moved since the served scan, before the watch\'s first reading, still rescans: a commit, a new branch at the same commit, a detach (#348)', async () => {
+    const moves: [string, (d: string) => void][] = [
+      ['commit', (d) => void commit(d, 'src/b.ts')],
+      ['new branch', (d) => void git(d, ['checkout', '-q', '-b', 'side'])],
+      ['detach', (d) => void git(d, ['checkout', '-q', '--detach'])],
+    ];
+    for (const [what, move] of moves) {
+      const dir = hookRepo();
+      commit(dir, 'src/a.ts');
+      expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+      move(dir);
+      const fake = fakeScan();
+      const s = await launch(dir, { rescan: fake.command }, fake.env());
+      try {
+        await waitFor(() => fake.records().some((x) => x.what === 'end'), 20_000, `the rescan after a ${what}`);
+        expect([what, fake.starts().length, s.err()]).toEqual([what, 1, '']);
+      } finally {
+        expect(await s.stop()).toBe(0);
+      }
+    }
+  }, 120_000);
+
+  it('a served scan at HEAD\'s commit and branch, attached or detached, starts no rescan (#348)', async () => {
+    for (const detached of [false, true]) {
+      const dir = hookRepo();
+      commit(dir, 'src/a.ts');
+      if (detached) git(dir, ['checkout', '-q', '--detach']);
+      expect((await cli(['scan', '--no-ingest', '--no-root'], dir, env)).code).toBe(0);
+      const fake = fakeScan();
+      const s = await launch(dir, { rescan: fake.command }, fake.env());
+      try {
+        // Settle (100 ms) and a few polls (100 ms) past the point a rescan would have started.
+        await sleep(800);
+        expect([detached, fake.starts()]).toEqual([detached, []]);
+      } finally {
+        expect(await s.stop()).toBe(0);
+      }
+    }
+  }, 120_000);
 
   it('stopping `commet open` stops its running rescan, and a stopped rescan is no failure', async () => {
     const dir = hookRepo();

@@ -68,6 +68,18 @@ function run(cwd: string, base: string, head: string, env: Readonly<Record<strin
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, out, record: record && existsSync(record) ? readFileSync(record, 'utf8') : null, scratchLeft: left };
 }
 
+describe('main.js served', () => {
+  it("prints what one build serves that moves Home, read by that build's own readers, for the preflight (Qodo efca26c0, #374)", () => {
+    const build = realTempDir('commet-vp-build-');
+    mkdirSync(join(build, 'dist', 'state'), { recursive: true });
+    writeFileSync(join(build, 'package.json'), '{ "type": "module" }\n');
+    writeFileSync(join(build, 'dist', 'state', 'debris.js'), `export async function readDebrisView(repo) { return { schemaVersion: 'debris.1', placed: 2, repo }; }\n`);
+    const r = spawnSync(process.execPath, [mainJs, 'served', build, '/the/clone'], { encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({ crew: null, debris: { schemaVersion: 'debris.1', placed: 2, repo: '/the/clone' } });
+  });
+});
+
 describe('a visual-proof run', { timeout: 120_000 }, () => {
   it('stops on a private string in a changed path or a commit subject before it writes anything (Qodo 878c1941)', () => {
     const f = checkout();

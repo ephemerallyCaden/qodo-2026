@@ -56,3 +56,39 @@ export function decodePng(png: Buffer): { width: number; height: number; rgba: U
   }
   return { width, height, rgba };
 }
+
+/**
+ * A browser screenshot as RGBA: 8-bit RGB or RGBA, non-interlaced, any row filter (decodePng reads only the
+ * unfiltered RGBA PNGs the goldens are written as).
+ */
+export function decodeScreenshot(png: Buffer): { width: number; height: number; rgba: Uint8Array } {
+  const chunks: Buffer[] = [];
+  let ihdr: Buffer | null = null;
+  for (let at = 8; at + 8 <= png.length;) {
+    const len = png.readUInt32BE(at), type = png.toString('latin1', at + 4, at + 8), data = png.subarray(at + 8, at + 8 + len);
+    if (type === 'IHDR') ihdr = data;
+    else if (type === 'IDAT') chunks.push(data);
+    at += 12 + len;
+  }
+  if (!ihdr) throw new Error('screenshot PNG has no IHDR');
+  const width = ihdr.readUInt32BE(0), height = ihdr.readUInt32BE(4), depth = ihdr[8], kind = ihdr[9], interlace = ihdr[12];
+  const bpp = kind === 6 ? 4 : kind === 2 ? 3 : 0;
+  if (depth !== 8 || bpp === 0 || interlace !== 0) throw new Error(`screenshot PNG is not 8-bit RGB(A) non-interlaced (depth ${depth}, colour type ${kind})`);
+  const raw = inflateSync(Buffer.concat(chunks)), stride = width * bpp;
+  const cur = new Uint8Array(stride), prev = new Uint8Array(stride), rgba = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const row = y * (stride + 1), filter = raw[row]!;
+    for (let x = 0; x < stride; x++) {
+      const v = raw[row + 1 + x]!, a = x >= bpp ? cur[x - bpp]! : 0, b = prev[x]!, c = x >= bpp ? prev[x - bpp]! : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pred = filter === 0 ? 0 : filter === 1 ? a : filter === 2 ? b : filter === 3 ? (a + b) >> 1 : pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      cur[x] = (v + pred) & 255;
+    }
+    for (let x = 0; x < width; x++) {
+      for (let k = 0; k < 3; k++) rgba[(y * width + x) * 4 + k] = cur[x * bpp + k]!;
+      rgba[(y * width + x) * 4 + 3] = bpp === 4 ? cur[x * bpp + 3]! : 255;
+    }
+    prev.set(cur);
+  }
+  return { width, height, rgba };
+}

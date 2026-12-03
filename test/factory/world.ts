@@ -11,6 +11,7 @@ import { ledgerFile, runSweep, type SweepOptions, type SweepSummary } from '../.
 import type { CheckRun, Finding, ReviewRun } from '../../factory/review.js';
 import { runTick, type Deps, type Outcome } from '../../factory/runner.js';
 import { PROBE, STATE_MARK } from '../../factory/sandbox.js';
+import { WISDOM_SYSTEM } from '../../factory/wisdom.js';
 import { realTempDir } from '../fixtures/tmp.js';
 
 export const OWNER = 'owner';
@@ -21,6 +22,8 @@ export const COOKIE_VALUE = 'COOKIE-VALUE-MUST-NOT-LEAK-0123456789';
 /** The world's local-config freshness check, an invented login under its home (see `World.credentials`). */
 export const LOGIN = { domain: 'login.example.test', cookie: 'session', minHours: 2 };
 export const FAKE_TOKEN = 'ghp_' + 'A'.repeat(36);
+/** The id Qodo gives a run's saved review notes. */
+export const NOTES_ID = '0f6e2c1a-5b7d-4e2f-9a31-7c8d9e0f1a2b';
 /** Secrets in the runner's environment that nothing the agent runs may inherit (S6). */
 export const RUNNER_SECRETS = { AWS_SECRET_ACCESS_KEY: 'AWS-SECRET-MUST-NOT-LEAK', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'ANTHROPIC-KEY-MUST-NOT-LEAK' };
 
@@ -38,6 +41,9 @@ export interface FakeIssue {
   /** Comments by other people (the runner's own are `comments`). */
   foreign?: { login: string; body: string }[];
   state: 'OPEN' | 'CLOSED';
+  /** When the human closed it, and GitHub's reason (NOT_PLANNED reads as rejected). */
+  closedAt?: string;
+  stateReason?: string;
 }
 
 export interface FakePr {
@@ -58,6 +64,7 @@ export interface Call {
   /** What the call got on stdin, if anything. */
   input?: string;
   env: NodeJS.ProcessEnv | undefined;
+  timeoutMs: number;
 }
 
 type Claude = (w: World, args: string[]) => ExecResult;
@@ -84,12 +91,21 @@ export interface OwnerPr {
   /** The PR's head commit; by default the commit its one review ran on. */
   headOid: string;
   /** Qodo's answer to `read pr-review-session findings` for this PR. */
-  review: { runs: ReviewRun[]; findings: Finding[] } | (() => ExecResult);
+  review: { runs: ReviewRun[]; findings: Finding[] } | ((args: string[]) => ExecResult);
 }
 
 export const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', timedOut: false });
 export const fail = (code = 1, stderr = 'failed'): ExecResult => ({ code, stdout: '', stderr, timedOut: false });
 const sha = (n: number) => n.toString(16).padStart(40, 'c');
+const QODO_BOT = 'qodo-code-review[bot]';
+
+/** A path as git prints it one a line under the default core.quotePath: C-quoted if it holds a quote, a backslash, a control byte or non-ASCII. */
+export function cQuote(path: string): string {
+  const bytes = Buffer.from(path, 'utf8');
+  if (!bytes.some((b) => b < 0x20 || b >= 0x7f || b === 0x22 || b === 0x5c)) return path;
+  const named: Record<number, string> = { 0x07: '\\a', 0x08: '\\b', 0x09: '\\t', 0x0a: '\\n', 0x0b: '\\v', 0x0c: '\\f', 0x0d: '\\r', 0x22: '\\"', 0x5c: '\\\\' };
+  return `"${[...bytes].map((b) => named[b] ?? (b < 0x20 || b >= 0x7f ? `\\${b.toString(8).padStart(3, '0')}` : String.fromCharCode(b))).join('')}"`;
+}
 
 /** The text of the prompt in a recorded claude call. */
 export const promptOf = (args: readonly string[]) => args[args.indexOf('-p') + 1] ?? '';
@@ -128,6 +144,7 @@ export const tagged = <T>(prompt: string, tag: string): T => JSON.parse(new RegE
 export const kindOf = (f: { id: string; title: string }) => /^\[([a-z0-9-]+)\]/.exec(f.title)?.[1] ?? f.id;
 
 export const DRAFT = {
+  enforce: { kind: 'none', why: 'Which byte frames git output is a choice no lint rule can see across a parse.', check: '' },
   mistake: 'Git output is framed with a byte other than NUL.',
   rule: { name: 'Frame path-listing git output on NUL', what: 'Read git output that lists paths with -z and split it on NUL only.', where: 'src/scan/** and src/attrib/**', why: 'Seen 3 times across 2 tickets.' },
   category: 'Correctness',
@@ -140,6 +157,8 @@ export const DRAFT = {
  */
 export const kindJudge: Judge = (_, call) => {
   if (call.schema.properties?.['rule']) return judgeOut(DRAFT);
+  // A match: by default no filed proposal covers the new mistake.
+  if (call.schema.properties?.['match']) return judgeOut({ match: 0, why: 'None of them covers it.' });
   const groups = tagged<{ group: string; mistake: string }[]>(call.prompt, 'groups');
   const findings = tagged<{ id: string; title: string }[]>(call.prompt, 'findings');
   return judgeOut({
@@ -214,6 +233,9 @@ export class World {
   remoteHead: string | null = null;
   pushTimes = new Map<string, number>();
   checkFailures: Record<string, number> = {};
+  /** Checks (`npm ci`, `npm rebuild`, `npm test`…) that run until their timer kills them, always or the next n times. */
+  hangs = new Set<string>();
+  hangsLeft: Record<string, number> = {};
   /** Runs inside each of the runner's checks, as repo code would (e.g. a test script that commits). */
   onCheck: ((name: string, w: World) => void) | null = null;
   claude: Claude[] = [];
@@ -236,10 +258,35 @@ export class World {
   /** `qodo read rules search` results; null = the search fails. */
   rules: { id: number; name: string; content: string; severity: string }[] | null = [];
   judge: Judge = kindJudge;
+  /** The Codebase Wisdom judge: by default it finds the ticket sound. */
+  wisdom: Judge = () => judgeOut({ wrong_assumptions: [], missing_criteria: [] });
+  /** Qodo's answer to a Wisdom read (`qodo read codebase|pull-request …`); null answers as an empty repo would. */
+  wisdomRead: ((args: string[]) => ExecResult) | null = null;
+  /** Review notes: the `save-pr` argument objects Qodo got, the bindings, and Qodo's answer to each call. */
+  savedNotes: Record<string, unknown>[] = [];
+  boundNotes: { id: string; pr: number }[] = [];
+  notesAnswer: (call: 'resolve' | 'save' | 'bind') => ExecResult | null = () => null;
+  /** Review comments on the runner's PR: Qodo's thread per finding it reported, and every reply. */
+  reviewComments: { id: number; in_reply_to_id: number | null; user: { login: string }; body: string; visibleAt: number }[] = [];
+  /** Qodo's answer to a dispute in a finding's thread (null: it never answers), and how long it takes. */
+  qodoAnswer: (findingId: string, dispute: string) => string | null = () => null;
+  qodoAnswerDelayMs = 2 * 60_000;
+  /** Whether Qodo opens a review thread for each finding it reports. */
+  qodoThreads = true;
+  /** The Merge Risk tier Qodo's PR comment shows (null: none). */
+  mergeRisk: string | null = '🟢 Low';
   /** GitHub's author search lets other people's PRs through (the runner must filter them itself). */
   authorSearchLeaks = false;
   /** `gh issue list --label rule-proposal` works. */
   proposalListOk = true;
+  /** `gh pr list --base <base>` (the WIP limit's count) works. */
+  prListOk = true;
+  /** The next this many `gh issue edit` calls fail. */
+  editFailures = 0;
+  /** `gh pr view` works. */
+  prViewOk = true;
+  /** git subcommands whose output ran past the exec's capture cap. */
+  truncate = new Set<string>();
   readonly evidenceDir = join(this.repoDir, '.archive/docs/hackathon/evidence');
   /** How the probe fares under claude's sandbox and under sandbox-exec: 'on' refuses what it should. */
   claudeSandbox: SandboxMode = 'on';
@@ -252,6 +299,8 @@ export class World {
   originRef: string | null = null;
   /** The files each commit changes; when empty, every diff is `changed`. */
   commitFiles = new Map<string, string[]>();
+  /** Changed paths that are a rename's old path: a diff with rename detection doesn't list them. */
+  renamedFrom = new Set<string>();
 
   /** The check a local config would describe: the tests' runs have a local config with this login unless they pass `credentials: null` (or `localConfig: false`). */
   readonly credentials: CredentialCheck = { cookieJar: join(this.home, '.login/cookies'), ...LOGIN };
@@ -305,13 +354,13 @@ export class World {
   }
 
   /** A local \`qodo review --json\` export under the evidence folder. */
-  writeExport(rel: string, findings: Finding[], o: { startedAt?: string; complete?: boolean; error?: boolean } = {}): void {
+  writeExport(rel: string, findings: Finding[], o: { startedAt?: string; undated?: boolean; complete?: boolean; error?: boolean } = {}): void {
     const file = join(this.evidenceDir, rel);
     mkdirSync(join(file, '..'), { recursive: true });
     writeFileSync(file, JSON.stringify(o.error ? { error: { message: 'review failed' } } : {
       findings, finding_state: { complete: o.complete ?? true, introduced: findings.map((f) => f.id), resolved: [], still_open: [], dismissed: [] },
       review_agent_comment: 'x',
-      meta: { coverage: { complete: true }, run: { effort: { effective: 'standard' }, timing: { started_at: o.startedAt ?? '2026-11-07T00:00:00.000000+00:00' } } },
+      meta: { coverage: { complete: true }, run: { effort: { effective: 'standard' }, timing: o.undated ? {} : { started_at: o.startedAt ?? '2026-11-07T00:00:00.000000+00:00' } } },
     }));
   }
 
@@ -345,7 +394,7 @@ export class World {
   }
 
   readonly exec: Exec = async (cmd, args, opts) => {
-    this.calls.push({ cmd, args: [...args], cwd: opts.cwd, env: opts.env, ...(opts.input !== undefined ? { input: opts.input } : {}) });
+    this.calls.push({ cmd, args: [...args], cwd: opts.cwd, env: opts.env, timeoutMs: opts.timeoutMs, ...(opts.input !== undefined ? { input: opts.input } : {}) });
     return this.route(cmd.split('/').at(-1)!, [...args], opts);
   };
 
@@ -353,12 +402,14 @@ export class World {
     switch (cmd) {
       case 'lockf': return this.lockBusy ? fail(75, '') : { ...ok(), code: await this.inner!() };
       case 'gh': return this.gh(args);
-      case 'git': return this.git(args, opts);
+      case 'git': return this.truncate.has(args[0]!) ? { ...this.git(args, opts), truncated: true } : this.git(args, opts);
       case 'npm': return this.npm(args);
       case 'sandbox-exec': {
         const [, , inner, ...rest] = args;
         if (inner === 'npm') return this.npm(rest);
-        if (inner === 'git') return this.git(rest, opts);
+        // `lockf -k <lock> npm …`: the timed-out test's retry under the machine's full-suite lock.
+        if (inner === '/usr/bin/lockf' && rest[2] === 'npm') return this.npm(rest.slice(3));
+        if (inner === 'git') return this.truncate.has(rest[0]!) ? { ...this.git(rest, opts), truncated: true } : this.git(rest, opts);
         if (inner === '/bin/sh' && rest[0] === PROBE) return this.probe(opts.cwd!, this.seatbelt);
         throw new Error(`unexpected sandbox-exec ${inner}`);
       }
@@ -366,7 +417,8 @@ export class World {
         // The judge first: like the self-test it saves no session, but only it asks for a JSON schema.
         if (args.includes('--json-schema')) {
           const at = (f: string) => args[args.indexOf(f) + 1]!;
-          return this.judge(this, { system: at('--system-prompt'), prompt: opts.input ?? '', schema: JSON.parse(at('--json-schema')) as JudgeSeen['schema'] });
+          const seen = { system: at('--system-prompt'), prompt: opts.input ?? '', schema: JSON.parse(at('--json-schema')) as JudgeSeen['schema'] };
+          return seen.system === WISDOM_SYSTEM ? this.wisdom(this, seen) : this.judge(this, seen);
         }
         if (args.includes('--no-session-persistence')) {
           this.selfTestCwd = opts.cwd!;
@@ -396,14 +448,22 @@ export class World {
     };
     if (a === 'api' && b === 'user') return this.ghAuth ? ok(`${this.ghUser}\n`) : fail();
     if (a === 'issue' && b === 'list') {
-      // `--label x`, or GitHub search's `label:a,b` (either label).
-      const wanted = args.includes('--label') ? [flag('--label')] : (/\blabel:(\S+)/.exec(flag('--search'))?.[1] ?? '').split(',');
-      // Newest first, so the runner has to sort for itself.
+      // `--label x`, or GitHub search's `label:a,b` (either label) and `-label:c` (not c).
+      const search = args.includes('--search') ? flag('--search') : '';
+      const wanted = args.includes('--label') ? [flag('--label')] : (/(?<![-\w])label:(\S+)/.exec(search)?.[1] ?? '').split(',');
+      const unwanted = (/-label:(\S+)/.exec(search)?.[1] ?? '').split(',').filter(Boolean);
       const all = args.includes('--state') && flag('--state') === 'all';
       if (args.includes('--label') && flag('--label') === LABELS.proposal && !this.proposalListOk) return fail();
-      const list = [...this.issues.values()].filter((i) => (all || i.state === 'OPEN') && wanted.some((l) => i.labels.has(l))).sort((x, y) => y.number - x.number);
+      let list = [...this.issues.values()].filter((i) => (all || i.state === 'OPEN') && wanted.some((l) => i.labels.has(l)) && !unwanted.some((l) => i.labels.has(l)));
+      // The page GitHub serves: the oldest `--limit` for sort:created-asc, else the newest.
+      const limit = args.includes('--limit') ? Number(flag('--limit')) : 30;
+      const asc = (x: FakeIssue, y: FakeIssue) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : x.number - y.number);
+      list = search.includes('sort:created-asc') ? list.sort(asc).slice(0, limit) : list.sort((x, y) => y.number - x.number).slice(0, limit);
+      // Newest first, so the runner has to sort for itself.
+      list.sort((x, y) => y.number - x.number);
       return ok(JSON.stringify(list.map((i) => ({
         number: i.number, createdAt: i.createdAt, labels: [...i.labels].map((name) => ({ name })), title: i.title, body: i.body, author: { login: i.author }, state: i.state,
+        stateReason: i.stateReason ?? (i.state === 'CLOSED' ? 'COMPLETED' : ''), closedAt: i.closedAt ?? (i.state === 'CLOSED' ? '2026-11-09T00:00:00Z' : null),
       }))));
     }
     if (a === 'issue' && b === 'create') {
@@ -414,10 +474,17 @@ export class World {
       });
       return ok(`https://github.com/${SLUG}/issues/${number}\n`);
     }
+    if (a === 'pr' && b === 'list' && args.includes('--base')) {
+      // The WIP limit's list: open PRs into one base (the owner's PRs all target BASE).
+      if (!this.prListOk) return fail();
+      const into = [...this.prs.filter((p) => p.base === flag('--base')), ...(flag('--base') === BASE ? this.ownerPrs : [])];
+      return ok(JSON.stringify(into.filter((p) => p.state === 'OPEN').map((p) => ({ number: p.number }))));
+    }
     if (a === 'pr' && b === 'list') {
       const mine = this.prs.map((p) => ({ number: p.number, url: p.url, title: p.title, body: p.body, headRefName: p.branch, headRefOid: this.remoteHead, state: p.state, updatedAt: new Date(this.now).toISOString(), author: { login: this.ghUser } }));
       const owner = this.ownerPrs.map((p) => ({ number: p.number, url: `https://github.com/${SLUG}/pull/${p.number}`, title: p.title, body: p.body, headRefName: p.head, headRefOid: p.headOid, state: p.state, updatedAt: p.updatedAt, author: { login: p.author } }));
-      return ok(JSON.stringify([...owner, ...mine].filter((p) => this.authorSearchLeaks || !args.includes('--author') || p.author.login === flag('--author'))));
+      // GitHub's author search ignores case, as logins do.
+      return ok(JSON.stringify([...owner, ...mine].filter((p) => this.authorSearchLeaks || !args.includes('--author') || p.author.login.toLowerCase() === flag('--author').toLowerCase())));
     }
     if (a === 'issue' && b === 'view') {
       const i = issue(args[2]!);
@@ -427,6 +494,7 @@ export class World {
       }));
     }
     if (a === 'issue' && b === 'edit') {
+      if (this.editFailures > 0 && this.editFailures--) return fail();
       const i = issue(args[2]!);
       i.labels.delete(flag('--remove-label'));
       i.labels.add(flag('--add-label'));
@@ -442,7 +510,7 @@ export class World {
       this.prs.push({ number, url, base: flag('--base'), branch: flag('--head'), title: flag('--title'), body: readFileSync(flag('--body-file'), 'utf8'), comments: [], state: 'OPEN' });
       return ok(`${url}\n`);
     }
-    if (a === 'pr' && b === 'view') return ok(JSON.stringify({ headRefOid: this.remoteHead, state: this.prs[0]!.state }));
+    if (a === 'pr' && b === 'view') return this.prViewOk ? ok(JSON.stringify({ headRefOid: this.remoteHead, state: this.prs[0]!.state })) : fail();
     if (a === 'pr' && b === 'comment') {
       this.prs.find((p) => p.url === args[2])!.comments.push(readFileSync(flag('--body-file'), 'utf8'));
       return ok();
@@ -459,14 +527,20 @@ export class World {
       if (proposalComments && this.issues.has(Number(proposalComments[1]))) {
         // Emulates `--jq '.[] | select(.user.login == "<login>") | .body'`.
         const i = this.issues.get(Number(proposalComments[1]))!;
-        const login = /select\(\.user\.login == "([^"]+)"\)/.exec(flag('--jq'))?.[1];
+        // Or its case-folded form, `select((.user.login | ascii_downcase) == "<login>")`.
+        const jq = flag('--jq');
+        const login = (/select\(\(\.user\.login \| ascii_downcase\) == "([^"]+)"\)/.exec(jq) ?? /select\(\.user\.login == "([^"]+)"\)/.exec(jq))?.[1];
+        const fold = (x: string) => (jq.includes('ascii_downcase') ? x.toLowerCase() : x);
         const all = [...i.comments.map((body) => ({ login: this.ghUser, body })), ...(i.foreign ?? [])];
-        return ok(all.filter((c) => c.login === login).map((c) => c.body).join('\n'));
+        return ok(all.filter((c) => fold(c.login) === login).map((c) => c.body).join('\n'));
       }
       if (/issues\/\d+\/comments$/.test(path)) {
         const h = this.remoteHead;
-        return ok(h && this.reviewStarted(h) ? `<h3>Code Review by Qodo</h3>\n<!-- https://github.com/${SLUG}/commit/${h} -->\n` : '');
+        const risk = this.mergeRisk ? `<summary>Merge Risk <code>${this.mergeRisk}</code></summary>\n` : '';
+        return ok(h && this.reviewStarted(h) ? `<h3>Code Review by Qodo</h3>\n${risk}<!-- https://github.com/${SLUG}/commit/${h} -->\n` : '');
       }
+      const pulls = /pulls\/(\d+)\/comments(?:\/(\d+)\/replies)?/.exec(path);
+      if (pulls) return this.pullComments(args, pulls[2] ? Number(pulls[2]) : null);
       const runs = /commits\/([0-9a-f]+)\/check-runs/.exec(path);
       if (runs) {
         const all = this.checkRuns(runs[1]!);
@@ -478,6 +552,36 @@ export class World {
       }
     }
     throw new Error(`unrouted gh ${args.join(' ')}`);
+  }
+
+  /** A PR's review comments (GET, as `--paginate --slurp` pages), or a reply in a thread (POST). */
+  /** Qodo opens one review thread per finding it reports, which stays on the PR across heads. */
+  private threads(findings: Finding[]): void {
+    if (!this.qodoThreads) return;
+    for (const f of findings) {
+      const link = `https://app.qodo.ai/findings/${f.id}`;
+      if (this.reviewComments.some((c) => c.body.includes(link))) continue;
+      this.reviewComments.push({ id: 7000 + this.reviewComments.length, in_reply_to_id: null, user: { login: QODO_BOT },
+        body: `<img alt="Action required">\n\n1. ${f.title ?? ''}\n\n[Dismiss ↗](${link}?action=dismiss) | [View ↗](${link})`, visibleAt: this.now });
+    }
+  }
+
+  private pullComments(args: string[], replyTo: number | null): ExecResult {
+    if (replyTo === null) {
+      const seen = this.reviewComments.filter((c) => c.visibleAt <= this.now).map((c) => ({ id: c.id, in_reply_to_id: c.in_reply_to_id, user: c.user, body: c.body }));
+      return ok(JSON.stringify([seen]));
+    }
+    expect(args.slice(0, 3)).toEqual(['api', '--method', 'POST']);
+    const body = (JSON.parse(readFileSync(args[args.indexOf('--input') + 1]!, 'utf8')) as { body: string }).body;
+    const id = 7000 + this.reviewComments.length;
+    this.reviewComments.push({ id, in_reply_to_id: replyTo, user: { login: this.ghUser }, body, visibleAt: this.now });
+    const root = this.reviewComments.find((c) => c.id === replyTo)!;
+    const findingId = /app\.qodo\.ai\/findings\/([^?)\s]+)/.exec(root.body)?.[1] ?? '';
+    const answer = this.qodoAnswer(findingId, body);
+    if (answer !== null) {
+      this.reviewComments.push({ id: id + 1, in_reply_to_id: replyTo, user: { login: QODO_BOT }, body: answer, visibleAt: this.now + this.qodoAnswerDelayMs });
+    }
+    return ok(JSON.stringify({ id, in_reply_to_id: replyTo, body }));
   }
 
   /** True once `delay` has passed since `head` was pushed; a null delay never passes. */
@@ -500,11 +604,36 @@ export class World {
 
   private qodo(args: string[]): ExecResult {
     if (args[1] === 'whoami') return this.qodoOk ? ok('{"schema_version":1}\ntrace abc\n') : fail();
+    if (args[1] === 'review-notes' && args[2] === 'resolve-repository') {
+      return this.notesAnswer('resolve') ?? ok(`${JSON.stringify({ provider: 'github', provider_host: 'github.com', repo_ref: '1442816191', full_path: SLUG })}\n  trace n\n`);
+    }
+    if (args[0] === 'review-notes') {
+      const flag = (f: string) => args[args.indexOf(f) + 1]!;
+      if (args[1] === 'save-pr') {
+        const answer = this.notesAnswer('save');
+        if (answer) return answer;
+        this.savedNotes.push(JSON.parse(readFileSync(flag('--args-file'), 'utf8')) as Record<string, unknown>);
+        return ok(`${JSON.stringify({ receipt: { notes_id: NOTES_ID, revision: 1, published_revision: 1 }, ready_to_open_pr: true })}\n  trace n\n`);
+      }
+      const answer = this.notesAnswer('bind');
+      if (answer) return answer;
+      this.boundNotes.push({ id: flag('--notes-id'), pr: Number(flag('--pr-number')) });
+      return ok(`${JSON.stringify({ receipt: { notes_id: flag('--notes-id'), pr_number: Number(flag('--pr-number')) }, error: null })}\n`);
+    }
+    if (args[0] === 'read' && (args[1] === 'codebase' || args[1] === 'pull-request')) {
+      if (this.wisdomRead) return this.wisdomRead(args);
+      const empty: Record<string, unknown> = {
+        'read-file': { ok: true, content: 'export {};', total_lines: 1 }, grep: { ok: true, matches: [], found: false },
+        'get-issue': { issue: { number: 1, title: 'An issue', state: 'open', body: '' } }, 'get-pr': { change: { number: 1, title: 'A PR', state: 'closed', body: '' } },
+        similar: { pull_requests: [] },
+      };
+      return ok(`${JSON.stringify(empty[args[2]!] ?? { ok: true })}\n  trace w\n`);
+    }
     if (args[1] === 'rules') return this.rules ? ok(`${JSON.stringify({ rules: this.rules })}\n  trace 1\n`) : fail();
     const url = args[args.indexOf('--pr-url') + 1];
     const owned = this.ownerPrs.find((p) => url === `https://github.com/${SLUG}/pull/${p.number}`);
     if (owned) {
-      if (typeof owned.review === 'function') return owned.review();
+      if (typeof owned.review === 'function') return owned.review(args);
       const { runs, findings } = owned.review;
       return ok(`${JSON.stringify({ pr_url: url, finding_count: findings.length, findings, review_runs: runs })}\ntrace 123\n`);
     }
@@ -515,6 +644,7 @@ export class World {
       const started = this.pushTimes.get(head)! + this.qodoDelayMs!;
       runs.push({ run_id: 1, commit_sha: head, started_at: new Date(started).toISOString(), status: 'completed', review_effort: this.effort });
       findings = this.findings(head, this);
+      this.threads(findings);
     }
     return ok(`${JSON.stringify({ pr_url: 'x', finding_count: findings.length, findings, review_runs: runs })}\ntrace 123\n`);
   }
@@ -524,6 +654,7 @@ export class World {
     switch (sub) {
       case 'rev-parse':
         if (rest[0] === '--path-format=absolute') return ok(`${this.commonDir}\n`);
+        if (rest[0] === '--show-toplevel') return ok(`${this.repoDir}\n`);
         if (rest[0] === '--verify') return fail();
         if (rest[0] === '--absolute-git-dir') return ok(`${join(this.commonDir, 'worktrees', opts.cwd!.split('/').at(-1)!)}\n`);
         if (rest[0]?.startsWith('origin/')) return ok(`${this.resolve(rest[0].replace('^{commit}', ''))}\n`);
@@ -533,15 +664,18 @@ export class World {
         this.originRef = null;
         return ok();
       case 'worktree': return ok();
-      case 'ls-remote': return ok('');
+      case 'ls-remote': return ok(rest.includes(`refs/heads/${BASE}`) ? `${this.base}\trefs/heads/${BASE}\n` : '');
       case 'rev-list': return ok(`${this.commitsAfter(rest.find((a) => a.endsWith('..HEAD'))!.slice(0, -'..HEAD'.length)).length}\n`);
       case 'merge-base': return rest[1] === this.base || this.commits.includes(rest[1]!) ? ok() : fail();
       case 'diff': {
-        if (!this.commitFiles.size) return ok(this.changed.join('\n') + '\n');
-        const after = this.commitsAfter(rest.find((a) => a.endsWith('...HEAD'))!.slice(0, -'...HEAD'.length));
-        return ok([...new Set(after.flatMap((c) => this.commitFiles.get(c) ?? []))].join('\n') + '\n');
+        const after = this.commitFiles.size ? this.commitsAfter(rest.find((a) => a.endsWith('...HEAD'))!.slice(0, -'...HEAD'.length)) : [];
+        let paths = this.commitFiles.size ? [...new Set(after.flatMap((c) => this.commitFiles.get(c) ?? []))] : this.changed;
+        // As git does: with rename detection on (its default), a rename lists only its new path.
+        if (!rest.includes('--no-renames')) paths = paths.filter((p) => !this.renamedFrom.has(p));
+        // -z: each path raw, NUL-terminated; otherwise one a line, C-quoted under the default core.quotePath.
+        return ok(rest.includes('-z') ? paths.map((p) => `${p}\0`).join('') : paths.map((p) => `${cQuote(p)}\n`).join(''));
       }
-      case 'status': return ok(this.dirty);
+      case 'status': return ok(rest.includes('-z') ? this.dirty.split('\n').filter(Boolean).map((l) => `${l}\0`).join('') : this.dirty);
       case 'log': return ok('fix(scan): parse numstat positionally on NUL\n');
       case 'push': {
         // The runner pushes the commit it verified, by SHA, from the main checkout.
@@ -597,8 +731,10 @@ export class World {
   }
 
   private npm(args: string[]): ExecResult {
+    if (this.hangs.has(`npm ${args[0]}`)) return { code: null, stdout: '', stderr: '', timedOut: true };
     if (args[0] === 'ci' || args[0] === 'rebuild' || args[0] === '--version') return ok('10.9.0\n');
     const name = args[0] === 'test' ? 'npm test' : `npm run ${args[1]}`;
+    if (this.hangs.has(name) || (this.hangsLeft[name] ?? 0) > 0 && this.hangsLeft[name]!--) return { code: null, stdout: '', stderr: '', timedOut: true };
     this.onCheck?.(name, this);
     if ((this.checkFailures[name] ?? 0) > 0) {
       this.checkFailures[name]!--;

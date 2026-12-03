@@ -1,0 +1,3310 @@
+{
+  "branches": [
+    {
+      "aheadCount": 2,
+      "alsoRemote": false,
+      "dirIds": [
+        "d_3b82254b3c87"
+      ],
+      "lastCommitDate": "2026-09-20T11:00:00Z",
+      "name": "claude/legacy-cleanup",
+      "remote": false
+    },
+    {
+      "aheadCount": 2,
+      "alsoRemote": false,
+      "dirIds": [
+        "d_3b82254b3c87"
+      ],
+      "lastCommitDate": "2026-07-28T14:00:00Z",
+      "name": "feature/csv-export",
+      "remote": false
+    },
+    {
+      "aheadCount": 2,
+      "alsoRemote": false,
+      "dirIds": [
+        "d_3b82254b3c87"
+      ],
+      "lastCommitDate": "2026-05-12T10:00:00Z",
+      "name": "spike/remote-config",
+      "remote": false
+    }
+  ],
+  "cochange": {
+    "bulkCommits": 0,
+    "commits": 39,
+    "missing": [
+      {
+        "at": "aedc48f74a37d8551da0fea57245433cef74bb86",
+        "fileId": "f_044e16a3d231",
+        "strengthMilli": 750,
+        "with": "f_593d80a0699a"
+      },
+      {
+        "at": "3762fc21e0de3e4afcb0af639a00c1b011546442",
+        "fileId": "f_0ae3ab276502",
+        "strengthMilli": 750,
+        "with": "f_25664083d8d6"
+      }
+    ],
+    "pairs": [
+      {
+        "a": "f_044e16a3d231",
+        "b": "f_593d80a0699a",
+        "both": 3,
+        "strengthMilli": 750
+      },
+      {
+        "a": "f_044e16a3d231",
+        "b": "f_c97cf5d4896a",
+        "both": 2,
+        "strengthMilli": 500
+      },
+      {
+        "a": "f_0ae3ab276502",
+        "b": "f_25664083d8d6",
+        "both": 3,
+        "strengthMilli": 750
+      },
+      {
+        "a": "f_0ef1938598db",
+        "b": "f_aa2833cd23c2",
+        "both": 3,
+        "strengthMilli": 1000
+      },
+      {
+        "a": "f_25664083d8d6",
+        "b": "f_3485ef5adba8",
+        "both": 2,
+        "strengthMilli": 500
+      },
+      {
+        "a": "f_303b341066c8",
+        "b": "f_3b35d7c818c8",
+        "both": 2,
+        "strengthMilli": 1000
+      },
+      {
+        "a": "f_5355663a9861",
+        "b": "f_947e1ee9f63e",
+        "both": 2,
+        "strengthMilli": 400
+      },
+      {
+        "a": "f_593d80a0699a",
+        "b": "f_c97cf5d4896a",
+        "both": 2,
+        "strengthMilli": 400
+      },
+      {
+        "a": "f_596fa4315bc0",
+        "b": "f_947e1ee9f63e",
+        "both": 2,
+        "strengthMilli": 500
+      },
+      {
+        "a": "f_596fa4315bc0",
+        "b": "f_a04ae49e1a85",
+        "both": 2,
+        "strengthMilli": 1000
+      },
+      {
+        "a": "f_7ae45ad102ea",
+        "b": "f_a2a171449d86",
+        "both": 2,
+        "strengthMilli": 666
+      },
+      {
+        "a": "f_7ae45ad102ea",
+        "b": "f_b33563055168",
+        "both": 2,
+        "strengthMilli": 500
+      },
+      {
+        "a": "f_8c2b8d96568b",
+        "b": "f_a22dbe4e69ac",
+        "both": 2,
+        "strengthMilli": 1000
+      },
+      {
+        "a": "f_947e1ee9f63e",
+        "b": "f_a04ae49e1a85",
+        "both": 2,
+        "strengthMilli": 500
+      },
+      {
+        "a": "f_a2a171449d86",
+        "b": "f_b33563055168",
+        "both": 2,
+        "strengthMilli": 666
+      },
+      {
+        "a": "f_bdd3e6d94214",
+        "b": "f_e493eb049f9f",
+        "both": 2,
+        "strengthMilli": 666
+      }
+    ],
+    "settings": {
+      "bulkFiles": 200,
+      "cap": 5,
+      "flagMilli": 500,
+      "flagMinBoth": 3,
+      "flagWindow": 10,
+      "minBoth": 2,
+      "thresholdMilli": 150
+    }
+  },
+  "commits": [
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-05-04T09:00:00Z",
+      "date": "2026-05-04T09:00:00Z",
+      "files": [
+        [
+          ".mailmap",
+          1,
+          0,
+          0
+        ],
+        [
+          "README.md",
+          8,
+          0,
+          0
+        ],
+        [
+          "package.json",
+          10,
+          0,
+          0
+        ],
+        [
+          "src/core/config.ts",
+          15,
+          0,
+          0
+        ],
+        [
+          "src/core/errors.ts",
+          10,
+          0,
+          0
+        ],
+        [
+          "src/index.ts",
+          13,
+          0,
+          0
+        ],
+        [
+          "tsconfig.json",
+          8,
+          0,
+          0
+        ]
+      ],
+      "seq": 0,
+      "sha": "08297a8d1f4a3ac49523030943d59a20a993af40",
+      "subject": "chore: scaffold harbor"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-06-03T09:00:00Z",
+      "date": "2026-06-03T09:00:00Z",
+      "files": [
+        [
+          "src/core/events.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/core/events.ts",
+          16,
+          0,
+          0
+        ],
+        [
+          "src/sync/queue.ts",
+          27,
+          0,
+          0
+        ]
+      ],
+      "seq": 1,
+      "sha": "5170d9ac27a0941cf871d1b01cf6e9a5f52b9a7f",
+      "subject": "feat(core): event bus and the sync job queue"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-06-05T10:00:00Z",
+      "date": "2026-06-05T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/users.ts",
+          22,
+          0,
+          0
+        ],
+        [
+          "src/api/schema/users.ts",
+          15,
+          0,
+          0
+        ],
+        [
+          "src/api/server.ts",
+          23,
+          0,
+          0
+        ]
+      ],
+      "seq": 2,
+      "sha": "e1e7edfd081971c3f16af846ce2700ead04f40d5",
+      "subject": "feat(api): users route and schema"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_2402d3b4c57d",
+      "authorDate": "2026-06-08T11:00:00Z",
+      "date": "2026-06-08T11:00:00Z",
+      "files": [
+        [
+          "src/billing/invoice.test.ts",
+          11,
+          0,
+          0
+        ],
+        [
+          "src/billing/invoice.ts",
+          82,
+          0,
+          0
+        ],
+        [
+          "src/billing/tax.ts",
+          60,
+          0,
+          0
+        ]
+      ],
+      "seq": 3,
+      "sha": "ce1d2ede1e171f9fa051df484d2dc9b3f5a1c7b5",
+      "subject": "feat(billing): invoices and tax rates"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_13896572004f",
+      "authorDate": "2026-06-10T14:00:00Z",
+      "date": "2026-06-10T14:00:00Z",
+      "files": [
+        [
+          "src/legacy/export.ts",
+          63,
+          0,
+          0
+        ],
+        [
+          "src/legacy/importer.ts",
+          75,
+          0,
+          0
+        ]
+      ],
+      "seq": 4,
+      "sha": "3dc3a302f0cfdc9dfaa974375ef93b358fdf92ef",
+      "subject": "feat(legacy): port the old importer and exporter"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_22c0ac0ea593",
+      "authorDate": "2026-06-12T13:00:00Z",
+      "date": "2026-06-12T13:00:00Z",
+      "files": [
+        [
+          "src/ui/components/button.ts",
+          20,
+          0,
+          0
+        ],
+        [
+          "src/ui/components/modal.ts",
+          22,
+          0,
+          0
+        ],
+        [
+          "src/ui/theme.ts",
+          15,
+          0,
+          0
+        ]
+      ],
+      "seq": 5,
+      "sha": "d40e694ed5465c5660e0bbc8fbabfbffa2450991",
+      "subject": "feat(ui): theme, button and modal"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-06-15T09:30:00Z",
+      "date": "2026-06-15T09:30:00Z",
+      "files": [
+        [
+          "src/api/routes/login.ts",
+          17,
+          0,
+          0
+        ],
+        [
+          "src/auth/session.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/auth/session.ts",
+          22,
+          0,
+          0
+        ]
+      ],
+      "seq": 6,
+      "sha": "c0088b3324d3f922c2e33f72cec8df699a08513a",
+      "subject": "feat(auth): sessions and the login route"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_700f3911cf39",
+      "authorDate": "2026-06-18T15:00:00Z",
+      "date": "2026-06-18T15:00:00Z",
+      "files": [
+        [
+          "docs/architecture.md",
+          12,
+          0,
+          0
+        ],
+        [
+          "docs/guide.md",
+          12,
+          0,
+          0
+        ]
+      ],
+      "seq": 7,
+      "sha": "affcb4fded1e80d515288641d43acf47797213a0",
+      "subject": "docs: user guide and architecture notes"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-06-20T10:00:00Z",
+      "date": "2026-06-20T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/users.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/api/routes/users.ts",
+          10,
+          0,
+          0
+        ],
+        [
+          "src/api/schema/users.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 8,
+      "sha": "dc7067430083784735a6898c2be0b5da3ac9357b",
+      "subject": "feat(api): paging for users"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_22c0ac0ea593",
+      "authorDate": "2026-06-24T13:00:00Z",
+      "date": "2026-06-24T13:00:00Z",
+      "files": [
+        [
+          "src/ui/components/table.ts",
+          31,
+          0,
+          0
+        ],
+        [
+          "src/ui/pages/home.ts",
+          28,
+          0,
+          0
+        ]
+      ],
+      "seq": 9,
+      "sha": "9f82e2f6a59a77f00bdc1ec6d26a6d4fdc75dd03",
+      "subject": "feat(ui): table and the home page"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_13896572004f",
+      "authorDate": "2026-06-27T14:00:00Z",
+      "date": "2026-06-27T14:00:00Z",
+      "files": [
+        [
+          "src/legacy/importer.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/legacy/xml.ts",
+          51,
+          0,
+          0
+        ]
+      ],
+      "seq": 10,
+      "sha": "1672f4ec00b2fb47a3ddf38b292905dfef51478e",
+      "subject": "feat(legacy): xml import"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-07-01T09:00:00Z",
+      "date": "2026-07-01T09:00:00Z",
+      "files": [
+        [
+          "src/auth/session.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/auth/tokens.test.ts",
+          11,
+          0,
+          0
+        ],
+        [
+          "src/auth/tokens.ts",
+          20,
+          0,
+          0
+        ]
+      ],
+      "seq": 11,
+      "sha": "6045e666a3692211aff6cf50eab403a03a0a5b27",
+      "subject": "feat(auth): refresh tokens"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_2402d3b4c57d",
+      "authorDate": "2026-07-03T11:00:00Z",
+      "date": "2026-07-03T11:00:00Z",
+      "files": [
+        [
+          "src/billing/invoice.ts",
+          10,
+          0,
+          0
+        ],
+        [
+          "src/billing/refunds.ts",
+          72,
+          0,
+          0
+        ],
+        [
+          "src/billing/tax.ts",
+          10,
+          0,
+          0
+        ]
+      ],
+      "seq": 12,
+      "sha": "263f778926ac9bc558b032a26fc7c2cacd2defa1",
+      "subject": "feat(billing): refunds"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-07-07T09:00:00Z",
+      "date": "2026-07-07T09:00:00Z",
+      "files": [
+        [
+          "src/core/events.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/sync/conflict.ts",
+          32,
+          0,
+          0
+        ],
+        [
+          "src/sync/queue.ts",
+          10,
+          0,
+          0
+        ]
+      ],
+      "seq": 13,
+      "sha": "09c4f17ef2365e900245ca245d6cce8d9e4b3ab8",
+      "subject": "feat(sync): conflict handling"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_700f3911cf39",
+      "authorDate": "2026-07-10T15:00:00Z",
+      "date": "2026-07-10T15:00:00Z",
+      "files": [
+        [
+          "docs/changelog.md",
+          9,
+          0,
+          0
+        ],
+        [
+          "scripts/release.ts",
+          16,
+          0,
+          0
+        ],
+        [
+          "scripts/seed.ts",
+          12,
+          0,
+          0
+        ]
+      ],
+      "seq": 14,
+      "sha": "07b6502abc606434d6c5892952bd17a0b5b2197c",
+      "subject": "chore: release and seed scripts"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-07-14T10:00:00Z",
+      "date": "2026-07-14T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/orders.ts",
+          27,
+          0,
+          0
+        ],
+        [
+          "src/api/schema/orders.ts",
+          15,
+          0,
+          0
+        ],
+        [
+          "test/fixtures/orders.json",
+          4,
+          0,
+          0
+        ]
+      ],
+      "seq": 15,
+      "sha": "66a2840144151b0ac3313681ba08b142aecda735",
+      "subject": "feat(api): orders"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-07-16T09:00:00Z",
+      "date": "2026-07-16T09:00:00Z",
+      "files": [
+        [
+          "src/auth/password.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/auth/password.ts",
+          21,
+          0,
+          0
+        ],
+        [
+          "src/auth/roles.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/auth/roles.ts",
+          15,
+          0,
+          0
+        ]
+      ],
+      "seq": 16,
+      "sha": "3e967f603ba42d1c3b784d50fc6bc25cf257baa1",
+      "subject": "feat(auth): passwords and roles, with tests"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_22c0ac0ea593",
+      "authorDate": "2026-07-20T13:00:00Z",
+      "date": "2026-07-20T13:00:00Z",
+      "files": [
+        [
+          "src/ui/components/table.test.ts",
+          8,
+          0,
+          0
+        ],
+        [
+          "src/ui/pages/settings.ts",
+          27,
+          0,
+          0
+        ]
+      ],
+      "seq": 17,
+      "sha": "a5f410987addbfd9e74a104e77aa14d687f96093",
+      "subject": "feat(ui): settings page"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_13896572004f",
+      "authorDate": "2026-07-24T14:00:00Z",
+      "date": "2026-07-24T14:00:00Z",
+      "files": [
+        [
+          "src/legacy/export.ts",
+          11,
+          0,
+          0
+        ],
+        [
+          "src/legacy/xml.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 18,
+      "sha": "89ed9c08e207fb7d8a204582cdf8756aad6b2f0a",
+      "subject": "fix(legacy): fixed-width rows for the old reader"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-07-30T09:00:00Z",
+      "date": "2026-07-30T09:00:00Z",
+      "files": [
+        [
+          "src/core/events.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/sync/offline.ts",
+          32,
+          0,
+          0
+        ],
+        [
+          "src/sync/queue.ts",
+          10,
+          0,
+          0
+        ]
+      ],
+      "seq": 19,
+      "sha": "d91edba9457407627d5b7d7fda11bde8d66978c1",
+      "subject": "feat(sync): offline outbox"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_2402d3b4c57d",
+      "authorDate": "2026-08-04T11:00:00Z",
+      "date": "2026-08-04T11:00:00Z",
+      "files": [
+        [
+          "src/billing/invoice.test.ts",
+          3,
+          0,
+          0
+        ],
+        [
+          "test/fixtures/users.json",
+          4,
+          0,
+          0
+        ]
+      ],
+      "seq": 20,
+      "sha": "80c6d6e3abb8436b7c9184798ff5b5a630090287",
+      "subject": "test(billing): invoice cases and user fixtures"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-08-10T09:00:00Z",
+      "date": "2026-08-10T09:00:00Z",
+      "files": [
+        [
+          "src/api/routes/login.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/auth/session.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 21,
+      "sha": "7477c30f2a25224ba761dff6b9af0f59c03ee6ed",
+      "subject": "feat(auth): remember me"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_700f3911cf39",
+      "authorDate": "2026-08-15T15:00:00Z",
+      "date": "2026-08-15T15:00:00Z",
+      "files": [
+        [
+          "README.md",
+          4,
+          0,
+          0
+        ],
+        [
+          "docs/architecture.md",
+          6,
+          0,
+          0
+        ]
+      ],
+      "seq": 22,
+      "sha": "9e5819493784ea916eb57c8da48e89109a06afe1",
+      "subject": "docs: layout overview"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-08-20T10:00:00Z",
+      "date": "2026-08-20T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/orders.ts",
+          5,
+          0,
+          0
+        ],
+        [
+          "src/api/server.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 23,
+      "sha": "f2c419b84cf8496be945df40c92a43e7cd4bbb96",
+      "subject": "feat(api): order totals"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-08-27T09:00:00Z",
+      "date": "2026-08-27T09:00:00Z",
+      "files": [
+        [
+          "test/e2e/smoke.test.ts",
+          8,
+          0,
+          0
+        ]
+      ],
+      "seq": 24,
+      "sha": "831b990e09bbe4dc44615a7070dc944faf358076",
+      "subject": "test: end-to-end smoke test"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-09-10T10:00:00Z",
+      "date": "2026-09-10T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/users.test.ts",
+          3,
+          0,
+          0
+        ],
+        [
+          "src/api/routes/users.ts",
+          6,
+          1,
+          0
+        ],
+        [
+          "src/api/schema/users.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 25,
+      "sha": "079cb2c3c23d46d2e23022fe8c3ed5919cb8195a",
+      "subject": "feat(api): user avatars"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_2402d3b4c57d",
+      "authorDate": "2026-09-18T11:00:00Z",
+      "date": "2026-09-18T11:00:00Z",
+      "files": [
+        [
+          "src/billing/invoice.ts",
+          6,
+          1,
+          0
+        ],
+        [
+          "src/billing/tax.ts",
+          6,
+          0,
+          0
+        ]
+      ],
+      "seq": 26,
+      "sha": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+      "subject": "fix(billing): tax rounding"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_22c0ac0ea593",
+      "authorDate": "2026-10-02T13:00:00Z",
+      "date": "2026-10-02T13:00:00Z",
+      "files": [
+        [
+          "src/ui/components/button.ts",
+          6,
+          1,
+          0
+        ],
+        [
+          "src/ui/theme.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 27,
+      "sha": "78bbb4c113321bca704375687f673300c04a02ab",
+      "subject": "feat(ui): dark theme buttons"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 1000,
+        "class": "agent",
+        "evidence": [
+          {
+            "detail": "verbatim",
+            "kind": "transcript_match"
+          }
+        ],
+        "selfCommittedAgentWritten": true,
+        "sessions": [
+          {
+            "lines": 20,
+            "sessionKey": "s_b035a87d0a32f8"
+          },
+          {
+            "lines": 3,
+            "sessionKey": "s_368a86c40335f1"
+          }
+        ],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-10-06T10:40:00Z",
+      "date": "2026-10-06T10:40:00Z",
+      "files": [
+        [
+          "src/api/routes/orders.ts",
+          15,
+          0,
+          15
+        ],
+        [
+          "src/api/routes/users.test.ts",
+          3,
+          0,
+          3
+        ],
+        [
+          "src/api/schema/orders.ts",
+          5,
+          0,
+          5
+        ]
+      ],
+      "seq": 28,
+      "sha": "298e9f6fed81f083af64fc1ccab45ee27b18b238",
+      "subject": "feat(api): order status filters"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "human",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-10-06T11:00:00Z",
+      "date": "2026-10-06T11:00:00Z",
+      "files": [
+        [
+          "src/api/routes/login.ts",
+          5,
+          0,
+          0
+        ]
+      ],
+      "seq": 29,
+      "sha": "2d0808895ce0144596c187a81d37559deed005e6",
+      "subject": "fix(api): login rate limit"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 1000,
+        "class": "agent",
+        "evidence": [
+          {
+            "detail": "verbatim",
+            "kind": "transcript_match"
+          }
+        ],
+        "selfCommittedAgentWritten": true,
+        "sessions": [
+          {
+            "lines": 25,
+            "sessionKey": "s_516f839b0ff6e9"
+          }
+        ],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-10-14T15:00:00Z",
+      "date": "2026-10-14T15:00:00Z",
+      "files": [
+        [
+          "src/sync/offline.ts",
+          10,
+          0,
+          10
+        ],
+        [
+          "src/sync/queue.ts",
+          15,
+          0,
+          15
+        ]
+      ],
+      "seq": 30,
+      "sha": "3762fc21e0de3e4afcb0af639a00c1b011546442",
+      "subject": "feat(sync): retry with backoff"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 1000,
+        "class": "agent",
+        "evidence": [
+          {
+            "detail": "verbatim",
+            "kind": "transcript_match"
+          }
+        ],
+        "selfCommittedAgentWritten": true,
+        "sessions": [
+          {
+            "lines": 23,
+            "sessionKey": "s_9acd284cecc27a"
+          }
+        ],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-10-22T11:30:00Z",
+      "date": "2026-10-22T11:30:00Z",
+      "files": [
+        [
+          "src/ui/components/table.test.ts",
+          3,
+          0,
+          3
+        ],
+        [
+          "src/ui/components/table.ts",
+          15,
+          0,
+          15
+        ],
+        [
+          "src/ui/pages/settings.ts",
+          5,
+          0,
+          5
+        ]
+      ],
+      "seq": 31,
+      "sha": "8f891b1a2a257bfd1edf68a32af025b62b392256",
+      "subject": "feat(ui): sortable tables"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_13896572004f",
+      "authorDate": "2026-10-28T14:00:00Z",
+      "date": "2026-10-28T14:00:00Z",
+      "files": [
+        [
+          "src/legacy/export.ts",
+          7,
+          1,
+          0
+        ]
+      ],
+      "seq": 32,
+      "sha": "ade5e13e2e8fe1c0e5809561db15662a7e8ea332",
+      "subject": "fix(legacy): hotfix the export for the old reader"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 1000,
+        "class": "agent",
+        "evidence": [
+          {
+            "detail": "verbatim",
+            "kind": "transcript_match"
+          }
+        ],
+        "selfCommittedAgentWritten": true,
+        "sessions": [
+          {
+            "lines": 21,
+            "sessionKey": "s_4b181c5aedd9a8"
+          }
+        ],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-11-03T12:00:00Z",
+      "date": "2026-11-03T12:00:00Z",
+      "files": [
+        [
+          "src/auth/session.ts",
+          5,
+          0,
+          5
+        ],
+        [
+          "src/auth/tokens.test.ts",
+          6,
+          0,
+          6
+        ],
+        [
+          "src/auth/tokens.ts",
+          10,
+          0,
+          10
+        ]
+      ],
+      "seq": 33,
+      "sha": "c40b309cc83e5a709bfec3fa90d6669ec750bcd0",
+      "subject": "feat(auth): rotate refresh tokens"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_700f3911cf39",
+      "authorDate": "2026-11-05T15:00:00Z",
+      "date": "2026-11-05T15:00:00Z",
+      "files": [
+        [
+          "docs/changelog.md",
+          3,
+          0,
+          0
+        ],
+        [
+          "docs/guide.md",
+          3,
+          0,
+          0
+        ]
+      ],
+      "seq": 34,
+      "sha": "93063e24f7fcb278e2ddf907378a6edb95ebd9bb",
+      "subject": "docs: offline mode in the guide"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 1000,
+        "class": "agent",
+        "evidence": [
+          {
+            "detail": "verbatim",
+            "kind": "transcript_match"
+          }
+        ],
+        "selfCommittedAgentWritten": true,
+        "sessions": [
+          {
+            "lines": 8,
+            "sessionKey": "s_0295f07886d79d"
+          }
+        ],
+        "tier": "high"
+      },
+      "author": "p_f2f3041fac62",
+      "authorDate": "2026-11-10T16:50:00Z",
+      "date": "2026-11-10T16:50:00Z",
+      "files": [
+        [
+          "README.md",
+          4,
+          0,
+          2
+        ],
+        [
+          "package.json",
+          1,
+          0,
+          1
+        ],
+        [
+          "src/index.ts",
+          5,
+          0,
+          5
+        ]
+      ],
+      "seq": 35,
+      "sha": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
+      "subject": "chore: lint script and offline notes"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_6dcd19a841dc",
+      "authorDate": "2026-11-12T10:00:00Z",
+      "date": "2026-11-12T10:00:00Z",
+      "files": [
+        [
+          "src/api/routes/users.ts",
+          6,
+          1,
+          0
+        ]
+      ],
+      "seq": 36,
+      "sha": "aedc48f74a37d8551da0fea57245433cef74bb86",
+      "subject": "feat(api): user search"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_5d23b86d08e5",
+      "authorDate": "2026-11-14T08:00:00Z",
+      "date": "2026-11-14T08:00:00Z",
+      "files": [
+        [
+          "package.json",
+          1,
+          1,
+          0
+        ]
+      ],
+      "seq": 37,
+      "sha": "f5bacb86a57d8d70164277e76291eecf6d788301",
+      "subject": "chore(release): 0.2.0"
+    },
+    {
+      "attribution": {
+        "agentLineShareMilli": 0,
+        "class": "unknown",
+        "evidence": [],
+        "selfCommittedAgentWritten": false,
+        "sessions": [],
+        "tier": "none"
+      },
+      "author": "p_22c0ac0ea593",
+      "authorDate": "2026-11-18T13:00:00Z",
+      "date": "2026-11-18T13:00:00Z",
+      "files": [
+        [
+          "src/ui/pages/home.ts",
+          6,
+          1,
+          0
+        ]
+      ],
+      "seq": 38,
+      "sha": "bee9711060347b0b074bcdd18a47270c41e632ee",
+      "subject": "feat(ui): home page activity card"
+    }
+  ],
+  "coverage": [
+    {
+      "from": "2026-09-20T09:55:00Z",
+      "to": "2026-09-20T11:15:00Z",
+      "tool": "claude-code"
+    },
+    {
+      "from": "2026-10-06T08:55:00Z",
+      "to": "2026-10-06T11:35:00Z",
+      "tool": "claude-code"
+    },
+    {
+      "from": "2026-10-14T12:55:00Z",
+      "to": "2026-10-14T15:45:00Z",
+      "tool": "claude-code"
+    },
+    {
+      "from": "2026-10-22T08:55:00Z",
+      "to": "2026-10-22T12:05:00Z",
+      "tool": "claude-code"
+    },
+    {
+      "from": "2026-11-03T09:55:00Z",
+      "to": "2026-11-03T12:35:00Z",
+      "tool": "claude-code"
+    },
+    {
+      "from": "2026-11-10T15:55:00Z",
+      "to": "2026-11-10T17:05:00Z",
+      "tool": "claude-code"
+    }
+  ],
+  "debris": {
+    "defaults": [
+      "main",
+      "master"
+    ],
+    "items": [
+      {
+        "ageDays": 112,
+        "aheadCount": 2,
+        "cls": "branch",
+        "creator": {
+          "agent": false,
+          "name": "Felix Moreau",
+          "self": false
+        },
+        "files": [
+          "f_394a5bdfe331"
+        ],
+        "filesOutside": 1,
+        "id": "x_3b8ba8162dd0",
+        "lastCommitDate": "2026-07-28T14:00:00Z",
+        "lines": 36,
+        "rebased": false,
+        "ref": "refs/heads/feature/csv-export",
+        "remotes": [],
+        "seed": 3072658344,
+        "sessions": [],
+        "subject": "wip: csv quoting",
+        "tip": "dca03963b017706fd779ce8da7254e0cce9c6486",
+        "worktree": null,
+        "worktreeOnly": false
+      },
+      {
+        "ageDays": 61,
+        "aheadCount": 0,
+        "cls": "merged",
+        "creator": {
+          "agent": false,
+          "name": "Juno Abara",
+          "self": false
+        },
+        "files": [
+          "f_0ef1938598db",
+          "f_aa2833cd23c2"
+        ],
+        "filesOutside": 0,
+        "id": "x_54cb4eccd535",
+        "lastCommitDate": "2026-09-18T11:00:00Z",
+        "lines": 0,
+        "rebased": false,
+        "ref": "refs/heads/fix/tax-rounding",
+        "remotes": [],
+        "seed": 3319552741,
+        "sessions": [],
+        "subject": "fix(billing): tax rounding",
+        "tip": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+        "worktree": null,
+        "worktreeOnly": false
+      },
+      {
+        "ageDays": 59,
+        "aheadCount": 2,
+        "cls": "agent",
+        "creator": {
+          "agent": false,
+          "name": "Mara Lindqvist",
+          "self": true
+        },
+        "files": [
+          "f_aa17e0ec638b"
+        ],
+        "filesOutside": 1,
+        "id": "x_5d1ecd3693e7",
+        "lastCommitDate": "2026-09-20T11:00:00Z",
+        "lines": 35,
+        "rebased": false,
+        "ref": "refs/heads/claude/legacy-cleanup",
+        "remotes": [],
+        "seed": 1436259269,
+        "sessions": [
+          "s_530c0fb9dd8be2"
+        ],
+        "subject": "refactor(legacy): chunked reads",
+        "tip": "0a7df17fbc64731762774f02cbb937b8f56545d0",
+        "worktree": null,
+        "worktreeOnly": false
+      },
+      {
+        "ageDays": 190,
+        "aheadCount": 2,
+        "cls": "branch",
+        "creator": {
+          "agent": false,
+          "name": "Theo Park",
+          "self": false
+        },
+        "files": [
+          "f_980d3ba91f4d"
+        ],
+        "filesOutside": 1,
+        "id": "x_d7bcf879dd1d",
+        "lastCommitDate": "2026-05-12T10:00:00Z",
+        "lines": 35,
+        "rebased": false,
+        "ref": "refs/heads/spike/remote-config",
+        "remotes": [],
+        "seed": 4106862001,
+        "sessions": [],
+        "subject": "spike: cache remote settings",
+        "tip": "9e999ccf62948724abb29f559a078352a0662dcf",
+        "worktree": {
+          "folder": "harbor-spike",
+          "locked": false,
+          "prunable": true
+        },
+        "worktreeOnly": false
+      }
+    ],
+    "settings": {
+      "abandonedDays": 30,
+      "agentDays": 7,
+      "mergedGraceDays": 3
+    },
+    "unreadable": 0
+  },
+  "dirs": [
+    {
+      "bornDate": "2026-06-18T15:00:00Z",
+      "bornSeq": 7,
+      "depth": 1,
+      "id": "d_00178f31922e",
+      "parent": null,
+      "partner": null,
+      "path": "docs"
+    },
+    {
+      "bornDate": "2026-07-10T15:00:00Z",
+      "bornSeq": 14,
+      "depth": 1,
+      "id": "d_bba907628fb5",
+      "parent": null,
+      "partner": "d_00178f31922e",
+      "path": "scripts"
+    },
+    {
+      "bornDate": "2026-05-04T09:00:00Z",
+      "bornSeq": 0,
+      "depth": 1,
+      "id": "d_3b82254b3c87",
+      "parent": null,
+      "partner": null,
+      "path": "src"
+    },
+    {
+      "bornDate": "2026-06-05T10:00:00Z",
+      "bornSeq": 2,
+      "depth": 2,
+      "id": "d_3588a76b7da8",
+      "parent": "d_3b82254b3c87",
+      "path": "src/api"
+    },
+    {
+      "bornDate": "2026-06-05T10:00:00Z",
+      "bornSeq": 2,
+      "depth": 3,
+      "id": "d_36e8975fc4c7",
+      "parent": "d_3588a76b7da8",
+      "path": "src/api/routes"
+    },
+    {
+      "bornDate": "2026-06-05T10:00:00Z",
+      "bornSeq": 2,
+      "depth": 3,
+      "id": "d_eb3d3e4d791c",
+      "parent": "d_3588a76b7da8",
+      "path": "src/api/schema"
+    },
+    {
+      "bornDate": "2026-06-15T09:30:00Z",
+      "bornSeq": 6,
+      "depth": 2,
+      "id": "d_ac56211a9387",
+      "parent": "d_3b82254b3c87",
+      "path": "src/auth"
+    },
+    {
+      "bornDate": "2026-06-08T11:00:00Z",
+      "bornSeq": 3,
+      "depth": 2,
+      "id": "d_bf025371b7a3",
+      "parent": "d_3b82254b3c87",
+      "path": "src/billing"
+    },
+    {
+      "bornDate": "2026-05-04T09:00:00Z",
+      "bornSeq": 0,
+      "depth": 2,
+      "id": "d_959196e6c98c",
+      "parent": "d_3b82254b3c87",
+      "path": "src/core"
+    },
+    {
+      "bornDate": "2026-06-10T14:00:00Z",
+      "bornSeq": 4,
+      "depth": 2,
+      "id": "d_11fd764c8e55",
+      "parent": "d_3b82254b3c87",
+      "path": "src/legacy"
+    },
+    {
+      "bornDate": "2026-06-03T09:00:00Z",
+      "bornSeq": 1,
+      "depth": 2,
+      "id": "d_dc81d89a0568",
+      "parent": "d_3b82254b3c87",
+      "path": "src/sync"
+    },
+    {
+      "bornDate": "2026-06-12T13:00:00Z",
+      "bornSeq": 5,
+      "depth": 2,
+      "id": "d_c21415684b81",
+      "parent": "d_3b82254b3c87",
+      "path": "src/ui"
+    },
+    {
+      "bornDate": "2026-06-12T13:00:00Z",
+      "bornSeq": 5,
+      "depth": 3,
+      "id": "d_0a984bad6c97",
+      "parent": "d_c21415684b81",
+      "path": "src/ui/components"
+    },
+    {
+      "bornDate": "2026-06-24T13:00:00Z",
+      "bornSeq": 9,
+      "depth": 3,
+      "id": "d_d425447b10d0",
+      "parent": "d_c21415684b81",
+      "path": "src/ui/pages"
+    },
+    {
+      "bornDate": "2026-07-14T10:00:00Z",
+      "bornSeq": 15,
+      "depth": 1,
+      "id": "d_3fa607052550",
+      "parent": null,
+      "partner": "d_3b82254b3c87",
+      "path": "test"
+    },
+    {
+      "bornDate": "2026-08-27T09:00:00Z",
+      "bornSeq": 24,
+      "depth": 2,
+      "id": "d_158a0a9b65e9",
+      "parent": "d_3fa607052550",
+      "path": "test/e2e"
+    },
+    {
+      "bornDate": "2026-07-14T10:00:00Z",
+      "bornSeq": 15,
+      "depth": 2,
+      "id": "d_45694b7586eb",
+      "parent": "d_3fa607052550",
+      "path": "test/fixtures"
+    }
+  ],
+  "exclusions": {
+    "counts": {},
+    "rules": [
+      {
+        "id": "lockfile",
+        "kind": "glob",
+        "pattern": "**/{package-lock.json,npm-shrinkwrap.json,yarn.lock,pnpm-lock.yaml,bun.lockb,bun.lock,Cargo.lock,Gemfile.lock,poetry.lock,composer.lock,go.sum,uv.lock}"
+      },
+      {
+        "id": "node_modules",
+        "kind": "glob",
+        "pattern": "**/node_modules/**"
+      },
+      {
+        "id": "dist",
+        "kind": "glob",
+        "pattern": "**/dist/**"
+      },
+      {
+        "id": "vendor",
+        "kind": "glob",
+        "pattern": "**/vendor/**"
+      },
+      {
+        "id": "minified",
+        "kind": "glob",
+        "pattern": "**/*.min.{js,css}"
+      },
+      {
+        "id": "binary",
+        "kind": "binary",
+        "pattern": "numstat:-"
+      }
+    ],
+    "rulesetVersion": "builtin-0.1"
+  },
+  "files": [
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_cfe707d77468",
+      "isTest": false,
+      "loc": 1,
+      "path": ".mailmap",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_b33563055168",
+      "isTest": false,
+      "loc": 16,
+      "path": "README.md",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_140eef3ba41b",
+      "isTest": false,
+      "loc": 18,
+      "path": "docs/architecture.md",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_77f023b99d3d",
+      "isTest": false,
+      "loc": 12,
+      "path": "docs/changelog.md",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_07fdd026b11c",
+      "isTest": false,
+      "loc": 15,
+      "path": "docs/guide.md",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_7ae45ad102ea",
+      "isTest": false,
+      "loc": 11,
+      "path": "package.json",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_21f9896491d7",
+      "isTest": false,
+      "loc": 16,
+      "path": "scripts/release.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_dc31c45b12f0",
+      "isTest": false,
+      "loc": 12,
+      "path": "scripts/seed.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_5355663a9861",
+      "isTest": false,
+      "loc": 27,
+      "path": "src/api/routes/login.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_e493eb049f9f",
+      "isTest": false,
+      "loc": 47,
+      "path": "src/api/routes/orders.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_c97cf5d4896a",
+      "isTest": true,
+      "loc": 14,
+      "path": "src/api/routes/users.test.ts",
+      "qodo": null,
+      "testOf": "f_593d80a0699a"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_593d80a0699a",
+      "isTest": false,
+      "loc": 42,
+      "path": "src/api/routes/users.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_bdd3e6d94214",
+      "isTest": false,
+      "loc": 20,
+      "path": "src/api/schema/orders.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_044e16a3d231",
+      "isTest": false,
+      "loc": 25,
+      "path": "src/api/schema/users.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_4f5348f6211c",
+      "isTest": false,
+      "loc": 28,
+      "path": "src/api/server.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_f16db3a38a73",
+      "isTest": true,
+      "loc": 8,
+      "path": "src/auth/password.test.ts",
+      "qodo": null,
+      "testOf": "f_421fedcf0738"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_421fedcf0738",
+      "isTest": false,
+      "loc": 21,
+      "path": "src/auth/password.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_ede861bc6f91",
+      "isTest": true,
+      "loc": 8,
+      "path": "src/auth/roles.test.ts",
+      "qodo": null,
+      "testOf": "f_33286ea64642"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_33286ea64642",
+      "isTest": false,
+      "loc": 15,
+      "path": "src/auth/roles.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_4a5dcf6c9fd4",
+      "isTest": true,
+      "loc": 8,
+      "path": "src/auth/session.test.ts",
+      "qodo": null,
+      "testOf": "f_947e1ee9f63e"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_947e1ee9f63e",
+      "isTest": false,
+      "loc": 37,
+      "path": "src/auth/session.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_596fa4315bc0",
+      "isTest": true,
+      "loc": 17,
+      "path": "src/auth/tokens.test.ts",
+      "qodo": null,
+      "testOf": "f_a04ae49e1a85"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_a04ae49e1a85",
+      "isTest": false,
+      "loc": 30,
+      "path": "src/auth/tokens.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_421498fcee17",
+      "isTest": true,
+      "loc": 14,
+      "path": "src/billing/invoice.test.ts",
+      "qodo": null,
+      "testOf": "f_aa2833cd23c2"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_aa2833cd23c2",
+      "isTest": false,
+      "loc": 97,
+      "path": "src/billing/invoice.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_0b4afe7d4e0f",
+      "isTest": false,
+      "loc": 72,
+      "path": "src/billing/refunds.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 1,
+        "xxx": 0
+      },
+      "id": "f_0ef1938598db",
+      "isTest": false,
+      "loc": 76,
+      "path": "src/billing/tax.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_980d3ba91f4d",
+      "isTest": false,
+      "loc": 15,
+      "path": "src/core/config.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_210b2012c980",
+      "isTest": false,
+      "loc": 10,
+      "path": "src/core/errors.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_aa6b223a20e7",
+      "isTest": true,
+      "loc": 8,
+      "path": "src/core/events.test.ts",
+      "qodo": null,
+      "testOf": "f_0ae3ab276502"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_0ae3ab276502",
+      "isTest": false,
+      "loc": 26,
+      "path": "src/core/events.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_a2a171449d86",
+      "isTest": false,
+      "loc": 18,
+      "path": "src/index.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 2,
+        "todo": 1,
+        "xxx": 1
+      },
+      "id": "f_394a5bdfe331",
+      "isTest": false,
+      "loc": 80,
+      "path": "src/legacy/export.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 1,
+        "hack": 1,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_e861b5a2e81f",
+      "isTest": false,
+      "loc": 80,
+      "path": "src/legacy/importer.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 1,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_aa17e0ec638b",
+      "isTest": false,
+      "loc": 56,
+      "path": "src/legacy/xml.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 1,
+        "xxx": 0
+      },
+      "id": "f_765c97cf2342",
+      "isTest": false,
+      "loc": 32,
+      "path": "src/sync/conflict.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_3485ef5adba8",
+      "isTest": false,
+      "loc": 42,
+      "path": "src/sync/offline.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_25664083d8d6",
+      "isTest": false,
+      "loc": 62,
+      "path": "src/sync/queue.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_3b35d7c818c8",
+      "isTest": false,
+      "loc": 25,
+      "path": "src/ui/components/button.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_c959dec5dbe2",
+      "isTest": false,
+      "loc": 22,
+      "path": "src/ui/components/modal.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_a22dbe4e69ac",
+      "isTest": true,
+      "loc": 11,
+      "path": "src/ui/components/table.test.ts",
+      "qodo": null,
+      "testOf": "f_cc1ff6b04e25"
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_cc1ff6b04e25",
+      "isTest": false,
+      "loc": 46,
+      "path": "src/ui/components/table.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_dc203112eb44",
+      "isTest": false,
+      "loc": 33,
+      "path": "src/ui/pages/home.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_8c2b8d96568b",
+      "isTest": false,
+      "loc": 32,
+      "path": "src/ui/pages/settings.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_303b341066c8",
+      "isTest": false,
+      "loc": 20,
+      "path": "src/ui/theme.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_4c98aa80b676",
+      "isTest": true,
+      "loc": 8,
+      "path": "test/e2e/smoke.test.ts",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_0994d8a8c169",
+      "isTest": false,
+      "loc": 4,
+      "path": "test/fixtures/orders.json",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_9129d0dd215f",
+      "isTest": false,
+      "loc": 4,
+      "path": "test/fixtures/users.json",
+      "qodo": null,
+      "testOf": null
+    },
+    {
+      "debt": {
+        "fixme": 0,
+        "hack": 0,
+        "todo": 0,
+        "xxx": 0
+      },
+      "id": "f_b55cdbef4907",
+      "isTest": false,
+      "loc": 8,
+      "path": "tsconfig.json",
+      "qodo": null,
+      "testOf": null
+    }
+  ],
+  "generator": {
+    "name": "commet",
+    "version": "0.0.0"
+  },
+  "imports": {
+    "edges": [
+      {
+        "from": "f_0ae3ab276502",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_0b4afe7d4e0f",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_0b4afe7d4e0f",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_21f9896491d7",
+        "statements": 1,
+        "to": "f_a2a171449d86"
+      },
+      {
+        "from": "f_25664083d8d6",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_25664083d8d6",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_3485ef5adba8",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_3485ef5adba8",
+        "statements": 1,
+        "to": "f_25664083d8d6"
+      },
+      {
+        "from": "f_394a5bdfe331",
+        "statements": 1,
+        "to": "f_aa17e0ec638b"
+      },
+      {
+        "from": "f_421498fcee17",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_421fedcf0738",
+        "statements": 1,
+        "to": "f_210b2012c980"
+      },
+      {
+        "from": "f_4a5dcf6c9fd4",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_4c98aa80b676",
+        "statements": 1,
+        "to": "f_a2a171449d86"
+      },
+      {
+        "from": "f_4f5348f6211c",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_4f5348f6211c",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_5355663a9861",
+        "statements": 1,
+        "to": "f_421fedcf0738"
+      },
+      {
+        "from": "f_5355663a9861",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_593d80a0699a",
+        "statements": 1,
+        "to": "f_044e16a3d231"
+      },
+      {
+        "from": "f_593d80a0699a",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_596fa4315bc0",
+        "statements": 1,
+        "to": "f_a04ae49e1a85"
+      },
+      {
+        "from": "f_765c97cf2342",
+        "statements": 1,
+        "to": "f_25664083d8d6"
+      },
+      {
+        "from": "f_8c2b8d96568b",
+        "statements": 1,
+        "to": "f_33286ea64642"
+      },
+      {
+        "from": "f_8c2b8d96568b",
+        "statements": 1,
+        "to": "f_c959dec5dbe2"
+      },
+      {
+        "from": "f_947e1ee9f63e",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_947e1ee9f63e",
+        "statements": 1,
+        "to": "f_a04ae49e1a85"
+      },
+      {
+        "from": "f_a22dbe4e69ac",
+        "statements": 1,
+        "to": "f_cc1ff6b04e25"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_4f5348f6211c"
+      },
+      {
+        "from": "f_a2a171449d86",
+        "statements": 1,
+        "to": "f_947e1ee9f63e"
+      },
+      {
+        "from": "f_aa2833cd23c2",
+        "statements": 1,
+        "to": "f_0ef1938598db"
+      },
+      {
+        "from": "f_aa2833cd23c2",
+        "statements": 1,
+        "to": "f_980d3ba91f4d"
+      },
+      {
+        "from": "f_aa6b223a20e7",
+        "statements": 1,
+        "to": "f_0ae3ab276502"
+      },
+      {
+        "from": "f_c959dec5dbe2",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_c959dec5dbe2",
+        "statements": 1,
+        "to": "f_3b35d7c818c8"
+      },
+      {
+        "from": "f_c97cf5d4896a",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_cc1ff6b04e25",
+        "statements": 1,
+        "to": "f_303b341066c8"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_3b35d7c818c8"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_593d80a0699a"
+      },
+      {
+        "from": "f_dc203112eb44",
+        "statements": 1,
+        "to": "f_cc1ff6b04e25"
+      },
+      {
+        "from": "f_dc31c45b12f0",
+        "statements": 1,
+        "to": "f_044e16a3d231"
+      },
+      {
+        "from": "f_dc31c45b12f0",
+        "statements": 1,
+        "to": "f_bdd3e6d94214"
+      },
+      {
+        "from": "f_e493eb049f9f",
+        "statements": 1,
+        "to": "f_aa2833cd23c2"
+      },
+      {
+        "from": "f_e493eb049f9f",
+        "statements": 1,
+        "to": "f_bdd3e6d94214"
+      },
+      {
+        "from": "f_e861b5a2e81f",
+        "statements": 1,
+        "to": "f_aa17e0ec638b"
+      },
+      {
+        "from": "f_ede861bc6f91",
+        "statements": 1,
+        "to": "f_33286ea64642"
+      },
+      {
+        "from": "f_f16db3a38a73",
+        "statements": 1,
+        "to": "f_421fedcf0738"
+      }
+    ],
+    "external": [
+      {
+        "count": 1,
+        "fileId": "f_421498fcee17"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4a5dcf6c9fd4"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4c98aa80b676"
+      },
+      {
+        "count": 1,
+        "fileId": "f_4f5348f6211c"
+      },
+      {
+        "count": 1,
+        "fileId": "f_596fa4315bc0"
+      },
+      {
+        "count": 1,
+        "fileId": "f_a22dbe4e69ac"
+      },
+      {
+        "count": 1,
+        "fileId": "f_aa6b223a20e7"
+      },
+      {
+        "count": 1,
+        "fileId": "f_c97cf5d4896a"
+      },
+      {
+        "count": 2,
+        "fileId": "f_e861b5a2e81f"
+      },
+      {
+        "count": 1,
+        "fileId": "f_ede861bc6f91"
+      },
+      {
+        "count": 1,
+        "fileId": "f_f16db3a38a73"
+      }
+    ],
+    "read": 40,
+    "settings": {
+      "maxFileBytes": 1048576,
+      "maxReadBytes": 67108864,
+      "version": 2
+    },
+    "unread": []
+  },
+  "people": [
+    {
+      "displayName": "Felix Moreau",
+      "id": "p_13896572004f",
+      "isBot": false,
+      "isSelf": false
+    },
+    {
+      "displayName": "Iris Calloway",
+      "id": "p_22c0ac0ea593",
+      "isBot": false,
+      "isSelf": false
+    },
+    {
+      "displayName": "Juno Abara",
+      "id": "p_2402d3b4c57d",
+      "isBot": false,
+      "isSelf": false
+    },
+    {
+      "displayName": "release-bot[bot]",
+      "id": "p_5d23b86d08e5",
+      "isBot": true,
+      "isSelf": false
+    },
+    {
+      "displayName": "Theo Park",
+      "id": "p_6dcd19a841dc",
+      "isBot": false,
+      "isSelf": false
+    },
+    {
+      "displayName": "Sana Whitlock",
+      "id": "p_700f3911cf39",
+      "isBot": false,
+      "isSelf": false
+    },
+    {
+      "displayName": "Mara Lindqvist",
+      "id": "p_f2f3041fac62",
+      "isBot": false,
+      "isSelf": true
+    }
+  ],
+  "qodo": {
+    "status": "none"
+  },
+  "repo": {
+    "branch": "main",
+    "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
+    "headDate": "2026-11-18T13:00:00Z",
+    "repoId": "605a82471e50acc0",
+    "selfPersonIds": [
+      "p_f2f3041fac62"
+    ]
+  },
+  "schemaVersion": "0.2",
+  "sessions": [
+    {
+      "branch": "claude/legacy-cleanup",
+      "commits": [],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 2700000,
+      "editsOutside": 2,
+      "endedAt": "2026-09-20T10:50:00Z",
+      "fileEdits": [
+        {
+          "id": "f_aa17e0ec638b",
+          "n": 1
+        }
+      ],
+      "files": [
+        "f_aa17e0ec638b"
+      ],
+      "filesOutside": 1,
+      "filesTouched": 2,
+      "inferred": false,
+      "key": "s_530c0fb9dd8be2",
+      "kind": "main",
+      "linesAdded": 35,
+      "linesRemoved": 0,
+      "model": "claude-sonnet-4-5",
+      "seed": 2330568330,
+      "startedAt": "2026-09-20T10:05:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "branch": "main",
+      "commits": [
+        "298e9f6fed81f083af64fc1ccab45ee27b18b238"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 4080000,
+      "editsOutside": 0,
+      "endedAt": "2026-10-06T10:20:00Z",
+      "fileEdits": [
+        {
+          "id": "f_bdd3e6d94214",
+          "n": 1
+        },
+        {
+          "id": "f_e493eb049f9f",
+          "n": 2
+        }
+      ],
+      "files": [
+        "f_bdd3e6d94214",
+        "f_e493eb049f9f"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 2,
+      "inferred": false,
+      "key": "s_b035a87d0a32f8",
+      "kind": "main",
+      "linesAdded": 20,
+      "linesRemoved": 0,
+      "model": "claude-opus-4-5",
+      "seed": 3238491595,
+      "startedAt": "2026-10-06T09:12:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "agentType": "general-purpose",
+      "branch": "main",
+      "commits": [
+        "298e9f6fed81f083af64fc1ccab45ee27b18b238"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "editSpanMs": 0,
+      "editsOutside": 0,
+      "endedAt": "2026-10-06T09:55:00Z",
+      "fileEdits": [
+        {
+          "id": "f_c97cf5d4896a",
+          "n": 1
+        }
+      ],
+      "files": [
+        "f_c97cf5d4896a"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 1,
+      "inferred": false,
+      "key": "s_368a86c40335f1",
+      "kind": "subagent",
+      "linesAdded": 3,
+      "linesRemoved": 0,
+      "model": "claude-haiku-4-5",
+      "parentKey": "s_b035a87d0a32f8",
+      "seed": 3014508623,
+      "startedAt": "2026-10-06T09:55:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "branch": "main",
+      "commits": [
+        "3762fc21e0de3e4afcb0af639a00c1b011546442"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 5400000,
+      "editsOutside": 0,
+      "endedAt": "2026-10-14T14:50:00Z",
+      "fileEdits": [
+        {
+          "id": "f_25664083d8d6",
+          "n": 2
+        },
+        {
+          "id": "f_3485ef5adba8",
+          "n": 1
+        }
+      ],
+      "files": [
+        "f_25664083d8d6",
+        "f_3485ef5adba8"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 2,
+      "inferred": false,
+      "key": "s_516f839b0ff6e9",
+      "kind": "main",
+      "linesAdded": 25,
+      "linesRemoved": 0,
+      "model": "claude-sonnet-4-5",
+      "seed": 269524952,
+      "startedAt": "2026-10-14T13:20:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "branch": "main",
+      "commits": [
+        "8f891b1a2a257bfd1edf68a32af025b62b392256"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 6300000,
+      "editsOutside": 0,
+      "endedAt": "2026-10-22T11:15:00Z",
+      "fileEdits": [
+        {
+          "id": "f_8c2b8d96568b",
+          "n": 1
+        },
+        {
+          "id": "f_a22dbe4e69ac",
+          "n": 1
+        },
+        {
+          "id": "f_cc1ff6b04e25",
+          "n": 2
+        }
+      ],
+      "files": [
+        "f_8c2b8d96568b",
+        "f_a22dbe4e69ac",
+        "f_cc1ff6b04e25"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 3,
+      "inferred": false,
+      "key": "s_9acd284cecc27a",
+      "kind": "main",
+      "linesAdded": 23,
+      "linesRemoved": 0,
+      "model": "claude-opus-4-5",
+      "seed": 889305775,
+      "startedAt": "2026-10-22T09:30:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "branch": "main",
+      "commits": [
+        "c40b309cc83e5a709bfec3fa90d6669ec750bcd0"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 4500000,
+      "editsOutside": 0,
+      "endedAt": "2026-11-03T11:30:00Z",
+      "fileEdits": [
+        {
+          "id": "f_596fa4315bc0",
+          "n": 1
+        },
+        {
+          "id": "f_947e1ee9f63e",
+          "n": 1
+        },
+        {
+          "id": "f_a04ae49e1a85",
+          "n": 1
+        }
+      ],
+      "files": [
+        "f_596fa4315bc0",
+        "f_947e1ee9f63e",
+        "f_a04ae49e1a85"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 3,
+      "inferred": false,
+      "key": "s_4b181c5aedd9a8",
+      "kind": "main",
+      "linesAdded": 21,
+      "linesRemoved": 0,
+      "model": "claude-sonnet-4-5",
+      "seed": 2714085748,
+      "startedAt": "2026-11-03T10:15:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    },
+    {
+      "branch": "main",
+      "commits": [
+        "bfb06d90fc2ffffe3167e644029e8cb0706328d2"
+      ],
+      "editBuckets": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "editSpanMs": 1500000,
+      "editsOutside": 0,
+      "endedAt": "2026-11-10T16:35:00Z",
+      "fileEdits": [
+        {
+          "id": "f_7ae45ad102ea",
+          "n": 1
+        },
+        {
+          "id": "f_a2a171449d86",
+          "n": 1
+        },
+        {
+          "id": "f_b33563055168",
+          "n": 1
+        }
+      ],
+      "files": [
+        "f_7ae45ad102ea",
+        "f_a2a171449d86",
+        "f_b33563055168"
+      ],
+      "filesOutside": 0,
+      "filesTouched": 3,
+      "inferred": false,
+      "key": "s_0295f07886d79d",
+      "kind": "main",
+      "linesAdded": 10,
+      "linesRemoved": 0,
+      "model": "claude-haiku-4-5",
+      "seed": 2790045459,
+      "startedAt": "2026-11-10T16:10:00Z",
+      "tool": "claude-code",
+      "toolVersion": "2.1.31"
+    }
+  ],
+  "unreadable": {
+    "branches": 0,
+    "bulkCommits": 0,
+    "dirs": 0,
+    "files": 0
+  },
+  "window": {
+    "firstParent": true,
+    "months": 24,
+    "since": "2024-11-18T13:00:00Z",
+    "until": "2026-11-18T13:00:00Z"
+  }
+}

@@ -11,14 +11,13 @@
 // measures the drone (measureDrones): drawn, visible, and drawn under the open drone panel.
 import type { DirId } from '../../../../src/core/snapshot/types.js';
 import type { Scene, SceneContext, SceneData, ScenePart } from '../scripts/scene.js';
-import { droneAt, homePose, scriptedDetail, scriptedDrone } from './helpers.js';
-import { systemModel } from '../../../../web/src/model/system.js';
+import { scriptedDetail, scriptedDrone } from './helpers.js';
 
 const FIXTURE = { files: { 'aa/one.ts': 'one\n', 'aa/two.ts': 'two\n', 'bb/three.ts': 'three\n', 'README.md': '# r\n' }, at: '2026-10-10T09:00:00Z' } as const;
 const HOME = 'bb';
 const HD = { width: 1920, height: 1080 } as const;
 
-const homeOf = (data: SceneData): DirId => {
+const homeOf = (data: Pick<SceneData, 'layout'>): DirId => {
   const p = data.layout.planets.find((x) => x.path === HOME);
   if (!p) throw new Error(`the layout has no planet ${HOME}`);
   return p.dirId as DirId;
@@ -39,10 +38,8 @@ async function opening(s: SceneContext): Promise<void> {
 async function select(s: SceneContext, seed: number): Promise<void> {
   const at = await s.locateDrone();
   if (!at.centre) s.fail(`seed ${seed}'s drone isn't visible at frame ${s.frame}, so it can't be clicked`);
-  const model = systemModel(s.layout);
-  const want = droneAt(model, homePose(model), homeOf({ layout: s.layout, files: s.files }), seed, s.frame, s.width, s.height);
-  s.note(`seed ${seed}, frame ${s.frame}: ${at.visible} drone px visible, clicked at their centre ${at.centre.x},${at.centre.y}` +
-    `${want ? ` (this checkout's drone code puts it at ${Math.round(want.click.x)},${Math.round(want.click.y)})` : ''}`);
+  // where this build draws it, not droneAt's pick-sphere centre, which is 6-23 px from the drawn pixels (#200)
+  s.note(`seed ${seed}, frame ${s.frame}: ${at.visible} drone px visible, clicked at their centre ${at.centre.x},${at.centre.y}`);
   await s.click(at.centre.x, at.centre.y);
   await s.waitFor('the click opened the drone panel with its files', async () => (await s.page.$('#drone-panel:not([hidden]) li')) !== null);
 }

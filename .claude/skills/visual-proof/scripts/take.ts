@@ -17,17 +17,21 @@ import { systemModel } from '../../../../web/src/model/system.js';
 import { Stop } from './rules.js';
 import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
-import { DRONE_MARK, FOG_ON, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type TakeLog } from './scene.js';
+import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
+import { installEventTee } from './events.js';
+import { ReadBack } from './readback.js';
+import { opened } from './lifetime.js';
+import { partDrones, readersOf, readServed } from './served.js';
 
 /** dt is clamped like this in web/src/loop.ts (MAX_TICK_MS). */
 const MAX_TICK_MS = 100;
 
 declare global {
-  interface Window { __vpStep?: (ts: number) => number; __vpEvents?: string[]; __vpKept?: Uint8ClampedArray; __vpHideDrones?: boolean; __vpHideFog?: boolean }
+  interface Window { __vpStep?: (ts: number) => number; __vpKept?: Uint8ClampedArray; __vpHideDrones?: boolean; __vpHideFog?: boolean }
 }
 
 /**
- * Installed before the view's own script: the stepped clock, the event-stream tee, a seam that skips
+ * Installed before the view's own script, after the event-stream tee (events.ts): the stepped clock, a seam that skips
  * the draws of any WebGL program whose shaders hold `mark` while `__vpHideDrones` is set (measureDrones),
  * and one that draws with every program's `fogOn` uniform at 0 while `__vpHideFog` is set (measureFog).
  */
@@ -37,19 +41,6 @@ function instrument({ mark, fogOn }: { mark: string; fogOn: string }): void {
   window.requestAnimationFrame = (cb) => { const h = ++id; q.set(h, cb); return h; };
   window.cancelAnimationFrame = (h) => { q.delete(h); };
   window.__vpStep = (ts) => { const cbs = [...q.values()]; q.clear(); for (const cb of cbs) cb(ts); return cbs.length; };
-  window.__vpEvents = [];
-  const f = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
-    const res = await f(input, init);
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (!url.includes('/api/events') || !res.body) return res;
-    const [mine, theirs] = res.body.tee();
-    void (async () => {
-      const r = mine.getReader(), dec = new TextDecoder();
-      for (;;) { const { done, value } = await r.read().catch(() => ({ done: true, value: undefined })); if (done) return; window.__vpEvents!.push(dec.decode(value, { stream: true })); }
-    })();
-    return new Response(theirs, { status: res.status, statusText: res.statusText, headers: res.headers });
-  };
   window.__vpHideDrones = false;
   const gl = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
   const source = new WeakMap<object, string>(), marked = new WeakSet<object>();
@@ -122,7 +113,7 @@ function sample(regions: readonly string[]): { boxes: Boxes; probes: Record<stri
     }
   }
   const panel = document.getElementById('panel');
-  const heading = panel && !panel.hidden ? (panel.querySelector('h2 .sr')?.textContent ?? null) : null;
+  const heading = panel && !panel.hidden ? (panel.querySelector('h2')?.textContent ?? null) : null; // any font: the sr name, or the words (readable-fonts R3)
   const attrs: string[] = [];
   for (const el of Array.from(document.querySelectorAll('*'))) for (const a of Array.from(el.attributes)) attrs.push(a.value);
   for (const el of Array.from(document.querySelectorAll('input, textarea'))) attrs.push((el as HTMLInputElement).value);
@@ -145,6 +136,8 @@ export interface TakeDeps {
   /** The k of this part's first frame (frames run on across a scene's parts), and the part. */
   firstK?: number;
   part?: { index: number; name: string };
+  /** The crew and debris the server serves (default: none), for the scene's view of Home. */
+  served?: Served;
 }
 
 /** Runs `part` of `scene` in `page` (already instrumented with `instrumentPage`) at `url`; writes raw/<k>.png and returns the log. */
@@ -165,7 +158,8 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   const done = (u: string) => { if (counted(u)) { inflight--; lastNet = Date.now(); } };
   page.on('requestfinished', (r) => done(r.url()));
   page.on('requestfailed', (r) => done(r.url()));
-  const bodies: Promise<void>[] = [];
+  // every body the view was given, read back for the scans; one that can't be read stops the take (readback.ts)
+  const readBack = new ReadBack();
   page.on('response', (r) => {
     const u = new URL(r.url());
     if (u.pathname === '/api/events') return;
@@ -173,10 +167,10 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
     const path = u.pathname + u.search;
     // A static file the server answered: its request and its bytes' hash, for the privacy scan and the check against the bundle scan (Qodo 968ff513, f3aa696b)
     if (!u.pathname.startsWith('/api/')) {
-      bodies.push(r.body().then((b) => { log.assets.push({ path, status: r.status(), sha256: createHash('sha256').update(b).digest('hex') }); }, () => {}));
+      readBack.track('file', r.body(), (b) => { log.assets.push({ path, status: r.status(), sha256: createHash('sha256').update(b).digest('hex') }); });
       return;
     }
-    bodies.push(r.text().then((body) => { log.served.push({ path, status: r.status(), body }); }, () => {}));
+    readBack.track('response', r.text(), (body) => { log.served.push({ path, status: r.status(), body }); });
   });
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -219,7 +213,7 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   const model = systemModel(layout);
   let recorded = 0;
   const ctx: SceneContext = {
-    page, layout, files: deps.files, model, width: vp.width, height: vp.height, reducedMotion: reduced,
+    page, layout, files: deps.files, model, served: deps.served ?? NOTHING_SERVED, width: vp.width, height: vp.height, reducedMotion: reduced,
     get frame() { return Math.floor((clockMs * FPS) / 1000); },
     get recorded() { return recorded; },
     async record(n) {
@@ -317,7 +311,8 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
       await b.click();
       await settle();
     },
-    heading: () => page.evaluate(() => { const p = document.getElementById('panel'); return p && !p.hidden ? (p.querySelector('h2 .sr')?.textContent ?? null) : null; }),
+    // the heading's text: its screen-reader name beside the bitmap, or in a reading font the words themselves (readable-fonts R3)
+    heading: () => page.evaluate(() => { const p = document.getElementById('panel'); return p && !p.hidden ? (p.querySelector('h2')?.textContent ?? null) : null; }),
     async focusPlanet(path) {
       if (!layout.planets.some((p) => p.path === path)) ctx.fail(`the layout has no planet ${path} (it has ${layout.planets.map((p) => p.path).join(', ')})`);
       await page.focus('#view');
@@ -370,15 +365,23 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
   reached();
   if (!log.stills.length) ctx.fail('it marked no still');
   await settle();
-  await Promise.all(bodies);
-  log.events = (await page.evaluate(() => window.__vpEvents ?? [])).join('');
+  const missed = await readBack.settled();
+  if (missed) throw missed;
+  // The privacy scan reads this log: it holds every byte the view was handed, which stops growing first, read in
+  // the same call (Qodo ae7bfb49, #341; 49072407; f27692e2)
+  const events = await page.evaluate(() => window.__vpCloseEvents ? window.__vpCloseEvents() : { ok: false, handed: -1, logged: -1, text: '' });
+  if (!events.ok) throw new Stop('privacy', `the event stream's log can't be shown to hold every byte the view was handed (${events.logged} of ${events.handed} logged, or a reloaded page's log couldn't be carried over), so the privacy scan can't read them all; nothing was composed or kept from this run`);
+  log.events = events.text;
   log.served.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.body < b.body ? -1 : a.body > b.body ? 1 : 0));
   log.assets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : a.status - b.status || (a.sha256 < b.sha256 ? -1 : a.sha256 > b.sha256 ? 1 : 0)));
   return log;
 }
 
-/** Adds the stepped clock and the event tee to every page of a context, before the view's script runs. */
-export const instrumentPage = async (page: Page): Promise<void> => { await page.addInitScript(instrument, { mark: DRONE_MARK, fogOn: FOG_ON }); };
+/** Adds the event tee, then the stepped clock and the seams, to every page of a context, before the view's script runs. */
+export const instrumentPage = async (page: Page): Promise<void> => {
+  await page.addInitScript(installEventTee);
+  await page.addInitScript(instrument, { mark: DRONE_MARK, fogOn: FOG_ON });
+};
 
 export interface TakeConfig {
   /** The built tree (its dist/ serves this take). */
@@ -400,7 +403,6 @@ type ChartModule = typeof import('../../../../src/state/chart.js');
 type BeaconsModule = typeof import('../../../../src/state/beacons.js');
 type DiffModule = typeof import('../../../../src/state/diff.js');
 type CoChangeModule = typeof import('../../../../src/state/cochange.js');
-type CrewModule = typeof import('../../../../src/state/crew.js');
 
 /** The build's own module (its dist/), so each side is served by its own code. */
 async function fromBuild<T>(build: string, rel: string): Promise<T> {
@@ -424,8 +426,8 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
   ]);
   // #211: the co-change route, as `commet open` serves it, for a build that has it (an older one answers 501, as its own server would)
   const cochange = existsSync(join(cfg.build, 'dist', 'state', 'cochange.js')) ? await fromBuild<CoChangeModule>(cfg.build, 'state/cochange.js') : null;
-  // #207: the crew routes, as `commet open` serves them, for a build that has them (an older one answers 501)
-  const crew = existsSync(join(cfg.build, 'dist', 'state', 'crew.js')) ? await fromBuild<CrewModule>(cfg.build, 'state/crew.js') : null;
+  // #207 and R13: the crew and debris routes, as `commet open` serves them, for a build that has them (an older one answers 501)
+  const readers = await readersOf(cfg.build), { crew, debris } = readers;
   const files = JSON.parse(readFileSync(cfg.filesJson, 'utf8')) as string[];
   const repo = cfg.clone;
   const env = { ...process.env, CLAUDE_CONFIG_DIR: cfg.claudeDir };
@@ -437,16 +439,16 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
     const parts = partsOf(scene);
     for (const [index, part] of parts.entries()) {
       if (index > 0) restore(); // every part starts from the scene's start state
-      let scripted: ReturnType<NonNullable<Scene['drones']>> | undefined;
-      try {
-        scripted = (part.drones ?? scene.drones)?.({ layout, files });
-      } catch (e) {
-        throw new Stop('scene-unreachable', `scene ${scene.name}${part.name ? ` ${part.name}` : ''} drones: ${e instanceof Error ? e.message : String(e)}`);
-      }
+      // what the server below serves that moves Home, read as it reads it (and as the run's preflight read it,
+      // `main.js served`): the scene places its drones and clicks from there
+      const served = await readServed(readers, repo);
+      const scripted = partDrones(scene, part, { layout, files, served });
       const token = guard.newToken();
       tokens.push(token);
       const serverErrors: string[] = [];
-      const server = await srv.startServer({
+      const viewport = part.viewport ?? scene.viewport;
+      // The server is closed whatever happens, also when its page's context can't be made (Qodo 593417e0, #340)
+      log = await opened(() => srv.startServer({
         stateDir: state, webRoot: join(cfg.build, 'dist', 'web'), port: 0, token, pollMs: 100,
         fog: () => chart.readFog(repo), chart: (a) => chart.applyChart(repo, a),
         // R12: drones only from the scene's script; without one, the real reader over a --no-ingest snapshot (none)
@@ -456,20 +458,16 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
         unseen: (q) => diff.readUnseen(repo, q), diff: (q, s) => diff.readDiff(repo, q, s),
         ...(cochange ? { cochange: () => cochange.readCoChange(repo) } : {}),
         ...(crew ? { crew: () => crew.readCrew(repo), crewDetail: (q) => crew.readCrewDetail(repo, q) } : {}),
+        ...(debris ? { debris: () => debris.readDebrisView(repo), debrisDetail: (q) => debris.readDebrisDetail(repo, q) } : {}),
         // A 500's route and message, never the request (open.ts's COMMET_DEBUG); into the take's errors
         onError: (e, route) => { serverErrors.push(`server: ${route} failed: ${e instanceof Error ? e.message : String(e)}`); },
-      });
-      const viewport = part.viewport ?? scene.viewport;
-      const context = await browser.newContext({ ...renderContext, ...(viewport ? { viewport } : {}), reducedMotion: (part.reducedMotion ?? scene.reducedMotion) ? 'reduce' : 'no-preference' });
-      try {
+      }), () => browser.newContext({ ...renderContext, ...(viewport ? { viewport } : {}), reducedMotion: (part.reducedMotion ?? scene.reducedMotion) ? 'reduce' : 'no-preference' }),
+      async (server, context) => {
         const page = await context.newPage();
         await instrumentPage(page);
-        const got = await runTake(page, server.url, { scene, run: part, layout, files, out: cfg.out, cli, serverErrors, firstK: log?.frames.length ?? 0, part: { index, name: part.name } });
-        log = log ? merge(log, got) : got;
-      } finally {
-        await context.close();
-        await server.close();
-      }
+        const got = await runTake(page, server.url, { scene, run: part, layout, files, out: cfg.out, cli, serverErrors, firstK: log?.frames.length ?? 0, part: { index, name: part.name }, served });
+        return log ? merge(log, got) : got;
+      });
     }
     // R5: a token is in its URL's hash only; if one showed up in anything a page saw, count it and never write it
     let text = JSON.stringify(log, null, 1), hits = 0;

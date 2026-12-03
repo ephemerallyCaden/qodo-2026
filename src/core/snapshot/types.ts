@@ -177,6 +177,14 @@ export interface Unreadable {
    * name match, so that test's `testOf: null` may be missing evidence.
    */
   bulkCommits: number;
+  /**
+   * #353: what needed a blob this partial clone doesn't store, which is never fetched. `files`: HEAD files read as 0
+   * lines with unknown debt; `commits`: window commits whose changes are unread (no rows, never `human`);
+   * `exactRenames`: the lineage found renames only where the blob is unchanged (the fog's history is re-read the
+   * same way); `exactSides`: so did the merged branches' own commits read for folder births (Qodo f2d20c87).
+   * Absent when every blob was read.
+   */
+  blobs?: { files: number; commits: number; exactRenames: boolean; exactSides: boolean };
 }
 
 /** #211 (R9): one co-change pair, `a` < `b` by codepoint: commits with both (`both`) over commits with either, ×1000, floored. */
@@ -199,6 +207,25 @@ export interface CoChange {
   missing: MissingPair[];
 }
 
+/** #212 (U14): `from` imports `to` (two files at HEAD, never the same) in `statements` of its import statements. */
+export interface ImportEdge { from: FileId; to: FileId; statements: number }
+
+/**
+ * #212 (U14): the import, require and use lines of HEAD's source files (text patterns per language, no
+ * parser), resolved to files at HEAD by file id (docs/contracts/phase2.md "Imports"). `settings` are the
+ * contract's `IMPORTS`. `read` files of a listed language were read; `unread` weren't, each with why, so
+ * their own imports are unknown (Rule 1); together they are every snapshot file of a listed language. `edges` are sorted by `from`, then `to`; `external` counts, per
+ * file (sorted), the distinct specifiers that resolve to no single file at HEAD, never naming them.
+ */
+export interface Imports {
+  settings: { version: number; maxFileBytes: number; maxReadBytes: number };
+  read: number;
+  /** Sorted by `fileId`; `why` is the contract's `UnreadWhy` ('size' | 'budget' | 'failed'). */
+  unread: { fileId: FileId; why: 'size' | 'budget' | 'failed' }[];
+  edges: ImportEdge[];
+  external: { fileId: FileId; count: number }[];
+}
+
 /**
  * One author in the window, aliases merged (#207): `.mailmap` first (git's `--use-mailmap`), then emails
  * whose commits share an exact author name, and every email that is yours (`user.email`, `commet.selfEmail`).
@@ -211,6 +238,86 @@ export interface Person {
   isSelf: boolean;
   /** #207: a bot or agent author (`isBotAuthor`: `[bot]`, a no-reply address, a known agent's email), never crew. Absent in a snapshot scanned before #207. */
   isBot?: boolean;
+}
+
+/** R13: an item's id, `'x_' + sha256(key)[:12]`, its key the item's full refname (`refs/heads/x`, `refs/remotes/o/x`), or `HEAD <sha>` and the folder name for a detached worktree (`worktreeKeys`). Stable across scans. */
+export type DebrisId = `x_${string}`;
+
+/**
+ * R13 classes: `branch` abandoned (unmerged, `abandonedDays` old), `merged` (merged into HEAD, or rebased
+ * and merged, and still there), `agent` (an orphaned agent branch or worktree), `pr` (a stale PR; never
+ * produced in v1: PRs aren't read).
+ */
+export type DebrisClass = 'pr' | 'branch' | 'merged' | 'agent';
+
+/**
+ * R13: one stale item, from local git only. A local branch with its remote-tracking copies (its upstream,
+ * or `<remote>/<name>`) is one item, as in `branches[]`; a worktree folds into its branch's item. No path,
+ * email or lock reason is stored.
+ */
+export interface DebrisItem {
+  id: DebrisId;
+  cls: Exclude<DebrisClass, 'pr'>;
+  /** The full refname (`refs/heads/x`, or `refs/remotes/origin/x` for a remote-only one); null for a detached worktree's HEAD. */
+  ref: string | null;
+  /**
+   * Its remote-tracking copies (or, remote-only, itself) as a cleanup may delete them: the remote's name, the
+   * refname there (`refs/heads/x`) and the commit the scan saw it at (the push delete leases it), sorted. A copy whose remote isn't configured with the standard fetch
+   * refspec (`+refs/heads/*:refs/remotes/<name>/*`) isn't listed: its refname there can't be known. Nor is one
+   * another local branch tracks (#365): deleting it would leave that branch's upstream gone.
+   */
+  remotes: { name: string; ref: string; sha: Sha }[];
+  /**
+   * The item is a prunable worktree entry itself, not its branch (detached, or on a branch that isn't
+   * debris): `ref` is the branch it was on, `aheadCount` the commits HEAD lacks only when detached, `lines` 0.
+   */
+  worktreeOnly: boolean;
+  tip: Sha;
+  /** The tip's committer date. */
+  lastCommitDate: IsoUtc;
+  /** `max(0, floor((HEAD's committer time − the tip's) / 1 day))`. */
+  ageDays: number;
+  /** Commits on it HEAD doesn't have (0 when merged). */
+  aheadCount: number;
+  /** Added plus removed lines over those commits (no merges, no binaries, no excluded paths); 0 when merged. */
+  lines: number;
+  /** Sorted ids of the snapshot files its own commits change (a merged item: its tip's first-parent change). */
+  files: FileId[];
+  /** Those changed paths with no snapshot file (deleted since, new on the branch). Excluded paths aren't counted. */
+  filesOutside: number;
+  /** The tip's subject, paths redacted as `Commit.subject`. */
+  subject: string;
+  /** The mailmapped author of its oldest commit HEAD lacks, else of the tip; `self`: one of your emails; `agent`: `isAgentAuthor`. */
+  creator: { name: string; self: boolean; agent: boolean };
+  /** Sorted keys of the sessions whose `branch` is this local branch. */
+  sessions: SessionKey[];
+  /**
+   * The worktree it is checked out in: `prunable` (its folder is gone), `locked`, and `folder`, its path's
+   * last component when no other worktree's is the same (git accepts it in `git worktree remove`), else null.
+   */
+  worktree: { prunable: boolean; locked: boolean; folder: string | null } | null;
+  /** #363: the other worktrees the branch is checked out in (`git worktree add --force`), in listing order. Absent when none. */
+  moreWorktrees?: { prunable: boolean; locked: boolean; folder: string | null }[];
+  /** Not an ancestor of HEAD, but `git cherry HEAD <tip>` marks every commit `-`: merged by a rebase or a one-commit squash (#21). */
+  rebased: boolean;
+  /**
+   * #401: a merged item's remote copies left out of `remotes`, since no other branch on their remote holds their
+   * commits (HEAD's merge may not be pushed), so no cleanup deletes them. Absent when none.
+   */
+  unpushed?: number;
+  /** uint32 of sha256(id). */
+  seed: number;
+}
+
+/** R13: the stale work, its settings recorded beside it (contract `DEBRIS`). Absent in a snapshot scanned before R13. */
+export interface Debris {
+  settings: { abandonedDays: number; mergedGraceDays: number; agentDays: number };
+  /** The default branch names never counted (the remotes' HEADs, `init.defaultBranch`, `main` and `master`), sorted. */
+  defaults: string[];
+  /** Sorted by id. */
+  items: DebrisItem[];
+  /** Refs or worktrees whose reads failed, left out and counted (Rule 1). */
+  unreadable: number;
 }
 
 export interface SnapshotV02 {
@@ -230,4 +337,8 @@ export interface SnapshotV02 {
   sessions: Session[];
   /** #211: absent in a snapshot scanned before it. */
   cochange?: CoChange;
+  /** R13: absent in a snapshot scanned before it. */
+  debris?: Debris;
+  /** #212: absent in a snapshot scanned before it. */
+  imports?: Imports;
 }

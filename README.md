@@ -21,44 +21,62 @@ Commet is a local-first, pixel-art 3D map of your codebase, for developers whose
 
 ## Getting started
 
-Requires Node 20.19+, npm, git and a browser with WebGL.
+Requires Node 20.19+, npm, git and a browser with WebGL. In any git clone with full history, run:
 
 ```sh
-git clone https://github.com/ephemerallyCaden/qodo-2026.git commet
-cd commet
-npm ci
-npm run build
-alias commet="node $PWD/dist/cli.js"
+npx github:ephemerallyCaden/qodo-2026
 ```
 
-Then map any git repository with full history:
-
-```sh
-cd path/to/your-repo
-commet scan
-commet open
-```
-
-`commet scan` prints what it found (commits by author class, agent sessions, planets and their health) and ends with:
+npx fetches Commet from this repository and builds it (under a minute the first time; npm first asks "Ok to proceed? (y)", or pass `npx --yes`). Then the guided start checks the repo, scans it, asks three questions and opens the map. A first run on a small repo looks like this:
 
 ```text
-snapshot written to <git-common-dir>/commet/snapshot.json (…)
-layout written to <git-common-dir>/commet/layout.json (…)
-```
-
-`commet open` starts the view on a free port and opens your browser:
-
-```text
+Commet maps this repo from its local git history and your agents' session logs; nothing leaves this machine.
+Scanning main at 77f8016 (the last 24 months)…
+src holds 53% of the code.
+Use src as the system root? [Y/n/other]
+roots: src (saved; change with --root <dir>, --no-root or `commet scan --ask`)
+Scanned 6 files and 2 commits: 4 planets, 0 agent sessions (the full summary: `commet scan`).
+Agent hooks keep the map current after each commit and merge, and record which lines your agent's edits add,
+as hashes only. They would write:
+  <git-common-dir>/hooks/post-commit: new hook
+  <git-common-dir>/hooks/post-merge: new hook
+  .claude/settings.local.json (this worktree): new file with one PostToolUse hook; every other setting stays
+Install the agent hooks? [y/N/show] y
+hooks: installed; undo with `commet hook remove`
+Commet can ask your own coding agent (your Claude Code, run with no tools) to write quiz questions and teammate summaries.
+  Sent, only when you start one: the chosen file's committed text, or a teammate's diffs, to your agent CLI under your own login.
+  Never sent: files that look like secrets (.env, keys, credential files), text matching known key formats, files the scan leaves out, and commit authors' names, emails and commit messages.
+  Everything else in the committed text you choose is sent as is, so don't start an AI mission on a file that holds a password or personal data. Commet itself uploads nothing.
+  Model haiku, at most 40 calls a day. Everything else works without it; `commet agent on|off` changes it any time.
+Turn on AI features for this repo? [y/N] n
+AI features (quizzes, summaries): off; turn them on with `commet agent on`, or in the view
+Your repo is a star system now: opening the map…
 Commet is open at http://127.0.0.1:<port>/#t=<token>
 Watching HEAD and branches: a commit, checkout, merge, rebase or fetch rescans, and the view follows.
 Serving on 127.0.0.1 only. Press Ctrl+C to stop.
 ```
 
-- At a terminal, the first scan suggests your main code folder (such as `src`) and asks you to confirm it. Its subfolders become the inner planets. `--root <dir>` or `--no-root` sets it without asking.
+- **The three questions.** The main code folder: its subfolders become the inner planets. The agent hooks: git hooks that rescan after each commit and merge, and a Claude Code hook that records edit hashes. `show` prints the hooks' exact text first. AI features: whether your own agent CLI may write quiz questions and summaries (Enter is no). The answers are saved in `.git/commet/`, so the next run skips straight to the map.
+- `--yes` takes every default: the suggested folder, and no hooks; it never turns AI features on, and records nothing for them. Without a terminal nothing is asked, and each line says what was used and how to change it.
+- If your global git config sets `core.hooksPath` outside the repo, the git hooks are skipped and only the Claude Code hook is offered (`commet hook install --claude-only`); a manual `commet scan` still works.
+- `--no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port. Ctrl+C stops the server.
+- Outside a repo, in a repo with no commits, or in a shallow clone (exit 3: run `git fetch --unshallow`), it says what to do and writes nothing.
 - A first run fogs every change you didn't provably write. `commet chart baseline` marks everything up to HEAD as read, so only later changes are fogged; `commet chart baseline --undo` takes it back.
 - Drones come from the Claude Code session logs on this machine (`~/.claude`, or `CLAUDE_CONFIG_DIR`). A fresh clone of someone else's repo has none, so it shows no drones and every commit as unknown.
-- Shallow clones are refused with exit code 3. Run `git fetch --unshallow` first.
-- `commet open --no-open` prints the URL without starting a browser, which keeps the token out of process lists. `--port <n>` picks the port.
+- Hooks installed from an npx run call npx's copy of Commet. If npx's cache is cleared they do nothing (commits are never blocked) until you run `commet hook install` again.
+
+To try it without installing anything, there's a [live demo](https://ephemerallycaden.github.io/qodo-2026/) on invented data that runs entirely in your browser.
+
+To work on Commet itself, run it from a checkout:
+
+```sh
+git clone https://github.com/ephemerallyCaden/qodo-2026.git commet
+cd commet
+npm ci                 # also builds dist/
+alias commet="node $PWD/dist/cli.js"
+```
+
+`commet scan` and `commet open` still run the two halves on their own.
 
 Nothing leaves your machine. Commet reads local git history and agent logs, writes only to `.git/commet/` (and to your hooks, if you install them), and has no telemetry ([Privacy](#privacy)).
 
@@ -73,6 +91,7 @@ In the view: `drag: look · wasd: fly · r f: up down · [ ]: planets · esc: fr
 - Every human author in the scan window rides in the crew spaceship (up to 16, the rest shown as +N), with you as captain in the gold cap. Click a porthole to see the planets and files that person touched.
 - Lines between files show co-change constellations: files that usually change together in git history. A teal flag marks a file whose usual partner changed recently without it.
 - The `files` toggle opens a folder tree beside the map, with each file's fog level and each folder's mastery %.
+- The gear in the top right (or `O` on the map) opens the accessibility settings. Each change shows at once, beside the map. The panels and controls can use a reading font instead of the pixel font: OpenDyslexic, or your system's plain sans-serif, which some readers find easier to read. Planet labels stay in the pixel font, and diffs and commands stay monospace. There are also text size (100%, 150% or 200%), wide letter and line spacing, high-contrast panels and controls, motion controls (reduce motion, pause all animation, no flashes) and a list of every key on the map. The settings are kept in this browser's localStorage. That storage is per port, and `commet open` picks a new port on each launch, so pass a fixed `--port` to keep them.
 - Charting a file can leave a one-line captain's log note pinned to it.
 
 <p>
@@ -88,13 +107,15 @@ https://github.com/user-attachments/assets/dc3eb9dd-2d00-4539-a404-69b487d5cfdb
 
 | Command | What it does |
 |---|---|
-| `commet scan [--window <months>] [--with-qodo] [--root <dir>] [--out <file>]` | Reads git history and agent logs, writes `snapshot.json` and `layout.json` to `.git/commet/`. The same repo and logs always give byte-identical output. |
+| `commet [--yes] [--port <n>] [--no-open]` | The guided start: checks the repo, scans, asks its three questions once, and opens the map. Also takes the scan's options. |
+| `commet scan [--window <months>] [--no-ingest] [--with-qodo] [--root <dir>]... [--no-root] [--ask] [--out <file>]` | Reads git history and agent logs, writes `snapshot.json` and `layout.json` to `.git/commet/`. The same repo and logs always give byte-identical output. |
 | `commet open [--port <n>] [--no-open]` | Serves the view on 127.0.0.1 and rescans after each commit, checkout, merge, rebase or fetch. |
 | `commet chart status` | Lists each planet's files by fog level, with its mastery %. |
 | `commet chart [--note <text>] <file>` | Marks a file as read (misted), optionally with a captain's log note. |
 | `commet chart baseline [--undo]` | Marks everything up to HEAD as read, or undoes that. |
 | `commet beacon [list]`, `commet beacon <file> <note>` | Lists, adds or removes captain's log notes. |
-| `commet hook install [--yes]`, `commet hook remove` | Adds git hooks that refresh the snapshot and a Claude Code hook that records edit hashes. Asks first and chains any existing hook. |
+| `commet hook install [--yes] [--git-only \| --claude-only]`, `commet hook remove [--git-only \| --claude-only]` | Adds git hooks that refresh the snapshot and a Claude Code hook that records edit hashes. Asks first and chains any existing hook. |
+| `commet agent on\|off [--cap <n>] [--model <name>] [--cli <path>]`, `commet agent status` | The one-time, per-repo opt-in for the AI features (quizzes, missions, summaries), run by your own agent CLI with no tools. Off by default. |
 
 Exit codes: 0 ok, 1 internal error, 2 usage, 3 shallow clone, 4 not a repo or no HEAD, 5 state error, 6 the server couldn't bind, 7 hook install not confirmed.
 
@@ -107,26 +128,24 @@ Exit codes: 0 ok, 1 internal error, 2 usage, 3 shallow clone, 4 not a repo or no
 
 ## Status
 
-Active hackathon project, built solo for Qodo's "Build a Software Factory in 30 Days" (Nov 2 – Dec 2, 2026). Work lands on the `session/week1` branch through reviewed task PRs and reaches `main` in daily PRs.
+Built solo for Qodo's "Build a Software Factory in 30 Days" (Nov 2 – Dec 2, 2026). Work lands on the `session/week1` branch through reviewed task PRs and reaches `main` through PRs the human merges.
 
-Works today: the scanner and agent attribution, the 3D view with health looks and orbits, fog with the review panel and mastery % (fogged and misted; clear needs the quizzes), per-session drones, the crew spaceship, co-change constellations, the directory view, captain's log notes, live rescans and the optional hooks. Agent attribution reads Claude Code logs only.
+Works today:
+- **The map:** the scanner and agent attribution (Claude Code logs only); the 3D view with health looks and orbits; per-session drones, the crew spaceship and space debris (stale branches and worktrees); co-change constellations and a connections panel (line-level imports); and the directory view.
+- **Understanding:** fog of war with the review panel and mastery %; file and change quizzes and daily missions that clear fog, plus call-chain quizzes and incident drills; on-demand teammate summaries. AI features are a one-time per-repo opt-in that runs your own agent CLI (`commet agent on`).
+- **Getting going:** the one-command guided start (`npx github:ephemerallyCaden/qodo-2026`), a first-run tour and a help panel, captain's log notes, live rescans and the optional hooks.
+- **Accessibility settings:** a reading font (OpenDyslexic or plain), text size, spacing, high contrast, motion controls, a shortcut list, camera speed, screen-reader detail and a click-only mode.
+- **A public demo on GitHub Pages:** invented data, watched hourly by a [Checkly browser check](monitoring/checkly).
 
-Next, from [understanding mode](docs/features/understanding-mode.md): quizzes that clear fog ([#203](https://github.com/ephemerallyCaden/qodo-2026/issues/203)), written by your own coding agent after a one-time opt-in ([#202](https://github.com/ephemerallyCaden/qodo-2026/issues/202)), call-chain quizzes ([#204](https://github.com/ephemerallyCaden/qodo-2026/issues/204)) and on-demand summaries of a teammate's work ([#208](https://github.com/ephemerallyCaden/qodo-2026/issues/208)).
+Open findings and follow-ups are tracked as issues, including Qodo findings deferred from merged PRs ([`qodo-deferred`](https://github.com/ephemerallyCaden/qodo-2026/issues?q=label%3Aqodo-deferred)).
 
 ## The software factory
 
 Commet is built by a factory of Claude Code agents, project rules, CI and Qodo review. A team lead session plans tasks and gives each one to an agent in its own git worktree; every task becomes a PR that Qodo reviews; the lead merges into the session branch once the gates pass; only the human merges `main`.
 
-```mermaid
-flowchart LR
-  T["Issue labelled<br/>ready-for-agent"] --> R["Agent runner<br/>(every 15 min)"]
-  R --> A["Claude Code<br/>in a sandbox"]
-  A --> C["build, typecheck,<br/>lint, tests"]
-  C --> P["PR to the<br/>session branch"]
-  P --> Q["Qodo review<br/>+ fix rounds"]
-  Q --> M["Merge to the session<br/>branch after the gates"]
-  M --> H["Daily PR to main,<br/>merged by the human"]
-```
+![Commet's software factory: a ticket rides a conveyor through Claim, Wisdom (Qodo), Build, Checks (Qodo), Review (Qodo), qodo-gate (Qodo), Merge and Ship (human), with a learning loop that turns repeated Qodo findings into house rules a human adopts. Full description in docs/design/factory.md.](docs/design/factory.png)
+
+Purple stations are Qodo, gold ones are human gates. The diagram shows the factory once tonight's factory PRs land, so some stations are **planned, not live yet**: the Wisdom pre-build step and check timeouts ([#395](https://github.com/ephemerallyCaden/qodo-2026/pull/395)), the qodo-gate commit status ([#393](https://github.com/ephemerallyCaden/qodo-2026/pull/393)), review notes and `@qodo` replies (#395, [#404](https://github.com/ephemerallyCaden/qodo-2026/pull/404)) and capped rule proposals ([#391](https://github.com/ephemerallyCaden/qodo-2026/pull/391)). Qodo Auto fix, REVIEW.md and Merge Risk labels are configured but take effect only once `main` updates. The [full table](docs/design/factory.md#4-whats-live-tonight-and-whats-planned) says which piece is which.
 
 | Piece | What it does | Where |
 |---|---|---|
@@ -161,6 +180,9 @@ flowchart LR
 | 16 | Scan your repo with Arnica | [Getting Arnica to see my repo](https://github.com/orgs/qodo-hackathon/discussions/18#discussioncomment-19837727) |
 | 17 | What did your agent decide? | [Fog and mist now signal levels of understanding](https://github.com/orgs/qodo-hackathon/discussions/19#discussioncomment-19906838) |
 | 18 | Turn a red build into useful feedback | [The spaceship's first red build](https://github.com/orgs/qodo-hackathon/discussions/20#discussioncomment-19915277) |
+| 19 | What is your factory learning? | [Do our command-guard findings point to one gap?](https://github.com/orgs/qodo-hackathon/discussions/21#discussioncomment-20011062) |
+| 20 | Monitor your factory’s output | [Checkly watching the live demo](https://github.com/orgs/qodo-hackathon/discussions/22#discussioncomment-20011022) |
+| 21–23 | Finalize your software factory | [Final submission](https://github.com/orgs/qodo-hackathon/discussions/23#discussioncomment-20093669) |
 
 ## Who wrote what
 
@@ -176,4 +198,4 @@ The code is written by AI coding agents under the factory's gates above, with th
 
 ## License
 
-This repository has no license file, so default copyright applies: ask the author before reusing the code.
+MIT, see [LICENSE](LICENSE). The bundled OpenDyslexic font (`web/src/fonts/`, unmodified) is under the SIL Open Font License 1.1 (`web/src/fonts/OFL.txt`).

@@ -3,7 +3,7 @@
 // shows every step it did; finish() writes the final status. Never overwrites a record: uniqueName picks
 // the next free `-2`, `-3`. Paths are written as names ($SCRATCH, $MAIN, ~), never as absolute paths.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
 export interface Literal { name: string; value: string }
 
@@ -20,6 +20,36 @@ export function uniqueName(dir: string, base: string, suffixes: readonly string[
     const name = n === 1 ? base : `${base}-${n}`;
     if (suffixes.every((s) => !existsSync(join(dir, `${name}${s}`)))) return name;
   }
+}
+
+/** What a run was asked to do: main.ts's parsed arguments. */
+export interface RunCommand { mode: 'run' | 'try'; base: string; head: string | null; worktree: boolean; scene: string; out: string | null; keep: boolean }
+
+/** A word as a POSIX shell reads it back: as it is when it is plain, else in single quotes. */
+const shellWord = (w: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(w) ? w : `'${w.split("'").join(`'\\''`)}'`);
+
+/** Where --out names a folder outside the checkout: the record doesn't name it (Rule 2). */
+export const OUT_ELSEWHERE = '<a folder outside this checkout, not named here>';
+
+/**
+ * The command that runs it again, as it was given (Qodo be4d46f6, #333): its --out and --keep too, so a
+ * replay writes where the first run did. Every value is quoted for a POSIX shell where it needs it, also one
+ * that starts with `--`: only the command's own flags go unquoted (Qodo ee41176c). --out is named relative to
+ * `top`, the checkout the line runs from (a relative --out was given from `cwd`), so the line replays there and
+ * holds no machine path; a folder outside it isn't named at all (Qodo 2892997d, 954a1839). The summary (a PR's text) leaves out --out: where this
+ * machine keeps its records isn't part of what was filmed.
+ */
+export function commandLine(a: RunCommand, forWhat: 'record' | 'summary' = 'record', top?: string, cwd = top): string {
+  const flag = (f: string) => ({ flag: f }), value = (v: string) => ({ value: v });
+  let out: { flag: string } | { value: string } | null = null;
+  if (a.out !== null && forWhat === 'record') {
+    const rel = top === undefined ? a.out : relative(top, resolve(cwd ?? top, a.out));
+    out = rel && !rel.startsWith('..') && !isAbsolute(rel) ? value(rel) : flag(OUT_ELSEWHERE);
+  }
+  const words = [flag('.claude/skills/visual-proof/scripts/vp.sh'), flag(a.mode), ...(a.mode === 'try' ? [] : [flag('--base'), value(a.base)]),
+    ...(a.worktree ? [flag('--worktree')] : [flag('--head'), value(a.head ?? '')]), flag('--scene'), value(a.scene),
+    ...(out ? [flag('--out'), out] : []), ...(a.keep ? [flag('--keep')] : [])];
+  return words.map((w) => ('flag' in w ? w.flag : shellWord(w.value))).join(' ');
 }
 
 export class RunRecord {

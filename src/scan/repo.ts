@@ -1,6 +1,8 @@
 import { realpathSync } from 'node:fs';
+import type { WorktreeRow } from '../core/debris.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
+import { commitSeconds } from '../core/time.js';
 import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 
 /** The empty tree's id in each object format. */
@@ -26,6 +28,10 @@ export interface RepoInfo {
    */
   selfEmails: string[];
   worktreeRoots: string[];
+  /** R13: the linked worktrees (not the main one), with no path kept. */
+  worktrees: WorktreeRow[];
+  /** #353: a promisor remote is set (a partial clone), so a blob may be missing here; it is never fetched. */
+  partial: boolean;
 }
 
 /** A repo's id: the hash of its root commits (`rev-list --max-parents=0` output), so every clone agrees. */
@@ -34,6 +40,32 @@ export const repoIdOf = (rootCommits: string) => sha256Hex(rootCommits.split('\n
 /** Worktree paths from `git worktree list --porcelain -z`. */
 export const worktreePaths = (porcelainZ: string) =>
   porcelainZ.split('\0').filter((t) => t.startsWith('worktree ')).map((t) => t.slice('worktree '.length));
+
+/**
+ * R13: the linked worktrees from `git worktree list --porcelain -z`, the main one (listed first) and bare ones
+ * left out. Each record is NUL-terminated attribute lines ending in an empty token. Only its HEAD, branch and
+ * the locked and prunable flags are kept, plus `folder`, its path's last component when no other worktree's
+ * (the main one's too) is the same; never the path or a lock or prune reason.
+ */
+export function parseWorktrees(porcelainZ: string): WorktreeRow[] {
+  const records: string[][] = [[]];
+  for (const t of porcelainZ.split('\0')) {
+    if (t === '') records.push([]);
+    else records.at(-1)!.push(t);
+  }
+  const all = records.filter((r) => r[0]?.startsWith('worktree ')).map((r) => {
+    const path = r[0]!.slice('worktree '.length);
+    const value = (k: string) => r.find((a) => a === k || a.startsWith(`${k} `));
+    const branch = value('branch');
+    return { folder: path.slice(path.lastIndexOf('/') + 1), head: value('HEAD')?.slice('HEAD '.length) ?? '',
+      ref: branch === undefined ? null : branch.slice('branch '.length), bare: value('bare') !== undefined,
+      locked: value('locked') !== undefined, prunable: value('prunable') !== undefined };
+  });
+  const seen = new Map<string, number>();
+  for (const w of all) seen.set(w.folder, (seen.get(w.folder) ?? 0) + 1);
+  return all.slice(1).filter((w) => !w.bare).map(({ folder, head, ref, locked, prunable }) => ({
+    head, ref, locked, prunable, folder: folder !== '' && seen.get(folder) === 1 ? folder : null }));
+}
 
 export async function readRepo(git: Git): Promise<RepoInfo> {
   const first = await tryGit(git, ['rev-parse', '--is-shallow-repository', '--show-object-format',
@@ -49,24 +81,35 @@ export async function readRepo(git: Git): Promise<RepoInfo> {
   }
   const emptyTree = EMPTY_TREE[format];
   if (!emptyTree) throw new CommetError(`unsupported object format ${JSON.stringify(format)}`, EXIT.internal);
-  const [ct, roots, name, emails, extra, worktrees] = await Promise.all([
+  const [ct, roots, name, emails, extra, worktrees, partial] = await Promise.all([
     git(['show', '-s', '--format=%ct', head]),
     git(['rev-list', '--max-parents=0', head]),
     tryGit(git, ['config', 'user.name']),
     tryGit(git, ['config', '-z', '--get-all', 'user.email']),
     tryGit(git, ['config', '-z', '--get-all', 'commet.selfEmail']),
     git(['worktree', 'list', '--porcelain', '-z']),
+    isPartialClone(git),
   ]);
+  // #349: a date past what a snapshot writes is read as its last second, as in the lineage.
+  const headS = commitSeconds(ct.trim());
+  if (headS === null) throw new Error('HEAD has a malformed commit timestamp');
   return {
     commonDir: realpathSync.native(commonDir),
     head,
     emptyTree,
-    headMs: Number(ct.trim()) * 1000,
+    headMs: headS * 1000,
     branch: ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : 'HEAD',
     repoId: repoIdOf(roots),
     selfEmails: await selfEmails(git, name?.trim() ?? '', configValues(emails), configValues(extra)),
     worktreeRoots: worktreePaths(worktrees),
+    worktrees: parseWorktrees(worktrees),
+    partial,
   };
+}
+
+/** #353: a promisor remote or `extensions.partialClone` is set, so a blob may be missing here (and is never fetched). */
+export async function isPartialClone(git: Git): Promise<boolean> {
+  return Boolean(await tryGit(git, ['config', '-z', '--get-regexp', '^(extensions\\.partialclone|remote\\..*\\.promisor)$']));
 }
 
 /** The values of a `git config -z --get-all` (each NUL-terminated), trimmed, without empty ones; none when unset. */
@@ -108,16 +151,53 @@ function parseNumstat(tokens: string[]): Map<string, NumstatRow> {
   return rows;
 }
 
-/** Every blob at HEAD (ground truth, from the repo root whatever the cwd) with its line count; binary blobs are flagged. */
-export async function headFiles(git: Git, head: string, emptyTree: string): Promise<Map<string, NumstatRow>> {
-  const [tree, numstat] = await Promise.all([git(['ls-tree', '-r', '-z', '--full-tree', head]),
-    git(['diff', '--numstat', '-z', ...DIFF_OPTS, emptyTree, head])]);
+/** HEAD's files by path; `missing` (#353): those whose blob this partial clone doesn't store, read as 0 lines. */
+export class HeadRows extends Map<string, NumstatRow> {
+  readonly missing = new Set<string>();
+}
+
+const READS = 8;
+const PATHS = 500;
+
+/**
+ * Of `oids`, those not stored in this repository, from `cat-file --batch-check` (which, like every read here,
+ * never fetches them, #353). Fails unless it answers each one.
+ */
+async function missingObjects(git: Git, oids: string[]): Promise<Set<string>> {
+  if (!git.bytes) throw new Error('git cat-file needs a byte runner');
+  const out = (await git.bytes(['cat-file', '--batch-check'], oids.map((o) => `${o}\n`).join(''), oids.length * 96 + 1024)).toString('utf8');
+  const lines = out.split('\n');
+  if (lines.pop() !== '' || lines.length !== oids.length) throw new Error('cat-file --batch-check answered a different number of objects');
+  return new Set(lines.flatMap((l) => (l.endsWith(' missing') ? [l.slice(0, -' missing'.length)] : [])));
+}
+
+/**
+ * Every blob at HEAD (ground truth, from the repo root whatever the cwd) with its line count; binary blobs are flagged.
+ * In a partial clone (`partial`) HEAD's own blobs can be missing too (a sparse or no-checkout clone): those are in
+ * `missing`, 0 lines, and the rest are counted in batches of paths, so no blob is fetched (#353).
+ */
+export async function headFiles(git: Git, head: string, emptyTree: string, partial = false): Promise<HeadRows> {
+  const diff = ['diff', '--numstat', '-z', ...DIFF_OPTS, emptyTree, head];
+  const [tree, numstat] = await Promise.all([git(['ls-tree', '-r', '-z', '--full-tree', head]), partial ? tryGit(git, diff) : git(diff)]);
   const blobs = tree.split('\0').flatMap((entry) => {
     const tab = entry.indexOf('\t');
-    return tab > 0 && entry.slice(0, tab).split(' ')[1] === 'blob' ? [entry.slice(tab + 1)] : [];
+    const [, type, oid] = entry.slice(0, Math.max(tab, 0)).split(' ');
+    return tab > 0 && type === 'blob' ? [{ path: entry.slice(tab + 1), oid: oid! }] : [];
   });
-  const stats = parseNumstat(numstat.split('\0'));
-  return new Map(blobs.map((p) => [p, stats.get(p) ?? { added: 0, removed: 0, binary: false }]));
+  const out = new HeadRows();
+  let stats = numstat === null ? new Map<string, NumstatRow>() : parseNumstat(numstat.split('\0'));
+  if (numstat === null) {
+    const gone = await missingObjects(git, blobs.map((b) => b.oid));
+    if (gone.size === 0) throw new Error('git diff --numstat failed with every blob at HEAD stored');
+    const present = blobs.filter((b) => !gone.has(b.oid)).map((b) => b.path);
+    for (let i = 0; i < present.length; i += PATHS) {
+      const part = await git(['--literal-pathspecs', ...diff, '--', ...present.slice(i, i + PATHS)]);
+      stats = new Map([...stats, ...parseNumstat(part.split('\0'))]);
+    }
+    for (const b of blobs) if (gone.has(b.oid)) out.missing.add(b.path);
+  }
+  for (const { path } of blobs) out.set(path, stats.get(path) ?? { added: 0, removed: 0, binary: false });
+  return out;
 }
 
 export interface RawCommit {
@@ -130,6 +210,8 @@ export interface RawCommit {
   /** More than one parent (`%P`); its first-parent diff carries the merged-in lines. */
   isMerge: boolean;
   files: Map<string, NumstatRow>;
+  /** #353: its changes need a blob this partial clone doesn't store, so `files` is empty and unread. */
+  unread: boolean;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -200,20 +282,41 @@ function numstatLog(out: string): Map<string, Map<string, NumstatRow>> {
   return stats;
 }
 
-/** First-parent commits since `sinceIso` (committer date), oldest first, with numstat. */
-export async function windowCommits(git: Git, head: string, sinceIso: string): Promise<RawCommit[]> {
+/**
+ * First-parent commits since `sinceIso` (committer date), oldest first, with numstat. In a partial clone
+ * (`partial`) git stops at the first commit whose diff needs a blob it doesn't store (#353): each commit is then
+ * read alone, and one that still can't be read is `unread`, never fetched.
+ */
+export async function windowCommits(git: Git, head: string, sinceIso: string, partial = false): Promise<RawCommit[]> {
   const since = `--since=${sinceIso}`;
+  const numstat = ['log', ...LOG_OPTS, '--numstat', '-z', '--format=%x00%H'];
   const [metaOut, statOut] = await Promise.all([
     git(['log', '--first-parent', '--use-mailmap', '-z', '--format=%H%x00%ct%x00%at%x00%aN%x00%aE%x00%P%x00%s', since, head]),
-    git(['log', ...LOG_OPTS, '--numstat', '-z', '--format=%x00%H', since, head]),
+    partial ? tryGit(git, [...numstat, since, head]) : git([...numstat, since, head]),
   ]);
   const meta = metaOut.split('\0');
-  const stats = numstatLog(statOut);
+  const shas: string[] = [];
+  for (let i = 0; i + 7 <= meta.length; i += 7) shas.push(meta[i]!);
+  const stats = statOut === null ? new Map<string, Map<string, NumstatRow>>() : numstatLog(statOut);
+  const unread = new Set<string>();
+  for (let i = 0; statOut === null && i < shas.length; i += READS) {
+    const batch = shas.slice(i, i + READS);
+    const outs = await Promise.all(batch.map((sha) => tryGit(git, [...numstat, '-1', sha])));
+    outs.forEach((o, j) => {
+      const got = o === null ? undefined : numstatLog(o).get(batch[j]!);
+      if (got) stats.set(batch[j]!, got);
+      else unread.add(batch[j]!);
+    });
+  }
   const out: RawCommit[] = [];
   for (let i = 0; i + 7 <= meta.length; i += 7) {
     const [sha, ct, at, name, email, parents, subject] = meta.slice(i, i + 7) as [string, string, string, string, string, string, string];
-    out.push({ sha, dateMs: Number(ct) * 1000, authorMs: Number(at) * 1000, name, email: email.toLowerCase(),
-      subject, isMerge: parents.trim().includes(' '), files: stats.get(sha) ?? new Map() });
+    // Every git timestamp goes through commitSeconds (#113): a malformed one refuses the scan, and one past what a
+    // snapshot writes is written as its last second, as in the lineage (#349).
+    const [ctS, atS] = [commitSeconds(ct), commitSeconds(at)];
+    if (ctS === null || atS === null) throw new Error('log holds a malformed commit timestamp');
+    out.push({ sha, dateMs: ctS * 1000, authorMs: atS * 1000, name, email: email.toLowerCase(),
+      subject, isMerge: parents.trim().includes(' '), files: stats.get(sha) ?? new Map(), unread: unread.has(sha) });
   }
   return out.reverse();
 }
@@ -259,9 +362,33 @@ const HUNK = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/;
  * non-empty line before the first header, or a header that isn't the full SHA of a window commit.
  * A repeated header keeps only the first record, as numstatLog does.
  */
-export async function addedLines(git: Git, head: string, sinceIso: string, window?: ReadonlySet<string>): Promise<PatchLines> {
+export function addedLines(git: Git, head: string, sinceIso: string, window?: ReadonlySet<string>): Promise<PatchLines> {
+  return patchLog(git, [`--since=${sinceIso}`, head], window);
+}
+
+/**
+ * addedLines for the commits `shas` of a partial clone's window that holds unread ones (#353): git stops at the
+ * first commit whose diff needs a blob it doesn't store, so each commit is read alone. Unread commits are left out
+ * (the scan never classes them human); one whose patch read fails here is `incomplete`.
+ */
+export async function addedLinesEach(git: Git, shas: string[]): Promise<PatchLines> {
   const out = new PatchLines();
-  const log = await git(['log', ...LOG_OPTS, '-p', '-U0', '--format=%x00%H', `--since=${sinceIso}`, head]);
+  for (let i = 0; i < shas.length; i += READS) {
+    const batch = shas.slice(i, i + READS);
+    const got = await Promise.all(batch.map((sha) => patchLog(git, ['-1', sha], new Set([sha])).catch(() => null)));
+    got.forEach((p, j) => {
+      const sha = batch[j]!;
+      const lines = p?.get(sha);
+      if (lines) out.set(sha, lines);
+      if (!p || p.incomplete.has(sha)) out.incomplete.add(sha);
+    });
+  }
+  return out;
+}
+
+async function patchLog(git: Git, revs: string[], window?: ReadonlySet<string>): Promise<PatchLines> {
+  const out = new PatchLines();
+  const log = await git(['log', ...LOG_OPTS, '-p', '-U0', '--format=%x00%H', ...revs]);
   const bad = () => new Error('patch log holds a misframed record');
   // The record being read: its SHA (null after a repeated header, whose lines go to a scratch map
   // that is thrown away), its paths, and the lines of the path its last `+++` header named.

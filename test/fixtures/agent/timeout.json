@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "quiz",
+  "promptVersion": "quiz.1",
+  "inputSha256": "87db28879c77d8552c949cd55efe2b246f45ab29f3a1c818184b1e40718ddd85",
+  "exitCode": null,
+  "stderr": "",
+  "result": null,
+  "timedOut": true
+}

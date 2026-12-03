@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "bullets": [
+    "Added `src/billing/invoice.ts` and `src/billing/tax.ts` with stores and limits for draft, pending, active and archived.",
+    "Added `src/billing/refunds.ts` with stores and limits for draft, pending, active, archived, shared, cached, batch, remote and local.",
+    "Added `InvoiceDaily` and `InvoiceWeekly` stores to `src/billing/invoice.ts` with load, save and limit exports.",
+    "Added `TaxRateRetry` and `TaxRateExpired` stores to `src/billing/tax.ts`, following the same load, save and limit pattern.",
+    "Changed `invoiceActiveLimit` from 24 to 60, added `InvoiceManual` and `TaxRatePrimary` stores, and a rounding TODO."
+  ],
+  "range": {
+    "from": "ce1d2ede1e171f9fa051df484d2dc9b3f5a1c7b5",
+    "to": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+    "commits": 4
+  },
+  "cached": false,
+  "recorded": true
+}

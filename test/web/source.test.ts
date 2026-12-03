@@ -21,6 +21,10 @@ describe('web source', () => {
     expect(sources.length).toBeGreaterThan(10); // guards against a vacuous pass
   });
 
+  it('checks a full commit id only through src/core/sha.ts isSha, never a local copy of its pattern (#270, Rule 9)', () => {
+    expect(hits(/\[0-9a-f\]\{(40|64)\}/)).toEqual([]);
+  });
+
   it('uses no stock lit materials, shadow maps, smoothing filters, mipmaps or anti-aliasing (Rule 4)', () => {
     expect(hits(/Mesh(Standard|Physical|Phong|Lambert|Toon|Basic)Material|shadowMap|LinearFilter|LinearMipmap|generateMipmaps: true|antialias: true|EffectComposer/)).toEqual([]);
   });
@@ -60,5 +64,10 @@ describe.skipIf(!existsSync(join(DIST, 'index.html')))('built bundle (dist/web, 
 
   it('carries no dev fixture data', () => {
     for (const f of assets) expect(read(f)).not.toMatch(/r_000000000001|f_00000000000a|feature\/web-ui/);
+  });
+
+  it('carries none of the public demo (live-demo L2: dist/demo is its own build)', () => {
+    expect(assets.length).toBeGreaterThan(0);
+    for (const f of assets) expect(read(f)).not.toMatch(/commet-demo\.1|invented data|demo-legend/);
   });
 });

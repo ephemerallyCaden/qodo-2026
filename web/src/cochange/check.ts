@@ -2,10 +2,10 @@
 // Paths only ever reach the page as bitmap-font labels or DOM textContent, never as HTML. Pure.
 import type { CoChangeView } from '../../../src/core/contract/cochange.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const DIR_ID = /^d_[0-9a-f]{12,64}$/;
 const MAX_ERRORS = 8;
@@ -21,7 +21,7 @@ export function checkCoChange(v: unknown): Checked<CoChangeView> {
   const bad = (e: string) => { if (errors.length <= MAX_ERRORS) errors.push(e); };
   if (!isObj(v)) return { ok: false, errors: ['the co-change view must be an object'] };
   if (v['schemaVersion'] !== 'cochange.1') bad('schemaVersion must be "cochange.1"');
-  if (typeof v['head'] !== 'string' || !SHA.test(v['head'])) bad('head must be a full commit SHA');
+  if (!isSha(v['head'])) bad('head must be a full commit SHA');
   if (typeof v['needsRescan'] !== 'boolean') bad('needsRescan must be true or false');
   const d = v['dismissed'];
   if (typeof d !== 'number' || !Number.isInteger(d) || d < 0) bad('dismissed must be a whole number');
@@ -56,7 +56,7 @@ export function checkCoChange(v: unknown): Checked<CoChangeView> {
     named(f['fileId'], `${at}.fileId`);
     named(f['with'], `${at}.with`);
     if (!isMilli(f['strengthMilli'])) bad(`${at}.strengthMilli must be 0..1000`);
-    if (typeof f['at'] !== 'string' || !SHA.test(f['at'])) bad(`${at}.at must be a full commit SHA`);
+    if (!isSha(f['at'])) bad(`${at}.at must be a full commit SHA`);
   });
   if (errors.length === 0) return { ok: true, value: v as unknown as CoChangeView };
   if (errors.length > MAX_ERRORS) errors.splice(MAX_ERRORS, Infinity, '…and more');

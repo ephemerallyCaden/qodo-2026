@@ -2,13 +2,13 @@
 // reads is checked here and a bad document is refused with a reason (AC 10), like layout and fog. So is
 // a session's detail (#148).
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
-import { droneDetailProblems } from '../../../src/core/drone-detail-check.js';
+import { droneDetailProblems, isUtcTime } from '../../../src/core/drone-detail-check.js';
+import { asNoticesView, type NoticesResult, type NoticesView } from '../../../src/core/contract/notices.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const MAX_ERRORS = 8;
 /** A string field the view prints: bounded, so a hostile document can't flood the panel. */
@@ -29,7 +29,7 @@ function checkSession(v: unknown, at: string, errors: string[]): void {
   if (v['kind'] !== 'main' && v['kind'] !== 'subagent') bad('kind', 'must be main or subagent');
   if (v['parentKey'] !== null && (typeof v['parentKey'] !== 'string' || !KEY.test(v['parentKey']))) bad('parentKey', 'must be a session key or null');
   text('agentType', true);
-  for (const f of ['startedAt', 'endedAt']) if (typeof v[f] !== 'string' || !ISO.test(v[f]) || !Number.isFinite(Date.parse(v[f]))) bad(f, 'must be a UTC time');
+  for (const f of ['startedAt', 'endedAt']) if (!isUtcTime(v[f])) bad(f, 'must be a UTC time'); // one that prints back as itself (Qodo 04eaa7d6)
   text('branch', true);
   text('model', true);
   if (typeof v['inferred'] !== 'boolean') bad('inferred', 'must be a boolean');
@@ -51,8 +51,9 @@ function refused<T>(errors: string[]): Checked<T> {
 export function checkDroneDetail(v: unknown): Checked<DroneDetailResult> {
   if (!isObj(v)) return { ok: false, errors: ['the session detail must be an object'] };
   if (v['ok'] !== true) {
+    if (v['ok'] !== false) return { ok: false, errors: ['ok must be true or false'] }; // a refusal says so (Qodo 92f5f157)
     if (v['error'] === 'no-such-session' && v['head'] === undefined) return { ok: true, value: v as unknown as DroneDetailResult };
-    if (v['error'] === 'unknown-head' && typeof v['head'] === 'string' && HEX.test(v['head'])) return { ok: true, value: v as unknown as DroneDetailResult };
+    if (v['error'] === 'unknown-head' && isSha(v['head'])) return { ok: true, value: v as unknown as DroneDetailResult };
     return { ok: false, errors: ['a refusal must be no-such-session, or unknown-head with the current head'] };
   }
   const errors = droneDetailProblems(v);
@@ -63,7 +64,7 @@ export function checkDrones(v: unknown): Checked<DroneView> {
   const errors: string[] = [];
   if (!isObj(v)) return { ok: false, errors: ['the drone view must be an object'] };
   if (v['schemaVersion'] !== 'drones.1') errors.push('schemaVersion must be "drones.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   const sessions = Array.isArray(v['sessions']) ? v['sessions'] : (errors.push('sessions must be an array'), []);
   sessions.forEach((s, i) => checkSession(s, `sessions[${i}]`, errors));
   const keys = sessions.flatMap((s) => (isObj(s) && typeof s['key'] === 'string' ? [s['key']] : []));
@@ -74,4 +75,22 @@ export function checkDrones(v: unknown): Checked<DroneView> {
   if (typeof v['needsRescan'] !== 'boolean') errors.push('needsRescan must be a boolean');
   else if (v['needsRescan'] && homed > 0) errors.push('needsRescan means no session has a home');
   return errors.length === 0 ? { ok: true, value: v as unknown as DroneView } : refused(errors);
+}
+
+/** #213 AC 2: the debrief notice's switch as the server answers it (contract/notices.ts), exactly its keys. */
+export function checkNotices(v: unknown): Checked<NoticesView> {
+  const n = asNoticesView(v);
+  return n ? { ok: true, value: n } : { ok: false, errors: ['expected { schemaVersion: "notices.1", debrief: true or false }'] };
+}
+
+/** #213 AC 2: the answer to switching it: the stored view, or a fixed refusal. */
+export function checkNoticesResult(v: unknown): Checked<NoticesResult> {
+  if (!isObj(v)) return { ok: false, errors: ['expected an object'] };
+  const keys = Object.keys(v).sort().join(',');
+  if (v['ok'] === true && keys === 'notices,ok') {
+    const n = asNoticesView(v['notices']);
+    return n ? { ok: true, value: { ok: true, notices: n } } : { ok: false, errors: ['notices: expected { schemaVersion: "notices.1", debrief: true or false }'] };
+  }
+  if (v['ok'] === false && keys === 'error,ok' && typeof v['error'] === 'string') return { ok: true, value: { ok: false, error: v['error'] } };
+  return { ok: false, errors: ['expected { ok: true, notices } or { ok: false, error }'] };
 }

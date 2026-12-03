@@ -2,14 +2,16 @@
 // where each file and folder sits on the map, and its fog. Pure: no DOM, no three.js, no clock.
 // A file's fog level (#201: fogged, haze = seen, clear = understood) comes from levelBy, the source the
 // map's fog shader reads, so the tree and the map never disagree about a file. A folder counts its
-// files by level and shows their mastery (masteryPercent, clear ÷ files); a planet's own folder shows
-// the planet's count from the fog view, the one its info panel shows (test moons in, test data out).
+// files by level and shows their mastery by weight (#210: masteryPercent of the clear files' weight over
+// all its files' weight, from the fog view's weights); a planet's own folder shows the planet's count from
+// the fog view, the one its info panel shows (test moons in, test data out).
 // Without a usable fog view every file is fogged (AGENTS.md Rule 1).
 import type { FogLevel, FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import { masteryPercent } from '../../../src/core/mastery.js';
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
-import { levelBy, planetTally, type FogTally, type Level } from '../model/fog.js';
+import { levelBy, planetTally, weightBy, type FogTally, type Level } from '../model/fog.js';
+import type { SystemModel } from '../model/system.js';
 
 /** What the directory view reads of the snapshot (GET /api/snapshot): its head and its folders' and files' paths, nothing else. */
 export interface TreeSource { head: Sha; dirs: { id: DirId; path: string }[]; files: { id: FileId; path: string }[] }
@@ -131,13 +133,17 @@ export interface TreeFog { level(f: TreeFile): FogLevel; dir(d: TreeDir): FogTal
 /** The fog of every row under a fog view (null: none usable, so every file is fogged, Rule 1). */
 export function treeFog(root: TreeDir, fog: FogView | null): TreeFog {
   const levelOf = levelBy(fog);
+  const weightOf = weightBy(fog);
   const own = new Map<TreeDir, FogTally>();
   const tally = (d: TreeDir): FogTally => {
-    const t: FogTally = { fogged: 0, haze: 0, clear: 0, total: 0 };
+    const t: FogTally = { fogged: 0, haze: 0, clear: 0, total: 0, weight: 0, clearWeight: 0 };
     for (const c of d.children) {
       if (c.kind === 'file') {
-        t[nameOf(levelOf(c.id))]++;
+        const level = nameOf(levelOf(c.id)), weight = weightOf(c.id);
+        t[level]++;
         t.total++;
+        t.weight += weight;
+        if (level === 'clear') t.clearWeight += weight;
         continue;
       }
       const s = tally(c);
@@ -145,16 +151,18 @@ export function treeFog(root: TreeDir, fog: FogView | null): TreeFog {
       t.haze += s.haze;
       t.clear += s.clear;
       t.total += s.total;
+      t.weight += s.weight;
+      t.clearWeight += s.clearWeight;
     }
     own.set(d, t);
     return t;
   };
   const all = tally(root);
   const dir = (d: TreeDir): FogTally => {
-    if (d.planet === null) return own.get(d) ?? { fogged: 0, haze: 0, clear: 0, total: 0 };
+    if (d.planet === null) return own.get(d) ?? { fogged: 0, haze: 0, clear: 0, total: 0, weight: 0, clearWeight: 0 };
     // The planet's count, the info panel's (#201 U3). With none, nothing on it is known, so every file the layout
-    // puts on it is fogged, its test moons from other folders too (Rule 1, Qodo e6973183)
-    return planetTally(fog, d.planet.id) ?? { fogged: d.planet.files, haze: 0, clear: 0, total: d.planet.files };
+    // puts on it is fogged, its test moons from other folders too (Rule 1, Qodo e6973183), each weighing 1 (weightBy)
+    return planetTally(fog, d.planet.id) ?? { fogged: d.planet.files, haze: 0, clear: 0, total: d.planet.files, weight: d.planet.files, clearWeight: 0 };
   };
   return { level: (f) => nameOf(levelOf(f.id)), dir, all };
 }
@@ -199,10 +207,10 @@ const LEVEL_TAG: Readonly<Record<FogLevel, string>> = { fogged: 'fogged', haze: 
 /** A file's level in words, as the info panel says them. */
 const LEVEL_WORDS: Readonly<Record<FogLevel, string>> = { fogged: 'fogged', haze: 'misted (read)', clear: 'clear (understood)' };
 
-/** A folder's tag: its mastery, then how many of its files are misted and fogged (none: not said), e.g. "66% · 1 misted". */
+/** A folder's tag: its mastery by weight (#210), then how many of its files are misted and fogged (none: not said), e.g. "66% · 1 misted". */
 function dirTag(t: FogTally): string {
   const rest = [t.haze > 0 ? `${t.haze} misted` : '', t.fogged > 0 ? `${t.fogged} fogged` : ''].filter(Boolean);
-  return [`${masteryPercent(t.clear, t.total)}%`, ...rest].join(' · ');
+  return [`${masteryPercent(t.clearWeight, t.weight)}%`, ...rest].join(' · ');
 }
 
 /** What a row shows after its name: a file's fog level, a folder's mastery and the rest of its counts, or how many more a "more" row shows. */
@@ -211,17 +219,46 @@ export function rowTag(n: TreeNode | TreeMore, fog: TreeFog): string {
   return n.kind === 'file' ? LEVEL_TAG[fog.level(n)] : dirTag(fog.dir(n));
 }
 
-/** A row's fog in words, e.g. "misted (read)", or "mastery 66%, 2 of 3 files clear (understood), 1 misted (read), 0 fogged". */
+/** A row's fog in words, e.g. "misted (read)", or "mastery 66% by weight, 2 of 3 files clear (understood), 1 misted (read), 0 fogged". */
 export function fogWords(n: TreeNode, fog: TreeFog): string {
   if (n.kind === 'file') return LEVEL_WORDS[fog.level(n)];
   const t = fog.dir(n);
-  return `mastery ${masteryPercent(t.clear, t.total)}%, ${t.clear} of ${plural(t.total, 'file')} clear (understood), ${t.haze} misted (read), ${t.fogged} fogged${n.planet === null ? '' : ', counted as its planet'}`;
+  return `mastery ${masteryPercent(t.clearWeight, t.weight)}% by weight, ${t.clear} of ${plural(t.total, 'file')} clear (understood), ${t.haze} misted (read), ${t.fogged} fogged${n.planet === null ? '' : ', counted as its planet'}`;
 }
 
 /** A row's accessible name: its name, whether it's a file or folder, and its fog; or what a "more" row holds back and shows. */
 export function rowLabel(n: TreeNode | TreeMore, fog: TreeFog): string {
   if (n.kind === 'more') return `${n.hidden} more not shown, open to show ${n.next}`;
   return `${n.name}, ${n.kind === 'dir' ? 'folder' : 'file'}, ${fogWords(n, fog)}`;
+}
+
+/**
+ * #210: where a "start here" file of `home` (a planet's DirId; null: the star) is on the map drawn, as the
+ * directory view places files: its settlement when the planet's surface draws it, a test moon, or else the
+ * planet (a file the map doesn't draw); on the star, a moonlet or the star itself. A planet not on the map
+ * stays `unplaced` on it, so focusing it says the planet isn't drawn now.
+ */
+export function startPlace(model: SystemModel | null, fileId: string, home: DirId | null): Place {
+  if (home === null) return { kind: model?.star.moonlets.some((m) => m.fileId === fileId) ? 'moonlet' : 'star' };
+  const p = model?.planets.find((x) => x.dirId === home);
+  const s = p?.surface.settlements.find((x) => x.fileId === fileId);
+  if (s) return { kind: 'settlement', planet: home, cell: s.cell };
+  return { kind: p?.moons.some((m) => m.fileId === fileId) ? 'moon' : 'unplaced', planet: home };
+}
+
+/**
+ * #210 (Qodo 39998fb9): what opening a "start here" file says, truthfully: the map focuses planets and the
+ * star, never a file, so it names the body it focused and how the file sits on it, e.g. "start here:
+ * test/a.test.ts, misted (read), weight 9: focused the planet src; the file is one of its test moons".
+ */
+export function startText(f: { path: string; state: 'fogged' | 'haze'; weight: number }, place: Place, names: { planets: readonly { dirId: string; path: string }[] } | null): string {
+  const name = (id: DirId) => names?.planets.find((p) => p.dirId === id)?.path ?? 'a planet';
+  const where = place.kind === 'settlement' ? `focused the planet ${name(place.planet)}, turned to its settlement`
+    : place.kind === 'moon' ? `focused the planet ${name(place.planet)}; the file is one of its test moons`
+    : place.kind === 'unplaced' || place.kind === 'planet' || place.kind === 'continent' ? `focused the planet ${name(place.planet)}; the file isn't drawn on the map`
+    : place.kind === 'moonlet' ? 'showing the star; the file is one of its moonlets'
+    : 'showing the star; the file has no body of its own';
+  return `start here: ${f.path}, ${f.state === 'haze' ? 'misted (read)' : 'fogged'}, weight ${f.weight}: ${where}`;
 }
 
 /** Where a place is, in words, naming its planet by its path in the layout. */

@@ -3,23 +3,37 @@
 import { byCodepoint } from '../core/canonical-json.js';
 import type { Branch, DebtCounts } from '../core/snapshot/types.js';
 import { DEBT_KEYS, fileHome, zeroDebt, type Change, type Lineage, type LineageCommit, type MergeSides } from '../core/structure.js';
-import { isoUtc } from '../core/time.js';
+import { commitSeconds, gitSeconds, isoUtc } from '../core/time.js';
 import { exclusionOf } from './exclusions.js';
 import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 
 /**
  * Full first-parent history, oldest first, with renames (design §5.1.3). Never windowed, so it is
  * streamed rather than buffered (PR #20 Qodo r1 #4) and parsed token by token as it arrives: a
- * commit starts with an empty token (`\0<sha>\0<ct>`) where a status would be, and each status
+ * commit starts with an empty token (`\0<ct>\0<sha>`) where a status would be, and each status
  * consumes its one or two paths, so no byte inside a path can split or start a record (Qodo local
  * r2 #2). A git that lists a merge once per parent repeats its header; only the first
  * (first-parent) diff is kept (Qodo local r3 #1).
  */
-export function lineageLog(git: Git, head: string): Promise<LineageCommit[]> {
-  return logChanges(git, ['log', ...LOG_OPTS, '--reverse', '--name-status', '-z', '--format=%x00%H%x00%ct', head]);
+export function lineageLog(git: Git, head: string, exactRenames = false): Promise<LineageCommit[]> {
+  return logChanges(git, ['log', ...LOG_OPTS, ...exact(exactRenames), '--reverse', '--name-status', '-z', HEADER, head]);
 }
 
-/** Runs a `log --name-status -z --format=%x00%H%x00%ct` and parses it as lineageLog describes. */
+/**
+ * #353: `-M100%` finds only renames whose blob is unchanged, by id alone. An edited rename reads both blobs, which a
+ * partial clone may not store, so the scan reads the lineage this way when the full read fails there.
+ */
+const exact = (on: boolean) => (on ? ['-M100%'] : []);
+
+/**
+ * A lineage commit's header: its time, then its id. The id is last because only a header's last field may end the
+ * output without its closing NUL (an empty HEAD commit), and a fixed-length 40 or 64 hex id can't be cut and still
+ * look whole, as a timestamp cut to its first digits could (#113).
+ */
+const HEADER = '--format=%x00%ct%x00%H';
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Runs a `log --name-status -z` with HEADER and parses it as lineageLog describes. */
 async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   const commits: LineageCommit[] = [];
   let cur: LineageCommit | undefined;
@@ -30,11 +44,12 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   let want = 'status' as Want;
   let status: Change['status'] | null = null;
   let [sha, from] = ['', ''];
+  let dateMs = 0;
   const token = (t: string) => {
     switch (want) {
       case 'status': {
         if (t === '') {
-          want = 'sha';
+          want = 'ct';
           return;
         }
         // The format line ends with one newline before the commit's first status.
@@ -45,12 +60,13 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
         want = status === 'R' || status === 'C' ? 'from' : 'path';
         return;
       }
-      case 'sha':
-        sha = t;
-        want = 'ct';
+      case 'ct':
+        dateMs = commitMs(t);
+        want = 'sha';
         return;
-      case 'ct': {
-        const dateMs = commitMs(t);
+      case 'sha': {
+        if (!SHA.test(t)) throw new Error('lineage log holds a malformed commit id');
+        sha = t;
         if (cur?.sha === sha) into = [];
         else {
           cur = { sha, dateMs, changes: [] };
@@ -82,23 +98,23 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   };
   if (git.stream) await git.stream(args, feed);
   else feed(await git(args));
-  // A last header's timestamp may end the output without a closing NUL (an empty HEAD commit), and
-  // is then checked like any other; anything else left over is a cut-off record, refused rather
-  // than half-read (PR #20 Qodo r2 #1, PR #93 Qodo 6d5aa4b1).
-  if (pending !== '' && want === 'ct') token(pending);
-  else if (pending !== '' || (want !== 'status' && want !== 'sha')) throw new Error('lineage log ended inside an incomplete record');
+  // A last header's id may end the output without a closing NUL (an empty HEAD commit), and is then
+  // checked like any other; anything else left over, a record's opening NUL alone included, is a cut-off
+  // record, refused rather than half-read (PR #20 Qodo r2 #1, PR #93 Qodo 6d5aa4b1, #113).
+  if (pending !== '' && want === 'sha') token(pending);
+  else if (pending !== '' || want !== 'status') throw new Error('lineage log ended inside an incomplete record');
   return commits;
 }
 
-// `%ct` as git writes it: unsigned decimal seconds with no padding, sign, space or exponent.
-const COMMIT_TIME = /^(?:0|[1-9][0-9]*)$/;
-// The latest second a Date holds, so isoUtc can't throw on a lineage date.
-const MAX_DATE_S = 8.64e12;
-
-/** A lineage header's commit time in ms; a malformed one is a misframed or cut-off record. */
+/**
+ * A lineage header's commit time in ms; a malformed one is a misframed or cut-off record. One past what a snapshot
+ * writes is read as 9999-12-31T23:59:59Z (`commitSeconds`), so isoUtc never throws on, or writes a malformed date
+ * for, a commit in HEAD's history (#349).
+ */
 function commitMs(t: string): number {
-  if (!COMMIT_TIME.test(t) || Number(t) > MAX_DATE_S) throw new Error('lineage log holds a malformed commit timestamp');
-  return Number(t) * 1000;
+  const s = commitSeconds(t);
+  if (s === null) throw new Error('lineage log holds a malformed commit timestamp');
+  return s * 1000;
 }
 
 /**
@@ -109,8 +125,8 @@ function commitMs(t: string): number {
  * (`children`), from the same read. Excluded paths touch nothing, as in the lineage. A git failure
  * fails the scan rather than quietly falling back to the merge.
  */
-export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Lineage, excluded: (path: string) => boolean):
-  Promise<{ tops: MergeSides; children: MergeSides }> {
+export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Lineage, excluded: (path: string) => boolean,
+  exactRenames = false): Promise<{ tops: MergeSides; children: MergeSides }> {
   const tops: MergeSides = new Map();
   const children: MergeSides = new Map();
   const seqs = [...new Set([...lineage.topBirths, ...lineage.rootBirths].map((b) => b.seq))].filter((s) => s > 0);
@@ -121,7 +137,7 @@ export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Li
   for (let i = 0; i < merges.length; i += BRANCH_READS) {
     const batch = merges.slice(i, i + BRANCH_READS);
     const logs = await Promise.all(batch.map((m) => logChanges(git,
-      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, '--name-status', '-z', '--format=%x00%H%x00%ct', `${m}^1..${m}`])));
+      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, ...exact(exactRenames), '--name-status', '-z', HEADER, `${m}^1..${m}`])));
     batch.forEach((m, j) => {
       const seq = seqOf.get(m)!;
       const topsAt = lineage.topsAt.get(seq);
@@ -213,16 +229,24 @@ const BRANCH_READS = 8;
 /** A branch as read from git: `tops` are the top-level path segments its commits touch. */
 export type RawBranch = Omit<Branch, 'dirIds'> & { tops: Set<string> };
 
-interface Tip { aheadCount: number; ct: number; tops: Set<string>; remote: boolean }
+interface Tip { aheadCount: number; ct: number; tops: Set<string>; remote: boolean; lines: number; paths: Set<string> }
+
+/**
+ * R13: what one unmerged ref's own commits change (from the reads below, no extra git call): `lines`, the
+ * added plus removed lines of its non-merge commits HEAD lacks, binaries and excluded paths left out; `paths`,
+ * every path they (and its merges' own resolutions) change, the same ones `tops` comes from.
+ */
+export interface RefWork { aheadCount: number; lines: number; paths: ReadonlySet<string> }
 
 /**
  * Unmerged local and remote-tracking branches, from refs already on disk (no fetch), except HEAD's
  * own branch and symbolic refs such as `origin/HEAD`. A remote-tracking ref that is a local
  * branch's upstream, or is `<remote>/<name>` for a local `<name>`, folds into that branch's entry,
  * which then uses the most advanced tip (#16 AC11). A branch whose commits can't be read is
- * counted in `unreadable`.
+ * counted in `unreadable`. `work` holds each readable ref's own work by full refname, for debris (R13).
  */
-export async function unmergedBranches(git: Git, head: string, headRef: string): Promise<{ branches: RawBranch[]; unreadable: number }> {
+export async function unmergedBranches(git: Git, head: string, headRef: string):
+  Promise<{ branches: RawBranch[]; unreadable: number; work: Map<string, RefWork> }> {
   const refs = await git(['for-each-ref', `--no-merged=${head}`,
     '--format=%(refname)%00%(symref)%00%(objectname)%00%(committerdate:unix)%00%(upstream)', 'refs/heads', 'refs/remotes']);
   const rows = refs.split('\n').filter(Boolean).map((line) => line.split('\0') as [string, string, string, string, string])
@@ -249,6 +273,11 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
   }
 
   const read = async ([ref, , sha, ct]: (typeof rows)[number]): Promise<Tip | null> => {
+    // A malformed tip time refuses the scan (#113); one past what a snapshot writes (git accepts any date) is
+    // unreadable, never a RangeError (#349).
+    if (commitSeconds(ct) === null) throw new Error('for-each-ref holds a malformed commit timestamp');
+    const tipS = gitSeconds(ct);
+    if (tipS === null) return null;
     const range = `${head}..${sha}`;
     // --cc: a merge lists only files it changed against every parent (its own resolutions), not
     // the work it merged in, which HEAD..tip lists through those commits (Qodo local r1 #2).
@@ -263,17 +292,27 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
     if (count === null || log === null || stat === null) return null;
     const binary = new Set<string>();
     const text = new Set<string>();
+    let lines = 0;
     for (const row of stat.split('\0')) {
-      const t2 = row.indexOf('\t', row.indexOf('\t') + 1);
+      const t1 = row.indexOf('\t');
+      const t2 = row.indexOf('\t', t1 + 1);
       if (t2 < 0) continue; // the empty token after the last row
-      (row.startsWith('-\t-\t') ? binary : text).add(row.slice(t2 + 1));
+      const path = row.slice(t2 + 1);
+      if (row.startsWith('-\t-\t')) binary.add(path);
+      else {
+        text.add(path);
+        if (exclusionOf(path) === null) lines += (Number(row.slice(0, t1)) || 0) + (Number(row.slice(t1 + 1, t2)) || 0);
+      }
     }
     const tops = new Set<string>();
+    const paths = new Set<string>();
     for (const path of log.split('\0')) {
+      if (path === '' || exclusionOf(path) !== null || (!text.has(path) && binary.has(path))) continue;
+      paths.add(path);
       const slash = path.indexOf('/');
-      if (slash > 0 && exclusionOf(path) === null && (text.has(path) || !binary.has(path))) tops.add(path.slice(0, slash));
+      if (slash > 0) tops.add(path.slice(0, slash));
     }
-    return { aheadCount: Number(count.trim()), ct: Number(ct), tops, remote: ref.startsWith('refs/remotes/') };
+    return { aheadCount: Number(count.trim()), ct: tipS, tops, remote: ref.startsWith('refs/remotes/'), lines, paths };
   };
   const tips = new Map<string, Tip | null>();
   for (let i = 0; i < rows.length; i += BRANCH_READS) {
@@ -299,5 +338,7 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
       lastCommitDate: isoUtc(best.ct * 1000), tops: best.tops });
   }
   branches.sort((a, b) => byCodepoint(a.name, b.name) || Number(a.remote) - Number(b.remote));
-  return { branches, unreadable };
+  const work = new Map<string, RefWork>();
+  for (const [ref, tip] of tips) if (tip) work.set(ref, { aheadCount: tip.aheadCount, lines: tip.lines, paths: tip.paths });
+  return { branches, unreadable, work };
 }

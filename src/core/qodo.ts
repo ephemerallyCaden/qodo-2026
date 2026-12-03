@@ -2,6 +2,7 @@
 // src/scan/qodo.ts. Only a finding's id, status, level and file path are ever looked at; titles,
 // descriptions, snippets and URLs are never read out of the parsed response.
 import { byCodepoint, canonicalJson } from './canonical-json.js';
+import { isSha } from './sha.js';
 import type { FileQodo, QodoByLevel, QodoSource } from './snapshot/types.js';
 
 /** Each level's name in Qodo's responses (and the summary); `other` holds levels Commet doesn't know. */
@@ -28,8 +29,6 @@ export interface PrFindings { reviewed: boolean; open: { id: string | null; leve
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** A non-negative safe integer. */
 export const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-/** A full SHA-1 or SHA-256 commit id. */
-export const isSha = (v: unknown): v is string => typeof v === 'string' && /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(v);
 
 /** Parses one `pr-review-session findings` response for the PR whose head commit is `head`. */
 export function parsePrFindings(v: unknown, head: string): PrFindings | 'malformed response' | 'truncated result' {

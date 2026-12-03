@@ -425,8 +425,8 @@ describe('#18 AC8: partners look through a merge (pure)', () => {
       calls.push(args);
       if (args[0] === 'rev-list') return `${merge} ${log[0]!.sha} ${'f'.repeat(40)}\n`;
       // Two commits: a rename counts both folders; a top-level folder can start with a newline; node_modules is excluded.
-      return `\0${'b'.repeat(40)}\x00100\0\nR100\0pkg/p.ts\0lib/p.ts\0M\0core/a.ts\0`
-        + `\0${'c'.repeat(40)}\x00200\0\nA\0\nodd/x.ts\0A\0node_modules/m/i.js\0`;
+      return `\x00100\x00${'b'.repeat(40)}\0\nR100\0pkg/p.ts\0lib/p.ts\0M\0core/a.ts\0`
+        + `\x00200\x00${'c'.repeat(40)}\0\nA\0\nodd/x.ts\0A\0node_modules/m/i.js\0`;
     };
     const sides = (await mergeSides(git, log, buildLineage(log, () => false), (p) => p.startsWith('node_modules/'))).tops;
     expect(calls.map((c) => c[0])).toEqual(['rev-list', 'log']);
@@ -441,9 +441,9 @@ describe('local Qodo review (#18 r1)', () => {
     const commits = [[A('core/a.ts')], [A('pkg/p.ts'), M('core/a.ts')]];
     const log = lineageCommits(commits);
     const git = async (args: string[]) => (args[0] === 'rev-list' ? `${log[1]!.sha} ${log[0]!.sha} ${'f'.repeat(40)}\n`
-      : `\0${'b'.repeat(40)}\x00100\0\nA\0tmp/p.ts\0M\0core/a.ts\0`
-        + `\0${'c'.repeat(40)}\x00200\0\nM\0tmp/p.ts\0M\0core/a.ts\0`
-        + `\0${'d'.repeat(40)}\x00300\0\nR100\0tmp/p.ts\0pkg/p.ts\0`);
+      : `\x00100\x00${'b'.repeat(40)}\0\nA\0tmp/p.ts\0M\0core/a.ts\0`
+        + `\x00200\x00${'c'.repeat(40)}\0\nM\0tmp/p.ts\0M\0core/a.ts\0`
+        + `\x00300\x00${'d'.repeat(40)}\0\nR100\0tmp/p.ts\0pkg/p.ts\0`);
     const sides = (await mergeSides(git, log, buildLineage(log, () => false), () => false)).tops;
     expect(sides.get(1)).toEqual([new Set(['pkg', 'core']), new Set(['pkg', 'core']), new Set(['tmp', 'pkg'])]);
     const w = world(commits, { sides });
@@ -458,8 +458,8 @@ describe('local Qodo review (#18 r2)', () => {
     const commits = [[A('core/a.ts'), A('lib/l.ts'), A('lib/m.ts')], [R('lib/m.ts', 'pkg/m.ts'), M('lib/l.ts')]];
     const log = lineageCommits(commits);
     const git = async (args: string[]) => (args[0] === 'rev-list' ? `${log[1]!.sha} ${log[0]!.sha} ${'f'.repeat(40)}\n`
-      : `\0${'b'.repeat(40)}\x00100\0\nM\0lib/l.ts\0M\0core/a.ts\0`
-        + `\0${'c'.repeat(40)}\x00200\0\nR100\0lib/m.ts\0pkg/m.ts\0`);
+      : `\x00100\x00${'b'.repeat(40)}\0\nM\0lib/l.ts\0M\0core/a.ts\0`
+        + `\x00200\x00${'c'.repeat(40)}\0\nR100\0lib/m.ts\0pkg/m.ts\0`);
     const sides = (await mergeSides(git, log, buildLineage(log, () => false), () => false)).tops;
     expect(sides.get(1)).toEqual([new Set(['lib', 'core']), new Set(['lib', 'pkg'])]);
   });
@@ -677,9 +677,9 @@ describe('#71: content planets look through a merge too', () => {
       calls.push(args);
       if (args[0] === 'rev-list') return `${log[1]!.sha} ${log[0]!.sha} ${'f'.repeat(40)}\n`;
       // The branch makes src/tmp with src/core, renames it to src/pkg, then adds src/svc with src/api and a root file.
-      return `\0${'b'.repeat(40)}\x00100\0\nA\0src/tmp/p.ts\0M\0src/core/a.ts\0`
-        + `\0${'c'.repeat(40)}\x00200\0\nR100\0src/tmp/p.ts\0src/pkg/p.ts\0`
-        + `\0${'d'.repeat(40)}\x00300\0\nA\0src/svc/s.ts\0M\0src/api/b.ts\0A\0src/x.ts\0`;
+      return `\x00100\x00${'b'.repeat(40)}\0\nA\0src/tmp/p.ts\0M\0src/core/a.ts\0`
+        + `\x00200\x00${'c'.repeat(40)}\0\nR100\0src/tmp/p.ts\0src/pkg/p.ts\0`
+        + `\x00300\x00${'d'.repeat(40)}\0\nA\0src/svc/s.ts\0M\0src/api/b.ts\0A\0src/x.ts\0`;
     };
     const sides = await mergeSides(git, log, buildLineage(log, () => false, ['src']), () => false);
     expect(calls.map((c) => c[0])).toEqual(['rev-list', 'log']);

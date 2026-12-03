@@ -33,11 +33,12 @@ describe('pick (R1)', () => {
     const w = world();
     w.addIssue(5, { labels: new Set() });
     expect(await w.tick()).toEqual({ state: 'idle' });
-    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
+    // Claimed tickets, then ready ones (#325).
+    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue list']);
     expect(w.callsTo('claude')).toHaveLength(0);
     expect(w.callsTo('qodo')).toHaveLength(0);
     const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
-    expect(ticks.map((e) => e['event'])).toEqual(['tick', 'exec', 'idle']);
+    expect(ticks.map((e) => e['event'])).toEqual(['tick', 'exec', 'exec', 'idle']);
     expect(existsSync(join(w.commonDir, 'factory/runs'))).toBe(false);
   });
 
@@ -65,7 +66,7 @@ describe('a run that died mid-way (Qodo PR37 db513e99)', () => {
     expect(labels(w, 21)).toEqual([LABELS.help]);
     expect(w.issues.get(21)!.comments[0]).toMatch(/stopped mid-run/);
     expect(out).toMatchObject({ issue: 24 });
-    expect(w.callsTo('gh').filter((c) => c.args[1] === 'list')).toHaveLength(1);
+    expect(w.callsTo('gh').filter((c) => c.args[1] === 'list')).toHaveLength(2);
   });
 
   it('an idle tick with an orphan still makes one list call, then sweeps', async () => {
@@ -142,7 +143,7 @@ describe('a ticket revoked before the claim is left alone (Qodo PR37 d3e445f7)',
     w.addIssue(24);
     const exec: typeof w.exec = async (cmd, args, opts) => {
       const res = await w.exec(cmd, args, opts);
-      if (args[0] === 'issue' && args[1] === 'list') change(w, 24);
+      if (args[0] === 'issue' && args[1] === 'list' && args.some((a) => a.includes(`label:${LABELS.ready}`))) change(w, 24);
       return res;
     };
     expect(await w.tick({}, { exec })).toMatchObject({ state: 'skipped', issue: 24 });
@@ -503,6 +504,9 @@ describe('publish (R5)', () => {
     expect(pr.body).toContain('[#24](https://github.com/owner/repo/issues/24)');
     expect(pr.body).toMatch(/^Closes #24$/m);
     expect(pr.body).toContain('only auto-closes on the default branch');
+    // On a session branch the merge closes it (close-fixed.yml), so the note says so, not "by hand" (Qodo PR #419 1e55bd1e).
+    expect(pr.body).toContain(`This PR targets \`${BASE}\`, so close-fixed.yml closes #24 when it merges, linking back here for the evidence`);
+    expect(pr.body).not.toContain('by hand');
     expect(pr.body).toContain('| 1 | A failing-first fixture keeps every file row. | yes | test "keeps every file row" fails before, passes after |');
     expect(pr.body).toContain('| 2 | Parse positionally on NUL. | yes | repo.ts uses the NUL parser |');
     expect(pr.body).toContain('| `npm test` | pass |');
@@ -890,7 +894,8 @@ describe('the agent runs sandboxed (Qodo PR93 b274f225)', () => {
     permissions: { deny: string[]; blockWritesOutsideWorkingDirectories?: boolean };
   }
   const settingsOf = (args: string[]) => JSON.parse(args[args.indexOf('--settings') + 1]!) as Settings;
-  const selfTests = (w: World) => w.callsTo('claude').filter((c) => c.args.includes('--no-session-persistence'));
+  // The self-test's call; a judge's (the Codebase Wisdom check's) is tool-less and asks for a schema.
+  const selfTests = (w: World) => w.callsTo('claude').filter((c) => c.args.includes('--no-session-persistence') && !c.args.includes('--json-schema'));
   const stateDir = (w: World) => join(w.commonDir, 'factory');
 
   it('every agent call runs Bash sandboxed, with no fallback, no egress, and credentials denied to Bash and the file tools (S1, S2, S3, S4)', async () => {

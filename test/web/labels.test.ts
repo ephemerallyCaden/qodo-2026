@@ -1,7 +1,7 @@
 // Labels clear of the open panels (#169): the review and drone panels are DOM laid over the label
 // canvas, so a label moves out from under them, as little as it can, and stays fully in the frame.
 import { describe, expect, it } from 'vitest';
-import { clearOf, type Rect } from '../../web/src/labels/place.js';
+import { clearEach, clearOf, type Rect } from '../../web/src/labels/place.js';
 
 const W = 1280, H = 720, GAP = 4;
 /** The review panel at 1280 px: 512 px wide from x 760, below the HUD (style.css `#panel`). */
@@ -59,5 +59,30 @@ describe('clearOf (#169)', () => {
   it('is a pure function: the same input gives the same answer', () => {
     const box = { x: 446, y: 200, w: 388, h: 40 };
     expect(clearOf(box, [REVIEW, DRONE], W, H, GAP)).toEqual(clearOf({ ...box }, [{ ...REVIEW }, { ...DRONE }], W, H, GAP));
+  });
+});
+
+describe('clearEach (#186, Qodo 82d96bd2)', () => {
+  const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+  it('moves three labels clearOf alone sends to one spot apart, each clear of the panel and in the frame', () => {
+    const boxes = [0, 8, 16].map((dy) => ({ x: 60, y: 560 + dy, w: 92, h: 16 }));
+    const alone = boxes.map((b) => moved(b, clearOf(b, [DRONE], W, H, GAP)));
+    expect(overlaps(alone[0]!, alone[1]!)).toBe(true); // the bug: alone, they land on each other
+    const at = clearEach(boxes, [DRONE], W, H, GAP).map((d, k) => moved(boxes[k]!, d));
+    for (const [k, b] of at.entries()) {
+      expect(clearOfAll(b, [DRONE]), `label ${k} under the panel`).toBe(true);
+      expect(inFrame(b)).toBe(true);
+      for (const c of at.slice(k + 1)) expect(overlaps(b, c)).toBe(false);
+    }
+  });
+
+  it('leaves every label clearOf would leave exactly where it is, even one a moved label would have taken', () => {
+    const stays = { x: 60, y: DRONE.y - GAP - 16, w: 92, h: 16 }; // just above the panel, where the one under it goes alone
+    const under = { x: 60, y: 560, w: 92, h: 16 };
+    const [d0, d1] = clearEach([under, stays], [DRONE], W, H, GAP);
+    expect(d1).toEqual({ dx: 0, dy: 0 });
+    expect(overlaps(moved(under, d0!), stays)).toBe(false);
+    expect(clearEach([stays], [DRONE], W, H, GAP)).toEqual([{ dx: 0, dy: 0 }]);
   });
 });

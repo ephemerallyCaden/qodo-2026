@@ -8,12 +8,9 @@ import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { NO_SNAPSHOT, packageWebRoot, STATE_FILES } from '../server/files.js';
 import { newToken } from '../server/guard.js';
 import { watchRefs } from '../server/refs.js';
+import { wireAll } from '../server/routes/index.js';
 import { startServer, type CommetServer, type ServerOptions } from '../server/server.js';
-import { applyBeacon, readBeacons } from '../state/beacons.js';
-import { readCoChange } from '../state/cochange.js';
-import { applyChart, readDroneDetail, readDrones, readFog } from '../state/chart.js';
-import { readCrew, readCrewDetail } from '../state/crew.js';
-import { readDiff, readUnseen } from '../state/diff.js';
+import { readSnapshot } from '../state/chart.js';
 import { readStateBytes } from '../state/io.js';
 import { defaultPaths } from './hook.js';
 import type { Io } from './main.js';
@@ -21,7 +18,7 @@ import { startRescans, type RescanCommand, type RescanResult } from './rescan.js
 
 export const OPEN_USAGE = 'usage: commet open [--port <n>] [--no-open (keeps the token out of process lists)]\n';
 
-interface OpenArgs { port: number; open: boolean }
+export interface OpenArgs { port: number; open: boolean }
 
 /** Test seams. Without them, `open` runs until SIGINT/SIGTERM, serves the package's own bundle and rescans with its own CLI. */
 export interface OpenControl {
@@ -38,7 +35,7 @@ export interface OpenControl {
 const RESCAN_SETTLE_MS = 500;
 const RESCAN_MAX_WAIT_MS = 5000;
 
-function parseOpenArgs(args: string[]): OpenArgs | string {
+export function parseOpenArgs(args: string[]): OpenArgs | string {
   const o: OpenArgs = { port: 0, open: true };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -62,23 +59,14 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
   try {
     const git = gitRunner(io.cwd);
     const { dir, commonDir } = await scannedStateDir(git);
-    const opts: ServerOptions = { stateDir: dir, webRoot: ctl.webRoot ?? packageWebRoot(), port: args.port, token: newToken(),
-      // R5 (#33, #58): the fog view and chart writes, through the same module `commet chart` uses.
-      fog: () => readFog(io.cwd), chart: (action) => applyChart(io.cwd, action),
-      // #80: the drone view, from the same pair as the fog; #148: one session's own files and timeline.
-      drones: () => readDrones(io.cwd), droneDetail: (q) => readDroneDetail(io.cwd, q),
-      // #79 (R10): beacons, in .git/commet/beacons.json, through the module `commet beacon` uses.
-      beacons: () => readBeacons(io.cwd), beacon: (action) => applyBeacon(io.cwd, action),
-      // #211 (R9): co-change pairs and the missing-pair flags still standing after the chart state.
-      cochange: () => readCoChange(io.cwd),
-      // #207: the crew (human authors in the window) and one member's own panel.
-      crew: () => readCrew(io.cwd), crewDetail: (q) => readCrewDetail(io.cwd, q),
-      // #75: reviewing from the view. Diffs come from local git on demand and are never stored.
-      unseen: (q) => readUnseen(io.cwd, q), diff: (q, signal) => readDiff(io.cwd, q, signal) };
+    // Every feature's slice (src/server/routes/index.ts), each wired by its own module to the state and
+    // modules `commet` itself uses: fog and chart writes, drones, beacons, the agent bridge, missions, …
+    const opts: ServerOptions = { ...wireAll({ repoDir: io.cwd, stateDir: dir }), webRoot: ctl.webRoot ?? packageWebRoot(), port: args.port, token: newToken() };
     if (ctl.pollMs !== undefined) opts.pollMs = ctl.pollMs;
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
     if (io.env['COMMET_DEBUG']) opts.onError = (e, route) => io.stderr(`commet: a request to ${route} failed\n${debugText(e)}\n`);
+    opts.onStreamDropped = (n) => io.stderr(`commet: a view stopped reading live updates, so its event stream was closed (${n} so far); it reloads when it reconnects\n`);
     const server = await startServer(opts).catch((e: unknown) => {
       throw bindError(e as NodeJS.ErrnoException, args.port);
     });
@@ -132,12 +120,30 @@ async function liveRescans(server: CommetServer, io: Io, git: Git, dir: string, 
   // This worktree's own git dir, for its HEAD (a linked worktree's is <common>/worktrees/<id>).
   const gitDir = await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const refs = await watchRefs(commonDir, () => rescans.request(), ctl.pollMs, gitDir ? realpathSync.native(lineOf(gitDir)) : commonDir);
+  // #348: the watch counts only what moves after its first reading. A move before it (since the served
+  // scan, or while `open` started) is caught here, compared once the watch is armed, so none falls between.
+  if (!(await servedAtHead(git, dir))) rescans.request();
   return {
     async close() {
       refs.close();
       await rescans.close();
     },
   };
+}
+
+/**
+ * #348: whether the served snapshot was scanned at the commit and branch HEAD has now, read as the scan
+ * reads them (repo.ts). A snapshot or HEAD that can't be read is not current: a rescan says why it fails.
+ * Other branches' tips aren't compared: the snapshot keeps only the unmerged ones, by date, so a branch
+ * or fetch made before `open` started shows from the next ref change.
+ */
+async function servedAtHead(git: Git, dir: string): Promise<boolean> {
+  const live = await tryGit(git, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']);
+  if (live === null) return false;
+  const [head, ref = ''] = live.split('\n');
+  const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : 'HEAD';
+  const served = await readSnapshot(dir).catch(() => null);
+  return served !== null && served.repo.head === head && served.repo.branch === branch;
 }
 
 /** A path git printed on one line: only its newline goes, never a space that belongs to the path (Qodo local 59080452). */

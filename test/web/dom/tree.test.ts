@@ -6,6 +6,7 @@
 // settlement, a folder's to its continent, and a root file goes home to the star, cutting under reduced
 // motion and gliding otherwise. Vitest has no DOM, so the fake records what is built and fires events,
 // bubbling to the ancestors as a page does.
+import { DebrisState } from '../../../web/src/debris/state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
@@ -26,8 +27,19 @@ import { miniTree } from '../../fixtures/tree.js';
 
 // The review and drone panels have their own tests; here they only need to exist.
 const selected = vi.hoisted(() => [] as (string | null)[]);
-vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
+/** #210: each review panel's host, so a test can open one of its "start here" files as a click would. */
+const panelHosts = vi.hoisted(() => [] as { openStart?: (f: { fileId: string; path: string; state: 'fogged' | 'haze'; weight: number }, home: string | null) => void }[]);
+vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
+vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
+vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
+vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
+vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
+// The debris panel (R13) needs a DOM: a no-op here.
+vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClose = () => {}; onCopy = () => {}; open = false; show() {} hide() {} showDetail() {} } }));
 vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose = () => {}; show() {} hide() {} } }));
+// The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
+vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { release = () => {}; replay = null; scale() {} rescale() {} } }));
 
 interface FakeEvent { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; defaultPrevented: boolean; stopped: boolean; preventDefault(): void; stopPropagation(): void }
 const event = (props: Partial<FakeEvent> = {}): FakeEvent => ({ key: '', altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, stopped: false,
@@ -51,6 +63,7 @@ class FakeEl {
   private adopt(c: FakeEl[]) { for (const x of c) x.parent = this; return c; }
   append(...c: FakeEl[]) { this.children.push(...this.adopt(c)); }
   replaceChildren(...c: FakeEl[]) { this.children = [...this.adopt(c)]; }
+  get classList() { return { add: (c: string) => { this.className = this.className ? `${this.className} ${c}` : c; } }; }
   setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
   removeAttribute(k: string) { delete this.attrs[k]; }
   addEventListener(type: string, fn: (e: FakeEvent) => void) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
@@ -81,6 +94,9 @@ beforeEach(() => {
   tree.hidden = true; // as index.html has it
   page.els.set('tree', tree);
   page.els.set('tree-toggle', new FakeEl('button'));
+  const connections = new FakeEl('aside');
+  connections.hidden = true; // as index.html has it (#212)
+  page.els.set('connections', connections);
   selected.length = 0;
   vi.stubGlobal('devicePixelRatio', 1);
   vi.stubGlobal('document', {
@@ -236,13 +252,13 @@ describe('fog level per file and mastery per folder (#209 AC 2, #201)', () => {
     panel();
     toggle().fire('click');
     await flush();
-    expect(rows().slice(0, 4).map(tagOf)).toEqual(['66% · 1 misted', '100%', '92% · 1 misted · 1 fogged', '96% · 1 fogged']);
+    expect(rows().slice(0, 4).map(tagOf)).toEqual(['76% · 1 misted', '100%', '90% · 1 misted · 1 fogged', '76% · 1 fogged']); // #210: by weight
     row('web/').fire('click');
     expect(tagOf(row('main.ts'))).toBe('fogged');
     expect(row('main.ts').className).toBe('row file fogged');
     expect(row('main.ts').attrs['aria-label']).toBe('main.ts, file, fogged');
-    expect(row('web/').attrs['aria-label']).toBe('web, folder, mastery 96%, 24 of 25 files clear (understood), 0 misted (read), 1 fogged, counted as its planet');
-    expect(row('test/').attrs['aria-label']).toBe('test, folder, mastery 92%, 26 of 28 files clear (understood), 1 misted (read), 1 fogged');
+    expect(row('web/').attrs['aria-label']).toBe('web, folder, mastery 76% by weight, 24 of 25 files clear (understood), 0 misted (read), 1 fogged, counted as its planet');
+    expect(row('test/').attrs['aria-label']).toBe('test, folder, mastery 90% by weight, 26 of 28 files clear (understood), 1 misted (read), 1 fogged');
     row('docs/').fire('click');
     expect(tagOf(row('z.md'))).toBe('misted'); // stored haze: read, not yet understood (#224)
     expect(row('z.md').className).toBe('row file haze');
@@ -261,9 +277,10 @@ describe('fog level per file and mastery per folder (#209 AC 2, #201)', () => {
     row('web/').fire('click');
     const fogWith = (state: 'haze' | 'clear'): FogView => ({ ...miniFog,
       files: miniFog.files.map((f) => (f.fileId === 'f_00000000000d' ? { ...f, state, reasons: [], since: null } : f)),
-      planets: miniFog.planets.map((p) => (p.dirId === 'd_00000000000c' ? { ...p, fogged: 0, [state]: p[state] + 1 } : p)) });
+      planets: miniFog.planets.map((p) => (p.dirId === 'd_00000000000c' ? { ...p, fogged: 0, [state]: p[state] + 1 } : p)),
+      mastery: { ...miniFog.mastery, planets: miniFog.mastery.planets.map((p) => (p.dirId === 'd_00000000000c' && state === 'clear' ? { ...p, clearWeight: p.weight } : p)) } });
     t.p.setFog(fogWith('haze')); // charted: seen
-    expect([tagOf(row('web/')), tagOf(row('main.ts')), row('main.ts').className]).toEqual(['96% · 1 misted', 'misted', 'row file haze']);
+    expect([tagOf(row('web/')), tagOf(row('main.ts')), row('main.ts').className]).toEqual(['76% · 1 misted', 'misted', 'row file haze']);
     t.p.setFog(fogWith('clear')); // a quiz passed on this version: understood
     expect([tagOf(row('web/')), tagOf(row('main.ts')), row('main.ts').className]).toEqual(['100%', 'clear', 'row file clear']);
     row('src/').fire('click');
@@ -386,7 +403,7 @@ describe('opening a row hands it to the map (#209 AC 3)', () => {
     toggle().fire('click');
     await flush();
     row('src/').fire('click');
-    expect(t.opened.at(-1)).toEqual({ place: { kind: 'planet', planet: 'd_00000000000a' }, said: 'focused src/: the planet src; mastery 100%, 4 of 4 files clear (understood), 0 misted (read), 0 fogged, counted as its planet' });
+    expect(t.opened.at(-1)).toEqual({ place: { kind: 'planet', planet: 'd_00000000000a' }, said: 'focused src/: the planet src; mastery 100% by weight, 4 of 4 files clear (understood), 0 misted (read), 0 fogged, counted as its planet' });
     expect(row('src/').attrs['aria-expanded']).toBe('true');
     row('core/').fire('click');
     expect(t.opened.at(-1)!.place).toEqual({ kind: 'continent', planet: 'd_00000000000a', cell: 21 });
@@ -436,7 +453,7 @@ async function live(reduced: boolean) {
     reducedMotion: reduced, fogChange: { cleared: 0, refogged: 0 }, fogTicket: () => 1,
     applyFog(f: FogView | null) { view.fog = f; view.onFog?.(f); return true; },
     async load(layout: LayoutV1, fog: FogView | null) { model = systemModel(layout); view.applyFog(fog); },
-    selectedDrone: null, setDrones: async () => true, selectedPerson: null, selectedName: '', setCrew: async () => true, pickCrewAt: () => null, crewSpec: null, crewSeat: () => null, homePose: (frame = 0) => (model ? startPoseAt(model, frame) : null), setBeacons: () => true, pickDroneAt: () => null, pickAt: () => null, resize: () => {},
+    selectedDrone: null, setDrones: async () => true, relabelDrones: () => true, selectedPerson: null, selectedName: '', setCrew: async () => true, pickCrewAt: () => null, crewSpec: null, crewSeat: () => null, homePose: (frame = 0) => (model ? startPoseAt(model, frame) : null), setBeacons: () => true, pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null, pickAt: () => null, resize: () => {},
     setCoChange: () => true, coChangeLines: () => [], arrowAt: () => null, focusFile: null, focusSince: 0, // #211, as orbits.test.ts
     draw: (frame: number, pose: OrbitPose, focus: number | null) => { drawn.push({ frame, pose: structuredClone(pose), focus }); return {}; },
     focusTarget: (i: number, frame: number) => (model ? { centre: planetCentre(model.planets[i]!, frame), radius: model.planets[i]!.radius } : null),
@@ -444,11 +461,12 @@ async function live(reduced: boolean) {
   const client: DataClient = {
     layout: async () => miniLayout, fog: async () => miniFog, follow: () => () => {}, drones: async () => droneView(miniLayout.source.head, []),
     droneDetail: async () => ({ ok: false, error: 'no-such-session' }),
-    crew: async () => { throw new Error('no crew here'); }, crewDetail: async () => ({ ok: false, error: 'no-such-person' }), unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
+    crew: async () => { throw new Error('no crew here'); }, crewDetail: async () => ({ ok: false, error: 'no-such-person' }), summary: async () => ({ ok: false, error: 'not-found' }), debris: async () => ({ schemaVersion: 'debris.1', head: miniLayout.source.head, pieces: [], total: 0, placed: 0, mass: 0, unreadable: 0, prs: 'not-read', needsRescan: false }), debrisDetail: async () => ({ ok: false, error: 'no-such-item' }), unseen: async (home, at) => ({ ok: true, at, home, files: [] }),
     diff: async () => ({ ok: false, error: 'no-such-file' }), chart: async () => ({ ok: false, error: 'not used' }),
     beacons: async () => ({ schemaVersion: 'beacons.1', head: miniLayout.source.head, beacons: [], unplaced: 0 }),
     beacon: async () => ({ ok: false, error: 'not used' }), files: async () => miniTree,
     cochange: async () => ({ schemaVersion: 'cochange.1', head: miniLayout.source.head, needsRescan: false, links: [], flags: [], dismissed: 0, files: [] }),
+    imports: async () => ({ schemaVersion: 'imports.1', head: miniLayout.source.head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
   };
   const hud = { announce: (t: string) => status.push(t), summary: () => {}, scale: () => {}, clearError: () => {}, error: () => {}, setReducedMotion: () => {} };
   await runLive(view as unknown as View, hud as unknown as Hud, client);
@@ -496,7 +514,7 @@ describe('the focus hand-off to the map (#209 AC 3, AC 4 reduced motion)', () =>
     row('web/').fire('click');
     l.tick();
     expect(l.last().focus).toBe(1);
-    expect(l.status.at(-1)).toBe('focused web/: the planet web; mastery 96%, 24 of 25 files clear (understood), 0 misted (read), 1 fogged, counted as its planet');
+    expect(l.status.at(-1)).toBe('focused web/: the planet web; mastery 76% by weight, 24 of 25 files clear (understood), 0 misted (read), 1 fogged, counted as its planet');
     row('src/').fire('click');
     row('core/').fire('click');
     l.tick();
@@ -519,7 +537,7 @@ describe('the focus hand-off to the map (#209 AC 3, AC 4 reduced motion)', () =>
     row('test/').fire('click');
     l.tick();
     expect(l.last().focus).toBeNull();
-    expect(l.status.at(-1)).toBe('focused test/: no planet of its own, so showing the star; mastery 92%, 26 of 28 files clear (understood), 1 misted (read), 1 fogged');
+    expect(l.status.at(-1)).toBe('focused test/: no planet of its own, so showing the star; mastery 90% by weight, 26 of 28 files clear (understood), 1 misted (read), 1 fogged');
   });
 
   it('with motion, the camera glides and lands turned to where the settlement is when the glide ends', async () => {
@@ -542,3 +560,41 @@ describe('the focus hand-off to the map (#209 AC 3, AC 4 reduced motion)', () =>
     expect(angle(eyeSide(landed), surfaceDirection(p, 21, landed.frame))).toBeLessThan(0.03); // within about two frames of spin
   });
 });
+
+describe('the start-here hand-off to the map (#210, Qodo 39998fb9)', () => {
+  it('turns a settlement\'s planet to it, and says a test moon or a moonlet focused its planet or the star, never the file itself', async () => {
+    const l = await live(true);
+    const open = panelHosts.at(-1)!.openStart!;
+    open({ fileId: 'f_00000000000c', path: 'src/core/c.ts', state: 'fogged', weight: 18 }, 'd_00000000000a');
+    l.tick();
+    let d = l.last();
+    expect(d.focus).toBe(0);
+    expect(angle(eyeSide(d), surfaceDirection(l.model().planets[0]!, 21, d.frame))).toBeLessThan(1e-6);
+    expect(l.status.at(-1)).toBe('start here: src/core/c.ts, fogged, weight 18: focused the planet src, turned to its settlement');
+    open({ fileId: 'f_0000000000b3', path: 'test/web/m03.test.ts', state: 'haze', weight: 4 }, 'd_00000000000c');
+    l.tick();
+    expect(l.last().focus).toBe(1);
+    expect(l.status.at(-1)).toBe('start here: test/web/m03.test.ts, misted (read), weight 4: focused the planet web; the file is one of its test moons');
+    open({ fileId: 'f_000000000003', path: 'test/misc.test.ts', state: 'fogged', weight: 9 }, null);
+    l.tick();
+    d = l.last();
+    expect(d.focus).toBeNull();
+    expect(l.status.at(-1)).toBe('start here: test/misc.test.ts, fogged, weight 9: showing the star; the file is one of its moonlets');
+  });
+});
+
+describe('the directory view and the connections panel share the bottom left (#212, Qodo e2bfd70b)', () => {
+  it('C on a file opens its connections in the tree\'s place, and the files toggle closes them again: never both open', async () => {
+    await live(true);
+    expect(treeEl().hidden).toBe(false);
+    row('README.md').focus();
+    press('c');
+    expect(treeEl().hidden).toBe(true);
+    expect(byId('connections').hidden).toBe(false);
+    toggle().fire('click');
+    await flush();
+    expect(treeEl().hidden).toBe(false);
+    expect(byId('connections').hidden).toBe(true);
+  });
+});
+

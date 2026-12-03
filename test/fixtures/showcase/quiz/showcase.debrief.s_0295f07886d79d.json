@@ -1,0 +1,205 @@
+{
+  "schemaVersion": "demo-debrief.1",
+  "session": "s_0295f07886d79d",
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveAppActive do?",
+      "choices": [
+        "Stores the item in the active map under its id, replacing any existing entry with that id",
+        "Appends the item to a list so duplicate ids are kept",
+        "Writes the item to the pending store and then copies it to the active store",
+        "Checks appActiveLimit and rejects items past 24"
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 17
+      },
+      "explanation": "saveAppActive calls Map.set with the item's id as key, so a second save with the same id overwrites the first rather than adding a duplicate."
+    },
+    {
+      "kind": "point",
+      "difficulty": 1,
+      "prompt": "Click the line that declares the in-memory Map holding the active items.",
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 15,
+        "endLine": 15
+      },
+      "explanation": "appActiveStore is the Map that every active read and write goes through; the other lines only call into it."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "What does loadAppActive return for an id that was never saved?",
+      "choices": [
+        "An empty AppActive object with an empty id and label",
+        "undefined",
+        "null, after throwing an error",
+        "The value from the draft store with the same id"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 16,
+        "endLine": 16
+      },
+      "explanation": "loadAppActive returns the result of Map.get, which is undefined for a missing key; it does not throw or build a default object."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that actually writes an item into the active store.",
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 17
+      },
+      "explanation": "saveAppActive is the only writer to appActiveStore; loadAppActive only reads from it."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "A caller saves 30 AppActive items. What do these lines do?",
+      "choices": [
+        "Stores all 30, because appActiveLimit is exported but never checked in this code",
+        "Stores the first 24 and silently drops the rest",
+        "Throws an error on the 25th save",
+        "Evicts the oldest item each time the limit is passed"
+      ],
+      "answer": 0,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 17,
+        "endLine": 18
+      },
+      "explanation": "The limit is only a constant. saveAppActive has no size check, so nothing here enforces 24; any enforcement would have to be added to this code or its callers."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "If an AppPending and an AppActive are both saved with the id 'x', what happens?",
+      "choices": [
+        "The active save overwrites the pending one, since ids must be unique across stores",
+        "Both are kept, because each interface has its own Map",
+        "The second save throws a duplicate id error",
+        "Only the first save is kept"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/index.ts",
+        "startLine": 15,
+        "endLine": 17
+      },
+      "explanation": "Each type has its own Map, so keys do not collide across stores. loadAppActive only looks in appActiveStore, so the pending entry is unaffected."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "According to the README, what happens to changes made while the app is offline?",
+      "choices": [
+        "They are sent to the server immediately and retried on failure",
+        "They are discarded when the app goes offline",
+        "They wait in the outbox and sync when the app reconnects",
+        "They are saved locally and never synced"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "README.md",
+        "startLine": 14,
+        "endLine": 16
+      },
+      "explanation": "The offline mode section says offline changes wait in the outbox and are synced when the app reconnects."
+    }
+  ],
+  "files": [
+    {
+      "fileId": "f_7ae45ad102ea",
+      "path": "package.json",
+      "blobSha": "34e5bc5811a5106d7b884b5460fa89577d43f5ce",
+      "lines": [
+        "{",
+        "  \"name\": \"harbor\",",
+        "  \"version\": \"0.1.0\",",
+        "  \"private\": true,",
+        "  \"type\": \"module\",",
+        "  \"scripts\": {",
+        "    \"build\": \"tsc\",",
+        "    \"lint\": \"eslint .\",",
+        "    \"test\": \"vitest run\"",
+        "  }",
+        "}"
+      ],
+      "ranges": [
+        [
+          8,
+          8
+        ]
+      ]
+    },
+    {
+      "fileId": "f_a2a171449d86",
+      "path": "src/index.ts",
+      "blobSha": "1ced27200a8a5cc2f5162e1256a66d4a34218eed",
+      "lines": [
+        "import { loadEndpointDraft } from './api/server.js';",
+        "import { loadPaletteDraft } from './ui/theme.js';",
+        "import { loadSessionDraft } from './auth/session.js';",
+        "export interface AppDraft { id: string; label: string }",
+        "const appDraftStore = new Map<string, AppDraft>();",
+        "export function loadAppDraft(id: string): AppDraft | undefined { return appDraftStore.get(id); }",
+        "export function saveAppDraft(item: AppDraft): void { appDraftStore.set(item.id, item); }",
+        "export const appDraftLimit = 10;",
+        "export interface AppPending { id: string; label: string }",
+        "const appPendingStore = new Map<string, AppPending>();",
+        "export function loadAppPending(id: string): AppPending | undefined { return appPendingStore.get(id); }",
+        "export function saveAppPending(item: AppPending): void { appPendingStore.set(item.id, item); }",
+        "export const appPendingLimit = 17;",
+        "export interface AppActive { id: string; label: string }",
+        "const appActiveStore = new Map<string, AppActive>();",
+        "export function loadAppActive(id: string): AppActive | undefined { return appActiveStore.get(id); }",
+        "export function saveAppActive(item: AppActive): void { appActiveStore.set(item.id, item); }",
+        "export const appActiveLimit = 24;"
+      ],
+      "ranges": [
+        [
+          14,
+          18
+        ]
+      ]
+    },
+    {
+      "fileId": "f_b33563055168",
+      "path": "README.md",
+      "blobSha": "3ff0a968599827e31311db276840e5f42cbe48de",
+      "lines": [
+        "# harbor",
+        "",
+        "An invented app for the Commet live demo: accounts, orders, billing and offline sync.",
+        "",
+        "## Getting started",
+        "",
+        "- `npm ci`",
+        "- `npm test`",
+        "",
+        "## Layout",
+        "",
+        "- `src/` holds one folder per area; `docs/` the guides.",
+        "",
+        "## Offline mode",
+        "",
+        "Changes made offline wait in the outbox and sync when the app reconnects."
+      ],
+      "ranges": [
+        [
+          13,
+          16
+        ]
+      ]
+    }
+  ]
+}

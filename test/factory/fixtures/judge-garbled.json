@@ -1,0 +1,174 @@
+{
+ "note": [
+  "Judge answers the findings sweep rejected (AC5). The inputs are real: findings that garbled three times running as single-finding calls on 2026-11-13/14",
+  "and were set aside (72 in all), with ids replaced, text trimmed and file paths dropped, and two of that ledger's real group names, ids replaced.",
+  "The answers are reconstructed: the sweep kept no answer then and logged one reason for all 167 ('the group answer is no decision').",
+  "Each is a shape that passed the old schema (oldGroupSchema) and failed parseGroupAnswer. Garbled answers are now kept, redacted, under",
+  "<git-common-dir>/factory/findings/garbled/, so later fixtures can be real answers."
+ ],
+ "groups": [
+  {
+   "group": "g-0a0a0a0a",
+   "mistake": "Code that discovers, reads or backs up local files (logs, prior state, build output) checks only the final path or assumes files are regular, readable and bounded.",
+   "examples": [
+    "Symlinked transcript escapes the deny list"
+   ]
+  },
+  {
+   "group": "g-0b0b0b0b",
+   "mistake": "Matching agent edit events to commits doesn't limit each event to the commits it could have produced.",
+   "examples": [
+    "Stale events credit a later commit"
+   ]
+  }
+ ],
+ "oldGroupSchema": {
+  "type": "object",
+  "properties": {
+   "assignments": {
+    "type": "array",
+    "items": {
+     "type": "object",
+     "properties": {
+      "finding": {
+       "type": "string"
+      },
+      "group": {
+       "type": "string"
+      },
+      "mistake": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "finding",
+      "group"
+     ]
+    }
+   }
+  },
+  "required": [
+   "assignments"
+  ]
+ },
+ "cases": [
+  {
+   "name": "a new label written as words",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": "Windows scans miss every agent edit",
+    "category": "Correctness",
+    "description": "A Windows drive-letter cwd is treated as unplaced because only paths beginning with / are accepted; containment and edit-path checks also assume / separators."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000-000000000001",
+      "group": "new:Platform path forms",
+      "mistake": "Path checks assume POSIX path forms, so other platforms' paths are misread."
+     }
+    ]
+   },
+   "why": "assignment 1's group \"new:Platform path forms\" is neither a listed group nor \"new:<label>\" (letters, digits, - and _, at most 80)"
+  },
+  {
+   "name": "a new group with no mistake",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "title": "CI render job runtime is never reported in the PR",
+    "category": "Observability",
+    "description": "The new render job runs under a 15-minute timeout, but neither the PR description nor the author notes give its runtime."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000-000000000002",
+      "group": "new:unreported-ci-runtime"
+     }
+    ]
+   },
+   "why": "new group \"new:unreported-ci-runtime\" has no mistake"
+  },
+  {
+   "name": "a broadened group name past 500 characters",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "title": "Absolute symlink paths chart the wrong file",
+    "category": "Correctness",
+    "description": "An absolute file argument is resolved through its symlink before it is looked up in the snapshot, which stores the link's own path."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000-000000000003",
+      "group": "g-0a0a0a0a",
+      "mistake": "Code that discovers, reads or backs up local files (logs, prior state, build output) checks only the final path or assumes files are regular, readable and bounded: symlinks in the file or a parent directory slip past filters, special files like named pipes block, oversized files exhaust memory, vanished or unreadable files abort the whole run, absolute arguments are resolved through links before lookup, and platform path forms such as drive letters or backslash separators are treated as outside the repository entirely."
+     }
+    ]
+   },
+   "why": "assignment 1's mistake runs 524 characters, over 500"
+  },
+  {
+   "name": "a group id copied with a character missing",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000004",
+    "title": "Deleted files cannot use absolute paths",
+    "category": "Correctness",
+    "description": "An absolute argument is resolved with realpath, which fails once the working-tree file is gone, though the snapshot still has it."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000-000000000004",
+      "group": "g-0a0a0a0",
+      "mistake": ""
+     }
+    ]
+   },
+   "why": "assignment 1's group \"g-0a0a0a0\" is neither a listed group nor \"new:<label>\" (letters, digits, - and _, at most 80)"
+  },
+  {
+   "name": "a finding id cut short",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "title": "Later findings can stay history",
+    "category": "Correctness",
+    "description": "A finding's seed status comes from the earliest review run of its commit, not the run that first raised it."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000",
+      "group": "g-0b0b0b0b",
+      "mistake": ""
+     }
+    ]
+   },
+   "why": "assignment 1 names finding \"00000000-0000-4000-8000\", which it was not given"
+  },
+  {
+   "name": "two assignments for one finding",
+   "finding": {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "title": "Overview tests print debug output",
+    "category": "Maintainability",
+    "description": "The overview test calls console.log unconditionally, so every run prints diagnostic lines even when all assertions pass."
+   },
+   "answer": {
+    "assignments": [
+     {
+      "finding": "00000000-0000-4000-8000-000000000006",
+      "group": "new:debug-output-in-tests",
+      "mistake": "Committed tests print diagnostics on every run."
+     },
+     {
+      "finding": "00000000-0000-4000-8000-000000000006",
+      "group": "g-0b0b0b0b",
+      "mistake": ""
+     }
+    ]
+   },
+   "why": "2 assignment(s) for 1 finding(s)"
+  }
+ ]
+}

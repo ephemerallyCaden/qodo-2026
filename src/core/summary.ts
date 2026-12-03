@@ -51,6 +51,12 @@ export function formatSummary(s: SnapshotV02, logs: LogCounts | null, qodoCached
   if (s.unreadable.bulkCommits) {
     lines.push(`${s.unreadable.bulkCommits} commit(s) over 200 files were left out of test co-change matching; tests in them may show no source`);
   }
+  const blobs = s.unreadable.blobs;
+  if (blobs) {
+    lines.push(`${blobs.files} file(s) at HEAD and ${blobs.commits} commit(s) need blobs not stored in this partial clone; `
+      + `Commet never fetches, so they are unread and never classed human${blobs.exactRenames ? '; only unchanged renames were followed'
+        : blobs.exactSides ? "; in merged branches' own commits, only unchanged renames were followed" : ''}`);
+  }
   lines.push(...qodoLines(s, qodoCached));
   if (s.unreadable.dirs) lines.push(`${s.unreadable.dirs} folder(s) had no lineage record; their id and birth fall back to HEAD`);
   if (skipped) lines.push(`${skipped} transcript(s) skipped (too large ${logs!.tooLarge}, unavailable ${logs!.unavailable}); commits during them are never classed human`);

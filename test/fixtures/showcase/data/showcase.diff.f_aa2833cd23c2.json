@@ -1,0 +1,45 @@
+{
+  "ok": true,
+  "fileId": "f_aa2833cd23c2",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+  "base": "079cb2c3c23d46d2e23022fe8c3ed5919cb8195a",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "src/billing/invoice.ts",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -14,7 +14,7 @@ export interface InvoiceActive { id: string; label: string }",
+          "lines": [
+            " const invoiceActiveStore = new Map<string, InvoiceActive>();",
+            " export function loadInvoiceActive(id: string): InvoiceActive | undefined { return invoiceActiveStore.get(id); }",
+            " export function saveInvoiceActive(item: InvoiceActive): void { invoiceActiveStore.set(item.id, item); }",
+            "-export const invoiceActiveLimit = 24;",
+            "+export const invoiceActiveLimit = 60;",
+            " export interface InvoiceArchived { id: string; label: string }",
+            " const invoiceArchivedStore = new Map<string, InvoiceArchived>();",
+            " export function loadInvoiceArchived(id: string): InvoiceArchived | undefined { return invoiceArchivedStore.get(id); }"
+          ]
+        },
+        {
+          "header": "@@ -90,3 +90,8 @@ const invoiceWeeklyStore = new Map<string, InvoiceWeekly>();",
+          "lines": [
+            " export function loadInvoiceWeekly(id: string): InvoiceWeekly | undefined { return invoiceWeeklyStore.get(id); }",
+            " export function saveInvoiceWeekly(item: InvoiceWeekly): void { invoiceWeeklyStore.set(item.id, item); }",
+            " export const invoiceWeeklyLimit = 39;",
+            "+export interface InvoiceManual { id: string; label: string }",
+            "+const invoiceManualStore = new Map<string, InvoiceManual>();",
+            "+export function loadInvoiceManual(id: string): InvoiceManual | undefined { return invoiceManualStore.get(id); }",
+            "+export function saveInvoiceManual(item: InvoiceManual): void { invoiceManualStore.set(item.id, item); }",
+            "+export const invoiceManualLimit = 46;"
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 16
+}

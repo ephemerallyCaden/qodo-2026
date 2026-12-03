@@ -8,7 +8,9 @@ import type { DroneView } from '../../src/core/contract/drones.js';
 import { palette } from '../../src/core/palette.js';
 import { parseDrones } from '../../web/src/data/client.js';
 import { checkDrones } from '../../web/src/drones/check.js';
-import { DRONE_PICK_RADIUS, DRONE_TURNS, homeBody, placeDrone } from '../../web/src/drones/place.js';
+import { DRONE_PICK_RADIUS, DRONE_TURNS, homeBase, homeBody, placeDrone } from '../../web/src/drones/place.js';
+import { debrisShell } from '../../web/src/debris/shell.js';
+import { withDebrisHomes } from '../../web/src/debris/place.js';
 import { pick } from '../../web/src/camera/pose.js';
 import { capLabels, DRONE_CAP, droneLabels, droneRows, droneStatus, entryOf, selectDrones } from '../../web/src/drones/select.js';
 import { FPS, LOOP_FRAMES, LOOP_SECONDS } from '../../web/src/model/motion.js';
@@ -132,6 +134,9 @@ describe('the validator (AC 10)', () => {
     expect(bad((v) => { v.sessions[0]!.seed = -1; })).toMatch(/seed/);
     expect(bad((v) => { v.sessions[0]!.startedAt = 'yesterday'; })).toMatch(/startedAt/);
     expect(bad((v) => { v.sessions[0]!.endedAt = '2026-13-45T25:61:61Z'; })).toMatch(/endedAt/);
+    // a date Date.parse would roll over into another day is no time (Qodo 04eaa7d6)
+    expect(bad((v) => { v.sessions[0]!.startedAt = '2026-02-31T09:00:00Z'; })).toMatch(/startedAt/);
+    expect(bad((v) => { v.sessions[0]!.endedAt = '2026-10-01T24:00:00Z'; })).toMatch(/endedAt/);
     expect(bad((v) => { v.sessions[0]!.kind = 'x' as never; })).toMatch(/kind/);
     expect(bad((v) => { v.sessions[0]!.tool = ''; })).toMatch(/tool/);
     expect(bad((v) => { v.needsRescan = true; })).toMatch(/needsRescan/);
@@ -240,6 +245,9 @@ describe('drones clear the fog sky (#224, Qodo 1f87de0f; the weather\'s cloud si
     expect(Math.max(...tops)).toBeGreaterThan(FOG_SKY_TOP * 0.99);
     expect(skyTop(1)).toBeLessThanOrEqual(layerTop(MIST));
     expect(homeBody(model, planet.dirId, 0)!.reach).toBe(planet.radius * FOG_SKY_TOP);
+    // drawing debris (R13), its drones clear the debris shell past it too (debris/shell.ts)
+    expect(homeBase(model, planet.dirId, 0)!.reach).toBe(planet.radius * FOG_SKY_TOP);
+    expect(homeBody(withDebrisHomes(model, [planet.dirId]), planet.dirId, 0)!.reach).toBe(debrisShell(planet.radius * FOG_SKY_TOP, planet.radius).outer);
   });
 });
 

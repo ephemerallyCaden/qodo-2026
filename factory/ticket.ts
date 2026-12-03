@@ -60,7 +60,35 @@ export function ticketHash(title: string, body: string): string {
   return createHash('sha256').update(title).update('\0').update(body).digest('hex');
 }
 
+/**
+ * Model-written text bound for GitHub: a mention would notify someone from the human's account, so
+ * a word joiner goes after each `@` (Qodo PR #395 682cb453). Only the runner's own text may mention.
+ */
+export const defuseMentions = (s: string) => s.replace(/@(?=[A-Za-z0-9])/g, '@\u2060');
+
 /** One markdown table cell: no pipes or newlines can break the row. */
 export function cell(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim() || '—';
+}
+
+/**
+ * The text under a `## Decisions` heading (any level; the heading may go on, as in "Decisions
+ * (confirmed by the human, 2026-11-18)"), up to the next heading of the same or a higher level.
+ * Null when there is none or it is empty.
+ */
+export function decisionsSection(body: string): string | null {
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  const start = lines.findIndex((l) => /^\s{0,3}#{1,6}\s+decisions\b/i.test(l));
+  if (start < 0) return null;
+  const level = /^\s*(#+)/.exec(lines[start]!)![1]!.length;
+  const out: string[] = [];
+  let fenced = false;
+  for (const line of lines.slice(start + 1)) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) fenced = !fenced;
+    const heading = !fenced && /^\s{0,3}(#{1,6})\s/.exec(line);
+    if (heading && heading[1]!.length <= level) break;
+    out.push(line);
+  }
+  const text = out.join('\n').trim();
+  return text || null;
 }

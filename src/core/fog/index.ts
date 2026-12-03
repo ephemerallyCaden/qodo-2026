@@ -5,11 +5,12 @@
 // `lineage-unknown` (Rule 1).
 import { byCodepoint } from '../canonical-json.js';
 import type { UnseenFile } from '../contract/api.js';
-import type { ChartAction, ChartUnknownHead, FileFog, FogCounts, FogReason, FogView, QuizPass } from '../contract/fog.js';
+import type { BodyMastery, ChartAction, ChartUnknownHead, FileFog, FogCounts, FogReason, FogView, QuizPass, StartFile } from '../contract/fog.js';
 import { sha256Hex } from '../hash.js';
+import { fileWeight, startHere } from '../mastery.js';
 import type { PathHistory, Unrowed } from '../renames.js';
 import type { Commit, CommitFile, DirId, FileEntry, FileId, PersonId, Sha, SnapshotV02 } from '../snapshot/types.js';
-import { folderHome, planetHome, type Home, type LineageCommit } from '../structure.js';
+import { folderHome, isTestData, planetHome, type Home, type LineageCommit } from '../structure.js';
 import { byEntry, type ChartEntry, type ChartState } from './chart-state.js';
 
 export { emptyChart, parseChartAction, parseChartState, type ChartEntry, type ChartState } from './chart-state.js';
@@ -86,8 +87,13 @@ export interface FogBase {
   /** snapshot.files sorted by id: the order of every per-file array. */
   readonly files: readonly FileEntry[];
   readonly home: ReadonlyMap<FileId, DirId | null>;
-  /** No usable path history: renames can't be followed, so every touch may hide older changes. */
+  /**
+   * No usable path history: renames can't be followed, so every touch may hide older changes, and a change with no
+   * row in the snapshot can't be seen at all.
+   */
   readonly degraded: boolean;
+  /** The window's first seq; null when it holds no commit. */
+  readonly firstSeq: number | null;
   readonly seqOf: ReadonlyMap<Sha, number>;
   /** SHA for every seq a file's fog can point at (a gap in the window points at the commit after it). */
   readonly shaAt: ReadonlyMap<number, Sha>;
@@ -96,6 +102,13 @@ export interface FogBase {
   readonly unknownAt: readonly (readonly number[])[];
   /** Which file carried each id, and when. */
   readonly names: ReadonlyMap<FileId, readonly Name[]>;
+  /** #210 (U12): per file, its weight (fileWeight: size, content changes in the window, co-change partners). */
+  readonly weights: readonly number[];
+  /**
+   * #210: per file, whether a "start here" list may suggest it: a file the map draws (when the layout's drawn
+   * files are known) and never test data, which is counted on the star and never drawn.
+   */
+  readonly startable: readonly boolean[];
 }
 
 const isContent = (row: CommitFile) => row[1] + row[2] > 0;
@@ -116,7 +129,7 @@ function bySeqOf<T extends { seq: number }>(items: readonly T[]): Map<number, T[
  * must cover the snapshot's window; anything else counts as no history. `roots` are the content
  * roots of the layout beside the snapshot (#71), so fog counts the planets the view draws.
  */
-export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, roots: readonly string[] = []): FogBase {
+export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, roots: readonly string[] = [], drawn: ReadonlySet<FileId> | null = null): FogBase {
   const files = [...snapshot.files].sort((a, b) => byCodepoint(a.id, b.id));
   const self = new Set<PersonId>(snapshot.repo.selfPersonIds);
   const bySeq = new Map(snapshot.commits.map((c) => [c.seq, c]));
@@ -199,7 +212,30 @@ export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, root
   }
   // Still here after undoing the window's first commit: the file had this name before the window too.
   for (const i of byPath.values()) endName(i, minSeq - 1);
-  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, seqOf, shaAt, touches, unknownAt, names };
+  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, firstSeq: headSeq < 0 ? null : minSeq, seqOf, shaAt, touches, unknownAt, names,
+    weights: weightsOf(snapshot, files),
+    startable: files.map((f) => !isTestData(f.path) && (drawn === null || drawn.has(f.id))) };
+}
+
+/**
+ * #210 (U12): each file's weight from the snapshot alone (Rule 3: a rename history that can't be read
+ * never changes it, Qodo 17d3f38b): its lines at HEAD, the window's commits whose row changed its content
+ * under its path at HEAD (a change under an older name isn't counted) and its co-change partners at HEAD
+ * (#211, renames followed by the scan; none in a snapshot from before it).
+ */
+function weightsOf(snapshot: SnapshotV02, files: readonly FileEntry[]): number[] {
+  const partners = new Map<FileId, Set<FileId>>();
+  const link = (a: FileId, b: FileId) => { const s = partners.get(a); if (s) s.add(b); else partners.set(a, new Set([b])); };
+  for (const p of snapshot.cochange?.pairs ?? []) { link(p.a, p.b); link(p.b, p.a); }
+  const at = new Map(files.map((f, i) => [f.path, i]));
+  const changed = files.map(() => new Set<number>());
+  for (const c of snapshot.commits) {
+    for (const row of c.files) {
+      const i = at.get(row[0]);
+      if (i !== undefined && isContent(row)) changed[i]!.add(c.seq);
+    }
+  }
+  return files.map((f, i) => fileWeight({ path: f.path, loc: f.loc, changes: changed[i]!.size, links: partners.get(f.id)?.size ?? 0 }));
 }
 
 /** The HEAD file a chart entry reviewed and the entry's seq; null when it can't be placed in the window. */
@@ -226,6 +262,9 @@ export function chartedFileId(base: FogBase, e: ChartEntry): FileId | null {
  *   follow came after it, else haze, never fogged: the change re-hazes it until a quiz on it clears it
  *   again (U2). Lost history that a later chart or baseline covers is seen, not understood (Rule 1).
  * - Without one: fogged while a content change that isn't yours is newer than `through`, else haze.
+ * - Without usable lineage, "no change in the window" isn't evidence (a change can hide behind a rename, or have no
+ *   row), so a file with no review record at all (`through` -1) is fogged `lineage-unknown` from the window's start,
+ *   never haze (#414, Rule 1).
  */
 function fileFog(base: FogBase, i: number, through: number, cleared: number): FileFog {
   const fileId = base.files[i]!.id;
@@ -249,6 +288,10 @@ function fileFog(base: FogBase, i: number, through: number, cleared: number): Fi
     if (!x.content) continue;
     if (x.seq > cleared) changedSinceClear = true;
     if (x.reasons.length > 0 && x.seq > through) fog(x.seq, x.reasons);
+  }
+  if (base.degraded && through < 0 && why.size === 0 && base.firstSeq !== null) {
+    fog(base.firstSeq, ['lineage-unknown']);
+    lost = true;
   }
   if (!lost && cleared >= 0) return { fileId, state: changedSinceClear || lostSinceClear ? 'haze' : 'clear', reasons: [], since: null };
   if (why.size === 0) return { fileId, state: 'haze', reasons: [], since: null };
@@ -299,24 +342,37 @@ export const reviewedSeqs = (base: FogBase, chart: ChartState): readonly number[
 export function fogFrom(base: FogBase, chart: ChartState): FogView {
   const { baseline, reviewed, cleared, charted } = reviewedThrough(base, chart);
   const files = base.files.map((_, i) => fileFog(base, i, reviewed[i]!, cleared[i]!));
-  const zero = (): FogCounts => ({ total: 0, fogged: 0, haze: 0, clear: 0 });
-  const planets = new Map<DirId, FogCounts>();
+  /** A body's counts, and (#210) its weights and the files it ranks for "start here". */
+  interface Body { counts: FogCounts; weight: number; clearWeight: number; files: StartFile[] }
+  const zero = (): Body => ({ counts: { total: 0, fogged: 0, haze: 0, clear: 0 }, weight: 0, clearWeight: 0, files: [] });
+  const planets = new Map<DirId, Body>();
   for (const id of base.home.values()) if (id !== null && !planets.has(id)) planets.set(id, zero());
   const star = zero();
-  for (const f of files) {
+  files.forEach((f, i) => {
     const id = base.home.get(f.fileId);
-    const counts = id ? planets.get(id)! : star;
-    counts.total++;
-    counts[f.state]++;
-  }
+    const body = id ? planets.get(id)! : star;
+    const weight = base.weights[i]!;
+    body.counts.total++;
+    body.counts[f.state]++;
+    body.weight += weight;
+    if (f.state === 'clear') body.clearWeight += weight;
+    else if (base.startable[i]) body.files.push({ fileId: f.fileId, path: base.files[i]!.path, state: f.state, weight });
+  });
+  const mastery = (b: Body): BodyMastery => ({ weight: b.weight, clearWeight: b.clearWeight, start: startHere(b.files) });
+  const sorted = [...planets].sort((a, b) => byCodepoint(a[0], b[0]));
   return {
     schemaVersion: 'fog.2',
     head: base.snapshot.repo.head,
     baseline: baseline?.sha ?? null,
     charted,
     files,
-    planets: [...planets].sort((a, b) => byCodepoint(a[0], b[0])).map(([dirId, c]) => ({ dirId, ...c })),
-    star,
+    planets: sorted.map(([dirId, b]) => ({ dirId, ...b.counts })),
+    star: star.counts,
+    mastery: {
+      files: files.map((f, i) => ({ fileId: f.fileId, weight: base.weights[i]! })),
+      planets: sorted.map(([dirId, b]) => ({ dirId, ...mastery(b) })),
+      star: mastery(star),
+    },
   };
 }
 
@@ -436,4 +492,25 @@ export function applyQuizPass(base: FogBase, chart: ChartState, pass: QuizPass):
   if (!base.seqOf.has(pass.at)) return { ok: false, error: 'unknown-head', head: base.snapshot.repo.head };
   const clears = withEntry(base, chart.clears, { fileId: pass.fileId, at: pass.at });
   return clears ? { ok: true, chart: { ...chart, clears } } : { ok: false, error: 'no such file at that head' };
+}
+
+/** What changed in a file since its latest quiz pass (#203, U2): diff `base..head` over `path`, plus `oldPath` as in UnseenRange. */
+export interface ChangeSinceClear { path: string; oldPath: string | null; base: Sha }
+
+/**
+ * The change quiz's range (#203, U2): for a file that was cleared and has since dropped back to haze, the
+ * commit of its latest quiz pass and its path there. Null when no file at HEAD has that id, it was never
+ * cleared in the window, it is still clear (nothing changed), or it is fogged (a change nobody reviewed
+ * comes first: review, then a quiz on the whole file).
+ */
+export function changeSinceClear(base: FogBase, chart: ChartState, fileId: FileId): ChangeSinceClear | null {
+  const i = base.files.findIndex((f) => f.id === fileId);
+  if (i < 0) return null;
+  const r = reviewedThrough(base, chart);
+  const cleared = r.cleared[i]!;
+  if (cleared < 0 || fileFog(base, i, r.reviewed[i]!, cleared).state !== 'haze') return null;
+  const path = base.files[i]!.path;
+  const n = [...base.names.values()].flat().find((x) => x.file === i && x.from <= cleared && cleared <= x.to);
+  const taken = n !== undefined && base.files.some((f) => f.path === n.path);
+  return { path, oldPath: n && n.path !== path && !taken ? n.path : null, base: base.shaAt.get(cleared)! };
 }

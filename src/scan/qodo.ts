@@ -3,10 +3,10 @@
 // non-mutating `qodo read` gateway. No listener, no writes to Qodo or GitHub. Tool output is parsed for ids,
 // statuses, levels and paths only and is never printed; a failure maps to a fixed reason.
 import { execFile } from 'node:child_process';
-import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { count, isSha, parseCache, parsePrFindings, type PrFindings, type QodoCache, type QodoFetch } from '../core/qodo.js';
+import { count, parseCache, parsePrFindings, type PrFindings, type QodoCache, type QodoFetch } from '../core/qodo.js';
+import { isSha } from '../core/sha.js';
 import type { QodoReason } from '../core/snapshot/types.js';
+import { readStateBytesSync } from '../state/io.js';
 
 /** More PRs than this can't be listed in one read, so the list may be incomplete: unknown. */
 export const PR_LIMIT = 1000;
@@ -14,6 +14,8 @@ export const QODO_TIMEOUT_MS = 60_000;
 const PARALLEL = 4;
 /** The counts-only cache, in the repo's state dir. */
 export const QODO_CACHE_FILE = 'qodo-findings.json';
+/** The cache holds counts only; one larger than this isn't Commet's, and is unreadable rather than read whole. */
+export const QODO_CACHE_MAX_BYTES = 16 << 20;
 // The form `gh` prints for a PR; also keeps anything option-shaped out of qodo's argv.
 const PR_URL = /^https:\/\/[A-Za-z0-9.-]+(:\d+)?\/[^\s?#]+\/pull\/\d+$/;
 
@@ -123,14 +125,19 @@ export async function fetchQodo(repoDir: string, timeoutMs = QODO_TIMEOUT_MS, si
   return failed ?? { prs: out, skipped: prs.length - read.length, unreviewedPaths };
 }
 
-/** The cached counts, null when there is no cache, or a reason when it can't be trusted. */
+/**
+ * The cached counts, null when there is no cache, or a reason when it can't be trusted. Read through the
+ * guarded state reader (Rule 10, #390): never through a link, a FIFO or anything but a regular file, and
+ * never one over QODO_CACHE_MAX_BYTES. The cache is optional, so each of those is "cache unreadable", never
+ * a failed scan.
+ */
 export function readQodoCache(stateDir: string): QodoCache | null | 'cache unreadable' {
-  const file = join(stateDir, QODO_CACHE_FILE);
+  let bytes: Buffer | null;
   try {
-    // Never read through a planted link (as for every file in the state dir).
-    if (!lstatSync(file).isFile()) return 'cache unreadable';
-    return parseCache(readFileSync(file, 'utf8')) ?? 'cache unreadable';
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'cache unreadable';
+    bytes = readStateBytesSync(stateDir, QODO_CACHE_FILE, QODO_CACHE_MAX_BYTES);
+  } catch {
+    return 'cache unreadable';
   }
+  if (bytes === null) return null;
+  return parseCache(bytes.toString('utf8')) ?? 'cache unreadable';
 }

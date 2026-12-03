@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { basename, dirname, join, resolve } from 'node:path';
 import { agentEnv, DENIED_TOOLS } from './agent.js';
 import type { Exec } from './exec.js';
+import { PRIVATE_DIR } from './log.js';
 import { firstJson } from './review.js';
 
 export const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
@@ -315,7 +316,7 @@ export async function sandboxSelfTest(o: {
   const failures: string[] = [];
   try {
     mkdirSync(d.denied, { recursive: true });
-    mkdirSync(o.paths.stateDir, { recursive: true });
+    mkdirSync(o.paths.stateDir, PRIVATE_DIR);
     writeFileSync(canaryFile, `${d.canary}\n`);
     const extra: Denied[] = [{ path: d.denied, kind: 'dir' }];
     const env = agentEnv(o.agentBaseEnv, join(base, 'gh-empty'));

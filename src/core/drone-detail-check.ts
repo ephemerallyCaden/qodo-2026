@@ -17,11 +17,25 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 
-/** Bounds on what the panel prints, so a hostile or damaged document can't flood it. */
-export const DETAIL_LIMITS = { text: 200, path: 4096, files: 20_000 } as const;
+/**
+ * Bounds on what the panel prints, so a hostile or damaged document can't flood it. No bound on the number of files:
+ * the scanner has none, so a session that edited more files at HEAD than any cap would be damaged state from a valid
+ * scan (Qodo a36c900f); each is a unique file id of the snapshot.
+ */
+export const DETAIL_LIMITS = { text: 200, path: 4096 } as const;
 
-/** A UTC time that parses, or null (5f2af634). */
-const timeOf = (v: unknown): number | null => (typeof v === 'string' && ISO.test(v) && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null);
+/**
+ * A UTC time that parses as itself, or null (5f2af634): Date.parse rolls an impossible date over (2026-02-31 is
+ * March 3, 24:00 the next day), so the time read must print back as the one written (Qodo 04eaa7d6).
+ */
+function timeOf(v: unknown): number | null {
+  if (typeof v !== 'string' || !ISO.test(v)) return null;
+  const ms = Date.parse(v);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 19) === v.slice(0, 19) ? ms : null;
+}
+
+/** Whether `v` is a UTC time (the drone view's session times too, web/src/drones/check.ts). */
+export const isUtcTime = (v: unknown): boolean => timeOf(v) !== null;
 
 /** Both times parse and the end isn't before the start (5f2af634); their milliseconds, or null. */
 function timesOf(o: Obj, errors: string[]): [number, number] | null {
@@ -56,6 +70,48 @@ function bucketProblems(buckets: unknown, total: number | null, name: string, er
 
 /** A snapshot sessions[] entry that can be read at all: an object with a string key (af483acc). */
 export const isSessionEntry = (x: unknown): boolean => isObj(x) && typeof x['key'] === 'string';
+
+const MAX_TEXT = 200;
+
+/**
+ * What a snapshot session must hold for GET /api/drones to serve it (#342): the fields the drone view copies,
+ * held to the rules the view's own check (web/src/drones/check.ts `checkSession`) applies to what it is sent,
+ * so the server never serves a session the view refuses. Optional texts may be absent (sent as null).
+ */
+export function droneSessionProblems(s: unknown): string[] {
+  if (!isObj(s)) return ['the session must be an object'];
+  const errors: string[] = [];
+  const text = (f: string, optional: boolean) => {
+    const x = s[f];
+    if (optional && (x === undefined || x === null)) return;
+    if (typeof x !== 'string' || x.length === 0 || x.length > MAX_TEXT) errors.push(`${f} must be a non-empty string of at most ${MAX_TEXT} characters`);
+  };
+  const key = s['key'];
+  if (typeof key !== 'string' || !KEY.test(key) || key.length > MAX_TEXT) errors.push('key must be a session key (s_…)');
+  const seed = s['seed'];
+  if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) errors.push('seed must be a uint32');
+  text('tool', false);
+  if (s['kind'] !== 'main' && s['kind'] !== 'subagent') errors.push('kind must be main or subagent');
+  const parent = s['parentKey'];
+  if (parent !== undefined && parent !== null && (typeof parent !== 'string' || !KEY.test(parent))) errors.push('parentKey must be a session key');
+  text('agentType', true);
+  for (const f of ['startedAt', 'endedAt']) if (timeOf(s[f]) === null) errors.push(`${f} must be a UTC time`);
+  text('branch', true);
+  text('model', true);
+  if (typeof s['inferred'] !== 'boolean') errors.push('inferred must be a boolean');
+  return errors;
+}
+
+/** Whether a snapshot's sessions can be served at all: an array of sessions the view takes, each key once (#342). */
+export function sessionsDamaged(sessions: unknown): boolean {
+  if (!Array.isArray(sessions)) return true;
+  const keys = new Set<unknown>();
+  for (const s of sessions) {
+    if (droneSessionProblems(s).length > 0) return true;
+    keys.add((s as Obj)['key']);
+  }
+  return keys.size !== sessions.length;
+}
 
 /**
  * What a snapshot record's #148 fields must hold before a detail is built from it: `'old'` when none is
@@ -106,7 +162,6 @@ export function droneDetailProblems(v: unknown): string[] {
   if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
   if (typeof v['key'] !== 'string' || !KEY.test(v['key']) || v['key'].length > DETAIL_LIMITS.text) errors.push('key must be a session key (s_…)');
   const files = Array.isArray(v['files']) ? v['files'] : (errors.push('files must be an array'), []);
-  if (files.length > DETAIL_LIMITS.files) errors.push(`files must hold at most ${DETAIL_LIMITS.files} entries`);
   let total: number | null = 0;
   const ids = new Set<unknown>();
   files.forEach((f: unknown, i) => {

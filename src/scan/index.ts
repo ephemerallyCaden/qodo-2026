@@ -3,6 +3,7 @@ import { discoverClaude, mergeIntervals, parseClaude, redactPaths, searchOutside
 import { byCodepoint, canonicalJson } from '../core/canonical-json.js';
 import { coChangeOf } from '../core/cochange.js';
 import { crewOf } from '../core/crew.js';
+import { buildDebris, planDebris } from '../core/debris.js';
 import type { LayoutV1 } from '../core/contract/layout.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { fogBase, unrowedChanges } from '../core/fog/index.js';
@@ -22,7 +23,9 @@ import { VERSION } from '../core/version.js';
 import { exclusionOf, RULES, RULESET_VERSION } from './exclusions.js';
 import { gitRunner, tryGit, type Git } from './git.js';
 import { fetchQodo, readQodoCache } from './qodo.js';
-import { addedLines, headFiles, PatchLines, readRepo, windowCommits, type NumstatRow, type RawCommit } from './repo.js';
+import { readDebris, readDebrisGit } from './debris.js';
+import { readImports } from './imports.js';
+import { addedLines, addedLinesEach, headFiles, PatchLines, readRepo, windowCommits, type NumstatRow, type RawCommit } from './repo.js';
 import { debtCounts, lineageLog, mergeSides, unmergedBranches } from './structure.js';
 
 export interface ScanOptions {
@@ -143,7 +146,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   // never makes one human (Rule 1); it only merges people in the crew.
   const mine = new Set(repo.selfEmails);
   const isSelf = (c: RawCommit) => mine.has(c.email);
-  const rawP = windowCommits(git, repo.head, since);
+  const rawP = windowCommits(git, repo.head, since, repo.partial);
   // Only with the opt-in; it runs alongside the git reads and never rejects.
   const qodoP = o.qodo?.fetch ? fetchQodo(o.repoDir, o.qodo.timeoutMs, signal) : null;
   // Commits that could come out human bound which outside sessions discovery searches first.
@@ -151,14 +154,29 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   // A git failure surfaces once, through rawP below; discovery may never await this copy, so it
   // must not reject unhandled and crash the CLI past its error path (Qodo PR10 #8).
   selfTimes.catch(() => undefined);
-  const [head, raw, found, history, debt, rawBranches] = await Promise.all([
-    headFiles(git, repo.head, repo.emptyTree),
+  const headRef = repo.branch === 'HEAD' ? '' : `refs/heads/${repo.branch}`;
+  // #353: a read that finds renames needs both blobs of an edited one. In a partial clone missing one, it is read
+  // again with renames found by blob id only (never fetched), and the snapshot says so. Each read keeps its own
+  // flag (Qodo f2d20c87): the lineage's is the one the fog's history re-read follows (state/chart.ts readHistory),
+  // so a merge side read exactly never makes a lineage that followed edited renames read as exact.
+  const renamesRead = async <T>(read: (exact: boolean) => Promise<T>): Promise<{ value: T; exact: boolean }> => {
+    try {
+      return { value: await read(false), exact: false };
+    } catch (e) {
+      if (!repo.partial) throw e;
+      return { value: await read(true), exact: true };
+    }
+  };
+  const [head, raw, found, lineageRead, debt, rawBranches, debrisGit] = await Promise.all([
+    headFiles(git, repo.head, repo.emptyTree, repo.partial),
     rawP,
     o.ingest ? discoverClaude(o.claudeProjectsDir, repo.commonDir, repo.worktreeRoots, o.maxTranscriptBytes, selfTimes) : null,
-    lineageLog(git, repo.head),
+    renamesRead((exact) => lineageLog(git, repo.head, exact)),
     debtCounts(git, repo.head),
-    unmergedBranches(git, repo.head, repo.branch === 'HEAD' ? '' : `refs/heads/${repo.branch}`),
+    unmergedBranches(git, repo.head, headRef),
+    readDebrisGit(git, repo.head, repo.headMs / 1000, headRef, repo.worktrees),
   ]);
+  const history = lineageRead.value;
   const kept: [string, NumstatRow][] = [];
   for (const [path, row] of head) {
     const rule = exclusionOf(path, row.binary);
@@ -167,6 +185,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   }
   kept.sort((a, b) => byCodepoint(a[0], b[0]));
   const headPaths = kept.map(([p]) => p);
+  // #212: HEAD's import edges, read from its blobs while the rest of the scan runs; never rejects.
+  const importsP = readImports(git, repo.head, headPaths, signal);
   // Binary-ness isn't in the name-status log: a binary at HEAD is excluded all along, under its
   // earlier names too, so it neither blocks nor dilutes its folder's move (Qodo local r1 #1, r4 #1).
   const binary = binaryNames(history, [...head].filter(([, row]) => row.binary).map(([p]) => p));
@@ -178,7 +198,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   const lineage = buildLineage(history, lineageExcluded, asked.roots);
   // Folders born in a merge are looked through to the merged branch's own commits (#18 AC8), for
   // content planets too (#71).
-  const sides = await mergeSides(git, history, lineage, lineageExcluded);
+  const sidesRead = await renamesRead((exact) => mergeSides(git, history, lineage, lineageExcluded, exact));
+  const sides = sidesRead.value;
   const births = topBirthInfo(lineage, sides.tops);
   const { targets: testOf, bulkSkipped } = matchTests(headPaths, lineage.paths);
   const structure = dirsAtHead(lineage, headPaths, births);
@@ -193,17 +214,24 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   const knownPaths = new Set([...head.keys(), ...raw.flatMap((c) => [...c.files.keys()])]);
   // The patch log runs while the transcripts parse (and any Qodo fetch finishes); it starts no
   // earlier than the window, so every record it holds is a window commit's.
-  const [patches, ingest, qodo] = await Promise.all([
-    fromMs !== undefined && fromMs <= repo.headMs
-      ? addedLines(git, repo.head, isoUtc(Math.max(sinceMs, fromMs - DAY_MS)), new Set(raw.map((c) => c.sha)))
-      : new PatchLines(),
+  // R13: the refs that could be debris, read while the transcripts parse.
+  const debrisPlan = planDebris(debrisGit, undefined, new Map([...rawBranches.work].map(([ref, w]) => [ref, w.aheadCount])));
+  const patchSince = fromMs === undefined ? 0 : Math.max(sinceMs, fromMs - DAY_MS);
+  // #353: with unread commits in the window, a partial clone's patches are read commit by commit, those left out.
+  const unread = raw.filter((c) => c.unread).length;
+  const [patches, ingest, qodo, debrisReads] = await Promise.all([
+    fromMs === undefined || fromMs > repo.headMs ? new PatchLines()
+      : unread > 0 ? addedLinesEach(git, raw.filter((c) => !c.unread && c.dateMs >= Math.floor(patchSince / 1000) * 1000).map((c) => c.sha))
+      : addedLines(git, repo.head, isoUtc(patchSince), new Set(raw.map((c) => c.sha))),
     found ? parseClaude(found, knownPaths, hash) : null,
     readQodo(o, git, repo.commonDir, repo.head, headPaths, qodoP),
+    readDebris(git, debrisPlan, rawBranches.work, repo.head, repo.emptyTree),
   ]);
   const files: SnapshotV02['files'] = kept.map(([path, row]) => {
     const target = testOf.get(path);
-    // Only source code carries debt (AC13); a file that isn't source counts 0 even if unread.
-    const counted = debtCounted(path) ? debt?.get(path) ?? (debt ? zeroDebt() : null) : zeroDebt();
+    // Only source code carries debt (AC13); a file that isn't source counts 0 even if unread. A blob this partial
+    // clone doesn't store has unknown debt (#353).
+    const counted = debtCounted(path) ? (head.missing.has(path) ? null : debt?.get(path) ?? (debt ? zeroDebt() : null)) : zeroDebt();
     return { id: fileId(path), path, loc: row.added, debt: counted,
       isTest: target !== undefined, testOf: !target ? null : target.dir ? dirIdOf.get(target.path)! : fileId(target.path),
       qodo: qodo.perFile.get(path) ?? null };
@@ -233,7 +261,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
       }
       return { sha: c.sha, dateMs: c.dateMs, isSelf: isSelf(c), isMerge: c.isMerge,
         covered: within(coverage, c.dateMs) && !within(blind, c.dateMs), partial: within(partial, c.dateMs), added,
-        patchIncomplete: patches.incomplete.has(c.sha), ranBy: ranBy.get(c.sha) ?? new Set(), ranByCommand: ranByCommand.get(c.sha) ?? new Set() };
+        patchIncomplete: c.unread || patches.incomplete.has(c.sha), ranBy: ranBy.get(c.sha) ?? new Set(), ranByCommand: ranByCommand.get(c.sha) ?? new Set() };
     });
     return matchCommits(matchInput, ingest?.events ?? []);
   };
@@ -275,7 +303,9 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
     files,
     branches,
     unreadable: { dirs: structure.unreadable, files: files.filter((f) => f.debt === null).length, branches: rawBranches.unreadable,
-      bulkCommits: bulkSkipped },
+      bulkCommits: bulkSkipped,
+      ...(head.missing.size > 0 || unread > 0 || lineageRead.exact || sidesRead.exact
+        ? { blobs: { files: head.missing.size, commits: unread, exactRenames: lineageRead.exact, exactSides: sidesRead.exact } } : {}) },
     qodo: qodo.source,
     people: crew.people.map((p) => ({ ...p, displayName: redactPaths(p.displayName) })),
     commits,
@@ -284,7 +314,17 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   };
   // #211: co-change by file at HEAD, renames followed through the same path history the fog uses.
   const paths = pathHistory(history, 0, lineageExcluded);
-  snapshot.cochange = coChangeOf(fogBase(snapshot, { ...paths, unrowed: unrowedChanges(snapshot, history, 0, lineageExcluded) }));
+  const base = fogBase(snapshot, { ...paths, unrowed: unrowedChanges(snapshot, history, 0, lineageExcluded) });
+  snapshot.cochange = coChangeOf(base);
+  snapshot.imports = await importsP;
+  // R13: stale branches and worktrees, classified against HEAD's date and the sessions on them. A path a branch
+  // changed that HEAD has renamed since is the file it is now, through the fog's names.
+  const formerFile = (path: string) => {
+    const ids = new Set((base.names.get(fileId(path)) ?? []).map((n) => base.files[n.file]!.id));
+    return ids.size === 1 ? [...ids][0]! : null;
+  };
+  snapshot.debris = buildDebris(debrisPlan, debrisReads, { headCt: repo.headMs / 1000, sessions: snapshot.sessions,
+    fileIds: new Map(files.map((f) => [f.path, f.id])), formerFile, selfEmails: mine });
   const unreadable = ingest?.unreadable.length ?? 0;
   const logs = found && { transcripts: found.transcripts.length - unreadable, tooLarge: found.stats.tooLarge,
     unavailable: found.stats.unavailable + unreadable, dropped: ingest?.dropped ?? 0, unattributed: found.stats.unattributed,

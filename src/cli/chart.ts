@@ -1,7 +1,8 @@
 // `commet chart` (#33, R5): fog status, the first-run baseline and charting one file. Charting a
 // file here stands in for opening its diff until the view (#30) exists.
-import { lstatSync, realpathSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, posix, relative, sep } from 'node:path';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, parse as parsePath, posix, relative, sep } from 'node:path';
+import { FORBIDDEN } from '../core/beacon-text.js';
 import { beaconTextProblem, cleanBeaconText } from '../core/beacons.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { FogView } from '../core/contract/fog.js';
@@ -45,27 +46,37 @@ function parse(args: string[]): Job | string {
 export const short = (sha: string) => sha.slice(0, 7);
 /** A scan replaced the snapshot with one that doesn't know the head the command read: nothing was written. */
 const unknownHead = (head: string) => new CommetError(`the snapshot changed while charting (now at ${short(head)}); nothing was written, run the command again`, EXIT.state);
-/** Paths are shown as git has them; one holding control characters is quoted so it can't drive the terminal. */
-export const label = (path: string) => (/\p{Cc}/u.test(path) ? JSON.stringify(path) : path);
+const SHOWN_ESCAPED = new RegExp(FORBIDDEN.source, 'gu');
+/**
+ * Paths are shown as git has them. One holding a character a note can't (beacon-text's FORBIDDEN: controls,
+ * line separators, bidi controls, lone surrogates) is quoted with each of those escaped, so it can't drive
+ * the terminal or read as another path (#351).
+ */
+export const label = (path: string) => (FORBIDDEN.test(path)
+  ? JSON.stringify(path).replace(SHOWN_ESCAPED, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : path);
 
-interface Row { name: string; files: number; fogged: number; haze: number; clear: number }
-const row = (name: string): Row => ({ name, files: 0, fogged: 0, haze: 0, clear: 0 });
+/** A row's files by level, and (#210) their weight and the clear files' weight. */
+interface Row { name: string; files: number; fogged: number; haze: number; clear: number; weight: number; clearWeight: number }
+const row = (name: string): Row => ({ name, files: 0, fogged: 0, haze: 0, clear: 0, weight: 0, clearWeight: 0 });
 
-/** Per-planet, star and total counts by state, and the row each file is counted in. */
+/** Per-planet, star and total counts by state and weight, and the row each file is counted in. */
 function tally(src: FogSource, fog: FogView) {
   const names = new Map(src.base.snapshot.dirs.map((d) => [d.id, d.path]));
   const planets = new Map(fog.planets.map((p) => [p.dirId, row(label(names.get(p.dirId) ?? p.dirId))]));
   const [star, total] = [row('star'), row('total')];
   const rowOf = new Map<FileId, Row>();
-  for (const f of fog.files) {
+  fog.files.forEach((f, i) => {
     const id = src.base.home.get(f.fileId);
     const r = (id && planets.get(id)) || star;
+    const weight = fog.mastery.files[i]!.weight;
     for (const x of [r, total]) {
       x.files++;
       x[f.state]++;
+      x.weight += weight;
+      if (f.state === 'clear') x.clearWeight += weight;
     }
     rowOf.set(f.fileId, r);
-  }
+  });
   return { planets: [...planets.values()].sort((a, b) => byCodepoint(a.name, b.name)), star, total, rowOf };
 }
 
@@ -87,14 +98,16 @@ async function status(src: FogSource, io: Io): Promise<number> {
   const fog = await currentFog(src);
   const { planets, star, total } = tally(src, fog);
   const width = Math.max(6, ...[...planets, star].map((r) => r.name.length));
-  const cells = (r: Row) => [r.name, r.files, r.fogged, r.haze, r.clear, `${masteryPercent(r.clear, r.files)}%`];
+  const cells = (r: Row) => [r.name, r.files, r.fogged, r.haze, r.clear, `${masteryPercent(r.clearWeight, r.weight)}%`];
   const line = ([name, ...rest]: (string | number)[]) => `${String(name).padEnd(width)}  ${rest.map((v) => String(v).padStart(8)).join('')}\n`;
   const unfogged = planets.filter((p) => p.fogged === 0).length;
   io.stdout(`fog at ${short(fog.head)}, baseline ${fog.baseline ? short(fog.baseline) : 'none'}\n`
     + line(['planet', 'files', 'fogged', 'misted', 'clear', 'mastery'])
     + [...planets, star, total].map((r) => line(cells(r))).join('')
     + `${unfogged} of ${planets.length} planets with nothing fogged. Misted is read, clear is understood (a quiz passed); `
-    + 'the star holds root files, unmatched tests and test data\n');
+    + 'the star holds root files, unmatched tests and test data\n'
+    + 'Mastery is understood by weight: a file weighs more for its size, its changes in the window and the files that change with it; '
+    + 'config, lockfiles and generated files weigh least\n');
   return 0;
 }
 
@@ -129,15 +142,64 @@ function realOrMissing(p: string): string | null {
   return up === null ? null : join(up, basename(p));
 }
 
-/** The repo-relative path for a file argument, or null when it's outside the repository. */
+/**
+ * An absolute argument with each `..` taken as the OS takes it: out of where its folder really is,
+ * so a `..` after a link leaves the link's target, not the link (Qodo e26caa90). Every other part
+ * stays as written. Null when a `..` follows anything but a folder that exists.
+ */
+function stepOut(arg: string): string | null {
+  const { root } = parsePath(arg);
+  let at = root;
+  for (const part of arg.slice(root.length).split(sep === '\\' ? /[\\/]/ : '/')) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') {
+      at = join(at, part);
+      continue;
+    }
+    try {
+      const real = realpathSync.native(at);
+      if (!statSync(real).isDirectory()) return null;
+      at = dirname(real);
+    } catch {
+      return null;
+    }
+  }
+  return at;
+}
+
+/**
+ * An absolute path as written below the checkout, or null: the path from `abs`'s outermost ancestor
+ * whose real path is `root`, so the checkout may be reached through a link (macOS `/var`), but no
+ * link inside it is followed.
+ */
+function belowCheckout(root: string, abs: string): string | null {
+  const ancestors: string[] = [];
+  for (let d = dirname(abs); ; d = dirname(d)) {
+    ancestors.unshift(d);
+    if (dirname(d) === d) break;
+  }
+  const top = ancestors.find((d) => realOrMissing(d) === root);
+  return top === undefined ? null : relative(top, abs);
+}
+
+/**
+ * The repo-relative path for a file argument, or null when it's outside the repository. An absolute
+ * path names the same tracked path as its relative form (#96): its last part is never followed, so a
+ * tracked symlink is itself, never its target, and a path through a link to a folder (a tracked one,
+ * or one leading nowhere) is no tracked path, as git never tracks a path beyond a link. Its `..`
+ * parts are the OS's (stepOut), so it never reads as a tracked path while naming another file.
+ */
 async function repoPath(cwd: string, arg: string): Promise<string | null> {
   const git = gitRunner(cwd);
   if (isAbsolute(arg)) {
     const top = await tryGit(git, ['rev-parse', '--show-toplevel']);
-    const [root, file] = [top === null ? null : realOrMissing(top.replace(/\n$/, '')), realOrMissing(arg)];
-    if (root === null || file === null) return null;
-    const rel = relative(root, file);
-    return rel === '' || rel.startsWith('..') || isAbsolute(rel) ? null : rel.split(sep).join('/');
+    const [root, abs] = [top === null ? null : realOrMissing(top.replace(/\n$/, '')), stepOut(arg)];
+    if (root === null || abs === null) return null;
+    const rel = belowCheckout(root, abs);
+    // Its folder, real, must be where the written path puts it: no folder on the way is a link.
+    const folder = realOrMissing(dirname(abs));
+    if (!rel || folder === null || join(folder, basename(abs)) !== join(root, rel)) return null;
+    return rel.split(sep).join('/');
   }
   const prefix = await tryGit(git, ['rev-parse', '--show-prefix']);
   return prefix === null ? null : relativeRepoPath(prefix.replace(/\n$/, ''), arg);

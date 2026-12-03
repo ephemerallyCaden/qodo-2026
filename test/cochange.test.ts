@@ -217,7 +217,10 @@ describe('coChangeView: what the server serves', () => {
       { ...cc, pairs: [{ ...cc.pairs[0]!, both: cc.commits + 1 }] }, { ...cc, pairs: [{ ...cc.pairs[0]!, both: 1 }] },
       { ...cc, pairs: [{ ...cc.pairs[0]!, strengthMilli: cc.settings.thresholdMilli - 1 }] },
       { ...cc, missing: [{ ...cc.missing[0]!, strengthMilli: cc.settings.flagMilli - 1 }] },
-      { ...cc, missing: [{ ...cc.missing[0]!, strengthMilli: 999 }] }, { ...cc, pairs: [] }]) {
+      { ...cc, missing: [{ ...cc.missing[0]!, strengthMilli: 999 }] }, { ...cc, pairs: [] },
+      // #345 (Qodo b2a13b23): a flag with no strength, on a pair the record doesn't hold
+      { ...cc, pairs: [], missing: [{ ...cc.missing[0]!, strengthMilli: undefined }] },
+      { ...cc, missing: [{ ...cc.missing[0]!, strengthMilli: undefined }] }]) {
       expect(coChangeProblem(bad, base()), JSON.stringify(bad)).toMatch(/^(co-change|missing-pair)/);
     }
   });

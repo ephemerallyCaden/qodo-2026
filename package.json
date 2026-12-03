@@ -1,6 +1,7 @@
 {
   "name": "commet",
   "version": "0.0.0",
+  "license": "MIT",
   "private": true,
   "description": "Local-first pixel-art explorer for codebases written with AI coding agents",
   "type": "module",
@@ -15,10 +16,17 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && vite build --config web/vite.config.ts",
+    "prepare": "npm run build",
+    "build:demo": "vite build --config web/vite.demo.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/render/tsconfig.json --noEmit && tsc -p test/web/dom/tsconfig.json --noEmit && tsc -p web/tsconfig.json && tsc -p .claude/skills/visual-proof/tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "test:render": "playwright test",
+    "fixture:showcase": "vite-node test/fixtures/showcase/make.ts",
+    "demo:record-quiz": "vite-node test/fixtures/showcase/record-quiz.ts",
+    "demo:record-summaries": "vite-node test/fixtures/showcase/record-summaries.ts",
+    "demo:record-chain": "vite-node test/fixtures/showcase/record-chain.ts",
+    "demo:record-debrief": "vite-node test/fixtures/showcase/record-debrief.ts",
     "factory:build": "tsc -p factory/tsconfig.json",
     "factory": "npm run -s factory:build && node factory/dist/bin.js"
   },

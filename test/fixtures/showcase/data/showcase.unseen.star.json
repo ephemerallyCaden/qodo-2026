@@ -1,0 +1,35 @@
+{
+  "ok": true,
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "home": null,
+  "files": [
+    {
+      "fileId": "f_b33563055168",
+      "path": "README.md",
+      "since": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
+      "reasons": [
+        "agent",
+        "self-committed-agent-written"
+      ]
+    },
+    {
+      "fileId": "f_7ae45ad102ea",
+      "path": "package.json",
+      "since": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
+      "reasons": [
+        "agent",
+        "self-committed-agent-written",
+        "unknown"
+      ]
+    },
+    {
+      "fileId": "f_a2a171449d86",
+      "path": "src/index.ts",
+      "since": "bfb06d90fc2ffffe3167e644029e8cb0706328d2",
+      "reasons": [
+        "agent",
+        "self-committed-agent-written"
+      ]
+    }
+  ]
+}

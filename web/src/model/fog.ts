@@ -9,7 +9,7 @@
 //   mist, #224) and clear (understood: nothing over it), one number per file (Level);
 // - without evidence a file is fogged (AGENTS.md Rule 1): a file the fog view doesn't list, a state
 //   it doesn't know, or every file when there is no usable fog view.
-import type { FogLevel, FogView } from '../../../src/core/contract/fog.js';
+import type { BodyMastery, FogCounts, FogLevel, FogView, StartFile } from '../../../src/core/contract/fog.js';
 import { FPS } from './motion.js';
 import { centresOf, searchWindow, territories, type Territory } from './territory.js';
 
@@ -139,37 +139,74 @@ export interface Pulse { cell: number; progress: number }
 
 /**
  * When the last of a planet's fogged files is charted, a pulse runs over the whole planet from the
- * last parcel charted, once that file's front is done. Only when the fog view says the planet has no
- * fogged file left (`foggedLeft === 0`), counting unplaced files and moons, so a planet with fog
- * nobody can see never claims to be charted (Rule 1). A quiz clearing a hazed file (#201) isn't a
- * chart of a fogged one, so it runs no pulse.
+ * last surface parcel charted, once every front is done. With no surface front, a test moon's: the
+ * parcel of the file it tests, or the planet's first for one off this surface, so a moon charted last
+ * still lands (#388). Only when the fog view says the planet has no fogged file left
+ * (`foggedLeft === 0`), counting unplaced files and moons, so a planet with fog nobody can see never
+ * claims to be charted (Rule 1). A quiz clearing a hazed file (#201) isn't a chart of a fogged one,
+ * so it runs no pulse.
  */
-export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEvent>, moonIds: readonly string[], foggedLeft: number | null, frame: number): Pulse | null {
+export function planetPulse(plan: SurfacePlan, events: ReadonlyMap<string, FogEvent>, moons: readonly { fileId: string; testOf: string }[], foggedLeft: number | null, frame: number): Pulse | null {
   if (foggedLeft !== 0) return null;
-  let end = -Infinity, cell = -1, cellEnd = -Infinity;
-  for (const id of [...plan.fileIds, ...moonIds]) {
-    const e = events.get(id);
-    if (e?.kind !== 'clear' || e.from !== LEVEL.fogged) continue;
+  // Asked every frame while any front runs: one pass over the files, and a search only for a moon with a front of
+  // its own (#428 Qodo 79faed59), never one per surface file.
+  const charted = (id: string): FogEvent | null => { const e = events.get(id); return e?.kind === 'clear' && e.from === LEVEL.fogged ? e : null; };
+  let end = -Infinity, surface = -1, surfaceEnd = -Infinity, moon = -1, moonEnd = -Infinity;
+  plan.fileIds.forEach((id, k) => {
+    const e = charted(id);
+    if (!e) return;
     end = Math.max(end, eventEnd(e));
-    const k = plan.fileIds.indexOf(id);
-    if (k >= 0 && plan.territory.anchor[k]! >= 0 && eventEnd(e) >= cellEnd) { cellEnd = eventEnd(e); cell = plan.territory.anchor[k]!; }
+    const home = plan.territory.anchor[k]!;
+    if (home >= 0 && eventEnd(e) >= surfaceEnd) { surfaceEnd = eventEnd(e); surface = home; }
+  });
+  for (const m of moons) {
+    const e = charted(m.fileId);
+    if (!e) continue;
+    end = Math.max(end, eventEnd(e));
+    // #388 (Qodo 9ae69435): with no surface front, a moon's: its tested file's parcel, else the planet's first
+    const k = plan.fileIds.indexOf(m.testOf);
+    const home = k >= 0 && plan.territory.anchor[k]! >= 0 ? plan.territory.anchor[k]! : plan.territory.anchor.find((a) => a >= 0) ?? -1;
+    if (home >= 0 && eventEnd(e) >= moonEnd) { moonEnd = eventEnd(e); moon = home; }
   }
+  const cell = surface >= 0 ? surface : moon;
   if (cell < 0 || frame < end || frame >= end + FOG_EVENT_FRAMES.pulse) return null;
   return { cell, progress: (frame - end) / FOG_EVENT_FRAMES.pulse };
 }
 
-/** A planet's (or the star's) fog counts by level from the view, or null when there is no usable view or no entry. */
-export interface FogTally { fogged: number; haze: number; clear: number; total: number }
-const tallyOf = (c: FogTally): FogTally => ({ fogged: c.fogged, haze: c.haze, clear: c.clear, total: c.total });
+/**
+ * A planet's (or the star's) fog counts by level from the view, and (#210) its weight and its clear
+ * files' weight, so mastery is `clearWeight / weight`; null when there is no usable view or no entry.
+ */
+export interface FogTally { fogged: number; haze: number; clear: number; total: number; weight: number; clearWeight: number }
+const tallyOf = (c: FogCounts, m: BodyMastery): FogTally => ({ fogged: c.fogged, haze: c.haze, clear: c.clear, total: c.total, weight: m.weight, clearWeight: m.clearWeight });
 export function planetTally(fog: FogView | null, dirId: string): FogTally | null {
-  const p = fog?.planets.find((x) => x.dirId === dirId);
-  return p ? tallyOf(p) : null;
+  const i = fog ? fog.planets.findIndex((x) => x.dirId === dirId) : -1;
+  return i < 0 ? null : tallyOf(fog!.planets[i]!, fog!.mastery.planets[i]!);
 }
 /** The whole repo's counts: every planet plus the star (root files, unmatched tests, test data). */
 export function systemTally(fog: FogView | null): FogTally | null {
   if (!fog) return null;
-  return [...fog.planets, fog.star].reduce((a, p) => ({ fogged: a.fogged + p.fogged, haze: a.haze + p.haze, clear: a.clear + p.clear, total: a.total + p.total }),
-    { fogged: 0, haze: 0, clear: 0, total: 0 });
+  const bodies = [...fog.planets.map((p, i) => tallyOf(p, fog.mastery.planets[i]!)), tallyOf(fog.star, fog.mastery.star)];
+  return bodies.reduce((a, p) => ({ fogged: a.fogged + p.fogged, haze: a.haze + p.haze, clear: a.clear + p.clear, total: a.total + p.total,
+    weight: a.weight + p.weight, clearWeight: a.clearWeight + p.clearWeight }), { fogged: 0, haze: 0, clear: 0, total: 0, weight: 0, clearWeight: 0 });
+}
+
+/**
+ * #210: each file's weight under a fog view. A file the view doesn't list weighs 1, as the lightest file
+ * does, so it still counts against mastery while it is drawn fogged (Rule 1); with no usable view, every file does.
+ */
+export function weightBy(fog: FogView | null): (fileId: string) => number {
+  if (!fog) return () => 1;
+  const weight = new Map<string, number>(fog.mastery.files.map((f) => [f.fileId, f.weight]));
+  return (fileId) => weight.get(fileId) ?? 1;
+}
+
+/** #210: a planet's "start here" files (null: the star's), heaviest first, from the view; none without a usable view or an entry. */
+export function startFiles(fog: FogView | null, dirId: string | null): readonly StartFile[] {
+  if (!fog) return [];
+  if (dirId === null) return fog.mastery.star.start;
+  const i = fog.planets.findIndex((x) => x.dirId === dirId);
+  return i < 0 ? [] : fog.mastery.planets[i]!.start;
 }
 
 /**
@@ -187,8 +224,14 @@ export class FogLedger {
   events: FogEvent[] = [];
   /** Whether the last fog given was dropped for coming from another scan than the layout. */
   mismatch = false;
-  /** The fog a new layout dropped, until the next fog is applied: what that fog's changes are measured against (a refog that arrives with a scan still rolls in). */
+  /**
+   * The last usable fog, once none is drawn (a new layout dropped it, or no usable view came), until a usable
+   * one is applied: what that fog's changes are measured against, so a refog that arrives with a scan still
+   * rolls in after a failed or refused fetch (#128).
+   */
   private prior: FogView | null = null;
+  /** The newest answer of another scan than the layout, from outside a load (hold): drawn when its own layout loads (#120). */
+  private held: { fog: FogView; ticket: number } | null = null;
   /** What the last applied fog changed for the files drawn, fronts or not. */
   change = { cleared: 0, refogged: 0 };
 
@@ -207,19 +250,25 @@ export class FogLedger {
     this.mismatch = fog !== null && fog.head !== this.layoutHead;
     const usable = this.mismatch ? null : fog;
     const changes = fogChanges(this.fog ?? this.prior, usable, fileIds, frame);
-    this.prior = null;
+    if (usable) this.prior = null;
+    else if (this.fog) this.prior = this.fog;
     this.change = { cleared: changes.filter((e) => e.kind === 'clear').length, refogged: changes.filter((e) => e.kind === 'refog').length };
-    this.events = mergeEvents(this.events, animate ? changes : [], frame);
+    // #387 (Qodo 88f94b60): no usable view draws every file fogged, so no front still running may draw a file
+    // part way to another level; setLayout drops them the same way when it drops a fog.
+    this.events = usable ? mergeEvents(this.events, animate ? changes : [], frame) : [];
     this.fog = usable;
     return true;
   }
 
   /**
    * A new layout is drawn. A fog drawn from another scan is dropped (true: the drawn fog changed to
-   * none); `animate` false drops the fronts too.
+   * none), and so is an answer held for another scan; `animate` false drops the fronts too.
    */
   setLayout(head: string, animate: boolean): boolean {
+    // Tickets order the answers of one scan: one of the layout replaced never bars this one's own (#120).
+    if (head !== this.layoutHead) this.applied = 0;
     this.layoutHead = head;
+    if (this.held?.fog.head !== head) this.held = null;
     if (!animate) this.events = [];
     if (!this.fog || this.fog.head === head) return false;
     this.prior = this.fog;
@@ -228,6 +277,27 @@ export class FogLedger {
     this.events = [];
     this.change = { cleared: 0, refogged: 0 }; // the earlier change was of the fog just dropped: never announce it again
     return true;
+  }
+
+  /**
+   * An answer from outside a load (a chart's, the review panel's refetch) of another scan than the layout:
+   * held for that scan's layout instead of applied, so it never draws over this one nor drops the fog drawn
+   * for it (#120). True when held; the newest such answer is kept.
+   */
+  hold(fog: FogView | null, ticket: number): boolean {
+    if (fog === null || fog.head === this.layoutHead) return false;
+    if (!this.held || ticket > this.held.ticket) this.held = { fog, ticket };
+    return true;
+  }
+
+  /**
+   * The answer a load of the layout just set should apply: the one held for its scan (hold) when that is
+   * newer than the load's own, or the load's isn't of this scan; else the load's. Takes the held one.
+   */
+  answer(fog: FogView | null, ticket: number): { fog: FogView | null; ticket: number } {
+    const held = this.held;
+    this.held = null;
+    return held && held.fog.head === this.layoutHead && (held.ticket > ticket || fog?.head !== this.layoutHead) ? held : { fog, ticket };
   }
 
   /** Drops the fronts over by `frame`; true when any did. */

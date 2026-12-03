@@ -58,7 +58,8 @@ async function lastRoots(dir: string, repoId: string): Promise<LastRoots> {
  */
 export async function chooseRoots(flags: RootFlags, { commonDir, repoId, files, folders }: HeadTree, out: (text: string) => void,
   ask: Ask | undefined, { save = true }: { save?: boolean } = {}): Promise<string[]> {
-  const dir = () => stateDir(commonDir);
+  // With --out nothing is written under .git/commet, so it is read in place and never made (#154).
+  const dir = () => (save ? stateDir(commonDir) : join(commonDir, 'commet'));
   const say = (roots: readonly string[], how: string) => out(`roots: ${list(roots)} (${how})\n`);
   /** A flag's or answer's roots: saved, or with --out only said to be unsaved (#115). */
   const chosen = (roots: string[], from: string) => {

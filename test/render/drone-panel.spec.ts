@@ -30,6 +30,7 @@ import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { droneView, session } from '../fixtures/drones.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { raceSeam, raceTrail, release, sinceReady } from './reload-race.js';
 import { BLANK } from './thresholds.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
@@ -158,11 +159,12 @@ function changed(a: Shot, b: Shot): { n: number; box: [number, number, number, n
 }
 const colours = (s: Shot) => { const seen = new Set<number>(); for (let i = 0; i < s.rgba.length; i += 4) seen.add((s.rgba[i]! << 16) | (s.rgba[i + 1]! << 8) | s.rgba[i + 2]!); return seen.size; };
 
-/** The live view at W×H on the fixture's start pose, its clock held at frame 0 until `advance`. */
-async function openLive(page: Page, f: Fixture, W: number, H: number, reduced: boolean) {
+/** The live view at W×H on the fixture's start pose, its clock held at frame 0 until `advance`; `before` runs after the seams, before the page opens. */
+async function openLive(page: Page, f: Fixture, W: number, H: number, reduced: boolean, before?: () => Promise<void>) {
   await page.setViewportSize({ width: W, height: H });
   await page.emulateMedia({ reducedMotion: reduced ? 'reduce' : 'no-preference' });
   await page.addInitScript(seams, DRONE_MARK);
+  await before?.();
   let ts = 1000;
   const tick = (dt: number) => { ts += dt; return page.evaluate((t) => (window as unknown as { __step: (ts: number) => number }).__step(t), ts); };
   await page.goto(f.server.url);
@@ -268,4 +270,32 @@ test.describe('#189 the selected drone beside its open panel', () => {
     expect(hidden, 'samples where the selected drone is drawn but less than half of it is visible').toEqual([]);
     expect([...new Set(samples.map((x) => JSON.stringify(x.panel)))], 'where the panel is, sample by sample: one place').toHaveLength(1);
   });
+});
+
+// #255: live.ts reloads the same scan on every event-stream connect, while the first load's drone refresh is still out.
+// reload-race.ts sets that race up in the page: the drone lands on the scene the reload replaces, and the reload's own
+// drone refresh is held until the test lets it go. Once the HUD shows the drone, every frame draws it and a click on it
+// right after the reload's swap opens its panel, all before that refresh answers. Seed 28 at frame 0, as above.
+test('#255: once the HUD shows the drone, it stays drawn and a click on it opens its panel, through the event stream\'s same-scan reload at 1280x720', async ({ page }) => {
+  const [W, H] = [1280, 720];
+  const f = await fixture();
+  const bb = systemModel(f.layout).planets.find((p) => p.path === 'bb')!;
+  const s = oneDrone(f, bb.dirId, 28);
+  try {
+    const live = await openLive(page, f, W, H, true, async () => { await page.addInitScript(raceSeam, { mark: DRONE_MARK, hud: 'drones-hud', api: '/api/drones' }); });
+    await expect.poll(async () => (await sinceReady(page, '1 drone shown', '/api/drones'))?.swapped, { timeout: 15_000 }).toBe(true); // the reload's scene is in
+    await live.redraw(); // a frame of that scene
+    await select(page, f, s, 0, W, H);
+    await live.redraw();
+    const got = await sinceReady(page, '1 drone shown', '/api/drones');
+    console.log(`#255 race: frames since the HUD line, before the reload's drone refresh answered: ${JSON.stringify(got)}`);
+    expect(got?.answers, 'the reload\'s own drone refresh is still held: the click and the frames came in the gap').toBe(1);
+    expect(got?.afterSwap, 'frames drawn after the reload swapped its scene in').toBeGreaterThan(0);
+    expect(got?.without, 'frames drawn since the HUD showed the drone without it').toBe(0);
+  } catch (e) {
+    console.log(`#255 race as the page met it: ${await raceTrail(page)}`);
+    throw e;
+  } finally {
+    await release(page);
+  }
 });

@@ -1,0 +1,45 @@
+{
+  "ok": true,
+  "fileId": "f_dc203112eb44",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "base": "f5bacb86a57d8d70164277e76291eecf6d788301",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "src/ui/pages/home.ts",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -5,7 +5,7 @@ export interface HomeCardDraft { id: string; label: string }",
+          "lines": [
+            " const homeCardDraftStore = new Map<string, HomeCardDraft>();",
+            " export function loadHomeCardDraft(id: string): HomeCardDraft | undefined { return homeCardDraftStore.get(id); }",
+            " export function saveHomeCardDraft(item: HomeCardDraft): void { homeCardDraftStore.set(item.id, item); }",
+            "-export const homeCardDraftLimit = 10;",
+            "+export const homeCardDraftLimit = 12;",
+            " export interface HomeCardPending { id: string; label: string }",
+            " const homeCardPendingStore = new Map<string, HomeCardPending>();",
+            " export function loadHomeCardPending(id: string): HomeCardPending | undefined { return homeCardPendingStore.get(id); }"
+          ]
+        },
+        {
+          "header": "@@ -26,3 +26,8 @@ const homeCardSharedStore = new Map<string, HomeCardShared>();",
+          "lines": [
+            " export function loadHomeCardShared(id: string): HomeCardShared | undefined { return homeCardSharedStore.get(id); }",
+            " export function saveHomeCardShared(item: HomeCardShared): void { homeCardSharedStore.set(item.id, item); }",
+            " export const homeCardSharedLimit = 38;",
+            "+export interface HomeCardCached { id: string; label: string }",
+            "+const homeCardCachedStore = new Map<string, HomeCardCached>();",
+            "+export function loadHomeCardCached(id: string): HomeCardCached | undefined { return homeCardCachedStore.get(id); }",
+            "+export function saveHomeCardCached(item: HomeCardCached): void { homeCardCachedStore.set(item.id, item); }",
+            "+export const homeCardCachedLimit = 45;"
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 16
+}

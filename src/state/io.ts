@@ -1,44 +1,67 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
 
+const linkedDir = () => new CommetError('state error: .git/commet is a symlink; refusing to write through it', EXIT.state);
+const notDir = () => new CommetError('state error: .git/commet is not a directory', EXIT.state);
+
 /**
  * `<git-common-dir>/commet`, mode 0700. Shared by every worktree of the repo. Created when absent;
  * a symlink or non-directory there is refused (exit 5), so state is never written or chmodded
- * through a planted link (Qodo PR8 #5).
+ * through a planted link (Qodo PR8 #5). It is opened once without following a link, then checked and
+ * chmodded on that handle, so a link swapped in after the check is never chmodded through (#28).
  */
 export function stateDir(commonDir: string): string {
   const dir = join(commonDir, 'commet');
-  let st: ReturnType<typeof lstatSync> | undefined;
   try {
-    st = lstatSync(dir);
+    mkdirSync(dir, { mode: 0o700 });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-    } catch (e2) {
-      // A parallel first scan made it in between (Qodo PR10 #3): check what it made.
-      if ((e2 as NodeJS.ErrnoException).code !== 'EEXIST') throw e2;
-      st = lstatSync(dir);
-    }
+    // Already there, or a parallel first scan made it first (Qodo PR10 #3): what is there is checked below.
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
   }
-  if (st?.isSymbolicLink()) throw new CommetError('state error: .git/commet is a symlink; refusing to write through it', EXIT.state);
-  if (st && !st.isDirectory()) throw new CommetError('state error: .git/commet is not a directory', EXIT.state);
-  chmodSync(dir, 0o700);
+  if (constants.O_DIRECTORY === undefined) {
+    // Windows opens no directory: checked by path, as Windows has no O_NOFOLLOW to close the race anyway.
+    const st = lstatSync(dir);
+    if (st.isSymbolicLink()) throw linkedDir();
+    if (!st.isDirectory()) throw notDir();
+    chmodSync(dir, 0o700);
+    return dir;
+  }
+  let fd: number;
+  try {
+    fd = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0));
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP' || lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) throw linkedDir();
+    if (code === 'ENOTDIR') throw notDir();
+    throw e;
+  }
+  try {
+    if (!fstatSync(fd).isDirectory()) throw notDir();
+    fchmodSync(fd, 0o700);
+  } finally {
+    closeSync(fd);
+  }
   return dir;
 }
 
 /**
  * Atomic write (tmp + rename) with mode 0600 (or `mode`). Any stale entry at the temp path is
  * unlinked (a symlink itself, not its target) and the temp file is created exclusively (`wx`), so
- * a planted file or symlink is never written through.
+ * a planted file or symlink is never written through. Its mode is set on its own handle (past the
+ * umask), never by path after it is written (#28).
  */
 export function writeAtomic(file: string, data: string | Uint8Array, mode = 0o600): void {
   const tmp = `${file}.tmp-${process.pid}`;
   rmSync(tmp, { force: true });
-  writeFileSync(tmp, data, { mode, flag: 'wx' });
-  chmodSync(tmp, mode);
+  const fd = openSync(tmp, 'wx', mode);
+  try {
+    writeFileSync(fd, data);
+    fchmodSync(fd, mode);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(tmp, file);
 }
 
@@ -80,24 +103,43 @@ export const MAX_STATE_BYTES = 256 * 1024 * 1024;
 const openFlags = () => constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const symlinked = (name: string) => new CommetError(`state error: .git/commet/${name} is or sits behind a symlink; refusing to read it`, EXIT.state);
 const notFile = (name: string) => new CommetError(`state error: .git/commet/${name} is not a regular file`, EXIT.state);
-const tooBig = (name: string) => new CommetError(`state error: .git/commet/${name} is larger than ${MAX_STATE_BYTES >> 20} MiB`, EXIT.state);
+const tooBig = (name: string, max: number) => new CommetError(`state error: .git/commet/${name} is larger than ${max >= 1 << 20 ? `${max >> 20} MiB` : `${max} bytes`}`, EXIT.state);
 
 /**
- * A failed open or realpath: absent is null, a link is a state error, anything else is rethrown.
- * realpath also says ENOENT for a dangling symlink, so `present` (whether anything is at the path
- * itself) tells that apart from an absent file (Qodo #32 local r1).
+ * A file's identity as one stat says it (device, inode, size, and its content and metadata times to the
+ * nanosecond): compared again right before a write, so a file edited or replaced since it was read is told
+ * apart (Rule 10, Qodo d868dbbe). `readChecked` gives it from the handle it read through.
  */
-function openFailed(name: string, e: unknown, present: boolean): null {
-  if (e instanceof CommetError) throw e;
-  const code = (e as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT' && !present) return null;
-  if (code === 'ENOENT' || code === 'ELOOP') throw symlinked(name);
-  throw e;
-}
+export const statId = (st: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }): string =>
+  `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
 
-function checkOpened(name: string, st: { isFile(): boolean; size: number }): void {
-  if (!st.isFile()) throw notFile(name);
-  if (st.size > MAX_STATE_BYTES) throw tooBig(name);
+/**
+ * The one checked read of a file (AGENTS.md Rule 10, #358): `file` must be its own real path, it is opened
+ * without following a link (O_NOFOLLOW, and O_NONBLOCK so a planted FIFO can't hang the open), and the checks
+ * are made by fstat of that same handle, so a file swapped after any check is never the one read. Absent is
+ * null; a dangling link (realpath says ENOENT for it too, so lstat tells them apart: Qodo #32 local r1) is a link; a link, anything but a regular file, or one over `max` bytes says which,
+ * unread. Callers word their own refusal; `readStateBytes` makes each a state error.
+ */
+export async function readChecked(file: string, max: number): Promise<{ bytes: Buffer; mode: number; id: string } | null | 'link' | 'not-file' | 'too-big'> {
+  let handle: FileHandle;
+  try {
+    if ((await realpath(file)) !== file) return 'link';
+    handle = await open(file, openFlags());
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    const present = await lstat(file).then(() => true, () => false);
+    if (code === 'ENOENT' && !present) return null;
+    if (code === 'ENOENT' || code === 'ELOOP') return 'link';
+    throw e;
+  }
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (!st.isFile()) return 'not-file';
+    if (st.size > BigInt(max)) return 'too-big';
+    return { bytes: await handle.readFile(), mode: Number(st.mode) & 0o777, id: statId(st) };
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -105,21 +147,67 @@ function checkOpened(name: string, st: { isFile(): boolean; size: number }): voi
  * the server isn't blocked by a large snapshot. `dir` is canonical (stateDir and `commet open` build
  * it from a real path), so a file whose real path isn't itself sits behind a symlink, the file or a
  * folder swapped for one, and is refused; so is a dangling link, anything but a regular file, or one
- * over MAX_STATE_BYTES (exit 5). Messages name the file, never its absolute path.
+ * over `maxBytes` (MAX_STATE_BYTES unless the file has a smaller cap of its own; exit 5). Messages name the
+ * file, never its absolute path.
  */
-export async function readStateBytes(dir: string, name: string): Promise<Buffer | null> {
-  const file = join(dir, name);
-  let handle: FileHandle;
+export async function readStateBytes(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Promise<Buffer | null> {
+  return checkedBytes(name, await readChecked(join(dir, name), maxBytes), maxBytes);
+}
+
+/** A checked read as a state read: absent is null, a refusal is a state error naming the file (exit 5). */
+function checkedBytes(name: string, r: Awaited<ReturnType<typeof readChecked>>, max: number): Buffer | null {
+  if (r === 'link') throw symlinked(name);
+  if (r === 'not-file') throw notFile(name);
+  if (r === 'too-big') throw tooBig(name, max);
+  return r?.bytes ?? null;
+}
+
+/** readChecked for a synchronous caller: the same checks on the same handle, the same outcomes. */
+export function readCheckedSync(file: string, max: number): Awaited<ReturnType<typeof readChecked>> {
+  let fd: number;
   try {
-    if ((await realpath(file)) !== file) throw symlinked(name);
-    handle = await open(file, openFlags());
+    if (realpathSync.native(file) !== file) return 'link';
+    fd = openSync(file, openFlags());
   } catch (e) {
-    return openFailed(name, e, await lstat(file).then(() => true, () => false));
+    const code = (e as NodeJS.ErrnoException).code;
+    const present = lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+    if (code === 'ENOENT' && !present) return null;
+    if (code === 'ENOENT' || code === 'ELOOP') return 'link';
+    throw e;
   }
   try {
-    checkOpened(name, await handle.stat());
-    return await handle.readFile();
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile()) return 'not-file';
+    if (st.size > BigInt(max)) return 'too-big';
+    return { bytes: readFileSync(fd), mode: Number(st.mode) & 0o777, id: statId(st) };
   } finally {
-    await handle.close();
+    closeSync(fd);
   }
+}
+
+/**
+ * A file's bytes as they are now, to put back if replacing it fails (the scan's writePair): null when
+ * nothing is there, undefined when something is that isn't read: a link, a FIFO or device, or a file over
+ * MAX_STATE_BYTES (#91). Opened as the state reader opens, so it never follows a link or waits on a FIFO.
+ */
+export function readBackSync(file: string): Buffer | null | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, openFlags());
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    return st.isFile() && st.size <= MAX_STATE_BYTES ? readFileSync(fd) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** readStateBytes for a synchronous caller (the scan's key and Qodo cache reads): the same checks, the same outcomes. */
+export function readStateBytesSync(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Buffer | null {
+  return checkedBytes(name, readCheckedSync(join(dir, name), maxBytes), maxBytes);
 }

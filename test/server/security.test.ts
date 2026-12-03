@@ -6,13 +6,21 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { API, TOKEN_HEADER, type ChartResult } from '../../src/core/contract/api.js';
 import type { ChartAction } from '../../src/core/contract/fog.js';
-import { hostAllowed, newToken, parseChartAction, sameOrigin, tokenMatches } from '../../src/server/guard.js';
+import { hostAllowed, newToken, sameOrigin, tokenMatches } from '../../src/server/guard.js';
+import { parseChartAction } from '../../src/server/routes/chart.js';
+import { routeTable } from '../../src/server/routes/index.js';
 import { bundleKey, loadBundle, MAX_FILE_BYTES } from '../../src/server/files.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { writeAtomic } from '../../src/state/io.js';
 import { miniFog } from '../fixtures/contract/mini.js';
 import { liveEvents, openStream, rawHttp, req, waitFor } from '../fixtures/http.js';
 import { realTempDir } from '../fixtures/tmp.js';
+
+/**
+ * Every route the server registers (src/server/routes/index.ts, the table startServer builds), so a new
+ * feature's routes are covered by the gate tests here without a line of their own.
+ */
+const REGISTERED = [...routeTable({ stateDir: '' }, { events: async () => {} }).values()].map(({ path, method }) => ({ path, method }));
 
 /** A head the view was showing; every chart action carries one (#58). */
 const AT = 'a'.repeat(40);
@@ -189,10 +197,11 @@ describe('R14 server on a real socket', () => {
   describe('AC 3: token on every data and write route', () => {
     it('refuses a missing, wrong, or URL-borne token on every API route', async () => {
       const wrong = `${f.token.slice(0, -1)}${f.token.endsWith('A') ? 'B' : 'A'}`;
-      const routes: [string, string][] = [[API.snapshot, 'GET'], [API.layout, 'GET'], [API.fog, 'GET'], [API.drones, 'GET'], [API.events, 'GET'],
-        [API.chart, 'POST'], [API.beacon, 'POST'], [API.beacons, 'GET'], [API.cochange, 'GET'], [`${API.unseen}?home=star&at=${AT}`, 'GET'],
-        [`${API.diff}?fileId=f_000000000001&at=${AT}`, 'GET'], [`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, 'GET'], [API.crew, 'GET'],
-        [`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, 'GET'], ['/api/nope', 'GET']];
+      // Every registered route, a few with a query that passes their own parser, and a path no route has.
+      const routes: [string, string][] = [...REGISTERED.map(({ path, method }): [string, string] => [path, method]),
+        [`${API.unseen}?home=star&at=${AT}`, 'GET'], [`${API.diff}?fileId=f_000000000001&at=${AT}`, 'GET'],
+        [`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, 'GET'], [`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, 'GET'],
+        [`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, 'GET'], ['/api/nope', 'GET']];
       for (const [path, method] of routes) {
         for (const headers of [{}, { [TOKEN_HEADER]: wrong }, { [TOKEN_HEADER]: '' }, { [TOKEN_HEADER]: 'x' }]) {
           const r = await req(f.port, { method, path, headers });
@@ -228,12 +237,17 @@ describe('R14 server on a real socket', () => {
         { 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }]) {
         expect((await api(API.chart, { ...headers, 'content-type': 'application/json' }, 'POST', body)).status).toBe(403);
         expect((await api(API.beacon, headers, 'POST', '{}')).status).toBe(403);
-        expect((await api(API.snapshot, headers)).status).toBe(403);
         expect((await api(`${API.diff}?fileId=f_000000000001&at=${AT}`, headers)).status).toBe(403);
         expect((await api(`${API.unseen}?home=star&at=${AT}`, headers)).status).toBe(403);
         expect((await api(`${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, headers)).status).toBe(403);
-        expect((await api(API.crew, headers)).status).toBe(403);
         expect((await api(`${API.crewDetail}?person=p_0123456789ab&at=${AT}`, headers)).status).toBe(403);
+        expect((await api(`${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, headers)).status).toBe(403);
+        expect((await api(API.tourSeen, { ...headers, 'content-type': 'application/json' }, 'POST', '{"seen":true}')).status).toBe(403);
+        // Every registered route, a write with a JSON body.
+        for (const { path, method } of REGISTERED) {
+          const r = method === 'POST' ? await api(path, { ...headers, 'content-type': 'application/json' }, method, '{}') : await api(path, headers, method);
+          expect(r.status, `${method} ${path} ${JSON.stringify(headers)}`).toBe(403);
+        }
       }
       // Our own origin reaches the route (501 until R5 is wired).
       expect((await api(API.chart, { origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
@@ -243,14 +257,25 @@ describe('R14 server on a real socket', () => {
     it('refuses every other method on every route', async () => {
       const cases: [string, string, number][] = [
         ['POST', API.snapshot, 405], ['PUT', API.layout, 405], ['DELETE', API.fog, 405], ['POST', API.drones, 405], ['PUT', API.drones, 405], ['DELETE', API.drones, 405], ['GET', API.chart, 405], ['PUT', API.chart, 405],
-        ['GET', API.beacon, 405], ['POST', API.beacons, 405], ['POST', API.cochange, 405], ['DELETE', API.cochange, 405], ['POST', API.events, 405], ['PATCH', API.snapshot, 405], ['HEAD', API.snapshot, 405],
+        ['GET', API.beacon, 405], ['POST', API.beacons, 405], ['POST', API.cochange, 405], ['DELETE', API.cochange, 405], ['POST', API.imports, 405], ['POST', API.events, 405], ['PATCH', API.snapshot, 405], ['HEAD', API.snapshot, 405],
         ['OPTIONS', API.snapshot, 405], ['GET', '/api', 404], ['GET', '/api/state', 404], ['GET', '/api/snapshot/', 404],
         ['POST', API.diff, 405], ['PUT', API.diff, 405], ['DELETE', API.unseen, 405], ['POST', API.unseen, 405], ['GET', `${API.diff}/`, 404],
         ['POST', API.droneDetail, 405], ['DELETE', API.droneDetail, 405], ['GET', `${API.droneDetail}/`, 404], ['GET', `${API.drones}/s_0123456789abcd`, 404],
         ['POST', API.crew, 405], ['PUT', API.crew, 405], ['DELETE', API.crew, 405], ['POST', API.crewDetail, 405], ['DELETE', API.crewDetail, 405],
         ['GET', `${API.crewDetail}/`, 404], ['GET', `${API.crew}/p_0123456789ab`, 404],
+        ['POST', API.debris, 405], ['PUT', API.debris, 405], ['DELETE', API.debris, 405], ['POST', API.debrisDetail, 405], ['DELETE', API.debrisDetail, 405],
+        ['GET', `${API.debrisDetail}/`, 404], ['GET', `${API.debris}/x_0123456789ab`, 404],
+        ['POST', API.tour, 405], ['DELETE', API.tour, 405], ['GET', API.tourSeen, 405], ['PUT', API.tourSeen, 405], ['GET', `${API.tour}/`, 404],
+        ['POST', API.notices, 405], ['DELETE', API.notices, 405], ['GET', API.noticesSet, 405], ['PUT', API.noticesSet, 405], ['GET', `${API.notices}/`, 404],
       ];
       for (const [method, path, status] of cases) expect((await api(path, {}, method)).status, `${method} ${path}`).toBe(status);
+      // Every registered route takes exactly its one method.
+      for (const { path, method } of REGISTERED) {
+        for (const other of ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'].filter((m) => m !== method)) {
+          const r = await api(path, {}, other);
+          expect([r.status, r.headers['allow']], `${other} ${path}`).toEqual([405, method]);
+        }
+      }
       for (const method of ['POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS', 'TRACE']) {
         expect((await req(f.port, { method, path: '/' })).status, method).toBe(405);
       }
@@ -263,11 +288,12 @@ describe('R14 server on a real socket', () => {
       expect(ws.status).not.toBe(101);
     });
 
-    it('validates diff, unseen, drone-detail and crew-detail queries, then reports not available until wired (#75, #148, #207)', async () => {
+    it('validates diff, unseen, drone-detail, crew-detail and debris-detail queries, then reports not available until wired (#75, #148, #207, R13)', async () => {
       const ok = [`${API.diff}?fileId=f_000000000001&at=${AT}`, `${API.diff}?at=${AT}&fileId=f_000000000001`,
         `${API.unseen}?home=star&at=${AT}`, `${API.unseen}?home=d_0123456789ab&at=${AT}`,
         `${API.droneDetail}?key=s_0123456789abcd&at=${AT}`, `${API.droneDetail}?at=${AT}&key=s_0123456789abcd`,
-        `${API.crewDetail}?person=p_0123456789ab&at=${AT}`, `${API.crewDetail}?at=${AT}&person=p_0123456789ab`, API.crew];
+        `${API.crewDetail}?person=p_0123456789ab&at=${AT}`, `${API.crewDetail}?at=${AT}&person=p_0123456789ab`, API.crew,
+        `${API.debrisDetail}?id=x_0123456789ab&at=${AT}`, `${API.debrisDetail}?at=${AT}&id=x_0123456789ab`, API.debris];
       for (const path of ok) expect((await api(path)).status, path).toBe(501);
       const bad = [
         API.diff, `${API.diff}?fileId=f_000000000001`, `${API.diff}?at=${AT}`,
@@ -286,6 +312,10 @@ describe('R14 server on a real socket', () => {
         `${API.crewDetail}?person=p_0123456789ab&at=HEAD`, `${API.crewDetail}?person=p_0123456789ab&person=p_0123456789ab&at=${AT}`,
         `${API.crewDetail}?person=p_0123456789ab&at=${AT}&pad=${'x'.repeat(300)}`, `${API.crewDetail}?person=--output=x&at=${AT}`,
         `${API.crewDetail}?person=self%40example.com&at=${AT}`,
+        API.debrisDetail, `${API.debrisDetail}?id=x_0123456789ab`, `${API.debrisDetail}?at=${AT}`, `${API.debrisDetail}?id=../../etc/passwd&at=${AT}`,
+        `${API.debrisDetail}?id=x_0123456789ab&at=HEAD`, `${API.debrisDetail}?id=x_0123456789ab&id=x_0123456789ab&at=${AT}`,
+        `${API.debrisDetail}?id=x_0123456789ab&at=${AT}&pad=${'x'.repeat(300)}`, `${API.debrisDetail}?id=--output=x&at=${AT}`,
+        `${API.debrisDetail}?id=x_0123456789abc&at=${AT}`, `${API.debrisDetail}?id=refs%2Fheads%2Fmain&at=${AT}`,
       ];
       for (const path of bad) {
         const r = await api(path);
@@ -318,6 +348,52 @@ describe('R14 server on a real socket', () => {
       const r = await api(API.chart, { 'content-type': 'application/json; charset=utf-8' }, 'POST', JSON.stringify({ kind: 'chart', fileId: 'f_000000000001', at: AT }));
       expect(r.status).toBe(501);
       expect(JSON.parse(r.body)).toEqual({ ok: false, error: 'chart writes are not implemented yet (R5)' });
+    });
+  });
+
+  describe('every registered route sits behind the gates (src/server/routes/index.ts)', () => {
+    it('lists every feature\'s routes', () => {
+      const paths = REGISTERED.map((r) => r.path);
+      expect(new Set(paths).size).toBe(paths.length);
+      for (const path of [API.snapshot, API.layout, API.events, API.fog, API.chart, API.beacon, API.diff, API.tourSeen]) expect(paths).toContain(path);
+      expect(REGISTERED.every((r) => r.path.startsWith('/api/'))).toBe(true);
+    });
+
+    it('refuses a missing token, a bad Host and a cross-origin request on each, with the gate\'s own answer before the route runs', async () => {
+      const own = { origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin' };
+      for (const { path, method } of REGISTERED) {
+        const what = `${method} ${path}`;
+        // A write carries a body its own parser would read, so only a gate can answer first.
+        const body = method === 'POST' ? { headers: { 'content-type': 'application/json' }, body: '{}' } : { headers: {} };
+        const noToken = await req(f.port, { method, path, headers: { ...body.headers, ...own }, ...(body.body ? { body: body.body } : {}) });
+        expect([noToken.status, JSON.parse(noToken.body)], what).toEqual([401, { error: `missing or wrong ${TOKEN_HEADER}` }]);
+        const badHost = await req(f.port, { method, path, host: `rebind.attacker.example:${f.port}`,
+          headers: { ...body.headers, [TOKEN_HEADER]: f.token }, ...(body.body ? { body: body.body } : {}) });
+        expect([badHost.status, badHost.body], what).toEqual([421, 'host not allowed\n']);
+        for (const cross of [{ origin: 'http://evil.example' }, { 'sec-fetch-site': 'cross-site' }]) {
+          const r = await req(f.port, { method, path, headers: { ...body.headers, ...cross, [TOKEN_HEADER]: f.token }, ...(body.body ? { body: body.body } : {}) });
+          expect([r.status, JSON.parse(r.body)], `${what} ${JSON.stringify(cross)}`).toEqual([403, { error: 'cross-origin request refused' }]);
+        }
+        for (const r of [noToken, badHost]) expect(Object.keys(r.headers).filter((h) => h.startsWith('access-control-')), what).toEqual([]);
+      }
+    });
+
+    it('reaches each route once every gate passes, so the refusals above are the gates\' (not a missing route)', async () => {
+      const headers = { [TOKEN_HEADER]: f.token, origin: `http://127.0.0.1:${f.port}`, 'sec-fetch-site': 'same-origin' };
+      for (const { path, method } of REGISTERED) {
+        if (path === API.events) {
+          const stream = openStream(f.port, path, headers);
+          try {
+            expect(await stream.status, path).toBe(200);
+          } finally {
+            stream.close();
+          }
+          continue;
+        }
+        const r = await req(f.port, { method, path, headers: { ...headers, 'content-type': 'application/json' }, ...(method === 'POST' ? { body: '{}' } : {}) });
+        expect([401, 403, 405, 421], `${method} ${path}`).not.toContain(r.status);
+        expect(r.body, `${method} ${path}`).not.toContain('no such route');
+      }
     });
   });
 
@@ -580,4 +656,52 @@ describe('R14 server: missing bundle, missing snapshot, and the R5 seams', () =>
       await teardown(f);
     }
   });
+
+  it('closes, and counts, a stream whose client stopped reading once its backlog passes the cap; a reading stream keeps every event (#364)', async () => {
+    const root = realTempDir('commet-server-');
+    const token = newToken();
+    const dropped: number[] = [];
+    const server = await startServer({ stateDir: root, webRoot: join(root, 'web'), port: 0, token, onStreamDropped: (n) => dropped.push(n) });
+    const reading = openStream(server.port, API.events, { [TOKEN_HEADER]: token });
+    // A client that reads the response head, then never reads again: the kernel's socket buffers fill, then the server's.
+    const stalled = connect(server.port, '127.0.0.1');
+    let stalledEnded = false;
+    stalled.on('error', () => {});
+    stalled.on('close', () => (stalledEnded = true));
+    try {
+      expect(await reading.status).toBe(200);
+      const head = await new Promise<string>((resolve) => {
+        stalled.once('data', (d: Buffer) => (stalled.pause(), resolve(d.toString('utf8'))));
+        stalled.write(`GET ${API.events} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n${TOKEN_HEADER}: ${token}\r\n\r\n`);
+      });
+      expect(head).toMatch(/^HTTP\/1\.1 200 /);
+      const ev = { type: 'layout', head: 'e'.repeat(64) } as const;
+      const frameBytes = Buffer.byteLength(`data: ${JSON.stringify(ev)}\n\n`);
+      // Far past what loopback socket buffers hold (a few MiB each way): without a cap the server queues all of it.
+      const limit = 32 * 2 ** 20;
+      let sent = 0;
+      while (dropped.length === 0 && sent * frameBytes < limit) {
+        for (let i = 0; i < 256; i++) server.announce(ev);
+        sent += 256;
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(dropped).toEqual([1]);
+      // The reading view got every event and still gets more; a new stream (the dropped view reconnecting) opens.
+      await waitFor(() => reading.text().split('data: ').length - 1 === sent, 20_000, 'the reading stream to catch up');
+      server.announce({ type: 'rescan', ok: false, exitCode: 5 });
+      await waitFor(() => reading.text().endsWith(`data: ${JSON.stringify({ type: 'rescan', ok: false, exitCode: 5 })}\n\n`), 10_000, 'the next event');
+      // The stalled client, reading again, finds its stream closed: that is what makes the view reconnect.
+      stalled.resume();
+      await waitFor(() => stalledEnded, 20_000, 'the stalled stream to end');
+      const again = openStream(server.port, API.events, { [TOKEN_HEADER]: token });
+      expect(await again.status).toBe(200);
+      again.close();
+      expect(dropped).toEqual([1]);
+    } finally {
+      stalled.destroy();
+      reading.close();
+      await server.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

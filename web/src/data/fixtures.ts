@@ -2,7 +2,8 @@
 // parse-and-check path and error messages as the real server, so the view can be developed before
 // #32 lands. main.ts imports this behind `import.meta.env.DEV`, so it and the fixtures never reach dist/web.
 import { API } from '../../../src/core/contract/api.js';
-import { httpError, parseCrew, parseDrones, parseFog, parseLayout, ViewError, type DataClient } from './client.js';
+import { TOUR_SCHEMA } from '../../../src/core/contract/tour.js';
+import { httpError, parseCrew, parseDebris, parseDrones, parseFog, parseLayout, ViewError, type DataClient } from './client.js';
 
 const RAW = import.meta.glob<string>('../../../test/fixtures/contract/*.json', { query: '?raw', import: 'default' });
 const file = async (name: string): Promise<string> => {
@@ -36,6 +37,10 @@ export function fixtureClient(name: string): DataClient {
     // The invented crew of test/fixtures/crew, on the mini layout's head (#207).
     crew: async () => parseCrew(await file('mini.crew.json'), `fixture ${name}`),
     crewDetail: () => Promise.reject(new ViewError("A crew member's files need `commet open`: the dev fixtures have no paths.")),
+    summary: () => Promise.reject(new ViewError("A teammate's summary needs `commet open` and your own agent: the dev fixtures have no diffs.")),
+    // Invented stale work on the mini layout's head (R13): every class git finds, all three ages.
+    debris: async () => parseDebris(await file('mini.debris.json'), `fixture ${name}`),
+    debrisDetail: () => Promise.reject(new ViewError("A piece's branch and commands need `commet open`: the dev fixtures have no branches.")),
     follow: (_onEvent, onStatus) => { onStatus(`dev fixture ${name}`); return () => {}; },
     // Reviewing needs a repository: the fixtures have no paths or diffs (#75).
     unseen: () => Promise.reject(new ViewError('Reviewing needs `commet open`: the dev fixtures have no diffs.')),
@@ -47,7 +52,12 @@ export function fixtureClient(name: string): DataClient {
     // No co-change in the fixtures (#211): an empty view of the fixture's own head.
     cochange: async () => ({ schemaVersion: 'cochange.1', head: JSON.parse(await file('mini.fog.json')).head as string, needsRescan: false,
       links: [], flags: [], dismissed: 0, files: [] }),
+    // The connections panel needs a scanned repository: the fixtures have no paths (#212).
+    imports: () => Promise.reject(new ViewError('The connections panel needs `commet open`: the dev fixtures have no paths.')),
     // The directory view needs a scanned repository: the fixtures have no paths (#209).
     files: () => Promise.reject(new ViewError('The directory view needs `commet open`: the dev fixtures have no paths.')),
+    // The first-run tour (O5): not seen on every page load, as the fixtures keep no state.
+    tour: async () => ({ schemaVersion: TOUR_SCHEMA, seen: false }),
+    tourSeen: async () => ({ schemaVersion: TOUR_SCHEMA, seen: true }),
   };
 }

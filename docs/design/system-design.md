@@ -40,10 +40,9 @@ Commet turns a local git clone, plus the user's own agent session logs, into a d
                        │                                                              │
                        │  src/server (127.0.0.1, Host check, token, no CORS)          │
                        │    GET  /            static bundle (no repo data)            │
-                       │    GET  /api/snapshot, /api/chart, /api/beacons, /api/diff   │
-                       │    PUT  /api/chart   POST /api/beacons                       │
-                       │    GET  /api/stream  (fetch-streamed SSE: snapshot-changed)  │
-                       │          ▲ fs.watch(snapshot.v1.json)                        │
+                       │    GET|POST /api/*   routes: §9 and the Phase 2 contract     │
+                       │    GET  /api/events  (fetch-read SSE: what to refetch)       │
+                       │          ▲ fs.watch(.git/commet state)                       │
                        │          │                                                   │
                        │  web/ (Vite bundle): layout() → frame() → three.js           │
                        │         pixel canvas (320×180) + label canvas (native)       │
@@ -383,7 +382,7 @@ The default mode is `ortho-snapped` until the human picks. The other two are reg
 | Drones | 1 |
 | Beacons | 1 |
 | Constellations (`LineSegments`) | 1 |
-| Belt and debris | 2 |
+| Belt and debris (R13: one merged body mesh, its outline shell and the nav-light points, whatever the count) | 3 |
 | Stars | 1 |
 | Astronaut (focus only) | 1 |
 
@@ -434,6 +433,8 @@ The browser then shows the baseline prompt (§5.5).
 
 ## 9. Local server (R14)
 
+**Source of truth:** the Phase 2 contract, `docs/contracts/phase2.md` "Local HTTP surface", and its types: `API`, `TOKEN_HEADER` and `WEB_DIST` in `src/core/contract/api.ts`, plus the routes their owners add (`AGENT_API` in `contract/agent.ts`, `DRILL_API` in `contract/drill.ts`, `DAILY_API` in `contract/daily.ts`; their behaviour is in `docs/contracts/agent-bridge.md` §7). This section is the threat model and the controls; where it and the contract disagree, the contract wins. The server is `src/server/`: `server.ts`, the request gates in `guard.ts` and the static bundle in `files.ts`.
+
 **Threats:**
 1. Malicious websites in the user's browser: CSRF, DNS rebinding, cross-origin reads.
 2. Other local users or processes reaching loopback.
@@ -441,42 +442,31 @@ The browser then shows the baseline prompt (§5.5).
 4. Path traversal through static serving.
 
 **Controls:**
-- **Bind:** `127.0.0.1` literally, never `localhost`, `0.0.0.0` or `::`. Default port 4319, with fallback to an ephemeral port.
-- **Host check:** reject with 421 unless `Host ∈ {127.0.0.1:<port>, localhost:<port>}` exactly.
-- **Token:** 32 bytes from `crypto.randomBytes` per launch, delivered in the URL **fragment** (`#t=`), so it never appears in logs or Referer.
-  - The app sends it as `Authorization: Bearer` on every `/api/*` call, checked with `timingSafeEqual`.
+- **Bind:** `127.0.0.1` literally (`BIND_HOST`), never `localhost`, `0.0.0.0` or `::`, and the server refuses to serve if the listener isn't on it. The port is `--port <n>` when given, else a free one the OS picks. There's no default port and no fallback: a `--port` that's taken exits 6.
+- **Host check:** 421 unless `Host` is exactly `127.0.0.1:<port>` or `localhost:<port>` (case-insensitive).
+- **Token:** 32 bytes from `crypto.randomBytes` per launch, delivered in the URL **fragment** (`http://127.0.0.1:<port>/#t=<token>`), which browsers never send, so it never appears in logs or Referer.
+  - The view sends it in the `x-commet-token` header (`TOKEN_HEADER`) on every `/api/*` call, checked with `timingSafeEqual`. Missing, wrong, or in the query string instead: 401.
   - Static assets contain no repo data and need no token.
-  - EventSource can't send headers, so the live stream uses `fetch` plus a ReadableStream.
-- **No CORS headers at all.** A cross-origin preflight for `Authorization` therefore fails.
-- **Request checks:** if `Origin` or `Sec-Fetch-Site` is present, it must be same-origin. Writes require `Content-Type: application/json` and a body ≤ 64 KB.
-- **Response headers:** `Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on the API.
-- **Static serving:** a precomputed `Set` of files under `dist/web`, built from the Vite manifest at startup. Any other path returns 404. Paths are never joined from the URL.
-- **Endpoints:**
+  - EventSource can't send headers, so the view reads the live stream, `GET /api/events`, with `fetch` and a ReadableStream.
+- **No CORS headers at all.** A cross-origin request carrying `x-commet-token` needs a preflight, which therefore fails.
+- **Request checks:** on every `/api/*` path, an `Origin` must be the server's own (either spelling) and a `Sec-Fetch-Site` must be `same-origin` or `none`, else 403, before the token is checked. Writes are POST with `Content-Type: application/json` (else 415) and a UTF-8 body (else 400) of at most 4096 bytes (else 413; 64 for `/api/tour-seen`). Upgrades and `CONNECT` are dropped.
+- **Response headers,** on every response: `Content-Security-Policy: default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, `Cross-Origin-Resource-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin` and `X-Frame-Options: DENY`.
+- **Static serving:** an allowlist of the regular, non-dot files under `dist/web`, walked once under its real path on the first static request (`loadBundle`). Each file is re-checked when read and never read through a symlink. Any other path is 404 (400 for bad percent-encoding), and a request path is never joined onto the filesystem. Without a built bundle, static requests get 503 and the API keeps running.
+- **Endpoints:** not listed here, so they can't drift. The server's route map (`routes` in `src/server/server.ts`) is built only from the contract constants above, and each route's query, body and statuses are in the contract. Any other `/api/*` path is 404 and a wrong method 405 (non-GET static requests too).
 
-  | Endpoint | Behaviour |
-  |---|---|
-  | `GET /api/snapshot` | Returns the snapshot |
-  | `GET /api/chart`, `GET /api/beacons` | Return local state |
-  | `GET /api/diff?fileId=` | Runs `git diff <charted\|baseline\|window-start>..HEAD -- <path from snapshot>`. Argv only, never a shell. The fileId must exist in the snapshot. Output is streamed and never persisted. |
-  | `PUT /api/chart` | Schema-validated. Every fileId must exist, and the SHA must equal the current HEAD. |
-  | `POST /api/beacons` | Text ≤ 120 characters, control characters stripped, target must exist |
-  | `GET /api/stream` | Sends `snapshot-changed {head}` when `fs.watch` sees the snapshot change (debounced 250 ms) |
-
-  Every other method or path returns 404 or 405.
-
-**Builder-security check (must pass before merge):**
-1. A socket test proves the server isn't reachable on a non-loopback interface.
-2. A `Host: evil.example` request gets 421.
-3. Missing or wrong tokens get 401 on every `/api/*` route.
-4. No `Access-Control-*` header on any response.
-5. A cross-origin `Origin` on writes gets 403.
-6. Traversal attempts (`/../`, `%2e%2e`, absolute paths) get 404.
-7. The token doesn't appear in any log line or response body.
-8. Diff and file arguments can't be injected: `--output=` and `-` prefixes are rejected.
+**Builder-security checks** (in `test/server/security.test.ts` unless another file is named; CI runs them all in `npm test`):
+1. The server isn't reachable on `::1` or any non-loopback interface.
+2. A `Host: evil.example` request gets 421, even with a valid token.
+3. A missing, wrong or query-string token gets 401 on every `API` route and an unknown `/api/*` path; each route family's own file checks its routes too.
+4. No `Access-Control-*` header on any response, preflight included.
+5. A cross-origin `Origin` gets 403 on reads and writes, even with the token.
+6. Traversal (`/../`, `%2e%2e`, backslashes, NUL, `//`) gets 400 or 404 and never a file outside the bundle; symlinks are never followed (also `test/server/files.test.ts`).
+7. The token is in no response body or error report (`onError`), and `commet open` prints it only in the URL (`test/server/open.test.ts`).
+8. Diff arguments can't be injected: revisions must be full hex ids, and paths come from the snapshot after `--` under `--literal-pathspecs`, so `--output=…` is only ever a path (`test/diff.test.ts`).
 9. The CSP header is present.
-10. The state files are 0600.
+10. The state files are 0600: the server only reads state (`test/server/open.test.ts`), and their writers check the mode (`test/chart.test.ts`, `test/server/beacons.test.ts`).
 
-These live as `test/server/security.test.ts`, and the PR description lists the results as text.
+The rest of the server's tests are in `test/server/`: `open`, `open-bind` (`commet open` itself: `--port`, a fresh token per launch, startup failures), `files` (bundle and state reads), `watch`, `live-head`, `rescan` and `refs-slow` (live updates and rescans without hooks), and one file per route family: `agent`, `beacons`, `chain`, `cochange`, `crew`, `debris`, `diff`, `drill`, `drones`, `imports`, `quiz`, `summary`, `tour`.
 
 ## 10. Testing strategy and factory gates
 
@@ -513,7 +503,7 @@ These live as `test/server/security.test.ts`, and the PR description lists the r
 - **Qodo per PR:**
   1. The feature agent runs `qodo review --base <session-head> --json` locally and fixes every `action_required` finding. Agents never populate the `decisions` field; the gate rejects any non-empty `decisions` field.
   2. The PR is opened, with `ignore_bot_pr=false` set.
-  3. Triage uses `qodo read pr-review-session findings --pr-url … --json`. The result is accepted only if `status == completed`, `commit_sha == head` and `meta.coverage.complete`. A missing review means escalate.
+  3. Triage uses `qodo read pr-review-session findings --pr-url … --extended --json`. The result is accepted only if a `review_runs[]` entry has `commit_sha == head`, `status == completed` and `review_effort` other than `skip`, the output isn't truncated, and Qodo's PR comment marker names the head (the runner's `qodoState` in `factory/review.ts`; AGENTS.md "Working with Qodo"). A PR read has no `meta.coverage`: `meta.coverage.complete` is a field of a local `qodo review --json` export, which the findings sweep requires (`parseLocalExport` in `factory/ledger.ts`). Commet's own Qodo counts (#17, `src/scan/qodo.ts`, `src/core/qodo.ts`) read `review_session` from the same command without `--extended`, and count a PR as reviewed only when its `status` is `completed`, `review_complete` is true and `commit_sha` is the head. A missing or skipped review means escalate.
   4. Each finding is fixed, or waived by the human with the waiver recorded in JOURNAL.
 
 ## 11. Performance budgets

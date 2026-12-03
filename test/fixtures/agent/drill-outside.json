@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "agent-recording.1",
+  "kind": "drill",
+  "promptVersion": "drill.1",
+  "inputSha256": "78770fb81a8ea331adacf338c76182b0f64dd46c39798f9487fd945fc51fdb9a",
+  "exitCode": 0,
+  "stderr": "",
+  "result": {
+    "type": "result",
+    "subtype": "success",
+    "is_error": false,
+    "num_turns": 2,
+    "result": "",
+    "structured_output": {
+      "symptom": "Zooming in with the scroll wheel jumps straight to the farthest view and stays there.",
+      "error": "camera: zoom stuck at 8 after wheel input (expected 0.5..8)",
+      "patch": {
+        "startLine": 8,
+        "endLine": 8,
+        "lines": [
+          "  return Math.max(MAX_ZOOM, Math.min(MIN_ZOOM, z));"
+        ]
+      },
+      "bug": {
+        "startLine": 14,
+        "endLine": 14
+      },
+      "explanation": "Swapping Math.min and Math.max makes the clamp return MAX_ZOOM for every input, so the zoom never leaves the farthest level.",
+      "hints": [
+        "Look in the code that moves the orbit camera.",
+        "The file with the zoom and angle helpers.",
+        "The line that keeps a zoom level inside its range."
+      ]
+    },
+    "total_cost_usd": 0.0005,
+    "modelUsage": {
+      "claude-haiku-4-5-20251001": {
+        "inputTokens": 1500,
+        "outputTokens": 400,
+        "costUSD": 0.0005
+      }
+    },
+    "terminal_reason": "completed"
+  }
+}

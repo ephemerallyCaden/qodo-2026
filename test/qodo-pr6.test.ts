@@ -314,6 +314,20 @@ describe('Qodo PR8 #3: Windows-shaped cwds and edit paths', () => {
     expect(ingest.events.map((e) => e.path)).toEqual(['lib/y.ts']);
   });
 
+  it('#28: an outside session (cwd above the repo) whose edit names the repo in another case is searched and matched to it', async () => {
+    const root = 'C:/Users/Dev/repo';
+    const found = await discoverClaude(miniClaude({ [SID]: winSession('C:\\Users\\Dev', 'c:\\users\\dev\\REPO\\src\\reviewed.ts') }), `${root}/.git`, [root]);
+    // Without self-commit times, discovery searches every outside session itself.
+    expect(found.transcripts.map((t) => t.foreign)).toEqual([true]);
+    expect((await parseClaude(found, new Set([PATH]), (l) => l)).events.map((e) => e.path)).toEqual([PATH]);
+  });
+
+  it('#28: POSIX paths stay case-sensitive: an outside session editing /home/dev/REPO is not this repo\'s', async () => {
+    const root = '/home/dev/repo';
+    const found = await discoverClaude(miniClaude({ [SID]: winSession('/home/dev', '/home/dev/REPO/src/reviewed.ts') }), `${root}/.git`, [root]);
+    expect([found.transcripts.length, found.outside.length, found.stats.unattributed]).toEqual([0, 0, 0]);
+  });
+
   it('a Windows path outside the repo stays outside', async () => {
     const { ingest } = await parsed('C:/Users/Dev/repo', 'C:\\Users\\Dev\\repo', 'C:\\Users\\Dev\\repo-other\\src\\reviewed.ts');
     expect([ingest.events.length, ingest.dropped]).toEqual([0, 0]);

@@ -1,26 +1,31 @@
 // One tick of the agent runner (docs/features/agent-runner.md R1–R13): pick the oldest
 // owner-labelled ticket, refuse it or claim it, run the headless agent in a fresh worktree,
 // publish its branch as a PR, then loop on CI and Qodo with at most two fix rounds.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import {
   agentEnv, agentRecord, claudeArgs, fixPrompt, fixResult, implementPrompt, implementResult, isPrTitle, readClaude,
   systemPrompt, unmetCriteria, type AgentCall, type Disposition, type FixInput, type ImplementResult,
 } from './agent.js';
-import { LABELS, localDenies, machinePaths, ticksFile, type Config } from './config.js';
+import { LABELS, localDenies, machinePaths, sameLogin, ticksFile, type CheckTimeouts, type Config } from './config.js';
 import type { Exec, ExecResult } from './exec.js';
+import { answerIn, disputeBody, disputesLine, postedId, reviewComments, threadOf, type Dispute, type ReviewComment } from './dispute.js';
 import { guarded, GuardError } from './guard.js';
-import { redact, RunLog, stamp, type Clock } from './log.js';
+import { judgeArgs, readJudge, type JudgeCall, type JudgeResult } from './judge.js';
+import { every, HEARTBEAT_MS, latestRunDir, ORPHAN_MARK, processAlive, readHeartbeat, runLiveness, writeHeartbeat } from './heartbeat.js';
+import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, stamp, type Clock } from './log.js';
 import { credentialCheck, credentialHoursLeft, credentialsExpired, isExecutable, type Check } from './preflight.js';
 import { dispositionsComment, prBody, summaryComment, type CheckResult } from './report.js';
 import {
-  ciState, isBlocking, isHigh, parseQodo, unknownLevels, qodoMarker, qodoState, shortSha,
+  ciState, isBlocking, isHigh, parseQodo, unknownLevels, qodoMarker, qodoMergeRisk, qodoState, shortSha,
   type CheckRun, type CiState, type Finding, type QodoState, type ReviewRun,
 } from './review.js';
 import { claudeSettings, SANDBOX_EXEC, sandboxSelfTest, seatbelt, seatbeltProfile, worktreeGit, type SandboxPaths } from './sandbox.js';
-import { Shell } from './shell.js';
-import { acceptanceCriteria, branchStem, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
+import { bindCommand, bindFailure, notesLine, repoRef, resolveArgs, saveArgs, saveCommand, savedNotesId, type NotesResult } from './notes.js';
+import { Shell, type ShOptions } from './shell.js';
+import { acceptanceCriteria, branchStem, decisionsSection, ticketHash, ticketMarkdown, type Ticket } from './ticket.js';
+import { runWisdom, wisdomComment, wisdomLine, type WisdomRead, type WisdomResult } from './wisdom.js';
 
 export interface Deps {
   exec: Exec;
@@ -28,10 +33,17 @@ export interface Deps {
   /** Base environment for every child process. */
   env: NodeJS.ProcessEnv;
   print: (line: string) => void;
+  /** This process, as a claimed run's heartbeat names it (default `process.pid`). */
+  pid?: number;
+  /** Whether a process exists (default `kill(pid, 0)`). */
+  alive?: (pid: number) => boolean;
+  /** Calls `fn` every `ms` until cancelled: the heartbeat between commands (default an unref'd interval). */
+  every?: (fn: () => void, ms: number) => () => void;
 }
 
 export type Outcome =
-  | { state: 'idle' }
+  /** `wip`: a ticket was ready, but open PRs into the base had reached `wipLimit`. */
+  | { state: 'idle'; reason?: 'wip' }
   | { state: 'error'; reason: string }
   | { state: 'preflight-failed'; issue: number; reasons: string[] }
   | { state: 'refused'; issue: number; reason: string }
@@ -44,11 +56,14 @@ export type Outcome =
 /** Ends a claimed run with `agent-needs-help` and this reason (R7). */
 class Stop extends Error {}
 
-const CHECKS: [string, string[]][] = [
-  ['npm run build', ['run', 'build']], ['npm run typecheck', ['run', 'typecheck']],
-  ['npm run lint', ['run', 'lint']], ['npm test', ['test']],
+const CHECKS: [string, string[], keyof CheckTimeouts][] = [
+  ['npm run build', ['run', 'build'], 'build'], ['npm run typecheck', ['run', 'typecheck'], 'typecheck'],
+  ['npm run lint', ['run', 'lint'], 'lint'], ['npm test', ['test'], 'test'],
 ];
 const PROTECTED = [/^\.github\//, /^\.claude\//, /^CONSTITUTION\.md$/];
+/** The machine's full-suite lock (AGENTS.md Testing), which a timed-out `npm test` waits for on its one retry. */
+export const FULLSUITE_LOCK = '/tmp/commet-fullsuite.lock';
+const LOCKF = '/usr/bin/lockf';
 const QODO_BOT = 'qodo-code-review[bot]';
 
 const tail = (s: string, lines = 120) => s.split('\n').slice(-lines).join('\n').trim();
@@ -60,6 +75,28 @@ const firstLine = (s: string) => s.trim().split('\n')[0] ?? '';
 function settleRejected(rejected: Finding[]): void {
   const n = rejected.filter(isHigh).length;
   if (n) throw new Stop(`${n} action_required finding(s) the agent rejected need the human's decision`);
+}
+
+/**
+ * The Wisdom judge, like the findings judge (factory/repeats.ts): tool-less, unpersisted, from
+ * HOME, the prompt on stdin, no gh token.
+ */
+export async function wisdomJudge(cfg: Config, call: JudgeCall, sh: (cmd: string, args: string[], opts: ShOptions) => Promise<ExecResult>,
+  env: NodeJS.ProcessEnv): Promise<JudgeResult> {
+  return readJudge(await sh(cfg.claude, judgeArgs(call, cfg.wisdom.budgetUsd), {
+    cwd: cfg.home, timeoutMs: cfg.timeouts.judge, env: { ...env, GH_TOKEN: '', GITHUB_TOKEN: '' }, input: call.prompt,
+  }));
+}
+
+/**
+ * git `-z` output as its tokens, in order and untouched: every token ends in NUL, so anything after
+ * the last NUL, or an empty token, means the output was cut off or isn't what was asked for: null.
+ */
+export function nulList(out: string): string[] | null {
+  if (out === '') return [];
+  const tokens = out.split('\0');
+  if (tokens.pop() !== '' || tokens.some((t) => t === '')) return null;
+  return tokens;
 }
 
 /** Every gh and git command a tick runs passes the runtime guardrails (R8). */
@@ -127,9 +164,24 @@ class Tick {
   private lastReview: Review | null = null;
   private dispositions: (Disposition & { round: number })[] = [];
   private files = 0;
+  /** The pre-build Codebase Wisdom check's result, once it ran. */
+  private wisdom: WisdomResult | null = null;
+  /** The ticket's decisions as Qodo review notes, once tried. */
+  private notes: NotesResult | null = null;
+  /** Findings the agent rejected, disputed with @qodo in their review threads. */
+  private disputes: Dispute[] = [];
+  /** Qodo's Merge Risk tier on the last completed review (null: not shown), with that review's head. */
+  private risk: { head: string; tier: string | null } | null = null;
+  /** Whether `npm test`'s one retry under the full-suite lock was used. */
+  private testRetried = false;
+  /** Stops the heartbeat's timer; set while a claimed run is live. */
+  private stopBeat: (() => void) | null = null;
 
   constructor(private cfg: Config, private deps: Deps) {
     this.log = new RunLog(cfg.dryRun ? null : ticksFile(cfg), deps.clock, deps.print, machinePaths(cfg));
+    // Every tick, however it was started, closes the whole state dir to other users, so records from
+    // before modes were set (Qodo PR #417 1e899929) are unreachable too.
+    if (!cfg.dryRun) chmodSync(cfg.stateDir, PRIVATE_DIR.mode);
     this.shell = new Shell(cfg, deps.exec, deps.clock, () => this.log, deps.env);
     this.env = this.shell.env;
     this.sandbox = { home: cfg.home, stateDir: cfg.stateDir, env: deps.env, denyReads: localDenies(cfg) };
@@ -148,6 +200,11 @@ class Tick {
       this.log.event('idle', { label: LABELS.ready });
       return { state: 'idle' };
     }
+    try {
+      if (await this.wipReached(n)) return { state: 'idle', reason: 'wip' };
+    } catch (e) {
+      return this.error(e);
+    }
     this.runId = `${stamp(this.deps.clock.now())}-issue${n}`;
     this.runDir = join(cfg.stateDir, 'runs', this.runId);
     try {
@@ -158,41 +215,80 @@ class Tick {
   }
 
   /**
-   * The oldest open `ready-for-agent` issue (R1), or the `--issue` preview. The same single list
-   * call finds `agent-working` orphans, which are swept first.
+   * The oldest open `ready-for-agent` issue (R1), or the `--issue` preview. `agent-working` orphans
+   * are swept first. Two lists, so claimed tickets can't fill the ready one's page (Qodo PR #93
+   * 108543c9): a ticket carrying both labels is a claimed one.
    */
   private async pick(): Promise<number | null> {
     if (this.cfg.previewIssue !== null) {
       this.log.event('picked', { issue: this.cfg.previewIssue, preview: true });
       return this.cfg.previewIssue;
     }
-    const list = this.json<{ number: number; createdAt: string; labels?: { name: string }[] }[]>(await this.ghOk(['issue', 'list',
-      '--repo', this.cfg.slug, '--state', 'open', '--search', `sort:created-asc label:${LABELS.ready},${LABELS.working}`,
-      '--limit', '100', '--json', 'number,createdAt,labels'], 'list labelled issues'), 'labelled issues');
-    const has = (i: (typeof list)[number], label: string) => !!i.labels?.some((l) => l.name === label);
-    for (const orphan of list.filter((i) => has(i, LABELS.working))) await this.sweep(orphan.number);
-    const ready = list.filter((i) => has(i, LABELS.ready) && !has(i, LABELS.working));
+    type Listed = { number: number; createdAt: string };
+    const list = async (search: string, what: string) => this.json<Listed[]>(await this.ghOk(['issue', 'list', '--repo', this.cfg.slug, '--state', 'open',
+      '--search', search, '--limit', '100', '--json', 'number,createdAt'], `list ${what}`), what);
+    let live = false;
+    const claimed = await list(`sort:created-asc label:${LABELS.working}`, 'claimed issues');
+    for (const c of claimed) live = (await this.sweep(c.number)) || live;
+    // One run at a time (R1): a live run outside the lock (its lockf gone) still owns the machine.
+    if (live) return null;
+    // A full page may hide a live run past it (Qodo PR #417 2b157fbd): claim nothing until the sweeps empty it.
+    if (claimed.length >= 100) {
+      this.log.event('idle', { reason: 'claimed tickets fill a page', claimed: claimed.length });
+      return null;
+    }
+    const ready = await list(`sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`, 'ready issues');
     if (!ready.length) return null;
     ready.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.number - b.number));
     this.log.event('picked', { issue: ready[0]!.number, labelled: ready.map((i) => i.number) });
     return ready[0]!.number;
   }
 
+  /** The WIP limit: with `wipLimit` open PRs into the base, nothing new is claimed (`idle: wip`). */
+  private async wipReached(next: number): Promise<boolean> {
+    const { cfg } = this;
+    if (cfg.wipLimit <= 0) return false;
+    // Up to the limit itself, so any limit is counted exactly (Qodo PR #395 fcd9466a).
+    const open = this.json<unknown[]>(await this.ghOk(['pr', 'list', '--repo', cfg.slug, '--base', cfg.base, '--state', 'open',
+      '--json', 'number', '--limit', String(cfg.wipLimit)], `list open PRs into ${cfg.base}`), 'open PRs').length;
+    if (open < cfg.wipLimit) return false;
+    this.log.event('idle', { reason: 'wip', openPrs: open, wipLimit: cfg.wipLimit, next });
+    return true;
+  }
+
   /**
-   * A tick runs under the lock, so no live run owns an `agent-working` ticket: its run died
-   * (killed, rebooted, past the time cap). Hand it to the human rather than leave it claimed.
+   * A tick runs under the lock, so an `agent-working` ticket's run has normally died (killed,
+   * rebooted, past the time cap). Its heartbeat says: a gone PID, an ended run or a stale beat is an
+   * orphaned run, handed to the human with one comment and never re-claimed; a live one (a run
+   * whose lockf died under it) is left alone. True when the run is live.
    */
-  private async sweep(n: number): Promise<void> {
-    const action = `#${n} has ${LABELS.working} but no live run: relabel ${LABELS.help} and comment`;
-    if (this.cfg.dryRun) {
-      this.log.event('would', { action });
-      return;
+  private async sweep(n: number): Promise<boolean> {
+    const { cfg } = this;
+    const now = this.deps.clock.now();
+    const dir = latestRunDir(cfg.stateDir, n);
+    const state = runLiveness(dir ? readHeartbeat(dir) : null, now, cfg.heartbeatStaleMs, this.deps.alive ?? processAlive);
+    const run = dir ? basename(dir) : null;
+    if (state.live) {
+      this.log.event('orphan-check', { issue: n, live: true, pid: state.pid, run });
+      return true;
     }
-    this.log.event('orphan', { issue: n });
-    await this.post('issue', String(n), `The agent runner stopped mid-run on this ticket (killed, rebooted or past its time cap) ` +
-      `and could not report why. Its log is in \`.git/factory/runs/\` (the latest \`*-issue${n}\`). Re-apply \`${LABELS.ready}\` to retry.`,
-    join(this.cfg.stateDir, 'sweep', `${stamp(this.deps.clock.now())}-issue${n}`));
+    const action = `#${n} is an orphaned run (${state.why}): relabel ${LABELS.help} and comment once`;
+    if (cfg.dryRun) {
+      this.log.event('would', { action });
+      return false;
+    }
+    this.log.event('orphan', { issue: n, reason: 'orphaned run', why: state.why, run });
+    const sweepDir = join(cfg.stateDir, 'sweep');
+    const told = dir ? join(dir, ORPHAN_MARK) : join(sweepDir, `issue${n}-${ORPHAN_MARK}`);
+    if (!existsSync(told)) {
+      await this.post('issue', String(n), `**Orphaned run.** The agent runner stopped mid-run on this ticket (${state.why}) and could not report why. ` +
+        `Its log is in \`.git/factory/runs/\` (the latest \`*-issue${n}\`). The runner never re-claims it by itself: re-apply \`${LABELS.ready}\` to retry.`,
+      join(sweepDir, `${stamp(now)}-issue${n}`));
+      mkdirSync(dirname(told), PRIVATE_DIR);
+      writeFileSync(told, `${iso(now)}\n`, PRIVATE_FILE);
+    }
     await this.relabel(LABELS.working, LABELS.help, n);
+    return false;
   }
 
   /** Trust and acceptance checks, pre-flight, claim, then the work (R2, R3, R12, R13). */
@@ -208,7 +304,7 @@ class Tick {
     // The list is a moment old: the owner may have closed or unlabelled the ticket since (a preview may be of anything).
     const gone = cfg.previewIssue === null ? revoked(raw) : null;
     if (gone) return this.skip(n, gone);
-    if (ticket.author !== cfg.owner) return this.refuse(`it was opened by @${ticket.author || 'unknown'}, not the repo owner @${cfg.owner}`);
+    if (!sameLogin(ticket.author, cfg.owner)) return this.refuse(`it was opened by @${ticket.author || 'unknown'}, not the repo owner @${cfg.owner}`);
     const untrusted = this.untrustedLabel(labeler);
     if (untrusted) return this.refuse(untrusted);
     if (criteria === null) return this.refuse('it has no `## Acceptance criteria` section');
@@ -225,6 +321,7 @@ class Tick {
       return this.preview(n, 'would claim', [
         'sandbox self-test (sandbox-exec, then one headless call); a failure hands the ticket back with agent-needs-help',
         `claim #${n}: ${LABELS.ready} → ${LABELS.working}, comment`,
+        `Codebase Wisdom: up to ${cfg.wisdom.maxReads} qodo reads at origin/${cfg.base} and one tool-less judge call; wrong assumptions or missing criteria stop with ${LABELS.help}`,
         `worktree .sandboxes/agent-${n} on ${stem} from origin/${cfg.base}, npm ci --ignore-scripts, npm rebuild (sandboxed)`,
         `run ${basename(cfg.claude)} -p (dontAsk, sandboxed, ${cfg.maxTurns} turns, $${cfg.maxBudgetUsd}) on the ticket snapshot`,
         `verify (sandboxed), push ${stem}, open a PR against ${cfg.base}, wait for CI + Qodo (≤ ${cfg.maxFixRounds} fix rounds)`,
@@ -245,6 +342,7 @@ class Tick {
     if (!sandbox.ok) return this.handBack(`sandbox self-test failed: ${sandbox.failures.join('; ')}`);
 
     this.startRunLog();
+    this.startHeartbeat();
     try {
       await this.claim();
       await this.work();
@@ -252,8 +350,33 @@ class Tick {
     } catch (e) {
       const reason = e instanceof Stop ? e.message
         : e instanceof GuardError ? `guardrail: ${e.message}` : `runner error: ${e instanceof Error ? e.message : String(e)}`;
-      return this.needsHelp(reason);
+      return await this.needsHelp(reason);
+    } finally {
+      this.endHeartbeat();
     }
+  }
+
+  // ----- the heartbeat (a later tick's orphan check) -----
+
+  private startHeartbeat(): void {
+    this.beat();
+    this.stopBeat = (this.deps.every ?? every)(() => this.beat(), HEARTBEAT_MS);
+  }
+
+  /** Before and after every command and poll, and every minute between. Never fails the run. */
+  private beat(ended = false): void {
+    try {
+      mkdirSync(this.runDir, PRIVATE_DIR);
+      writeHeartbeat(this.runDir, this.deps.pid ?? process.pid, this.deps.clock.now(), ended);
+    } catch {
+      // A heartbeat that can't be written reads as stale, and the next tick says so.
+    }
+  }
+
+  private endHeartbeat(): void {
+    this.stopBeat?.();
+    this.stopBeat = null;
+    this.beat(true);
   }
 
   // ----- decisions before the claim -----
@@ -273,7 +396,7 @@ class Tick {
 
   /** Why `ready-for-agent`, last applied by `labeler`, gives no claim: anyone but the owner (R12). */
   private untrustedLabel(labeler: string | null): string | null {
-    return labeler === this.cfg.owner ? null
+    return sameLogin(labeler, this.cfg.owner) ? null
       : `\`${LABELS.ready}\` was applied by ${labeler ? `@${labeler}` : 'nobody visible'}, not the repo owner @${this.cfg.owner}`;
   }
 
@@ -357,7 +480,7 @@ class Tick {
       { name: 'local config', ok: cfg.localConfig, detail: cfg.localConfig ? 'loaded' : 'none; write one ({} for the generic denies only)' },
       credentialCheck(cfg.credentials, hours),
       { name: 'claude', ok: claude, detail: cfg.claude },
-      { name: 'gh', ok: login === cfg.owner, detail: login ? `logged in as @${login}` : 'not logged in' },
+      { name: 'gh', ok: sameLogin(login, cfg.owner), detail: login ? `logged in as @${login}` : 'not logged in' },
       { name: 'qodo', ok: qodo.code === 0, detail: qodo.code === 0 ? 'logged in' : qodo.timedOut ? 'timed out' : `exit ${qodo.code}` },
       { name: 'npm', ok: npm.code === 0, detail: npm.code === 0 ? npm.stdout.trim() : 'not found' },
     ];
@@ -381,19 +504,21 @@ class Tick {
     const { cfg } = this;
     const t = this.ticket!;
     const ghDir = join(this.runDir, 'gh-empty');
-    mkdirSync(ghDir, { recursive: true });
+    mkdirSync(ghDir, PRIVATE_DIR);
     this.agentEnv = agentEnv(this.env, ghDir);
     await this.git(cfg.repoDir, ['fetch', 'origin', cfg.base]);
     this.baseSha = (await this.git(cfg.repoDir, ['rev-parse', `origin/${cfg.base}^{commit}`])).trim();
     if (!/^[0-9a-f]{40}$/.test(this.baseSha)) throw new Stop(`could not read the fetched origin/${cfg.base}`);
+    await this.wisdomGate();
     await this.chooseBranch(t);
     await this.git(cfg.repoDir, ['worktree', 'add', '--no-track', '-b', this.branch, this.worktree, this.baseSha]);
     this.gitDir = (await this.git(this.worktree, ['rev-parse', '--absolute-git-dir'])).trim();
     this.log.event('worktree', { branch: this.branch, path: this.worktree });
     // S5: with the network open no repo code runs (no lifecycle scripts); the install scripts then run offline.
     for (const [what, args, mode] of [['npm ci', ['ci', '--ignore-scripts'], 'install'], ['npm rebuild', ['rebuild'], 'check']] as const) {
-      const res = await this.npm([...args], cfg.timeouts.npmCi, mode);
-      if (res.code !== 0) throw new Stop(`${what} failed in the worktree${res.timedOut ? ' (timed out)' : ''}: ${firstLine(tail(res.stderr, 5))}`);
+      const res = await this.npm([...args], cfg.checkTimeouts.npmCi, mode);
+      if (res.timedOut) throw new Stop(`check timed out: ${what}`);
+      if (res.code !== 0) throw new Stop(`${what} failed in the worktree: ${firstLine(tail(res.stderr, 5))}`);
     }
 
     const call = await this.agent(implementPrompt(t, this.criteria), cfg.maxTurns, cfg.maxBudgetUsd, cfg.timeouts.agent);
@@ -402,8 +527,39 @@ class Tick {
     const unmet = unmetCriteria(impl.criteria);
     if (unmet.length) throw new Stop(`acceptance criteria not met: ${unmet.join(', ')}`);
     await this.verifyAndPush();
+    await this.saveNotes();
     await this.openPr(impl);
+    await this.bindNotes();
     await this.reviewLoop();
+  }
+
+  /**
+   * The ticket's claims and criteria against the code it names, before any worktree or agent: wrong
+   * assumptions or missing criteria go on the issue and stop the run; a tool error or a timeout
+   * is "unavailable" and the run goes on, never "passed".
+   */
+  private async wisdomGate(): Promise<void> {
+    const t = this.ticket!;
+    const { result, reads, costUsd } = await this.wisdomCheck();
+    this.wisdom = result;
+    this.writeRunFile('wisdom.json', JSON.stringify({ result, reads: reads.map(({ id, label }) => ({ id, label })) }, null, 2), false);
+    this.log.event('wisdom', {
+      state: result?.state ?? 'off', reads: result?.reads ?? 0, line: wisdomLine(result), judgeCostUsd: costUsd,
+      ...(result?.state === 'failed' ? { wrong: result.wrong.length, missing: result.missing.length } : {}),
+    });
+    if (result?.state !== 'failed') return;
+    await this.post('issue', String(t.number), wisdomComment(result, reads));
+    throw new Stop(`Codebase Wisdom: ${result.wrong.length} wrong assumption(s) and ${result.missing.length} missing criteria, listed on the issue for the human to revise the ticket`);
+  }
+
+  private async wisdomCheck(): Promise<{ result: WisdomResult | null; reads: WisdomRead[]; costUsd: number }> {
+    const { cfg, deps } = this;
+    const out = await runWisdom({
+      ticket: this.ticket!, criteria: this.criteria, slug: cfg.slug, sha: this.baseSha, maxReads: cfg.wisdom.maxReads, budgetMs: cfg.wisdom.budgetMs,
+      now: () => deps.clock.now(), qodo: (args) => this.qodo(args), judge: (call) => wisdomJudge(cfg, call, (cmd, args, opts) => this.sh(cmd, args, opts), this.env),
+    });
+    if (out.prompt) this.writeRunFile('wisdom-input.md', out.prompt, false);
+    return out;
   }
 
   /** `agent/<N>-<slug>`, or `-2`, `-3`… if an earlier run left that name locally, on origin or on disk. */
@@ -473,24 +629,46 @@ class Tick {
     if (this.head && (await this.gitTry(this.worktree, ['merge-base', '--is-ancestor', this.head, 'HEAD'])).code !== 0) {
       throw new Stop(`the agent rewrote pushed history (${shortSha(this.head)} is no longer an ancestor of HEAD)`);
     }
-    const changed = (await this.git(this.worktree, ['diff', '--name-only', `${this.baseSha}...HEAD`])).split('\n').filter(Boolean);
+    // NUL-framed (AGENTS.md Rule 7, #420): one a line, git C-quotes a path with é, a tab or a quote
+    // (`".github/workflows/\303\251.yml"`), which no PROTECTED pattern matches. No rename detection,
+    // so a rename out of .github lists its old path too.
+    const changed = nulList(await this.git(this.worktree, ['diff', '--name-only', '-z', '--no-renames', `${this.baseSha}...HEAD`]));
+    if (!changed) throw new Stop('git diff --name-only was cut off, so the changed paths are unknown');
     const touched = changed.filter((f) => PROTECTED.some((re) => re.test(f)));
     if (touched.length) throw new Stop(`the agent changed protected paths: ${touched.join(', ')}`);
     // Never into a nested repo the agent planted: git would run under that repo's config.
-    const dirty = (await this.git(this.worktree, ['status', '--porcelain', '--ignore-submodules=all'])).trim();
-    if (dirty) return [{ check: 'git status', output: `Uncommitted changes:\n${dirty}` }];
+    const dirty = nulList(await this.git(this.worktree, ['status', '--porcelain', '-z', '--ignore-submodules=all']));
+    if (dirty === null || dirty.length) return [{ check: 'git status', output: `Uncommitted changes:\n${(dirty ?? ['(unreadable)']).join('\n')}` }];
     const sha = await this.revHead();
     this.checks = [];
-    for (const [name, args] of CHECKS) {
-      const res = await this.npm(args, cfg.timeouts.check);
+    for (const [name, args, key] of CHECKS) {
+      let res = await this.npm(args, cfg.checkTimeouts[key]);
+      if (res.timedOut && key === 'test') res = await this.testUnderLoad(args, cfg.checkTimeouts.test);
       this.checks.push({ check: name, ok: res.code === 0 });
-      if (res.code !== 0) return [{ check: name, output: res.timedOut ? `timed out after ${cfg.timeouts.check / 60_000} min` : tail(res.stdout + '\n' + res.stderr) }];
+      // A hung check is the machine's or the sandbox's problem more often than the code's (#201): no fix round buys it back.
+      if (res.timedOut) throw new Stop(`check timed out: ${name}`);
+      if (res.code !== 0) return [{ check: name, output: tail(res.stdout + '\n' + res.stderr) }];
     }
     // The checks may move this run's own branch (factory/sandbox.ts), so only the commit they checked is pushed.
     const after = await this.revHead();
     if (after !== sha) throw new Stop(`HEAD moved while the runner's checks ran (${shortSha(sha)} → ${shortSha(after)}), so nothing is pushed`);
     this.log.event('verified', { head: sha, commits: ahead, checks: this.checks });
     return sha;
+  }
+
+  /**
+   * `npm test` ran out of time, as it did under load on #261 (900 s, then a fix round with nothing
+   * to fix). Once a run it goes again, queued behind any other full suite on the machine (lockf on
+   * `FULLSUITE_LOCK`, which the checks' profile may write) with twice the time; a second timeout
+   * stops the run. A timeout is never a fix round.
+   */
+  private async testUnderLoad(args: string[], timeoutMs: number): Promise<ExecResult> {
+    if (this.testRetried) throw new Stop('check timed out (load): test');
+    this.testRetried = true;
+    this.log.event('check-retry', { check: 'npm test', why: 'timed out', lock: FULLSUITE_LOCK, timeoutMs: 2 * timeoutMs });
+    const res = await this.npm(args, 2 * timeoutMs, 'check', true);
+    if (res.timedOut) throw new Stop('check timed out (load): test');
+    return res;
   }
 
   /** One fix round (R7: at most `maxFixRounds`; a would-be extra round stops the run). */
@@ -518,6 +696,60 @@ class Tick {
     return res;
   }
 
+  /**
+   * The ticket's `## Decisions` as published PR Review Notes for the verified head, before the PR
+   * opens so its first review can read them. Best effort: a failure is "unavailable", logged.
+   */
+  private async saveNotes(): Promise<void> {
+    try {
+      await this.trySaveNotes();
+    } catch (e) {
+      // Best effort, a guardrail included (Qodo PR #395 7405332f): the notes are unavailable, the run goes on.
+      this.notesDone({ state: 'unavailable', reason: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async trySaveNotes(): Promise<void> {
+    const { cfg } = this;
+    const t = this.ticket!;
+    const decisions = decisionsSection(t.body);
+    if (!decisions) {
+      this.notes = { state: 'none' };
+      return;
+    }
+    const ref = repoRef(await this.qodo(resolveArgs(cfg.slug)));
+    if (typeof ref !== 'string') return this.notesDone({ state: 'unavailable', reason: ref.why });
+    const args = saveArgs({
+      slug: cfg.slug, ref, ticket: t, decisions, branch: this.branch, base: cfg.base, head: this.head!, baseSha: this.baseSha,
+      checks: this.checks, at: iso(this.deps.clock.now()), creationKey: `commet-runner-${this.runId}`,
+    });
+    const file = this.writeRunFile('review-notes.json', JSON.stringify(args, null, 2));
+    // From HOME with every git field given: the CLI's local capture never reads a checkout.
+    const id = savedNotesId(await this.sh(cfg.qodo, saveCommand(file, `commet-runner-${this.runId}-notes`), { cwd: cfg.home, timeoutMs: cfg.timeouts.qodo }));
+    this.notesDone(typeof id === 'string' ? { state: 'recorded', notesId: id, bound: null } : { state: 'unavailable', reason: id.why });
+  }
+
+  private async bindNotes(): Promise<void> {
+    const n = this.notes;
+    if (n?.state !== 'recorded') return;
+    try {
+      await this.tryBind(n);
+    } catch (e) {
+      this.notesDone({ ...n, bindError: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  private async tryBind(n: Extract<NotesResult, { state: 'recorded' }>): Promise<void> {
+    const res = await this.sh(this.cfg.qodo, bindCommand(n.notesId, this.pr!.number, `commet-runner-${this.runId}-bind`), { cwd: this.cfg.home, timeoutMs: this.cfg.timeouts.qodo });
+    const err = bindFailure(res);
+    this.notesDone(err ? { ...n, bindError: err } : { ...n, bound: this.pr!.number });
+  }
+
+  private notesDone(n: NotesResult): void {
+    this.notes = n;
+    this.log.event('review-notes', { ...n, line: notesLine(n) });
+  }
+
   private async openPr(impl: ImplementResult): Promise<void> {
     const { cfg } = this;
     const t = this.ticket!;
@@ -527,7 +759,8 @@ class Tick {
       ticket: t, base: cfg.base, branch: this.branch, head: this.head!, summary: impl.summary, criteria: this.criteria,
       evidence: impl.criteria, checks: this.checks, sessionId: this.sessionId, turns: this.turns, costUsd: this.costUsd,
     });
-    const file = this.writeRunFile('pr-body.md', body);
+    // The other gates (notes, disputes, Merge Risk) aren't settled yet; the run's summary comment gives them all.
+    const file = this.writeRunFile('pr-body.md', `${body}\n\n## Runner checks\n- ${wisdomLine(this.wisdom)}`);
     const out = await this.ghOk(['pr', 'create', '--repo', cfg.slug, '--base', cfg.base, '--head', this.branch, '--title', title, '--body-file', file], 'open the PR');
     const url = /https:\/\/github\.com\/\S+\/pull\/(\d+)/.exec(out);
     if (!url) throw new Stop('gh pr create printed no PR URL');
@@ -562,11 +795,80 @@ class Tick {
         round: this.fixRounds, maxRounds: this.cfg.maxFixRounds, before, after: this.head!,
         findings: fresh, dispositions: res.dispositions, ciFailures: r.failed, notes: res.notes,
       }));
+      await this.dispute(fresh, res.dispositions);
       if (moved) continue;
       if (r.failed.length || res.dispositions.some((d) => d.verdict !== 'rejected')) {
         throw new Stop('the fix round made no commits, but CI failures or open findings remain');
       }
       return settleRejected(blocking);
+    }
+  }
+
+  // ----- disputes through @qodo -----
+
+  private async reviewThreads(): Promise<ReviewComment[] | null> {
+    const res = await this.gh(['api', '--paginate', '--slurp', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments?per_page=100`]);
+    return res.code === 0 ? reviewComments(res.stdout) : null;
+  }
+
+  /**
+   * Each finding the agent rejected with evidence (a rejected finding is never sent back, so this
+   * runs once for it): a reply in its Qodo thread on the run's PR, addressed to @qodo. Best effort:
+   * a missing thread or a failed post is logged, and how the run ends is decided as before (a
+   * rejected High still goes to the human).
+   */
+  private async dispute(findings: Finding[], dispositions: Disposition[]): Promise<void> {
+    const todo = dispositions.filter((d) => d.verdict === 'rejected');
+    if (!todo.length) return;
+    const comments = await this.reviewThreads();
+    for (const d of todo) {
+      const f = findings.find((x) => x.id === d.id)!;
+      const thread = comments ? threadOf(comments, QODO_BOT, d.id) : null;
+      const dispute: Dispute = { finding: d.id, thread, reply: null, at: this.deps.clock.now(), answer: null };
+      this.disputes.push(dispute);
+      if (thread === null) {
+        this.log.event('dispute', { finding: d.id, sent: false, why: comments ? 'no Qodo thread links this finding' : 'review comments unreadable' });
+        continue;
+      }
+      try {
+        const file = this.writeRunFile(`dispute-${d.id.slice(0, 8)}.json`, JSON.stringify({ body: disputeBody(f, d, this.fixRounds, this.runId) }));
+        const res = await this.gh(['api', '--method', 'POST', `repos/${this.cfg.slug}/pulls/${this.pr!.number}/comments/${thread}/replies`, '--input', file]);
+        dispute.reply = res.code === 0 ? postedId(res.stdout) : null;
+        this.log.event('dispute', { finding: d.id, sent: dispute.reply !== null, thread, reply: dispute.reply, ...(res.code === 0 ? {} : { exit: res.code }) });
+      } catch (e) {
+        // Best effort, a guardrail included (Qodo PR #395 7405332f).
+        this.log.event('dispute', { finding: d.id, sent: false, thread, why: e instanceof Error ? e.message : String(e) });
+      }
+    }
+  }
+
+  private awaitingAnswers(): Dispute[] {
+    return this.disputes.filter((d) => d.reply !== null && d.answer === null);
+  }
+
+  /** Qodo's answers so far, each logged once as it's found. */
+  private async collectAnswers(): Promise<void> {
+    const open = this.awaitingAnswers();
+    if (!open.length) return;
+    const comments = await this.reviewThreads();
+    if (!comments) return;
+    for (const d of open) {
+      d.answer = answerIn(comments, QODO_BOT, d.thread!, d.reply!);
+      if (d.answer !== null) this.log.event('dispute-reply', { finding: d.finding, answer: d.answer, afterMin: Math.round((this.deps.clock.now() - d.at) / 60_000) });
+    }
+  }
+
+  /** Before the summary: wait for answers up to `disputeWaitMs` after each dispute, then log the silent ones. */
+  private async settleDisputes(): Promise<void> {
+    const { cfg, deps } = this;
+    for (;;) {
+      await this.collectAnswers();
+      const open = this.awaitingAnswers();
+      if (!open.length || open.every((d) => deps.clock.now() >= d.at + cfg.disputeWaitMs)) break;
+      await deps.clock.sleep(Math.min(cfg.pollMs, Math.max(...open.map((d) => d.at + cfg.disputeWaitMs)) - deps.clock.now()));
+    }
+    for (const d of this.awaitingAnswers()) {
+      this.log.event('dispute-reply', { finding: d.finding, answer: null, note: `no reply in ${cfg.disputeWaitMs / 60_000} min` });
     }
   }
 
@@ -596,12 +898,9 @@ class Tick {
         this.qodo(['read', 'pr-review-session', 'findings', '--pr-url', pr.url, '--extended', '--json']),
       ]);
       this.assertSnapshot(issue);
+      await this.collectAnswers();
       prOk = view.code === 0;
-      if (prOk) {
-        const v = this.json<{ headRefOid: string; state: string }>(view.stdout, 'gh pr view');
-        if (v.headRefOid !== head) throw new Stop(`the PR head moved to ${shortSha(v.headRefOid)}; someone else pushed`);
-        if (v.state !== 'OPEN') throw new Stop(`the PR is ${v.state.toLowerCase()}`);
-      }
+      if (prOk) this.assertPrView(view.stdout, head);
       ci = runs.code === 0 ? ciState(runs.stdout) : { kind: 'pending', why: 'check runs unavailable' };
       const q = qres.code === 0 ? parseQodo(qres.stdout) : null;
       const onHead = q?.runs.filter((r) => r.commit_sha === head) ?? [];
@@ -621,12 +920,29 @@ class Tick {
       if (qs.kind === 'skipped') throw new Stop(`review skipped: Qodo's run on ${shortSha(head)} has review_effort=skip, which is not a clean review`);
       // A poll admitted before the deadline can return after it (Qodo PR #93 ff427862): that's a timeout, not a review.
       if (deps.clock.now() > deadline) break;
-      if (prOk && ci.kind === 'complete' && qs.kind === 'complete') return { ci: ci.runs, failed: ci.failed, run: qs.run, findings: qs.findings };
+      if (prOk && ci.kind === 'complete' && qs.kind === 'complete') {
+        await this.readRisk(head);
+        return { ci: ci.runs, failed: ci.failed, run: qs.run, findings: qs.findings };
+      }
     }
     const ciWhy = ci.kind === 'pending' ? ci.why : `done, ${ci.failed.length} failed`;
     const qWhy = qs.kind === 'pending' ? qs.why : qs.kind;
     throw new Stop(`review incomplete: no finished CI + Qodo review of ${shortSha(head)} within ${cfg.reviewTimeoutMs / 60_000} min ` +
       `(CI: ${ciWhy}; Qodo: ${qWhy}; PR: ${prOk ? 'open on head' : 'state unavailable'})`);
+  }
+
+  /** Qodo's Merge Risk tier for the review that just completed on `head`, from its PR comments. */
+  private async readRisk(head: string): Promise<void> {
+    const res = await this.gh(['api', '--paginate', `repos/${this.cfg.slug}/issues/${this.pr!.number}/comments`, '--jq', `.[] | select(.user.login == "${QODO_BOT}") | .body`]);
+    this.risk = { head, tier: res.code === 0 ? qodoMergeRisk(res.stdout) : null };
+    this.log.event('merge-risk', { head, tier: this.risk.tier, ...(res.code === 0 ? {} : { exit: res.code }) });
+  }
+
+  /** The PR must still be open on `head`: nobody else pushed, nobody closed or merged it. */
+  private assertPrView(stdout: string, head: string): void {
+    const v = this.json<{ headRefOid: string; state: string }>(stdout, 'gh pr view');
+    if (v.headRefOid !== head) throw new Stop(`the PR head moved to ${shortSha(v.headRefOid)}; someone else pushed`);
+    if (v.state !== 'OPEN') throw new Stop(`the PR is ${v.state.toLowerCase()}`);
   }
 
   private async failedLog(run: CheckRun): Promise<string> {
@@ -661,7 +977,18 @@ class Tick {
     };
   }
 
+  /** The runner's own gates, for the run's summary. */
+  private checkLines(): string[] {
+    const risk = !this.risk ? 'Merge Risk (Qodo): no completed review'
+      : `Merge Risk (Qodo): ${this.risk.tier ?? 'not shown'}, on the review of \`${shortSha(this.risk.head)}\``;
+    return [wisdomLine(this.wisdom), notesLine(this.notes), disputesLine(this.disputes, this.cfg.disputeWaitMs / 60_000), risk];
+  }
+
   private summary(state: 'done' | 'needs-help', reason: string | null): string {
+    return `${this.summaryTable(state, reason)}\n\n**Runner checks**\n${this.checkLines().map((l) => `- ${l}`).join('\n')}`;
+  }
+
+  private summaryTable(state: 'done' | 'needs-help', reason: string | null): string {
     return summaryComment({
       state, reason, runId: this.runId, logPath: join(this.runDir, 'log.jsonl'), checks: this.checks, ci: this.lastReview?.ci ?? null,
       lastRun: this.lastReview?.run ?? null, maxFixRounds: this.cfg.maxFixRounds, findings: this.lastReview?.findings ?? [],
@@ -674,18 +1001,42 @@ class Tick {
    * the comment fails, the ticket still carries agent-working, which needs-help then replaces.
    */
   private async finish(): Promise<Outcome> {
+    await this.settleDisputes();
     await this.assertNotEdited();
-    await this.post('issue', String(this.ticket!.number), this.summary('done', null));
+    // A fix round that rejected everything comes here with no poll after it (Qodo PR #93 d8ddd3df).
+    const view = await this.gh(['pr', 'view', this.pr!.url, '--json', 'headRefOid,state']);
+    if (view.code !== 0) throw new Stop('could not re-read the PR before reporting done');
+    this.assertPrView(view.stdout, this.head!);
+    const summary = this.summary('done', null);
+    await this.post('issue', String(this.ticket!.number), summary);
+    await this.prSummary(summary);
     await this.relabel(LABELS.working, LABELS.done);
     this.log.event('end', { state: 'done', reason: null, ...this.stats() });
     return { state: 'done', issue: this.ticket!.number, pr: this.pr!.url };
   }
 
+  /** The same summary on the run's PR, if it opened one: best effort, it never changes how the run ends. */
+  private async prSummary(summary: string): Promise<void> {
+    if (!this.pr) return;
+    try {
+      await this.post('pr', this.pr.url, summary);
+    } catch (e) {
+      this.log.event('end-report-failed', { error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
   /** The last resort: each step runs even if the one before failed. */
   private async needsHelp(reason: string): Promise<Outcome> {
     this.log.event('stop', { reason });
+    try {
+      await this.settleDisputes();
+    } catch (e) {
+      this.log.event('end-report-failed', { error: e instanceof Error ? e.message : String(e) });
+    }
+    const summary = this.summary('needs-help', reason);
     const steps = [
-      () => this.post('issue', String(this.ticket!.number), this.summary('needs-help', reason)),
+      () => this.post('issue', String(this.ticket!.number), summary),
+      () => this.prSummary(summary),
       () => this.relabel(LABELS.working, LABELS.help),
     ];
     for (const step of steps) {
@@ -707,28 +1058,40 @@ class Tick {
 
   // ----- commands -----
 
-  private sh(cmd: string, args: readonly string[], opts: { cwd?: string; timeoutMs: number; env?: NodeJS.ProcessEnv }): Promise<ExecResult> {
-    return this.shell.sh(cmd, args, opts);
+  private sh(cmd: string, args: readonly string[], opts: ShOptions): Promise<ExecResult> {
+    return this.beating(() => this.shell.sh(cmd, args, opts));
   }
 
   private gh(args: string[]): Promise<ExecResult> {
-    return this.shell.gh(args);
+    return this.beating(() => this.shell.gh(args));
+  }
+
+  /** A claimed run beats before and after each command. */
+  private async beating<T>(f: () => Promise<T>): Promise<T> {
+    if (this.stopBeat) this.beat();
+    try {
+      return await f();
+    } finally {
+      if (this.stopBeat) this.beat();
+    }
   }
 
   private async ghOk(args: string[], what: string): Promise<string> {
     const res = await this.gh(args);
     if (res.code !== 0) throw new Stop(`${what} failed (gh exit ${res.code}${res.timedOut ? ', timed out' : ''}): ${firstLine(res.stderr)}`);
+    if (res.truncated) throw new Stop(`${what}: gh printed more than the runner captures, so its output is incomplete`);
     return res.stdout;
   }
 
   private qodo(args: string[]): Promise<ExecResult> {
-    return this.shell.qodo(args);
+    return this.beating(() => this.shell.qodo(args));
   }
 
   /** npm in the worktree runs agent-written code, so it gets the agent's environment and limits (S5). */
-  private npm(args: string[], timeoutMs: number, mode: 'install' | 'check' = 'check'): Promise<ExecResult> {
+  private npm(args: string[], timeoutMs: number, mode: 'install' | 'check' = 'check', fullSuiteLock = false): Promise<ExecResult> {
     const profile = seatbeltProfile(this.sandbox, { worktree: this.worktree, mode, gitDir: this.gitDir, branch: this.branch });
-    return this.sh(SANDBOX_EXEC, seatbelt(profile, 'npm', args), { cwd: this.worktree, timeoutMs, env: this.agentEnv });
+    const [cmd, rest] = fullSuiteLock ? [LOCKF, ['-k', FULLSUITE_LOCK, 'npm', ...args]] : ['npm', args];
+    return this.sh(SANDBOX_EXEC, seatbelt(profile, cmd, rest), { cwd: this.worktree, timeoutMs, env: this.agentEnv });
   }
 
   /**
@@ -751,6 +1114,8 @@ class Tick {
   private async git(cwd: string, args: string[]): Promise<string> {
     const res = await this.gitTry(cwd, args);
     if (res.code !== 0) throw new Stop(`git ${args[0]} failed${res.timedOut ? ' (timed out)' : ''}: ${firstLine(res.stderr)}`);
+    // Never half a list (Qodo PR #417 c2f98084): output past the capture cap is no answer.
+    if (res.truncated) throw new Stop(`git ${args[0]} printed more than the runner captures, so its output is incomplete`);
     return res.stdout;
   }
 
@@ -778,9 +1143,9 @@ class Tick {
 
   /** The only writer into the run directory (or the sweep's); everything it writes is redacted. */
   private writeRunFile(name: string, text: string, numbered = true, dir = this.runDir): string {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, PRIVATE_DIR);
     const file = join(dir, numbered ? `${String(++this.files).padStart(2, '0')}-${name}` : name);
-    writeFileSync(file, redact(text, machinePaths(this.cfg)));
+    writeFileSync(file, redact(text, machinePaths(this.cfg)), PRIVATE_FILE);
     return file;
   }
 }

@@ -2,12 +2,23 @@
 // otherwise the live view reads its token from `#t=<token>` and fetches from the local server.
 import 'virtual:commet-palette.css';
 import './style.css';
+import './agent/consent.css';
+import './mission/mission.css';
+import './chain/chain.css';
+import './settings/settings.css';
 import { TEST_MODE_PARAM, type RenderHook } from '../../src/core/contract/api.js';
+import { agentClient } from './agent/client.js';
+import { setAgentClient } from './agent/consent.js';
 import { serverClient, type DataClient } from './data/client.js';
 import { tokenFromHash } from './data/token.js';
 import { brokenHook, renderHook } from './hook.js';
 import { runLive } from './live.js';
+import { paintAll } from './ui/bitmap.js';
+import { clickBar } from './settings/click-bar.js';
+import { SettingsDialog } from './settings/dialog.js';
 import { byId } from './ui/dom.js';
+import { onFontChange } from './ui/font-pref.js';
+import { startPrefs } from './ui/prefs.js';
 import { Hud } from './ui/hud.js';
 import { View } from './view.js';
 
@@ -25,7 +36,11 @@ function makeView(): View | string {
 
 async function chooseClient(params: URLSearchParams): Promise<DataClient | null> {
   const token = tokenFromHash(location.hash);
-  if (token) return serverClient(token);
+  if (token) {
+    // #202: the AI features' opt-in and status, through the same gated server.
+    setAgentClient(agentClient(token));
+    return serverClient(token);
+  }
   // Dev server only: the contract fixtures, through the same checks. Compiled out of dist/web.
   if (import.meta.env.DEV && params.has('fixture')) {
     const { fixtureClient } = await import('./data/fixtures.js');
@@ -35,6 +50,8 @@ async function chooseClient(params: URLSearchParams): Promise<DataClient | null>
 }
 
 async function main(): Promise<void> {
+  startPrefs(location.search); // the reader's preferences, before any text is drawn; test mode ignores them
+  onFontChange(() => paintAll()); // the help control, the legend and the tour card redraw in a new font
   const params = new URLSearchParams(location.search);
   const view = makeView();
   if (params.get(TEST_MODE_PARAM) === '1') {
@@ -44,6 +61,8 @@ async function main(): Promise<void> {
     return;
   }
   const hud = new Hud();
+  new SettingsDialog(); // the accessibility settings: the HUD's gear and the O key on the map open it
+  clickBar(byId('view')); // T3: click-only mode's buttons, shown when it's on
   if (typeof view === 'string') { hud.error('The view could not start.', [view]); return; }
   hud.show();
   const client = await chooseClient(params);

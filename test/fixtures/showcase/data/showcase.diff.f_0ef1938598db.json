@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "fileId": "f_0ef1938598db",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+  "base": "079cb2c3c23d46d2e23022fe8c3ed5919cb8195a",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "src/billing/tax.ts",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -68,3 +68,9 @@ const taxRateExpiredStore = new Map<string, TaxRateExpired>();",
+          "lines": [
+            " export function loadTaxRateExpired(id: string): TaxRateExpired | undefined { return taxRateExpiredStore.get(id); }",
+            " export function saveTaxRateExpired(item: TaxRateExpired): void { taxRateExpiredStore.set(item.id, item); }",
+            " export const taxRateExpiredLimit = 11;",
+            "+export interface TaxRatePrimary { id: string; label: string }",
+            "+const taxRatePrimaryStore = new Map<string, TaxRatePrimary>();",
+            "+export function loadTaxRatePrimary(id: string): TaxRatePrimary | undefined { return taxRatePrimaryStore.get(id); }",
+            "+export function saveTaxRatePrimary(item: TaxRatePrimary): void { taxRatePrimaryStore.set(item.id, item); }",
+            "+export const taxRatePrimaryLimit = 18;",
+            "+// TODO: round per line, not per invoice, for the new tax rules"
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 9
+}

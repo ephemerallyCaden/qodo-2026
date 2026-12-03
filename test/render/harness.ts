@@ -77,12 +77,17 @@ export function fogFor(layout: LayoutV1, fogged: (fileId: string) => boolean = (
     const n = (l: string) => list.filter((id) => level(id) === l).length;
     return { total: list.length, fogged: n('fogged'), haze: n('haze'), clear: n('clear') };
   };
+  // #210: every file weighs 1 and no body lists "start here" files (the pixels never read them)
+  const body = (list: string[]) => ({ weight: list.length, clearWeight: list.filter((id) => level(id) === 'clear').length, start: [] });
+  const planets = [...layout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1));
+  const moonlets = layout.star.moonlets.map((m) => m.fileId);
   return {
     schemaVersion: 'fog.2', head: layout.source.head, baseline: null, charted: false,
     files: all.map((fileId) => (fogged(fileId) ? { fileId, state: 'fogged', reasons: ['agent'], since: layout.source.head }
       : { fileId, state: hazed(fileId) ? 'haze' : 'clear', reasons: [], since: null })),
-    planets: [...layout.planets].sort((a, b) => (a.dirId < b.dirId ? -1 : 1)).map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
-    star: count(layout.star.moonlets.map((m) => m.fileId)),
+    planets: planets.map((p) => ({ dirId: p.dirId, ...count(ids(p)) })),
+    star: count(moonlets),
+    mastery: { files: all.map((fileId) => ({ fileId, weight: 1 })), planets: planets.map((p) => ({ dirId: p.dirId, ...body(ids(p)) })), star: body(moonlets) },
   };
 }
 
@@ -185,6 +190,45 @@ export async function render(view: View, input: RenderInput, frames: number[]): 
     }, frame);
     if ('error' in r) throw new Error(r.error);
     out.push({ frame, stats: r.stats, pixels: { width: r.width, height: r.height, rgba: new Uint8Array(Buffer.from(r.b64, 'base64')) } });
+  }
+  return out;
+}
+
+/** What checkPixels found: frames checked, the frames where any of the pixels weren't the colour ([frame, how many]), and how many frames had it at `centre`. */
+export interface PixelCheck { frames: number; off: [number, number][]; centre: number }
+
+/**
+ * load(input), then renderFrame(n) for each frame in the order given, checked in the page (#232): how many of the
+ * low-res pixels at `indices` (row-major in a `width`×`height` frame) aren't `colour` ('#rrggbb'), and whether the one
+ * at `centre` is. One evaluate per 120 frames and no frame read back to Node, only these counts; a frame of another
+ * size, or a pixel that isn't a byte, throws.
+ */
+export async function checkPixels(view: View, input: RenderInput, frames: number[],
+  a: { width: number; height: number; indices: number[]; centre: number; colour: string }): Promise<PixelCheck> {
+  await view.page.evaluate((i) => window.__commet!.load(i), input);
+  const rgb = [1, 3, 5].map((k) => parseInt(a.colour.slice(k, k + 2), 16));
+  const out: PixelCheck = { frames: 0, off: [], centre: 0 };
+  for (let from = 0; from < frames.length; from += 120) {
+    const r = await view.page.evaluate(async ({ batch, a, rgb }) => {
+      const hook = window.__commet!, got: PixelCheck = { frames: 0, off: [], centre: 0 };
+      const byte = (v: number | undefined) => Number.isInteger(v) && v! >= 0 && v! <= 255;
+      const is = (px: number[], i: number) => px[4 * i] === rgb[0] && px[4 * i + 1] === rgb[1] && px[4 * i + 2] === rgb[2];
+      for (const n of batch) {
+        await hook.renderFrame(n);
+        const { width, height, rgba } = hook.lowResPixels();
+        if (width !== a.width || height !== a.height) return { error: `frame ${n} is ${width}x${height}, not ${a.width}x${a.height}` };
+        for (const i of [...a.indices, a.centre]) for (let k = 0; k < 3; k++) if (!byte(rgba[4 * i + k])) return { error: `frame ${n}: lowResPixels().rgba[${4 * i + k}] is ${rgba[4 * i + k]}, not a byte` };
+        const off = a.indices.filter((i) => !is(rgba, i)).length;
+        if (off > 0) got.off.push([n, off]);
+        if (is(rgba, a.centre)) got.centre++;
+        got.frames++;
+      }
+      return got;
+    }, { batch: frames.slice(from, from + 120), a, rgb });
+    if ('error' in r) throw new Error(r.error);
+    out.frames += r.frames;
+    out.off.push(...r.off);
+    out.centre += r.centre;
   }
   return out;
 }

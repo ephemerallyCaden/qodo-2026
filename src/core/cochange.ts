@@ -141,7 +141,10 @@ export function coChangeProblem(cc: unknown, base: FogBase): string | null {
   for (const [k, m] of r.missing.entries()) {
     if (typeof m !== 'object' || m === null || !ids.has(m.fileId) || !ids.has(m.with) || m.fileId === m.with || !base.seqOf.has(m.at)) return 'missing-pair flag is damaged';
     const pair = byCodepoint(m.fileId, m.with) < 0 ? `${m.fileId}\0${m.with}` : `${m.with}\0${m.fileId}`;
-    if (m.strengthMilli < settings.flagMilli || strength.get(pair) !== m.strengthMilli) return 'missing-pair flag is damaged';
+    // A flag stands on a stored pair, at its strength (#345: never one with no strength on a pair the record lacks).
+    if (!isCount(m.strengthMilli, 1000) || m.strengthMilli < settings.flagMilli || !strength.has(pair) || strength.get(pair) !== m.strengthMilli) {
+      return 'missing-pair flag is damaged';
+    }
     const prev = r.missing[k - 1];
     if (prev && byCodepoint(prev.fileId, m.fileId) >= 0) return 'missing-pair flags are not sorted and unique';
   }

@@ -9,7 +9,9 @@ import type { Dir, FileEntry, SnapshotV02 } from '../src/core/snapshot/types.js'
 import { buildLineage, debtCounted, dirsAtHead, matchTests, topBirthInfo } from '../src/core/structure.js';
 import { formatSummary } from '../src/core/summary.js';
 import type { ScanOptions } from '../src/scan/index.js';
-import { lineageLog } from '../src/scan/structure.js';
+import { gitRunner } from '../src/scan/git.js';
+import { windowCommits } from '../src/scan/repo.js';
+import { lineageLog, unmergedBranches } from '../src/scan/structure.js';
 import { cli } from './fixtures/cli.js';
 import { buildStructureRepo, DEBT_CANARY, scanStructure, type StructureRepo } from './fixtures/build/structure.js';
 import { miniRepo } from './fixtures/mini.js';
@@ -475,8 +477,8 @@ describe('local Qodo review (#16 r2)', () => {
 
 describe('local Qodo review (#16 r3)', () => {
   it('#1: a merge listed once per parent is still one commit, with its first-parent diff only', async () => {
-    const [m, p] = ['m'.repeat(40), 'p'.repeat(40)];
-    const stream = ['', p, '100', '\nA', 'a.ts', '', m, '200', '\nA', 's/s.ts', '', m, '200', '\nA', 'a.ts', 'A', 'm/m.ts', ''].join('\0');
+    const [m, p] = ['d'.repeat(40), 'e'.repeat(40)];
+    const stream = ['', '100', p, '\nA', 'a.ts', '', '200', m, '\nA', 's/s.ts', '', '200', m, '\nA', 'a.ts', 'A', 'm/m.ts', ''].join('\0');
     const commits = await lineageLog(async () => stream, 'HEAD');
     expect(commits.map((c) => [c.sha, c.changes.map((x) => x.path)])).toEqual([[p, ['a.ts']], [m, ['s/s.ts']]]);
   });
@@ -585,8 +587,8 @@ describe('local Qodo review (#16 r6)', () => {
 
 describe('PR #20 Qodo review r1', () => {
   it('#4: the lineage log is streamed, not buffered, and tokens split across chunks parse the same', async () => {
-    const [m, p] = ['m'.repeat(40), 'p'.repeat(40)];
-    const raw = ['', p, '100', '\nA', 'a.ts', 'R100', 'a.ts', 'd/é.ts', '', m, '200', '', m, '200', '\nA', 'm/m.ts', ''].join('\0');
+    const [m, p] = ['d'.repeat(40), 'e'.repeat(40)];
+    const raw = ['', '100', p, '\nA', 'a.ts', 'R100', 'a.ts', 'd/é.ts', '', '200', m, '', '200', m, '\nA', 'm/m.ts', ''].join('\0');
     const buffered = Object.assign(async (): Promise<string> => {
       throw new Error('stdout maxBuffer length exceeded');
     }, { stream: async (_args: string[], onData: (chunk: string) => void) => {
@@ -654,16 +656,17 @@ describe('PR #20 Qodo review r2', () => {
 
   it('#1: a final header without its closing NUL is kept, streamed or buffered; a cut-off path record is refused', async () => {
     const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
-    const raw = ['', a, '100', '\nA', 'd/a.ts', '', b, '200'].join('\0');
+    const raw = ['', '100', a, '\nA', 'd/a.ts', '', '200', b].join('\0');
     const streamed = Object.assign(async (): Promise<string> => raw, { stream: async (_: string[], onData: (c: string) => void) => onData(raw) });
     for (const git of [streamed, async () => raw]) {
       expect((await lineageLog(git, 'HEAD')).map((c) => [c.sha, c.dateMs])).toEqual([[a, 100_000], [b, 200_000]]);
     }
-    await expect(lineageLog(async () => ['', a, '100', '\nA', 'd/a.t'].join('\0'), 'HEAD')).rejects.toThrow(/incomplete/);
+    await expect(lineageLog(async () => ['', '100', a, '\nA', 'd/a.t'].join('\0'), 'HEAD')).rejects.toThrow(/incomplete/);
   });
 });
 
 describe('PR #93 Qodo review (6d5aa4b1): every lineage timestamp is checked', () => {
+  // Headers are `\0<ct>\0<sha>` since #113, so the fixed-length id is the field that may end the output.
   const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
   // Each log is read buffered and streamed one character at a time, so a check can't depend on chunking.
   const runners = (raw: string) => [async () => raw, Object.assign(async (): Promise<string> => raw,
@@ -672,29 +675,71 @@ describe('PR #93 Qodo review (6d5aa4b1): every lineage timestamp is checked', ()
     for (const git of runners(tokens.join('\0'))) await expect(lineageLog(git, 'HEAD')).rejects.toThrow(why);
   };
 
-  it('an empty timestamp is refused, mid-stream or as the last header', async () => {
-    await refused(['', a, '', '\nA', 'd/a.ts', '', b, '200', ''], /malformed commit timestamp/);
-    await refused(['', a, '100', '\nA', 'd/a.ts', '', b, ''], /incomplete/);
+  it('an empty timestamp is refused, mid-stream or in the last header', async () => {
+    await refused(['', '', a, '\nA', 'd/a.ts', '', '200', b, ''], /malformed commit timestamp/);
+    await refused(['', '100', a, '\nA', 'd/a.ts', '', '', b], /malformed commit timestamp/);
   });
 
-  it('a log cut off inside its last header is refused, not kept with a broken timestamp', async () => {
-    // Inside the SHA and right after its NUL (already refused), then partway through a timestamp.
-    for (const tail of [[b.slice(0, 20)], [b, '']]) await refused(['', a, '100', '\nA', 'd/a.ts', '', ...tail], /incomplete/);
-    for (const ct of [' ', '+', '-', '2e', '200.', '0x', '0_']) await refused(['', a, '100', '\nA', 'd/a.ts', '', b, ct], /malformed commit timestamp/);
+  it('a log cut off inside its last header is refused, not kept with a broken timestamp or id (#113)', async () => {
+    // Inside the id, right after the timestamp's NUL, partway through the timestamp, and its opening NUL alone.
+    for (const tail of [['200', b.slice(0, 20)], ['200', ''], ['20'], ['']]) {
+      await refused(['', '100', a, '\nA', 'd/a.ts', '', ...tail], /incomplete|malformed commit id/);
+    }
+    for (const id of [b.toUpperCase(), `${b}0`, 'z'.repeat(40), b.slice(1)]) await refused(['', '100', a, '\nA', 'd/a.ts', '', '200', id], /malformed commit id/);
   });
 
-  it('a timestamp that is not plain digits in range is refused, mid-stream or as the last header', async () => {
-    for (const ct of ['abc', ' 100', '100 ', '+100', '-100', '1e3', '0x10', '100.5', '0100', '1_000', '１', '8640000000001', '9'.repeat(400)]) {
-      await refused(['', a, ct, '\nA', 'd/a.ts', '', b, '200', ''], /malformed commit timestamp/);
-      await refused(['', a, '100', '\nA', 'd/a.ts', '', b, ct], /malformed commit timestamp/);
+  it('a timestamp that is not plain digits is refused, mid-stream or in the last header', async () => {
+    for (const ct of ['abc', ' 100', '100 ', '+100', '-100', '1e3', '0x10', '100.5', '0100', '1_000', '１', ' ', '+', '2e', '200.', '0_']) {
+      await refused(['', ct, a, '\nA', 'd/a.ts', '', '200', b, ''], /malformed commit timestamp/);
+      await refused(['', '100', a, '\nA', 'd/a.ts', '', ct, b], /malformed commit timestamp/);
     }
   });
 
-  it('a well-formed last timestamp without its closing NUL still parses (an empty HEAD commit)', async () => {
-    for (const ct of ['0', '200', '1794444294', '8640000000000']) {
-      for (const git of runners(['', a, '100', '\nA', 'd/a.ts', '', b, ct].join('\0'))) {
-        expect((await lineageLog(git, 'HEAD')).map((c) => [c.sha, c.dateMs])).toEqual([[a, 100_000], [b, Number(ct) * 1000]]);
+  // One past 9999-12-31T23:59:59Z, the last second a snapshot date holds, is read as that second (#349).
+  it('a well-formed last header without its closing NUL still parses (an empty HEAD commit)', async () => {
+    for (const [ct, s] of [['0', 0], ['200', 200], ['1794444294', 1794444294], ['253402300799', 253402300799], ['253402300800', 253402300799],
+      ['8640000000001', 253402300799], ['9'.repeat(400), 253402300799]] as const) {
+      for (const git of runners(['', '100', a, '\nA', 'd/a.ts', '', ct, b].join('\0'))) {
+        expect((await lineageLog(git, 'HEAD')).map((c) => [c.sha, c.dateMs])).toEqual([[a, 100_000], [b, s * 1000]]);
       }
     }
+  });
+});
+
+describe('#113: every git timestamp goes through one validator, and a cut final header is refused', () => {
+  it('a lineage log cut anywhere inside its final header is refused, a cut that leaves only digits too (real git)', async () => {
+    const r = scratch();
+    r.write('d/a.ts', 'export const a = 1;\n');
+    r.git('add', '-A');
+    r.git('commit', '-qm', 'one');
+    r.git('commit', '-q', '--allow-empty', '-m', 'empty head');
+    // The log exactly as lineageLog asks git for it, whatever its header's field order.
+    let full = '';
+    const real = gitRunner(r.dir);
+    await lineageLog(async (args) => (full = await real(args)), 'HEAD');
+    expect((await lineageLog(async () => full, 'HEAD')).length).toBe(2);
+    // The empty HEAD commit's header is the output's last record, `\0<field>\0<field>\0`: cut it at every byte after
+    // its opening NUL. Only its closing NUL may go (git's own unterminated last field).
+    const last = full.length - 1;
+    const start = full.lastIndexOf('\0', full.lastIndexOf('\0', last - 1) - 1) + 1;
+    expect((await lineageLog(async () => full.slice(0, last), 'HEAD')).length).toBe(2);
+    for (let cut = start; cut < last; cut++) {
+      await expect(lineageLog(async () => full.slice(0, cut), 'HEAD'), `cut at ${cut - full.length}`).rejects.toThrow();
+    }
+  });
+
+  it('a window commit with a malformed commit or author timestamp refuses the scan', async () => {
+    const sha = 'a'.repeat(40);
+    for (const [ct, at] of [['17x', '100'], ['100', ''], ['0100', '100'], ['100', '-5']]) {
+      const git = async (args: string[]) => (args.includes('--numstat') ? '' : [sha, ct, at, 'Ada', 'ada@x.test', '', 'subject', ''].join('\0'));
+      await expect(windowCommits(git, 'HEAD', '2026-01-01T00:00:00Z'), `${ct} ${at}`).rejects.toThrow(/malformed commit timestamp/);
+    }
+  });
+
+  it("an unmerged branch whose tip time is malformed refuses the scan; one past what a snapshot writes is unreadable (#349)", async () => {
+    const sha = 'b'.repeat(40);
+    const refs = (ct: string) => async (args: string[]) => (args[0] === 'for-each-ref' ? `refs/heads/x\0\0${sha}\0${ct}\0\n` : '');
+    await expect(unmergedBranches(refs('12a'), 'c'.repeat(40), 'refs/heads/main')).rejects.toThrow(/malformed commit timestamp/);
+    expect((await unmergedBranches(refs('99999999999999'), 'c'.repeat(40), 'refs/heads/main')).unreadable).toBe(1);
   });
 });

@@ -532,18 +532,22 @@ describe('#115 a scan with --out never writes config.json', () => {
     return { ...r, roots: layout.source.roots };
   };
 
-  it('AC1, AC3: --root and --no-root apply to that run only; config.json is untouched (saved, damaged or absent) and the notice says not saved', async () => {
-    for (const config of [SAVED, DAMAGED, undefined]) {
-      for (const [args, roots, line] of [[['--root', 'src'], ['src'], 'src (from --root'], [['--no-root'], [], 'none (from --no-root']] as const) {
-        const repo = repoWith(config);
-        const before = fingerprint(repo);
-        const r = await scanOut(repo, [...args]);
-        expect(fingerprint(repo), `${String(config)} ${args.join(' ')}`).toEqual(before);
-        expect(r.roots).toEqual(roots);
-        expect(rootsLine(r.out)).toEqual([`roots: ${line}, ${UNSAVED})`]);
-      }
-    }
-  });
+  // One test per case, each a repo and a scan (35 git calls), so a loaded machine can't push all six past one test's timeout (#162).
+  const onlyThisRun = (['saved', 'damaged', 'absent'] as const).flatMap((config) => [
+    { config, args: ['--root', 'src'], roots: ['src'], line: 'src (from --root' },
+    { config, args: ['--no-root'], roots: [], line: 'none (from --no-root' },
+  ]);
+  const CONFIGS = { saved: SAVED, damaged: DAMAGED, absent: undefined };
+  it.each(onlyThisRun)('AC1, AC3: --root and --no-root apply to that run only; config.json is untouched ($config, $args) and the notice says not saved',
+    async ({ config, args, roots, line }) => {
+      const repo = repoWith(CONFIGS[config]);
+      const before = fingerprint(repo);
+      const r = await scanOut(repo, args);
+      expect(fingerprint(repo)).toEqual(before);
+      expect(before === null).toBe(config === 'absent');
+      expect(r.roots).toEqual(roots);
+      expect(rootsLine(r.out)).toEqual([`roots: ${line}, ${UNSAVED})`]);
+    });
 
   it('AC1, AC3: an answer at the prompt is used for that run and not saved, so the next terminal scan asks again', async () => {
     const repo = repoWith();

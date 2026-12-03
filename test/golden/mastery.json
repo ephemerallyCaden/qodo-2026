@@ -1,0 +1,80 @@
+{
+  "mastery": {
+    "files": [
+      {
+        "fileId": "f_09cf90df39f9",
+        "weight": 1
+      },
+      {
+        "fileId": "f_11ec99bca434",
+        "weight": 51
+      },
+      {
+        "fileId": "f_7f33ca6da152",
+        "weight": 1
+      },
+      {
+        "fileId": "f_b33563055168",
+        "weight": 11
+      },
+      {
+        "fileId": "f_bc37d034bad5",
+        "weight": 1
+      },
+      {
+        "fileId": "f_ce30c93aa33f",
+        "weight": 17
+      },
+      {
+        "fileId": "f_efcb7c314f4e",
+        "weight": 31
+      }
+    ],
+    "planets": [
+      {
+        "clearWeight": 0,
+        "dirId": "d_0d45f5fd462b",
+        "start": [
+          {
+            "fileId": "f_11ec99bca434",
+            "path": "core/engine.ts",
+            "state": "fogged",
+            "weight": 51
+          },
+          {
+            "fileId": "f_ce30c93aa33f",
+            "path": "core/util.ts",
+            "state": "fogged",
+            "weight": 17
+          }
+        ],
+        "weight": 69
+      },
+      {
+        "clearWeight": 0,
+        "dirId": "d_d3ef7de562f9",
+        "start": [
+          {
+            "fileId": "f_efcb7c314f4e",
+            "path": "ui/view.ts",
+            "state": "fogged",
+            "weight": 31
+          }
+        ],
+        "weight": 32
+      }
+    ],
+    "star": {
+      "clearWeight": 0,
+      "start": [
+        {
+          "fileId": "f_b33563055168",
+          "path": "README.md",
+          "state": "haze",
+          "weight": 11
+        }
+      ],
+      "weight": 12
+    }
+  }
+}

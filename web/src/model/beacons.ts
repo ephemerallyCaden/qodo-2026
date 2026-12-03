@@ -8,10 +8,10 @@ import { CORONA } from './star.js';
 import { planetCentre, type SystemModel } from './system.js';
 import type { Checked } from './validate.js';
 import type { Vec3 } from './vec.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const DIR_ID = /^d_[0-9a-f]{12,64}$/;
 const MAX_ERRORS = 8;
@@ -31,7 +31,7 @@ const result = <T>(v: unknown, errors: string[]): Checked<T> => {
 function checkInto(v: unknown, errors: string[]): void {
   if (!isObj(v)) { errors.push('the beacon view must be an object'); return; }
   if (v['schemaVersion'] !== 'beacons.1') errors.push('schemaVersion must be "beacons.1"');
-  if (typeof v['head'] !== 'string' || !SHA.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   const u = v['unplaced'];
   if (typeof u !== 'number' || !Number.isInteger(u) || u < 0) errors.push('unplaced must be a whole number');
   const list = v['beacons'];
@@ -43,7 +43,7 @@ function checkInto(v: unknown, errors: string[]): void {
     const path = b['path'];
     if (typeof path !== 'string' || path.length === 0 || path.length > MAX_PATH) errors.push(`${at}.path must be a repo path`);
     if (b['home'] !== 'star' && (typeof b['home'] !== 'string' || !DIR_ID.test(b['home']))) errors.push(`${at}.home must be a planet id or "star"`);
-    if (typeof b['at'] !== 'string' || !SHA.test(b['at'])) errors.push(`${at}.at must be a full commit SHA`);
+    if (!isSha(b['at'])) errors.push(`${at}.at must be a full commit SHA`);
     if (beaconTextProblem(b['text']) !== null) errors.push(`${at}.text must be one plain line of at most 120 characters`);
   });
 }
@@ -61,7 +61,7 @@ export function checkBeaconResult(v: unknown): Checked<BeaconResult> {
   if (v['ok'] === true) checkInto(v['beacons'], errors);
   else {
     if (v['ok'] !== false || !printable(v['error'])) errors.push('a refused beacon must say why in one short line');
-    if (v['head'] !== undefined && (typeof v['head'] !== 'string' || !SHA.test(v['head']))) errors.push('head must be a full commit SHA');
+    if (v['head'] !== undefined && (!isSha(v['head']))) errors.push('head must be a full commit SHA');
   }
   return result(v, errors);
 }

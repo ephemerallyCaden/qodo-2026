@@ -1,0 +1,30 @@
+{
+  "ok": true,
+  "fileId": "f_07fdd026b11c",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "93063e24f7fcb278e2ddf907378a6edb95ebd9bb",
+  "base": "c40b309cc83e5a709bfec3fa90d6669ec750bcd0",
+  "sections": [
+    {
+      "status": "modified",
+      "path": "docs/guide.md",
+      "oldPath": null,
+      "binary": false,
+      "hunks": [
+        {
+          "header": "@@ -10,3 +10,6 @@ The active guide flow runs before every release.",
+          "lines": [
+            " ## Archived guides",
+            " The archived guide flow runs before every release.",
+            " - Check the archived guide list with the team that owns it.",
+            "+## Shared guides",
+            "+The shared guide flow runs before every release.",
+            "+- Check the shared guide list with the team that owns it."
+          ]
+        }
+      ]
+    }
+  ],
+  "truncated": false,
+  "shownLines": 6
+}

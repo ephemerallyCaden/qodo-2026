@@ -1,0 +1,40 @@
+{
+ "pr_url": "https://github.com/ephemerallyCaden/qodo-2026/pull/93",
+ "git_provider": null,
+ "finding_count": 0,
+ "review_session": {
+  "run_id": 1919954,
+  "status": "started",
+  "commit_sha": "6a16cfa66089c0cbb75f9ebbb1a3ce8492606f87",
+  "started_at": "2026-11-12T00:40:29.686656Z",
+  "git_provider": "github",
+  "review_complete": null
+ },
+ "findings": [],
+ "review_runs": [
+  {
+   "run_id": 1919954,
+   "commit_sha": "6a16cfa66089c0cbb75f9ebbb1a3ce8492606f87",
+   "started_at": "2026-11-12T00:40:29.686656Z",
+   "status": "started",
+   "review_effort": null,
+   "review_complete": null
+  },
+  {
+   "run_id": 1919831,
+   "commit_sha": "26866e74113c61bf0b632ed9a42afd415e7fd166",
+   "started_at": "2026-11-12T00:27:08.984480Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": false
+  },
+  {
+   "run_id": 1919764,
+   "commit_sha": "c42d5d05bb418fc98feb60b6fc85fb99e9ce61b0",
+   "started_at": "2026-11-12T00:19:53.252901Z",
+   "status": "completed",
+   "review_effort": "extended",
+   "review_complete": false
+  }
+ ]
+}
