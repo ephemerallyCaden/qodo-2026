@@ -4,7 +4,7 @@ run-name: "qodo-gate #${{ github.event.pull_request.number || github.event.issue
 
 # AGENTS.md's Definition of done as a commit status: context `qodo-gate` on the PR's current head, from
 # Qodo's findings export, Qodo's Merge Risk and the PR's labels. It is the rule in factory/gate.ts
-# (`npm run factory -- gate --pr <N>`, on session/week1), written below in jq (GATE_JQ) because this job
+# (`npm run factory -- gate --pr <N>`, on main and session/week1), written below in jq (GATE_JQ) because this job
 # reads no repo file at all: this file alone is the gate, with the runner's gh, jq and curl and the pinned
 # qodo CLI. test/factory/gate.test.ts runs GATE_JQ on the same cases and fails if the two disagree.
 #
@@ -21,10 +21,10 @@ run-name: "qodo-gate #${{ github.event.pull_request.number || github.event.issue
 #      so a policy aimed at the whole repository would stop CI's push and pull_request runs.
 #   1. The QODO_API_KEY Actions secret (a personal Qodo key; prefer a 90-day one) and the repo variable
 #      QODO_GATE=on. Off, the job never runs and sets no status.
-#   2. Until the first live status, `npm run factory -- gate --pr <N>` is the check of record.
+#   2. Until the first green status, `npm run factory -- gate --pr <N>` is the check of record.
 #   3. Only after the first live green `qodo-gate` on a PR into session/week1, add `qodo-gate` as a required
 #      status there. The CLI stays the check of record before a merge.
-# Required on session/week1 only. On main it only reports, under its own context
+# Meant to be required on session/week1 only (no ruleset requires it yet). On main it only reports, under its own context
 # `qodo-gate (report only)`, so a report-only pass never satisfies session/week1's rule on the same commit
 # (Qodo PR #393 1967fe4a); a PR retargeted to another base (`edited`) is evaluated again. Require the status
 # context `qodo-gate`, not this job's check: the job passes whenever it delivered a verdict, pass or fail,
@@ -351,6 +351,7 @@ jobs:
             if [ "$rc" -ne 0 ]; then
               # Only the CLI's error code reaches the log and the status (e.g. invalid_token, MT-AUTH-FORBIDDEN),
               # never its output, its stderr or the key. "unknown option" means its tools never loaded.
+              # `tools-not-loaded` means the CLI got no key: the secret is empty, or a Dependabot-triggered run has no Dependabot secret.
               code=$(jq -r 'if type == "object" and (.error | type) == "object" then .error.code // "" else "" end' \
                 "$work/findings.json" 2> /dev/null | head -n 1 || true)
               [[ "$code" =~ ^[A-Za-z0-9_.:-]{1,64}$ ]] || code=$(grep -oE '[A-Z][A-Z0-9]+(-[A-Z0-9]+)+' "$work/qodo.err" | head -n 1 || true)
