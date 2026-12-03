@@ -4,6 +4,7 @@
 // text, palette colours only. Text only ever goes in through textContent.
 import { byId } from './dom.js';
 import { paintAll, paintBitmap } from './bitmap.js';
+import { watchDpr } from './dpr.js';
 import { FOG_ICONS, HEALTH_ICONS, iconCanvas, THING_ICONS, type PixelIcon } from './icons.js';
 
 const dprNow = () => devicePixelRatio || 1;
@@ -23,7 +24,7 @@ export const LEGEND_ENTRIES: readonly Entry[] = [
     text: 'A planet\'s look is its code health, from how many debt markers (TODO, FIXME, HACK, XXX) it has per 1,000 lines. Lush, ocean and ice all mean healthy.',
   },
   {
-    title: 'fog of war', icons: [{ icon: FOG_ICONS.fogged, caption: 'unseen' }, { icon: FOG_ICONS.misted, caption: 'read' }, { icon: FOG_ICONS.clear, caption: 'clear' }],
+    title: 'unknown fog', icons: [{ icon: FOG_ICONS.fogged, caption: 'unseen' }, { icon: FOG_ICONS.misted, caption: 'read' }, { icon: FOG_ICONS.clear, caption: 'clear' }],
     text: 'Cloud covers code an agent, a teammate or an unknown author changed that you haven\'t reviewed. Read a file\'s diff in the review panel and its cloud thins to mist. Clear means understood.',
   },
   {
@@ -32,7 +33,7 @@ export const LEGEND_ENTRIES: readonly Entry[] = [
   },
   {
     title: 'the crew', icons: [{ icon: THING_ICONS.ship }],
-    text: 'The people who committed lately ride in the ship; the captain in the gold cap is you. Click a porthole to see what they touched.',
+    text: 'The people who committed lately ride in the ship; the captain in the gold cap is you. Click the ship to fly up to it, and a porthole to see what that person worked on.',
   },
   {
     title: 'co-change', icons: [{ icon: THING_ICONS.cochange }, { icon: THING_ICONS.flag }],
@@ -48,7 +49,7 @@ export const LEGEND_ENTRIES: readonly Entry[] = [
   },
 ];
 
-const HOW = 'Click a planet or press [ ] to focus one · drag to look · W A S D to fly · R F up and down · wheel to zoom · H for home · Esc for free flight · the files button opens the directory view · the gear, or O, opens the accessibility settings (font, text size, contrast, motion).';
+const HOW = 'Click a planet or press [ ] to focus one · drag to look · right-drag, or two-finger click-drag or scroll on a trackpad, to pan · W A S D to fly · R F up and down · wheel or pinch to zoom · H for home · Esc for free flight · the files button opens the directory view · the gear, or O, opens the accessibility settings (font, text size, contrast, motion).';
 
 /** The legend's elements: its panel, the buttons that open and close it, and the id its heading takes (the panel's aria-labelledby). */
 export interface LegendParts { root: HTMLElement; toggles: readonly HTMLButtonElement[]; titleId: string }
@@ -77,6 +78,8 @@ export class Legend {
       e.stopPropagation();
       this.close();
     });
+    // its pictures are drawn at whole device pixels: a new ratio redraws them, whether or not a resize said so
+    watchDpr(() => this.rescale());
   }
 
   /** Onboarding O6: a "replay the tour" button that closes the legend and starts the tour; null for none. */

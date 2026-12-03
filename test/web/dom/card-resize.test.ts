@@ -1,0 +1,124 @@
+// Follow-up D: the side card's width handle (web/src/ui/card-resize.ts) against a small fake document. It sits on the
+// shown card's map-side edge as a separator with its value; the arrow keys, Home and End and a drag set the width,
+// clamped, and the prefs record keeps it (--card-w on the page). Vitest has no DOM, so the document is a stub.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+type Handler = (e: Record<string, unknown>) => void;
+class FakeEl {
+  children: FakeEl[] = [];
+  id = '';
+  className = '';
+  textContent = '';
+  hidden = false;
+  type = '';
+  tabIndex = -1;
+  rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  readonly style: Record<string, string> = {};
+  readonly attrs: Record<string, string> = {};
+  readonly on = new Map<string, Handler[]>();
+  constructor(readonly tag: string) {}
+  append(...c: FakeEl[]) { this.children.push(...c); }
+  setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
+  addEventListener(type: string, fn: Handler) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
+  fire(type: string, e: Record<string, unknown> = {}) { for (const fn of this.on.get(type) ?? []) fn({ preventDefault: () => {}, ...e }); }
+  getBoundingClientRect() { return this.rect; }
+  setPointerCapture() {}
+}
+
+let panel: FakeEl;
+let rootStyle: Map<string, string>;
+let saved: string | null;
+beforeEach(() => {
+  panel = new FakeEl('aside');
+  // the review card at its default 440 px, docked right under the HUD at 1280×720
+  panel.rect = { left: 832, top: 56, right: 1272, bottom: 600, width: 440, height: 544 };
+  rootStyle = new Map();
+  saved = null;
+  const body = new FakeEl('body');
+  vi.stubGlobal('innerWidth', 1280);
+  vi.stubGlobal('addEventListener', () => {});
+  vi.stubGlobal('localStorage', { getItem: () => saved, setItem: (_: string, v: string) => { saved = v; } });
+  vi.stubGlobal('document', {
+    body,
+    documentElement: { dataset: {}, style: { setProperty: (k: string, v: string) => { rootStyle.set(k, v); }, removeProperty: (k: string) => { rootStyle.delete(k); } } },
+    createElement: (tag: string) => new FakeEl(tag),
+    getElementById: (id: string) => (id === 'panel' ? panel : null),
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+async function handle() {
+  const prefs = await import('../../../web/src/ui/prefs.js');
+  prefs.startPrefs('');
+  const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+  let changed = 0;
+  const r = new CardResize({ changed: () => { changed++; } });
+  return { h: r.handle as unknown as FakeEl, prefs, changed: () => changed };
+}
+
+describe('the side card\'s width handle (follow-up D)', () => {
+  it('is a separator on the shown card\'s map-side edge, with its value and bounds', async () => {
+    const { h } = await handle();
+    expect(h.hidden).toBe(false);
+    expect(h.attrs['role']).toBe('separator');
+    expect(h.attrs['aria-orientation']).toBe('vertical');
+    expect(h.tabIndex).toBe(0);
+    expect([h.attrs['aria-valuemin'], h.attrs['aria-valuemax'], h.attrs['aria-valuenow']]).toEqual(['440', '896', '440']);
+    expect(h.style['left']).toBe('826px'); // just inside the map, on the card's left edge
+    expect(rootStyle.get('--card-max')).toBe('896px');
+  });
+
+  it('takes the arrow keys, Home and End, clamped, and keeps the width in the prefs record', async () => {
+    const { h, prefs, changed } = await handle();
+    h.fire('keydown', { key: 'ArrowLeft' }); // wider: the handle is on the left edge
+    expect(prefs.getPref('cardWidth')).toBe(456);
+    expect(rootStyle.get('--card-w')).toBe('456px');
+    expect(JSON.parse(saved!).cardWidth).toBe(456);
+    expect(changed()).toBeGreaterThan(0); // the map redraws so its labels clear the card
+    panel.rect = { ...panel.rect, left: 816, width: 456 };
+    h.fire('keydown', { key: 'ArrowLeft', shiftKey: true });
+    expect(prefs.getPref('cardWidth')).toBe(456 + 64);
+    h.fire('keydown', { key: 'End' });
+    expect(prefs.getPref('cardWidth')).toBe(896); // 70% of the window
+    h.fire('keydown', { key: 'Home' });
+    expect(prefs.getPref('cardWidth')).toBe(440);
+    panel.rect = { ...panel.rect, left: 832, width: 440 };
+    h.fire('keydown', { key: 'ArrowRight' }); // never narrower than the card's own 440 px
+    expect(prefs.getPref('cardWidth')).toBe(440);
+  });
+
+  it('follows a drag live and keeps the width once, when the drag ends, clamped to the window', async () => {
+    const { h, prefs } = await handle();
+    h.fire('pointerdown', { button: 0, pointerId: 1, clientX: 832 });
+    h.fire('pointermove', { pointerId: 1, clientX: 600 });
+    expect(rootStyle.get('--card-w')).toBe('672px'); // 1272 - 600
+    expect(saved, 'not written while dragging').toBeNull();
+    h.fire('pointermove', { pointerId: 1, clientX: 100 });
+    expect(rootStyle.get('--card-w')).toBe('896px'); // at most 70% of 1280
+    h.fire('pointerup', { pointerId: 1, clientX: 500 });
+    expect(prefs.getPref('cardWidth')).toBe(772);
+    expect(JSON.parse(saved!).cardWidth).toBe(772);
+  });
+
+  it('keeps nothing in test mode (?test=1): the reader\'s saved record is never touched', async () => {
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    prefs.startPrefs('?test=1');
+    const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+    const h = new CardResize({ changed: () => {} }).handle as unknown as FakeEl;
+    h.fire('keydown', { key: 'ArrowLeft' });
+    expect(prefs.getPref('cardWidth')).toBe(456); // this page only
+    expect(saved).toBeNull();
+  });
+
+  it('is kept in the prefs record only as a whole width in range; anything else reads as the default', async () => {
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    const store = (rec: unknown) => ({ getItem: (k: string) => (k === prefs.PREFS_KEY ? JSON.stringify(rec) : null) });
+    expect(prefs.CARD_WIDTH_MIN).toBe(440);
+    for (const ok of [null, 440, 640, 4000]) expect(prefs.validCardWidth(ok)).toBe(true);
+    for (const bad of [439, 4001, 600.5, '600', NaN, Infinity, -1, true, {}]) expect(prefs.validCardWidth(bad)).toBe(false);
+    const v = prefs.readPrefs(store({ v: 1, cardWidth: 720 })).cardWidth;
+    expect(v).toBe(720);
+    expect(prefs.readPrefs(store({ v: 1, cardWidth: '720px' })).cardWidth).toBeNull();
+    expect(prefs.readPrefs(store({ v: 1, cardWidth: 100 })).cardWidth).toBeNull();
+  });
+});

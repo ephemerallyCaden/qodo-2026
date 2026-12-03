@@ -2,14 +2,17 @@
 // textContent and never parsed as HTML. Its rows show safe metadata only: no line, file or commit counts.
 // Below them, the session's own files with their edit counts and its edit timeline (#148): AGENTS.md
 // Rule 6's session-detail exception, one session only, never ranked or compared.
-import type { DroneSession } from '../../../src/core/contract/drones.js';
+import { byFolderThenName } from '../../../src/core/drones.js';
+import type { DroneDetailFile, DroneSession } from '../../../src/core/contract/drones.js';
+import type { FileId } from '../../../src/core/snapshot/types.js';
 import { textPx, textSize } from '../settings/a11y.js';
 import { UI_COLOURS } from '../ui/colours.js';
+import { cardCta, cardHead, cardMore } from '../ui/card.js';
 import { byId } from '../ui/dom.js';
-import { axisEnds, detailGroups, otherLine, timelineCells, timelineText, type DetailState } from './detail.js';
+import { axisEnds, detailGroups, otherLine, pathLabel, timelineCells, timelineText, type DetailState } from './detail.js';
 import { DEBRIEF_BUTTON } from './debrief.js';
 import { DOCK_INSET, type Dock } from './dock.js';
-import { droneRows } from './select.js';
+import { droneRows, utc } from './select.js';
 
 /**
  * The timeline's internal pixels: each slice a column `cell` wide with a `gap` after it, `rows` cells tall
@@ -90,6 +93,19 @@ function detailNodes(state: DetailState): HTMLElement[] {
   return out;
 }
 
+/** The drone's name for its card: the model family when the model says one ("Opus drone"), else "agent drone". */
+export function droneName(model: string | null): string {
+  const m = /\b(opus|sonnet|haiku|fable)\b/i.exec((model ?? '').replace(/[-_.]/g, ' '));
+  return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1).toLowerCase()} drone` : 'agent drone';
+}
+
+/** The first file in the panel's own order (folder, then name), or null. */
+function detailFirst(files: readonly DroneDetailFile[]): { fileId: FileId; path: string } | null {
+  const sorted = [...files].sort((a, b) => byFolderThenName(a.path, b.path));
+  const f = sorted[0];
+  return f ? { fileId: f.fileId, path: f.path } : null;
+}
+
 export class DronePanel {
   private readonly root = byId<HTMLElement>('drone-panel');
   /** The session-detail section of the panel on show; replaced on every show (#148). */
@@ -104,6 +120,12 @@ export class DronePanel {
   onDebrief: () => void = () => {};
   /** #213: the debrief row (its button and the debriefed mark), or null for a session that can't be debriefed. */
   private debriefBox: HTMLElement | null = null;
+  /** The card's one action, REVIEW ITS FILES: shown once the session's files are in. */
+  private cta: HTMLButtonElement | null = null;
+  /** The card's "details" row was left open. */
+  private moreOpen = false;
+  /** Told when the user asks to review the session's files: the first of them, in the panel's own order. */
+  onReview: (file: { fileId: FileId; path: string }) => void = () => {};
 
   constructor() {
     textSize.subscribe(() => { if (this.shown && !this.root.hidden) this.showDetail(this.shown); });
@@ -116,21 +138,30 @@ export class DronePanel {
 
   /** `debrief`: whether the session can be debriefed (a real session of yours with files at HEAD), and its mark's line (debrief.ts markText), or null. */
   show(session: DroneSession, homeName: string, takeFocus = true, debrief: { offer: boolean; mark: string | null } = { offer: false, mark: null }): void {
-    const title = el('h2', 'agent session');
-    const close = el('button', 'close');
+    // The card (the panels redesign): what and where as the kicker, the drone as the title, when as its one line, the
+    // files it edited, REVIEW ITS FILES, the debrief (#213) as a ghost under it, and the session's rows behind "details".
+    const close = el('button', '×');
     close.type = 'button';
+    close.setAttribute('data-key', 'close');
+    close.setAttribute('aria-label', 'Close the agent session panel');
     close.addEventListener('click', () => this.onClose());
-    const top = el('div', undefined, 'top');
-    top.append(title, close);
+    const kicker = el('div');
+    kicker.append(el('h2', 'agent session'), el('span', ` · ${pathLabel(homeName)}`));
+    const head = cardHead({ kicker, title: el('p', droneName(session.model)), line: el('p', `Ran ${utc(session.startedAt)} to ${utc(session.endedAt)}.`), close });
     const list = el('dl');
     for (const [name, value] of droneRows(session, homeName)) list.append(el('dt', name), el('dd', value));
     // Not a live region: replacing it would make a screen reader re-read the whole list; the controller
     // says each answer in one line instead (Qodo PR #167 ef145633).
     this.section = el('section', undefined, 'detail');
+    this.cta = cardCta(el('button', 'review its files'));
+    this.cta.type = 'button';
+    this.cta.setAttribute('data-key', 'review');
+    this.cta.hidden = true;
     this.debriefBox = debrief.offer ? el('div', undefined, 'debrief') : null;
     if (this.debriefBox) this.fillDebrief(debrief.mark);
+    const more = cardMore(el('span', 'model · branch · tool'), [list], this.moreOpen, (open) => { this.moreOpen = open; });
     const hadFocus = this.root.contains(document.activeElement); // a refresh rebuilds the panel: the keyboard stays on its button
-    this.root.replaceChildren(top, list, ...(this.debriefBox ? [this.debriefBox] : []), this.section);
+    this.root.replaceChildren(...head, this.section, this.cta, ...(this.debriefBox ? [this.debriefBox] : []), more);
     this.root.hidden = false;
     if (takeFocus || hadFocus) close.focus({ preventScroll: true });
   }
@@ -143,7 +174,7 @@ export class DronePanel {
   private fillDebrief(mark: string | null): void {
     const box = this.debriefBox!;
     const hadFocus = box.contains(document.activeElement);
-    const button = el('button', DEBRIEF_BUTTON, 'debrief');
+    const button = el('button', DEBRIEF_BUTTON, 'debrief card-ghost'); // a ghost under the card's REVIEW ITS FILES
     button.type = 'button';
     button.addEventListener('click', () => this.onDebrief());
     box.replaceChildren(button, ...(mark !== null ? [el('p', mark, 'note mark')] : []));
@@ -154,6 +185,13 @@ export class DronePanel {
   showDetail(state: DetailState): void {
     this.shown = state;
     this.section?.replaceChildren(...detailNodes(state));
+    // REVIEW ITS FILES opens the review card on the first file the panel lists (folder, then name).
+    const first = state.kind === 'ready' ? detailFirst(state.detail.files) : null;
+    const cta = this.cta;
+    if (!cta) return;
+    cta.hidden = first === null;
+    cta.onclick = first === null ? null : () => this.onReview(first);
+    if (first) cta.setAttribute('aria-label', `Review its files: open the review card on ${first.path}`);
   }
 
   /** Where the panel is docked (#189): null until the first dock after it opens. */

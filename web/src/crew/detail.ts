@@ -33,11 +33,41 @@ export function crewRows(m: CrewMember, detail: CrewDetail | null): [string, str
   return rows;
 }
 
-/** The planets they touched, by name (the star first), each with its touch count: never ordered by count. */
-export function bodyRows(d: Pick<CrewDetail, 'planets'>, nameOf: (home: string) => string | null): { name: string; touches: string }[] {
+/** The planets they touched as the panel names them, by name (the star first), each with its touch count. */
+function namedBodies(d: Pick<CrewDetail, 'planets'>, nameOf: (home: string) => string | null): { name: string; n: number }[] {
   const rows = d.planets.map((p) => ({ star: p.home === 'star', name: p.home === 'star' ? 'the star (root files)' : nameOf(p.home) ?? 'a body not on this map', n: p.touches }));
   rows.sort((a, b) => Number(b.star) - Number(a.star) || byCodepoint(a.name, b.name));
-  return rows.map((r) => ({ name: r.star ? r.name : pathLabel(r.name), touches: touches(r.n) }));
+  return rows.map((r) => ({ name: r.star ? r.name : pathLabel(r.name), n: r.n }));
+}
+
+/** The planets they touched, by name (the star first), each with its touch count: never ordered by count. */
+export function bodyRows(d: Pick<CrewDetail, 'planets'>, nameOf: (home: string) => string | null): { name: string; touches: string }[] {
+  return namedBodies(d, nameOf).map((r) => ({ name: r.name, touches: touches(r.n) }));
+}
+
+/** Names in a line: "a", "a and b", "a, b and c", then "a, b, c and others" (no count of them: a headline number, Rule 6). */
+const nameList = (names: readonly string[]): string => {
+  const shown = names.length > 3 ? [...names.slice(0, 3), 'others'] : names;
+  return shown.length < 2 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)!}`;
+};
+
+/**
+ * The panel's first line (#207): roughly what this one person worked on, read off their own touch counts and
+ * nothing else (Rule 6's astronaut-panel exception): the planet they touched most (ties named in the list's
+ * order; "mostly" only when they touched others too), then their one most-touched file when one stands out.
+ * Never a total, a count of their files or a comparison with anyone. Null until the detail is ready, and for
+ * one with nothing in it (the lists below say why).
+ */
+export function crewLead(state: CrewDetailState, nameOf: (home: string) => string | null): string | null {
+  if (state.kind !== 'ready') return null;
+  const bodies = namedBodies(state.detail, nameOf);
+  if (bodies.length === 0) return null;
+  const most = Math.max(...bodies.map((b) => b.n));
+  const top = bodies.filter((b) => b.n === most).map((b) => b.name);
+  const line = `worked ${top.length < bodies.length ? 'mostly ' : ''}on ${nameList(top)}`;
+  const files = state.detail.files, peak = Math.max(0, ...files.map((f) => f.touches));
+  const lead = files.filter((f) => f.touches === peak);
+  return files.length > 1 && lead.length === 1 ? `${line} · most often ${pathLabel(lead[0]!.path)}` : line;
 }
 
 /** The files by folder: root files first ("top level"), then each folder by codepoint, its files by name. */

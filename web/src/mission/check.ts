@@ -69,7 +69,8 @@ export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
       || (e === 'unavailable' && typeof v['reason'] === 'string' && REASONS.includes(v['reason']) && (v['detail'] === undefined || str(v['detail'], 300, true)))
       || (e === 'not-sendable' && typeof v['why'] === 'string' && WHY.includes(v['why']))
       || ['not-found', 'no-change', 'no-questions'].includes(e as string)
-      || (e === 'not-recorded' && Array.isArray(v['files']) && v['files'].length <= 16 && v['files'].every((p) => str(p, MAX_PATH)));
+      || (e === 'not-recorded' && Array.isArray(v['files']) && v['files'].length <= 16 && v['files'].every((p) => str(p, MAX_PATH))
+        && (v['fileIds'] === undefined || (Array.isArray(v['fileIds']) && v['fileIds'].length === v['files'].length && v['fileIds'].every((x) => typeof x === 'string' && FILE_ID.test(x)))));
     return done(fine ? [] : ['an unknown refusal'], v);
   }
   const e: string[] = [];

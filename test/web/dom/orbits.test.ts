@@ -18,7 +18,7 @@ import { miniFog, miniLayout } from '../../fixtures/contract/mini.js';
 import { droneView } from '../../fixtures/drones.js';
 
 // The review panel (#75) and the drone panel need a DOM: no-ops here, as in live.test.ts.
-vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
+vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} show() {} } }));
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
 vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
@@ -98,7 +98,7 @@ async function live(reduced = false) {
     arrowAt: () => null,
     focusFile: null,
     focusSince: 0,
-    pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null,
+    pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null, pickShipAt: () => false, shipTarget: () => null,
     planetAt: null as number | null,
     pickAt: () => view.planetAt,
     resize: () => {},

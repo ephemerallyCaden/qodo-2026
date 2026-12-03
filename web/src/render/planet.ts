@@ -10,8 +10,9 @@ import { mulberry32 } from '../model/prng.js';
 import { MOON_RADIUS, moonOffset, planetReach, type PlanetModel } from '../model/system.js';
 import { dot, normalize, type Vec3 } from '../model/vec.js';
 import { FogClouds, moonFogAttribute, PlanetFog } from './fog.js';
+import { PlanetHighlight } from './highlight.js';
 import { LOOKS, type Weather } from './looks.js';
-import { orbitingSpheres, placeSpheres, ramp, shaderMaterial, toonMaterial } from './materials.js';
+import { orbitingSpheres, placeSpheres, ramp, shaderMaterial, SHARED, toonMaterial } from './materials.js';
 import { crackMask, crackShare, makeFbm3, nearestCell, poolField, tangentFrame, voronoiCells } from './noise.js';
 import { CLOUD_FRAG, CLOUD_VERT, CRACKS, HAZE_FRAG, PLANET_FRAG, SHADOW_FRAG, SHADOW_REACH, SHADOW_VERT, type CrackSpec } from './shaders.js';
 
@@ -81,6 +82,8 @@ export interface PlanetObject {
   fog: PlanetFog;
   /** The test moons' per-instance fog, in model.moons order (null without moons). */
   moonFog: THREE.InstancedBufferAttribute | null;
+  /** The file lit on this surface (file-highlight), over its ground, cloud shadows, clouds and haze. */
+  highlight: PlanetHighlight;
   update(frame: number, centre: Vec3, radiusPx: number): void;
   dispose(): void;
 }
@@ -102,9 +105,10 @@ export function makePlanet(model: PlanetModel): PlanetObject {
     : 9;
   const [a, b, c, g] = look.ramps;
   const fog = new PlanetFog(surfacePlan(model.surface));
+  const highlight = new PlanetHighlight(fog.plan, model.surface.settlements.map((s) => s.dirId));
 
   const surfaceMat = shaderMaterial(PLANET_FRAG, {
-    ...fog.uniforms,
+    ...fog.uniforms, ...highlight.uniforms,
     uBiome: { value: look.id },
     uA: { value: ramp(a, 5) }, uB: { value: ramp(b, 5) }, uC: { value: ramp(c, 5) }, uG: { value: ramp(g, 3) },
     uSeedOff: { value: v3(seedOff) }, uSea: { value: sea }, uPoolCut: { value: cut }, uCrackLift: { value: lift },
@@ -116,10 +120,10 @@ export function makePlanet(model: PlanetModel): PlanetObject {
   spin.add(surface);
   body.add(spin);
 
-  const disposables: { dispose(): void }[] = [surfaceMat, fog];
+  const disposables: { dispose(): void }[] = [surfaceMat, fog, highlight];
   let haze: THREE.Mesh | null = null;
   if (look.haze) {
-    const hazeMat = shaderMaterial(HAZE_FRAG, { ...fog.uniforms, uHaze: { value: ramp([look.haze], 1)[0] } });
+    const hazeMat = shaderMaterial(HAZE_FRAG, { ...fog.uniforms, ...highlight.uniforms, uHaze: { value: ramp([look.haze], 1)[0] } });
     haze = new THREE.Mesh(PLANET_GEO, hazeMat);
     haze.scale.setScalar(1.06);
     body.add(haze);
@@ -132,7 +136,7 @@ export function makePlanet(model: PlanetModel): PlanetObject {
   const cloudBands = { value: new THREE.Vector3(-0.3, 0.12, 0.42) };
   /** A cloud material (CLOUD_FRAG) in a 4-step ramp: the weather's (fogSky 0) or the fog's (1). */
   const cloudMaterial = (r: readonly string[], fogSky: number, smoke = 0) => shaderMaterial(CLOUD_FRAG, {
-    ...fog.uniforms, uRadius: radius, uSmoke: { value: smoke }, uRamp: { value: ramp(r, 4) }, uCenter: center, uBands: cloudBands, uFogSky: { value: fogSky },
+    ...fog.uniforms, ...highlight.uniforms, uRadius: radius, uSmoke: { value: smoke }, uRamp: { value: ramp(r, 4) }, uCenter: center, uBands: cloudBands, uFogSky: { value: fogSky },
   }, { vertexShader: CLOUD_VERT });
   /** The cloud-shadow material: the weather's (fogSky 0) or the fog's cloud (1). */
   const shadowMaterial = (fogSky: number) => new THREE.ShaderMaterial({
@@ -207,6 +211,7 @@ export function makePlanet(model: PlanetModel): PlanetObject {
     root.updateMatrixWorld(true);
     toSurface.value.copy(surface.matrixWorld).invert();
     (fog.uniforms['uFogToSurface']!.value as THREE.Matrix4).copy(toSurface.value);
+    highlight.pose(toSurface.value, SHARED.uEye.value); // the scene set this draw's eye before posing the planets
   }
 
   return {
@@ -214,6 +219,7 @@ export function makePlanet(model: PlanetModel): PlanetObject {
     root,
     fog,
     moonFog,
+    highlight,
     update,
     dispose: () => { for (const d of disposables) d.dispose(); },
   };

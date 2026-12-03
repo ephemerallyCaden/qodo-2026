@@ -25,8 +25,8 @@ export type QuizStartResult =
   | (Extract<BridgeStart, { ok: true }> & { mode: QuizMode; at: Sha })
   | Exclude<BridgeStart, { ok: true }>
   | { ok: false; error: 'no-change' | 'no-questions'; head?: undefined }
-  /** The demo only: no recorded questions for this file; `files` are the paths that have them. */
-  | { ok: false; error: 'not-recorded'; files: string[]; head?: undefined };
+  /** The demo only: no recorded questions for this file; `files` are the paths that have them, `fileIds` (when given) their ids, in the same order. */
+  | { ok: false; error: 'not-recorded'; files: string[]; fileIds?: FileId[]; head?: undefined };
 
 /** `POST /api/quiz/answer`'s answer; `answer` is a choice question's right choice, once it's been answered. */
 export type QuizAnswerResult =

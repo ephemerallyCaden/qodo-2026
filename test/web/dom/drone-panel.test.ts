@@ -67,7 +67,9 @@ const section = () => root.children.find((c) => c.className === 'detail')!;
 describe('the drone panel\'s session detail (#148)', () => {
   it('sits below the rows, and says it is loading until the answer comes', () => {
     open().showDetail({ kind: 'loading' });
-    expect(root.children.map((c) => c.tag)).toEqual(['div', 'dl', 'section']);
+    // the card (the panels redesign): kicker row, title, one line, the detail, REVIEW ITS FILES, then the rows behind "details"
+    expect(root.children.map((c) => c.tag)).toEqual(['div', 'p', 'p', 'section', 'button', 'details']);
+    expect(root.children[4]!.hidden).toBe(true); // no files yet: nothing to review
     // Not a live region: replacing it would make a screen reader re-read the whole list (Qodo PR #167 ef145633).
     expect(section().attrs['aria-live']).toBeUndefined();
     expect(section().text()).toBe('loading files…');

@@ -86,6 +86,14 @@ describe('the card\'s bitmap text', () => {
     expect(m.px.slice(-m.w).every((p) => p === null)).toBe(true);
     expect(used(m)).toEqual(new Set([UI_COLOURS.space, UI_COLOURS.accent]));
   });
+
+  it('can go without its backing, for words over a fill of their own (Play: space on teal)', () => {
+    expect(used(textMark('> play', UI_COLOURS.space, null))).toEqual(new Set([UI_COLOURS.space]));
+    const m = textMark('> play', UI_COLOURS.ink, null), backed = textMark('> play', UI_COLOURS.ink);
+    expect([m.w, m.h]).toEqual([backed.w, backed.h]);
+    expect(m.px[0], 'no backing at the corner').toBeNull();
+    expect(m.px, 'the same glyphs, clear round them').toEqual(backed.px.map((p) => (p === UI_COLOURS.ink ? p : null)));
+  });
 });
 
 describe('the favicon', () => {

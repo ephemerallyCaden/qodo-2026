@@ -9,7 +9,10 @@ import '../agent/consent.css';
 import '../mission/mission.css';
 import '../chain/chain.css';
 import '../settings/settings.css';
+import '../ui/hover.css';
 import '../settings/settings-demo.css';
+import '../ui/chrome.css'; // map chrome C, after the HUD's and the badge's older rules
+import '../ui/card.css'; // the side-panel cards, after settings.css and chrome.css
 import type { RenderInput } from '../../../src/core/contract/api.js';
 import { recordedAgentClient } from '../agent/client.js';
 import { setAgentClient } from '../agent/consent.js';
@@ -20,7 +23,9 @@ import { clickBar } from '../settings/click-bar.js';
 import { SettingsDialog } from '../settings/dialog.js';
 import { byId } from '../ui/dom.js';
 import { onFontChange } from '../ui/font-pref.js';
+import { onLabelFont } from '../labels/provider.js';
 import { startPrefs, subscribe as subscribePrefs } from '../ui/prefs.js';
+import { CornerHud } from '../ui/corner-hud.js';
 import { Hud } from '../ui/hud.js';
 import type { View } from '../view.js';
 import { demoClient, type DemoClient } from './client.js';
@@ -48,8 +53,13 @@ async function stillInput(client: DemoClient): Promise<RenderInput> {
   return { layout, fog, drones, crew, beacons, cochange };
 }
 
+/** The demo's own defaults over the product's (prefs.ts startPrefs): a first visit reads in the system sans. */
+const DEMO_PREFS = { font: 'plain' } as const;
+
 async function main(): Promise<void> {
-  startPrefs(location.search); // the reader's preferences, before any text is drawn, so none shows in another font first
+  // the reader's preferences, before any text is drawn, so none shows in another font first. The demo starts in the
+  // plain font (the human, 2026-12-03); a stored choice wins, and the product (web/src/main.ts) stays pixel
+  startPrefs(location.search, DEMO_PREFS);
   // The title card's pixels sit on the view's grid (title-logo W1): the view's once it has drawn the still,
   // and before that the grid the still will have.
   let drawn: View | null = null;
@@ -59,7 +69,8 @@ async function main(): Promise<void> {
     const r = pass.canvas.getBoundingClientRect();
     return { k: pass.scale, left: r.left, top: r.top, width: pass.canvas.width, height: pass.canvas.height };
   };
-  const title = new TitlePixels(grid);
+  let stillShown = false; // the still is in the view's target: the title's panel grows round what it shows (panel.ts)
+  const title = new TitlePixels(grid, () => (stillShown && drawn ? drawn.pixels() : null));
   onFontChange(() => paintAll());
   // any display setting (the font, and the text size the accessibility settings add) can change the card's height:
   // the title's lockup is chosen again after the hosts have redrawn (title-logo W2)
@@ -99,6 +110,7 @@ async function main(): Promise<void> {
     if (!still) return;
     await hook.load(still);
     await hook.renderFrame(0);
+    stillShown = true;
   };
   try {
     still = await stillInput(client);
@@ -117,20 +129,22 @@ async function main(): Promise<void> {
   const redraw = async () => { await drawStill(); title.paint(); }; // the still, then the title on its new grid (resize, DPR change)
   const onResize = () => { drawing = drawing.then(redraw, redraw); };
   addEventListener('resize', onResize);
+  const unlabel = onLabelFont(onResize); // the still's planet names in a new font, or once a reading font has loaded
 
   await played;
 
   title.stop();
   unfollow(); // hidden for good: a settings change after Play no longer lays the card out again (Qodo 3806008e)
   removeEventListener('resize', onResize);
+  unlabel();
   await drawing.catch(() => {});
   still = null;
-  view.showHelp = true; // the still hid the help line and the info lines; live mode shows them
-  view.showInfo = true;
+  // Map chrome C: no key-hint line (the keys button shows the list) and no info lines (the corner HUD's count says the fog).
+  view.showHelp = false;
+  view.showInfo = false;
   byId('stage').inert = false;
-  // The legend is the product's help panel (O6), opened from the badge as well as the HUD's help control.
+  // The legend is the product's help panel (O6), opened from the HUD's one help button.
   const legend = new Legend(helpParts());
-  legend.addToggle(byId<HTMLButtonElement>('demo-legend-toggle'));
   let dpr = devicePixelRatio || 1;
   addEventListener('resize', () => {
     if ((devicePixelRatio || 1) === dpr) return;
@@ -138,11 +152,12 @@ async function main(): Promise<void> {
     paintAll();
     legend.rescale();
   });
+  showBadge(); // before the corner HUD, which puts its keys button in the badge
+  const chrome = new CornerHud();
   hud.show(); // it keeps the review panel under the HUD (style.css --hud-bottom, #250)
-  showBadge();
   // It hands keyboard focus to the map once the system is in, then the first-run tour takes it (O8), and gives it
-  // back when it ends; the legend stays one click away on the badge.
-  await runLive(view, hud, client, { help: legend });
+  // back when it ends; the legend stays one click away on the HUD's help button.
+  await runLive(view, hud, client, { help: legend, chrome, cardWidth: true });
 }
 
 void main();

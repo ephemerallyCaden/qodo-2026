@@ -1,12 +1,12 @@
 // Screen-reader detail (docs/features/accessibility-settings.md T2): how much the map's text equivalent (#summary,
 // the canvas's description) says, in full (as before: the info lines, every planet's name, beacon notes and co-change
 // links) or brief (the info lines alone), and whether the status line (#status) is announced as it changes (its
-// aria-live polite, as before) or kept to read but never said (off). Two prefs keys, in a section of the settings
-// dialog (sections.ts).
+// aria-live polite, as before) or kept to read but never said (off). Two prefs keys, in the settings dialog's Screen
+// reader pane (sections.ts).
 import type { FogView } from '../../../src/core/contract/fog.js';
 import { infoLines, summaryText, type BeaconInfo } from '../model/describe.js';
 import type { SystemModel } from '../model/system.js';
-import { SUMMARY_DETAILS, type SummaryDetail } from '../ui/prefs.js';
+import type { SummaryDetail } from '../ui/prefs.js';
 import { pref } from './a11y.js';
 import { checkbox, el, radios } from './controls.js';
 import { addSection } from './sections.js';
@@ -30,6 +30,10 @@ export function liveStatus(status: HTMLElement): void {
   announceChanges.subscribe(live);
 }
 
+/** The detail choices as the control shows them, briefest first. */
+const DETAILS: readonly SummaryDetail[] = ['brief', 'full'];
+const DETAIL_NAMES: Readonly<Record<SummaryDetail, string>> = { brief: 'Brief', full: 'Full' };
+
 let details: HTMLInputElement[] = [];
 let announce: HTMLInputElement | null = null;
 const show = () => {
@@ -38,14 +42,12 @@ const show = () => {
 };
 
 addSection({
+  pane: 'reader',
   order: 2,
   build(report) {
-    const set = el('fieldset');
-    set.append(el('legend', undefined, 'Screen reader'));
-    details = radios(set, 'Map description', 'settings-detail', SUMMARY_DETAILS, (v) => v,
-      'What the map says it shows: full is the info lines, every planet\'s name, beacon notes and co-change links; brief is the info lines alone.');
-    announce = checkbox(set, 'Announce changes',
-      'Says each change as it happens: a focus, a chart, a live update. Off stops spoken updates, including which planet is focused; the map description still describes it, and the status line is still there to read.');
+    const set = el('div', 'rows');
+    details = radios(set, 'Map description', 'settings-detail', DETAILS, (v) => DETAIL_NAMES[v]);
+    announce = checkbox(set, 'Announce changes');
     for (const i of details) i.addEventListener('change', () => { if (i.checked) report(summaryDetail.set(i.value as SummaryDetail), `the ${i.value} map description`); });
     announce.addEventListener('change', () => report(announceChanges.set(announce!.checked), 'announce changes'));
     show();

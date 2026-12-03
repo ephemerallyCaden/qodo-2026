@@ -13,7 +13,7 @@ The human, 2026-12-02: "instead of it being in the toolbar, there should be a se
   - Tier 1, before the freeze: the dialog, the gear, the shortcut and the title-card link; font (`readable-fonts.md`); text size; letter and line spacing; high-contrast UI; motion controls; the keyboard shortcut list.
   - Tier 2, if time allows: camera and mouse speed; screen-reader detail; click-only mode.
   - Tier 3, after the hackathon: colour-blind-friendly health as a **health tag on planet labels** (for example `src/core · ice`); bigger planet labels; fewer labels on the map. All three touch the label canvas and `view.ts`, which the other session is editing tonight.
-- D4. The "pixels" slider stays in the HUD. "Reduce motion" moves into the dialog.
+- D4. "Reduce motion" moves into the dialog. *(Updated 2026-12-03: the pixels slider moved into the dialog too, in the Reading tab; the dialog is now full screen with tabs, after the human picked mockup B.)*
 - D5. Everything is remembered in the browser, in one localStorage record (`readable-fonts.md` D2). Test mode (`?test=1`) ignores it.
 
 ## Requirements: tier 1

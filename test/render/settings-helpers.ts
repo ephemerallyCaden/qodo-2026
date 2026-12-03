@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { DEFAULT_BASE, DEMO_DIST, ROOT } from '../../web/demo/site.js';
+import { seedPixelFont } from './demo-font.js';
 
 const ORIGIN = 'http://demo.commet.test';
 const SITE = join(ROOT, DEMO_DIST);
@@ -26,6 +27,7 @@ export async function visit(page: Page, query = ''): Promise<Visit> {
     if (!file.startsWith(SITE + sep) || !existsSync(file)) return route.fulfill({ status: 404, body: 'not found' });
     return route.fulfill({ contentType: MIME[extname(file)] ?? 'application/octet-stream', body: readFileSync(file) });
   });
+  await seedPixelFont(page); // the demo starts in plain; these specs test the bitmap font's defaults (demo-font.ts)
   await page.goto(`${ORIGIN}${DEFAULT_BASE}${query}`);
   return v;
 }
@@ -59,5 +61,19 @@ export async function openSettings(page: Page): Promise<void> {
   const gear = page.getByRole('button', { name: 'Accessibility settings', exact: true });
   await (await gear.isVisible() ? gear : page.getByRole('button', { name: 'accessibility settings', exact: true })).click();
   await expect(dialog(page)).toBeVisible();
+}
+/** Shows one pane of the open dialog (mockup B's sidebar): its tab clicked, then selected. */
+export async function tab(page: Page, name: string): Promise<void> {
+  const t = dialog(page).getByRole('tab', { name, exact: true });
+  await t.click();
+  await expect(t).toHaveAttribute('aria-selected', 'true');
+}
+/** Opens the dialog on one pane, runs `fn`, and shuts it with Done: the dialog fills the window, so the map shows only with it shut. */
+export async function inSettings(page: Page, pane: string, fn: () => Promise<void>): Promise<void> {
+  await openSettings(page);
+  await tab(page, pane);
+  await fn();
+  await dialog(page).getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(dialog(page)).toBeHidden();
 }
 export const box = (page: Page, sel: string) => page.locator(sel).evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, right: r.right }; });

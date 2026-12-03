@@ -32,6 +32,8 @@ export interface LiveHost {
   focus(): number | null;
   /** Focuses planet i (null: free flight). */
   setFocus(i: number | null): void;
+  /** #207: focuses the crew's ship, as a click on its hull does; false with nobody aboard (nothing moves). */
+  focusShip(): boolean;
   /** The camera to the start pose at the frame shown. */
   goHome(): void;
   /** Whether the camera is still where Home put it: not moved, focused or moving since. */

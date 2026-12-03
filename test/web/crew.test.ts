@@ -6,11 +6,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { CrewDetail, CrewMember, CrewView } from '../../src/core/contract/crew.js';
 import { palette } from '../../src/core/palette.js';
-import { pick, project, startPose, startPoseAt, systemDepth } from '../../web/src/camera/pose.js';
+import { focusPose, fovOf, pick, project, projectedRadius, startPose, startPoseAt, systemDepth } from '../../web/src/camera/pose.js';
 import { checkCrew, checkCrewDetail } from '../../web/src/crew/check.js';
-import { bodyRows, crewAnnouncement, crewDetailState, crewFileGroups, crewRows, RESCAN_NOTE } from '../../web/src/crew/detail.js';
-import { belowShip, hullOccluders, placeShip, portholes, seatTrack, shipCorners, SHIP_FOOTPRINT, SHIP_MARGIN, shipPoint, shipSpot } from '../../web/src/crew/place.js';
-import { crewStatus, riderOf, seatCrew } from '../../web/src/crew/select.js';
+import { bodyRows, crewAnnouncement, crewDetailState, crewFileGroups, crewLead, crewRows, RESCAN_NOTE } from '../../web/src/crew/detail.js';
+import { belowShip, hullOccluders, placeShip, portholes, seatTrack, shipCorners, SHIP_FOOTPRINT, SHIP_MARGIN, shipPoint, shipSpot, shipTarget } from '../../web/src/crew/place.js';
+import { crewStatus, riderOf, seatCrew, shipName } from '../../web/src/crew/select.js';
 import { DRONE_LANE_OUT, DRONE_PICK_RADIUS, homeBody } from '../../web/src/drones/place.js';
 import { FONT_HEIGHT } from '../../web/src/labels/font.js';
 import { FPS, LOOP_SECONDS, loopPhase, ORBIT_FRAMES } from '../../web/src/model/motion.js';
@@ -365,6 +365,42 @@ describe('where the ship is (C4)', () => {
     }
   });
 
+  it('focusing it frames it as a planet is framed, from its front, close enough that each porthole is an easy target (#207)', () => {
+    expect(shipTarget(models[0]!, null, 0)).toBeNull(); // nobody aboard: nothing to focus
+    for (const m of models) for (const n of [1, 6, 16]) {
+      const spec = buildShip(n), aim = shipTarget(m, spec, 0)!, start = startPose(m, shipCorners(m, spec));
+      const pose = focusPose(start, aim.sphere.centre, aim.sphere.radius, aim.facing);
+      // the whole box in frame, and most of the frame's height (a focused planet's diameter takes 45%, FOCUS_FILL)
+      const box = shipCorners(m, spec).map((c) => project(pose, c)!);
+      for (const q of box) { expect(Math.abs(q.x)).toBeLessThan(1); expect(Math.abs(q.y)).toBeLessThan(1); }
+      const tall = Math.max(...box.map((q) => q.y)) - Math.min(...box.map((q) => q.y));
+      expect(tall / 2).toBeGreaterThan(0.7);
+      // every porthole faces the eye (the crew shows), at least 5.5% of half the frame height across its radius (20 px at 720p), and bigger than at the start view
+      const eye = [0, 1, 2].map((i) => pose.target[i]! + pose.dist * [Math.sin(pose.yaw) * Math.cos(pose.pitch), Math.sin(pose.pitch), Math.cos(pose.yaw) * Math.cos(pose.pitch)][i]!);
+      for (const h of portholes(spec, placeShip(m, 0), 0)) {
+        expect(h.normal.reduce((a, v, i) => a + v * (eye[i]! - h.centre[i]!), 0)).toBeGreaterThan(0);
+        const near = projectedRadius(h.radius, project(pose, h.centre)!.depth, fovOf(pose)), far = projectedRadius(h.radius, project(start, h.centre)!.depth, fovOf(start));
+        expect(near).toBeGreaterThan(0.055);
+        expect(near).toBeGreaterThan(far * 1.2);
+      }
+    }
+  });
+
+  it('a focused ship is followed along its orbit, never its bob: its target moves with the ship, not with the idle cycle (#207)', () => {
+    const m = models[0]!, spec = buildShip(6);
+    const a = shipTarget(m, spec, 0)!, b = shipTarget(m, spec, ORBIT_FRAMES)!;
+    b.sphere.centre.forEach((v, i) => expect(v).toBeCloseTo(a.sphere.centre[i]!, 9)); // a whole orbit on: back where it was
+    const half = shipTarget(m, spec, CYCLE * FPS / 2)!, moved = placeShip(m, CYCLE * FPS / 2);
+    const lift = (t: { sphere: { centre: Vec3 } }, at: { centre: Vec3 }) => t.sphere.centre[1] - at.centre[1];
+    expect(lift(half, moved)).toBeCloseTo(lift(a, placeShip(m, 0)), 12); // the same height over the ship's origin, mid-bob or not
+  });
+
+  it('is named by how many ride it, crew totals only (#207)', () => {
+    expect(shipName(seatCrew(crewOf(6)))).toBe('the crew ship, 6 aboard');
+    expect(shipName(seatCrew(crewOf(20)))).toBe('the crew ship, 16 aboard and 4 more not seated');
+    expect(shipName(seatCrew(crewOf(3, null)))).toBe('the crew ship, 3 aboard'); // the captain's seat empty
+  });
+
   it('places the same ship however many ride, so nobody joining moves it', () => {
     expect(shipSpot(models[0]!)).toEqual(shipSpot(models[0]!));
     expect(placeShip(models[0]!, 0)).toEqual(placeShip(models[0]!, 0, shipSpot(models[0]!)));
@@ -437,6 +473,23 @@ describe('the panel\'s words (C5, Rule 6\'s astronaut-panel exception)', () => {
     // reordering by count would put the 2 first anyway here: check a case where it wouldn't
     const flipped = crewFileGroups([{ ...bram.files[0]!, touches: 1 }, { ...bram.files[1]!, touches: 9 }]);
     expect(flipped[0]!.files.map((f) => f.name)).toEqual(['nav.ts', 'panel.ts']);
+  });
+
+  it('leads with roughly what they worked on: their most-touched planet and file, never a total or a count (#207)', () => {
+    const names: Record<string, string> = { d_b7c04fef35e2: 'ui', d_00178f31922e: 'docs', d_69c6fa4ac535: 'engine' };
+    const nameOf = (h: string) => names[h] ?? null;
+    const lead = (name: string) => crewLead({ kind: 'ready', detail: GOLDEN.panels.find((p) => p.displayName === name)! }, nameOf);
+    expect(lead('Bram Tiller')).toBe('worked on ui · most often ui/nav.ts'); // one planet: not "mostly"
+    expect(lead('Ada Quill')).toBe('worked mostly on engine · most often engine/physics.ts');
+    expect(lead('Nova Reyes')).toBe('worked mostly on ui'); // every file touched once: none stands out
+    expect(lead('Esme Holt')).toBe('worked on the star (root files) and docs'); // a tie: both, in the list's order
+    expect(lead('Dax Imura')).toBe('worked on engine'); // one file: no "most often"
+    for (const p of GOLDEN.panels) expect(crewLead({ kind: 'ready', detail: p }, nameOf)).not.toMatch(/\d/); // no number at all (Rule 6)
+    const many = { ...bram, planets: ['a', 'b', 'c', 'd', 'e'].map((h) => ({ home: `d_${h}` as CrewDetail['planets'][number]['home'], touches: 1 })) };
+    expect(crewLead({ kind: 'ready', detail: many }, (h) => h.slice(2))).toBe('worked on a, b, c and others · most often ui/nav.ts');
+    expect(crewLead({ kind: 'loading' }, nameOf)).toBeNull();
+    expect(crewLead({ kind: 'note', text: RESCAN_NOTE }, nameOf)).toBeNull();
+    expect(crewLead({ kind: 'ready', detail: { ...bram, planets: [], files: [] } }, nameOf)).toBeNull();
   });
 
   it('says one short line with no total or count, and "rescan" for an old snapshot instead of an empty panel', () => {

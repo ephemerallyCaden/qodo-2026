@@ -12,7 +12,8 @@ import type { FileId } from '../../../src/core/snapshot/types.js';
 import type { QuizClient } from '../data/client.js';
 import { ViewError } from '../data/client.js';
 import { reasonText } from '../agent/reasons.js';
-import { DIFFICULTY, loadingText, missionTitle, MOVED_QUIZ, notYetText, progressText, RULE_TEXT, startProblem, winText, type MissionTarget } from './text.js';
+import { cardCta, cardGhosts, cardHead, cardMore } from '../ui/card.js';
+import { DIFFICULTY, loadingText, missionTitle, MOVED_QUIZ, notYetText, progressText, RULE_TEXT, startProblem, winText, type MissionTarget, type NextFile } from './text.js';
 
 export interface MissionHost {
   /** The quiz routes; absent where there is no quiz (the dev fixtures). */
@@ -39,7 +40,7 @@ interface Feedback { r: Extract<QuizAnswerResult, { ok: true }>; q: QuestionView
 
 type Screen =
   | { kind: 'loading' }
-  | { kind: 'problem'; text: string; next: string; retry: boolean }
+  | { kind: 'problem'; text: string; next: string; retry: boolean; file?: NextFile }
   | { kind: 'question'; q: QuestionView; feedback: Feedback | null }
   | { kind: 'done'; done: QuizDone };
 
@@ -58,6 +59,8 @@ const PAGE = 20;
 /** The longest line shown whole; longer ones are shortened on screen only (the server sends them whole, Qodo fec4184b). */
 export const SHOWN_LINE = 400;
 const shown = (l: string) => (l.length > SHOWN_LINE ? `${l.slice(0, SHOWN_LINE)}…` : l);
+/** A path's last part: the card's title is the file's name. */
+const base = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 export class MissionPanel {
   private readonly root: HTMLElement;
@@ -76,6 +79,10 @@ export class MissionPanel {
   private lines = new Map<string, Promise<string[] | string>>();
   /** The file view's active line, per file. */
   private active = new Map<string, number>();
+  /** The choice picked for the question on show (ANSWER sends it), or null. */
+  private picked: { questionId: string; choice: number } | null = null;
+  /** The card's "details" row was left open. */
+  private moreOpen = false;
 
   constructor(private readonly host: MissionHost, root?: HTMLElement) {
     this.root = root ?? MissionPanel.element();
@@ -132,6 +139,7 @@ export class MissionPanel {
     this.run = null;
     this.lines = new Map();
     this.active = new Map();
+    this.picked = null; // question ids repeat from quiz to quiz: an old pick never carries over (PR #440 bar-raiser)
     this.root.hidden = false;
     if (opening) this.host.opened?.();
     const quiz = this.host.quiz;
@@ -159,7 +167,7 @@ export class MissionPanel {
     try {
       const r = await quiz.start(target.mode === 'debrief' ? { mode: 'debrief', at, session: target.session } : { mode: target.mode, at, fileId: target.fileId });
       if (gen !== this.gen) return;
-      const problem = startProblem(r);
+      const problem = startProblem(r, target.mode === 'debrief' ? undefined : target.path);
       if (!r.ok) {
         if (r.error === 'unknown-head') await this.host.refreshFog();
         if (gen !== this.gen) return; // closed or restarted while the fog was refetched (Qodo 63e2cfd1)
@@ -186,6 +194,7 @@ export class MissionPanel {
     this.root.hidden = true;
     this.root.replaceChildren();
     this.run = null;
+    this.picked = null;
     this.target = null;
     // The panel that started it may have been rebuilt meanwhile (a fog event redraws the review panel):
     // the control with the same key in the same panel then takes the focus back.
@@ -291,15 +300,23 @@ export class MissionPanel {
     return b;
   }
 
-  private header(): HTMLElement {
-    const top = el('div', undefined, 'top');
+  /**
+   * The card's head: the back tab to the card that started it (the review card), the mission's name as the kicker, and
+   * the title: the question itself while one shows (it comes first), else the mission's name again in big.
+   */
+  private header(title: HTMLElement | null, line: HTMLElement | null, step?: QuestionView): HTMLElement[] {
     const t = this.target!;
-    const title = el('h2', missionTitle(t, this.run?.mode));
-    title.id = 'mission-title';
-    top.append(title);
-    if (this.run?.recorded) top.append(el('span', 'recorded', 'tag'));
-    top.append(this.button('close', 'end mission', () => this.close(), 'End the mission and close it'));
-    return top;
+    const kicker = el('div');
+    kicker.append(el('span', step ? `question ${step.index} · up to ${step.max}` : 'mission'));
+    if (this.run?.recorded) kicker.append(el('span', 'recorded', 'tag'));
+    // The mission's name (its dialog's name) as the line under the title, then this screen's own line.
+    const name = el('h2', missionTitle(t, this.run?.mode));
+    name.id = 'mission-title';
+    // The back tab, when a card started it: back to that card (ending the mission, as close does).
+    const from = this.openerAt?.panel === 'panel' ? 'review' : this.openerAt?.panel === 'drone-panel' ? 'drone' : null;
+    const back = from ? this.button('back', `< ${from}`, () => this.close(), `Back to the ${from} card: end the mission`) : null;
+    return [...cardHead({ back, kicker, title: title ?? el('p', t.mode === 'debrief' ? t.title : base(t.path)), line: name,
+      close: this.button('close', '×', () => this.close(), 'End the mission and close it') }), ...(line ? [line] : [])];
   }
 
   private dots(index: number, max: number): HTMLElement {
@@ -396,10 +413,9 @@ export class MissionPanel {
   }
 
   private questionNodes(q: QuestionView, feedback: Feedback | null): HTMLElement[] {
-    const out: HTMLElement[] = [this.dots(q.index, q.max)];
-    out.push(el('p', `question ${q.index} · ${DIFFICULTY[q.difficulty]} · ${q.kind === 'choice' ? 'pick one' : 'find the line'}`, 'note dim'));
-    if (q.index === 1 && !feedback) out.push(el('p', RULE_TEXT, 'note dim'));
-    out.push(el('p', q.prompt, 'prompt'));
+    // The question first, as the card's title; then where it is, how hard, and how to answer it in one line.
+    const line = el('p', `${DIFFICULTY[q.difficulty]} · ${q.kind === 'choice' ? 'pick one' : 'find the line'}`, 'note dim');
+    const out: HTMLElement[] = [...this.header(el('p', q.prompt, 'prompt'), line, q), this.dots(q.index, q.max)];
     if (feedback) {
       const r = feedback.r;
       const verdict = el('p', r.correct ? 'Right.' : 'Not quite.', `verdict ${r.correct ? 'right' : 'wrong'}`);
@@ -414,51 +430,72 @@ export class MissionPanel {
       out.push(actions);
       return out;
     }
+    let send: (() => void) | null = null;
     if (q.kind === 'choice' && q.choices) {
       const list = el('div', undefined, 'choices');
       list.setAttribute('role', 'group');
       list.setAttribute('aria-label', 'the four answers');
-      q.choices.forEach((c, i) => list.append(this.button(`choice:${i}`, c, () => void this.answer(q, { choice: i }))));
+      const picked = this.picked?.questionId === q.questionId ? this.picked.choice : null;
+      const buttons = q.choices.map((c, i) => {
+        const b = this.button(`choice:${i}`, '', () => pick(i), `${i + 1}: ${c}`);
+        b.append(el('b', String(i + 1), 'n'), el('span', c, 'text'));
+        b.setAttribute('aria-pressed', String(picked === i));
+        if (picked === i) b.className = 'sel';
+        return b;
+      });
+      // A choice is picked first, then sent with ANSWER, so a slip of the finger is never an answer.
+      const pick = (i: number) => {
+        this.picked = { questionId: q.questionId, choice: i };
+        buttons.forEach((b, k) => { b.setAttribute('aria-pressed', String(k === i)); b.className = k === i ? 'sel' : ''; });
+        answer.disabled = false;
+      };
+      list.append(...buttons);
       out.push(list);
+      send = () => { const p = this.picked; if (p?.questionId === q.questionId) void this.answer(q, { choice: p.choice }); };
     } else if (q.fileId) {
       out.push(this.fileView(q, q.fileId));
+      const fileId = q.fileId;
+      send = () => { const n = this.active.get(fileId); if (n !== undefined) void this.answer(q, { line: n }); };
     }
-    const actions = el('div', undefined, 'actions');
-    actions.append(this.button('flag', 'this question is wrong', () => void this.flag(q), 'This question is wrong: discard it and ask another; it won\'t count'));
-    out.push(actions);
+    const answer = cardCta(this.button('answer', 'answer', () => send?.(), q.kind === 'choice' ? 'Answer with the picked choice' : 'Answer with the highlighted line'));
+    answer.disabled = q.kind === 'choice' && this.picked?.questionId !== q.questionId;
+    out.push(answer, cardGhosts(this.button('flag', 'this question is wrong', () => void this.flag(q), 'This question is wrong: discard it and ask another; it won\'t count')));
+    if (q.index === 1) {
+      const rule = el('span', 'how it clears');
+      out.push(cardMore(rule, [el('p', RULE_TEXT, 'note dim')], this.moreOpen, (open) => { this.moreOpen = open; }));
+    }
     return out;
   }
 
   private doneNodes(d: QuizDone): HTMLElement[] {
-    const out: HTMLElement[] = [this.dots(Math.min((this.run?.marks.length ?? 0), 5), 5)];
-    const actions = el('div', undefined, 'actions');
+    const out: HTMLElement[] = [...this.header(el('p', d.passed ? 'Fog cleared' : 'Not cleared yet'), null), this.dots(Math.min((this.run?.marks.length ?? 0), 5), 5)];
     if (d.passed) {
       out.push(el('p', winText(this.paths(d.cleared)), 'win'), el('p', 'Clear on the map: you understood this version. A later change mists it again, and a short quiz on just the change clears it.', 'note dim'));
+      out.push(cardCta(this.button('done', 'close', () => this.close())));
     } else {
       out.push(el('p', notYetText, 'note'));
-      actions.append(this.button('retry', 'retry with fresh questions', () => void this.start(this.target!)));
+      out.push(cardCta(this.button('retry', 'retry with fresh questions', () => void this.start(this.target!))), cardGhosts(this.button('done', 'close', () => this.close())));
     }
-    actions.append(this.button('done', 'close', () => this.close()));
-    out.push(actions);
     return out;
   }
 
   private render(): void {
     if (!this.target) return;
     const s = this.screen;
-    const parts: HTMLElement[] = [this.header()];
+    const parts: HTMLElement[] = [];
     let focus: string;
     if (s.kind === 'loading') {
-      parts.push(el('p', loadingText(this.target), 'note'), el('p', 'Nothing is cleared until you answer.', 'note dim'));
+      parts.push(...this.header(null, el('p', loadingText(this.target), 'note dim')), el('p', 'Nothing is cleared until you answer.', 'note dim'));
       focus = 'close';
     } else if (s.kind === 'problem') {
-      parts.push(el('p', s.text, 'note'));
+      parts.push(...this.header(null, el('p', s.text, 'note')));
       if (s.next) parts.push(el('p', s.next, 'note dim'));
-      const actions = el('div', undefined, 'actions');
-      if (s.retry) actions.append(this.button('retry', 'try again', () => void this.start(this.target!)));
-      actions.append(this.button('done', 'close', () => this.close()));
-      parts.push(actions);
-      focus = s.retry ? 'retry' : 'done';
+      const file = s.file;
+      // The demo's dead end goes on: one short line, and the next file that has questions as the one action.
+      if (file) parts.push(cardCta(this.button('next-file', `quiz me on ${base(file.path)}`, () => void this.start({ mode: 'file', ...file }), `Start a mission on ${file.path}: it has recorded questions`)));
+      else if (s.retry) parts.push(cardCta(this.button('retry', 'try again', () => void this.start(this.target!))));
+      parts.push(file || s.retry ? cardGhosts(this.button('done', 'close', () => this.close())) : cardCta(this.button('done', 'close', () => this.close())));
+      focus = file ? 'next-file' : s.retry ? 'retry' : 'done';
     } else if (s.kind === 'question') {
       parts.push(...this.questionNodes(s.q, s.feedback));
       focus = s.feedback ? 'continue' : s.q.kind === 'choice' ? 'choice:0' : 'file';

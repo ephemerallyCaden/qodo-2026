@@ -1,5 +1,5 @@
 // Click-only mode (docs/features/accessibility-settings.md T3): one prefs key, shown as html[data-click-only], and a
-// section of the settings dialog (sections.ts). On, the HUD gets an on-screen button for every key the map answers,
+// switch in the settings dialog's Controls pane (sections.ts). On, the HUD gets an on-screen button for every key the map answers,
 // built from the view's own key tables (ui/input.ts), so a reader who can't use a keyboard can still focus the next
 // or previous planet, go home, leave a focus, and fly; and live mode hides the key-only help line. A button presses its
 // key on the map itself: a one-press key once on a click; a fly key held while the pointer is down, or while Space or
@@ -102,16 +102,15 @@ export function clickBar(map: HTMLElement): void {
 let box: HTMLInputElement | null = null;
 
 addSection({
+  pane: 'controls',
   order: 3,
   build(report) {
-    const set = el('fieldset');
-    set.append(el('legend', undefined, 'Controls'));
-    const on = checkbox(set, 'Click-only mode',
-      'A button in the HUD for every key on the map (the next and previous planet, home, free flight, and flying), and no hints that need a keyboard.');
+    const set = el('div', 'rows');
+    const on = checkbox(set, 'Click-only mode');
     on.addEventListener('change', () => report(clickOnly.set(on.checked), 'click-only mode'));
     on.checked = clickOnly.get();
     box = on;
-    return set;
+    return set.firstElementChild as HTMLElement;
   },
   sync: () => { if (box) box.checked = clickOnly.get(); },
   reset: () => [clickOnly.set(false)],

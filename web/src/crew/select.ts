@@ -49,5 +49,11 @@ export function crewStatus(s: Seating): string {
   return parts.join(', ');
 }
 
+/** The ship by name (#207), for the status line and the map's text: how many ride it and how many more the seats leave out (crew totals only). */
+export function shipName(s: Seating | null): string {
+  const aboard = s?.seats.filter((m) => m !== null).length ?? 0;
+  return `the crew ship, ${aboard} aboard${s && s.extra > 0 ? ` and ${s.extra} more not seated` : ''}`;
+}
+
 /** A crew member's name as the panel and labels show it: printable, bounded. */
 export const crewName = (m: Pick<CrewMember, 'displayName'>, max = 60): string => plain(m.displayName, max) || 'unnamed';

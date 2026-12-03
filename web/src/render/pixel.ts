@@ -27,6 +27,8 @@ export class PixelPass {
   private readonly overlayScene = new THREE.Scene();
   private readonly overlayMat: THREE.ShaderMaterial;
   private overlayTex: THREE.DataTexture | null = null;
+  /** The RGBA rows last uploaded to overlayTex: the same buffer again (a resting hover's bracket) isn't copied or uploaded. */
+  private overlaySrc: Uint8Array | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, depth: true, stencil: false, powerPreference: 'default' });
@@ -145,10 +147,14 @@ export class PixelPass {
       this.overlayTex.magFilter = THREE.NearestFilter;
       this.overlayTex.generateMipmaps = false;
       this.overlayMat.uniforms['uOverlay']!.value = this.overlayTex;
+      this.overlaySrc = null;
     }
-    const data = this.overlayTex.image.data as Uint8Array;
-    for (let y = 0; y < h; y++) data.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), (h - 1 - y) * w * 4); // texture rows run bottom-up
-    this.overlayTex.needsUpdate = true;
+    if (rgba !== this.overlaySrc) {
+      const data = this.overlayTex.image.data as Uint8Array;
+      for (let y = 0; y < h; y++) data.set(rgba.subarray(y * w * 4, (y + 1) * w * 4), (h - 1 - y) * w * 4); // texture rows run bottom-up
+      this.overlayTex.needsUpdate = true;
+      this.overlaySrc = rgba;
+    }
     const r = this.renderer;
     r.autoClear = false;
     try {

@@ -1,0 +1,145 @@
+// The side card's width handle (follow-up D, the human 2026-12-03: "you should be able to resize the UI window and
+// there should be more space for the code"): a vertical separator on the inner (map-side) edge of whichever right-docked
+// card shows (the review card, or the mission, drill or chain card in its place). Drag it, or focus it and use the
+// arrow keys (Shift for bigger steps, Home and End for the ends); in click-only mode it has two buttons instead of a
+// drag. The width is kept in the prefs record (`cardWidth`, prefs.ts; never in test mode) and drawn by card.css as
+// --card-w, clamped there to at least the card's 440 px and at most 70% of the window. This module also publishes
+// --card-max, which keeps the card off the corner HUD (#uncharted) when they share the top band. Palette colours only.
+import { cardMax, clampCardWidth, INSET } from './card-width.js';
+import { CARD_WIDTH_MIN, getPref, setPref, subscribe } from './prefs.js';
+
+/** The right-docked cards, the one on top first: a mission, drill or chain card stands in the review card's place. */
+export const SIDE_CARDS = ['mission', 'drill', 'chain', 'panel'] as const;
+/** One arrow-key step, CSS px; Shift takes four. */
+export const STEP = 16;
+
+/** The text size's factor (settings S5): the card's own minimum grows with it, as card.css's does. */
+const textK = (): number => Number(getPref('textSize')) / 100;
+
+export interface CardResizeHost {
+  /** The card's width changed: the map redraws so its labels clear it again (#198), and docked panels re-dock. */
+  changed(): void;
+}
+
+export class CardResize {
+  readonly handle: HTMLElement;
+  private card: HTMLElement | null = null;
+  private drag: { pointer: number; right: number } | null = null;
+
+  constructor(private readonly host: CardResizeHost) {
+    const h = document.createElement('div');
+    h.id = 'card-resize';
+    h.tabIndex = 0;
+    h.hidden = true;
+    h.setAttribute('role', 'separator');
+    h.setAttribute('aria-orientation', 'vertical');
+    h.setAttribute('aria-label', 'Card width: drag, or use the left and right arrow keys');
+    const step = (sign: 1 | -1, word: string) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'step';
+      b.textContent = sign > 0 ? '<' : '>';
+      b.setAttribute('aria-label', `Make the card ${word}`);
+      b.tabIndex = -1; // the separator itself takes the keys; these are for click-only mode
+      b.addEventListener('click', () => this.set(this.width() + sign * STEP * 4, true));
+      return b;
+    };
+    h.append(step(1, 'wider'), step(-1, 'narrower'));
+    h.addEventListener('keydown', (e) => this.key(e as KeyboardEvent));
+    h.addEventListener('pointerdown', (e) => this.down(e as PointerEvent));
+    h.addEventListener('pointermove', (e) => this.move(e as PointerEvent));
+    h.addEventListener('pointerup', (e) => this.up(e as PointerEvent));
+    h.addEventListener('pointercancel', (e) => this.up(e as PointerEvent));
+    document.body.append(h);
+    this.handle = h;
+    const place = () => this.place();
+    if (typeof ResizeObserver === 'function') {
+      const watch = new ResizeObserver(place);
+      for (const id of SIDE_CARDS) { const c = document.getElementById(id); if (c) watch.observe(c); }
+      const corner = document.getElementById('uncharted');
+      if (corner) watch.observe(corner);
+    }
+    globalThis.addEventListener?.('resize', place);
+    subscribe((key) => { if (key === 'cardWidth' || key === 'textSize') { this.place(); this.host.changed(); } });
+    this.place();
+  }
+
+  /** The bounds now: the card's own minimum at this text size, and the most the window and the corner HUD leave. */
+  bounds(): { min: number; max: number } {
+    const vw = globalThis.innerWidth || 1280;
+    const card = this.card?.getBoundingClientRect();
+    const c = document.getElementById('uncharted')?.getBoundingClientRect();
+    // the corner HUD counts only when it shares the card's band from the top (it is fixed at the top left)
+    const beside = c && c.width > 0 && (!card || c.bottom > card.top) ? c.right : null;
+    const min = Math.min(Math.round(CARD_WIDTH_MIN * textK()), vw - 2 * INSET);
+    return { min, max: Math.max(min, cardMax(vw, beside)) };
+  }
+
+  /** The card's width now: as drawn, else the kept one, else the minimum. */
+  width(): number {
+    const r = this.card?.getBoundingClientRect();
+    return r && r.width > 0 ? Math.round(r.width) : getPref('cardWidth') ?? this.bounds().min;
+  }
+
+  /** Sets the width, clamped; `keep` writes it to the prefs record (a drag keeps it once, when it ends). */
+  set(w: number, keep: boolean): void {
+    const { min, max } = this.bounds();
+    const v = clampCardWidth(w, min, max);
+    if (keep) setPref('cardWidth', Math.max(CARD_WIDTH_MIN, v));
+    else document.documentElement.style.setProperty('--card-w', `${v}px`);
+    this.place();
+    this.host.changed();
+  }
+
+  /** Puts the handle on the shown card's inner edge, and says its value; hidden with no card. */
+  place(): void {
+    const { max } = this.bounds();
+    document.documentElement.style.setProperty('--card-max', `${max}px`);
+    this.card = null;
+    for (const id of SIDE_CARDS) {
+      const c = document.getElementById(id);
+      const r = c && !c.hidden ? c.getBoundingClientRect() : null;
+      if (r && r.width > 0 && r.height > 0) { this.card = c; break; }
+    }
+    const h = this.handle;
+    const r = this.card?.getBoundingClientRect();
+    h.hidden = !r;
+    if (!r) return;
+    h.style.left = `${Math.round(r.left) - 6}px`;
+    h.style.top = `${Math.round(r.top)}px`;
+    h.style.height = `${Math.round(r.height)}px`;
+    const b = this.bounds();
+    h.setAttribute('aria-valuemin', String(b.min));
+    h.setAttribute('aria-valuemax', String(b.max));
+    h.setAttribute('aria-valuenow', String(this.width()));
+  }
+
+  private key(e: KeyboardEvent): void {
+    const big = e.shiftKey ? 4 : 1;
+    const { min, max } = this.bounds();
+    const to = e.key === 'ArrowLeft' ? this.width() + STEP * big : e.key === 'ArrowRight' ? this.width() - STEP * big
+      : e.key === 'Home' ? min : e.key === 'End' ? max : null;
+    if (to === null) return;
+    e.preventDefault();
+    this.set(to, true);
+  }
+
+  private down(e: PointerEvent): void {
+    if (!this.card || e.button !== 0) return;
+    e.preventDefault();
+    this.drag = { pointer: e.pointerId, right: this.card.getBoundingClientRect().right };
+    this.handle.setPointerCapture?.(e.pointerId);
+  }
+
+  private move(e: PointerEvent): void {
+    if (!this.drag || e.pointerId !== this.drag.pointer) return;
+    this.set(this.drag.right - e.clientX, false);
+  }
+
+  private up(e: PointerEvent): void {
+    if (!this.drag || e.pointerId !== this.drag.pointer) return;
+    const right = this.drag.right;
+    this.drag = null;
+    this.set(right - e.clientX, true);
+  }
+}

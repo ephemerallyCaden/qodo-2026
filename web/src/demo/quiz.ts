@@ -20,11 +20,11 @@ const filePool = (rec: DemoQuiz): Pool => ({ key: rec.fileId, mode: 'file', file
 const debriefPool = (rec: DemoDebrief): Pool => ({ key: rec.session, mode: 'debrief', files: rec.files, questions: rec.questions });
 
 /**
- * A QuizClient over `recorded` (null: this file has none; `paths` are the files that have one) and, for a
+ * A QuizClient over `recorded` (null: this file has none; `paths` are the files that have one, by path) and, for a
  * debrief, `debriefs` (null: no recording of that session). `head` is the dataset's head; `passed` records a
  * file's pass, after which the client's fog shows it clear.
  */
-export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>, paths: () => Promise<string[]>, head: () => Promise<Sha>, passed: (fileId: FileId) => Promise<void>,
+export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>, paths: () => Promise<{ fileId: FileId; path: string }[]>, head: () => Promise<Sha>, passed: (fileId: FileId) => Promise<void>,
   debriefs: (session: SessionKey) => Promise<DemoDebrief | null> = async () => null): QuizClient {
   const quizzes = new Map<string, Running>();
   /** Per pool: prompts already asked this visit, so a retry asks the others first (§6), and the flagged ones. */
@@ -56,7 +56,11 @@ export function demoQuiz(recorded: (fileId: FileId) => Promise<DemoQuiz | null>,
         const rec = await recorded(body.fileId);
         pool = rec ? filePool(rec) : null;
       }
-      if (!pool) return { ok: false, error: 'not-recorded', files: await paths() };
+      if (!pool) {
+        // the demo's dead end goes on: the files that have questions, with their ids, for the card's next-file action
+        const has = await paths();
+        return { ok: false, error: 'not-recorded', files: has.map((f) => f.path), fileIds: has.map((f) => f.fileId) };
+      }
       // The site build checked every recorded question against its lines by the server's rule (web/demo/site.ts).
       const fresh = pool.questions.filter((q) => !flagged.get(pool.key)?.has(q.prompt));
       // A retry asks what it hasn't yet, while that can still make a quiz; past that, the whole pool again.
