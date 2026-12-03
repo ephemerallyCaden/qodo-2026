@@ -238,7 +238,9 @@ export class FogLedger {
     if (usable) this.prior = null;
     else if (this.fog) this.prior = this.fog;
     this.change = { cleared: changes.filter((e) => e.kind === 'clear').length, refogged: changes.filter((e) => e.kind === 'refog').length };
-    this.events = mergeEvents(this.events, animate ? changes : [], frame);
+    // #387 (Qodo 88f94b60): no usable view draws every file fogged, so no front still running may draw a file
+    // part way to another level; setLayout drops them the same way when it drops a fog.
+    this.events = usable ? mergeEvents(this.events, animate ? changes : [], frame) : [];
     this.fog = usable;
     return true;
   }

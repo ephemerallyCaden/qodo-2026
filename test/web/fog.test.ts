@@ -266,6 +266,22 @@ describe('the view\'s fog ledger (tickets, the head check, fronts)', () => {
     expect(l.fog).toBeNull();
   });
 
+  it('#387: a fog of another scan, or none, drops the fronts running too: no front draws a level the fog no longer shows (Qodo 88f94b60)', () => {
+    for (const unusable of [{ ...charted, head: '2'.repeat(40) }, null]) {
+      const l = new FogLedger();
+      l.setLayout(HEAD, true);
+      l.apply(miniFog, l.ticket(), ids, 0, true);
+      l.apply(charted, l.ticket(), ids, 40, true);
+      expect(l.events.map((e) => [e.fileId, e.kind])).toEqual([['f_000000000003', 'clear']]); // its front is running
+      expect(l.apply(unusable, l.ticket(), ids, 45, true)).toBe(true);
+      expect(l.fog, 'drawn as no view: every file fogged (Rule 1)').toBeNull();
+      expect(l.events, 'and no front left drawing f_000000000003 part way to haze').toEqual([]);
+      // the next usable fog is still measured against the last one drawn (#128): its own change rolls in
+      expect(l.apply(miniFog, l.ticket(), ids, 50, true)).toBe(true);
+      expect(l.events).toEqual([{ fileId: 'f_000000000003', kind: 'refog', from: 1, start: 50 }]);
+    }
+  });
+
   it('forgets the last change when a new layout drops its fog, so a reload never announces it again (Qodo local r1)', () => {
     const l = new FogLedger();
     l.setLayout(HEAD, true);
