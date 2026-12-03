@@ -53,8 +53,8 @@ async function stillInput(client: DemoClient): Promise<RenderInput> {
   return { layout, fog, drones, crew, beacons, cochange };
 }
 
-/** The demo's own defaults over the product's (prefs.ts startPrefs): a first visit reads in the system sans. */
-const DEMO_PREFS = { font: 'plain' } as const;
+/** The demo's own defaults over the product's (prefs.ts startPrefs): a first visit reads in the system sans, with the planet artefacts on. */
+const DEMO_PREFS = { font: 'plain', artefacts: true } as const;
 
 async function main(): Promise<void> {
   // the reader's preferences, before any text is drawn, so none shows in another font first. The demo starts in the

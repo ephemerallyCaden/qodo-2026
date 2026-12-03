@@ -33,6 +33,7 @@ import { startHover } from './ui/hover.js';
 import { liveTerritory } from './territory/live.js';
 import type { Legend } from './ui/legend.js';
 import { clickOnly } from './settings/click-bar.js';
+import { artefacts } from './settings/artefacts.js';
 import { CardResize } from './ui/card-resize.js';
 import { Panel } from './ui/panel.js';
 import type { CornerHud } from './ui/corner-hud.js';
@@ -489,6 +490,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   reduceMotion.subscribe((on) => setReduced(on ?? media.matches));
   pauseAnimation.subscribe((on) => { still = on; setReduced(reduced); });
   noFlashes.subscribe((on) => { view.noFlashes = on; redraw(); });
+  view.artefacts = artefacts.get(); // the planet artefacts (art-direction §9): the demo starts with them on
+  artefacts.subscribe((on) => { view.artefacts = on; redraw(); });
   media.addEventListener('change', () => { if (reduceMotion.get() === null) setReduced(media.matches); });
   textSize.subscribe(fit); // S5: the HUD's and panels' bitmap text at the new size
   onLabelFont(redraw); // the map's labels in a new font or size, or once a reading font has loaded
