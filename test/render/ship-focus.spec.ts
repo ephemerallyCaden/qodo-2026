@@ -14,6 +14,7 @@ import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { applyChart, readFog } from '../../src/state/chart.js';
+import { readCoChange } from '../../src/state/cochange.js';
 import { readCrew, readCrewDetail } from '../../src/state/crew.js';
 import { focusPose, pick, project, startPose, type OrbitPose } from '../../web/src/camera/pose.js';
 import { hullOccluders, placeShip, portholes, shipCorners, shipTarget } from '../../web/src/crew/place.js';
@@ -38,6 +39,9 @@ async function serve(): Promise<{ server: CommetServer; layout: LayoutV1 }> {
     stateDir: join(dir, '.git', 'commet'), webRoot: WEB, port: 0, token: newToken(), pollMs: 100,
     fog: () => readFog(dir), chart: (a) => applyChart(dir, a),
     crew: () => readCrew(dir), crewDetail: (q) => readCrewDetail(dir, q),
+    // as `commet open` always serves it: without it every fog event's co-change refresh says "co-change unavailable:
+    // … 501" on the status line, over the crew panel's own line (#440's CI, d88c0b98)
+    cochange: () => readCoChange(dir),
   });
   servers.push(server);
   return { server, layout: JSON.parse(readFileSync(join(dir, '.git', 'commet', 'layout.json'), 'utf8')) as LayoutV1 };
@@ -146,8 +150,10 @@ test('clicking a porthole from the start view opens that crew member\'s panel, l
   await expect.poll(() => leadText(page), { timeout: 10_000 }).toBe('worked mostly on engine · most often engine/physics.ts');
   const text = (await panelText(page))!;
   expect(text).toContain('Ada Quill');
-  // the line comes first under the title, before their rows and lists; and no total anywhere (Rule 6)
-  expect(await page.$eval('#crew-panel', (e) => [...e.children].map((c) => c.tagName.toLowerCase()))).toEqual(['div', 'p', 'dl', 'section']);
+  // the line comes first under the title, before their rows and lists; and no total anywhere (Rule 6). #440's card head
+  // is its kicker row (role and close), the name as the title, then this line (ui/card.ts cardHead)
+  expect(await page.$eval('#crew-panel', (e) => [...e.children].map((c) => (c.classList.contains('lead') ? 'lead' : c.classList.contains('card-title') ? 'title' : c.tagName.toLowerCase()))))
+    .toEqual(['div', 'title', 'lead', 'dl', 'section']);
   expect(text).toContain('engine/');
   expect(text).not.toMatch(/total|in all|altogether|\d+ files/i);
   await expect.poll(() => status(page)).toBe('showing what Ada Quill touched in the scan window'); // the start view stays: a porthole isn't the ship

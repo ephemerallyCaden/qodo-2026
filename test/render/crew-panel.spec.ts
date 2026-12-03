@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { applyChart, readFog } from '../../src/state/chart.js';
+import { readCoChange } from '../../src/state/cochange.js';
 import { readCrew, readCrewDetail } from '../../src/state/crew.js';
 import { project, startPose } from '../../web/src/camera/pose.js';
 import { belowShip, placeShip, portholes, shipCorners } from '../../web/src/crew/place.js';
@@ -62,6 +63,9 @@ async function serve(more = 0): Promise<{ server: CommetServer; layout: LayoutV1
     stateDir: join(dir, '.git', 'commet'), webRoot: WEB, port: 0, token: newToken(), pollMs: 100,
     fog: () => readFog(dir), chart: (a) => applyChart(dir, a),
     crew: () => readCrew(dir), crewDetail: (q) => readCrewDetail(dir, q),
+    // as `commet open` always serves it: without it every fog event's co-change refresh says "co-change unavailable:
+    // … 501" on the status line, over the crew panel's own line (#440's CI, d88c0b98)
+    cochange: () => readCoChange(dir),
   });
   servers.push(server);
   return { server, layout: JSON.parse(readFileSync(join(dir, '.git', 'commet', 'layout.json'), 'utf8')) as LayoutV1 };
@@ -101,10 +105,15 @@ test('from the start view, clicking a porthole opens that crew member\'s own pan
   expect(captain).toMatch(/last active2026-10-\d\d \d\d:00:00 UTC/);
   expect(captain).toContain('README.md1 touch');
   expect(captain).not.toMatch(/total|in all|altogether/i); // no headline total
-  // docked like the drone panel (drones/dock.ts): in a corner of the window, clear of the porthole clicked
-  const box = await page.$eval('#crew-panel', (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
-  expect(box.x >= 0 && box.y >= 0 && box.x + box.w <= W && box.y + box.h <= H).toBe(true);
-  expect(top.x < box.x || top.x > box.x + box.w || top.y < box.y || top.y > box.y + box.h).toBe(true);
+  // docked like the drone panel (drones/dock.ts): in a corner of the window, clear of the porthole clicked. The card
+  // docks on the frame after its list grows it (a resize redraws, live.ts), and #440's card is big enough that the
+  // grown card covers the porthole until then; so the same check is polled until that frame, not read once.
+  const docked = () => page.$eval('#crew-panel', (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  const clear = (box: { x: number; y: number; w: number; h: number }) => ({
+    inWindow: box.x >= 0 && box.y >= 0 && box.x + box.w <= W && box.y + box.h <= H,
+    offPorthole: top.x < box.x || top.x > box.x + box.w || top.y < box.y || top.y > box.y + box.h,
+  });
+  await expect.poll(async () => clear(await docked()), { timeout: 5_000 }).toEqual({ inWindow: true, offPorthole: true });
   await expect.poll(() => page.$eval('#status', (e) => e.textContent ?? '')).toBe('showing what you touched in the scan window');
   // the panel lists only this person's numbers; the canvas keeps the keyboard when it closes
   await page.keyboard.press('Escape');
