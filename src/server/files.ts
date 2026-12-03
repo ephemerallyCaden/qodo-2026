@@ -1,11 +1,12 @@
 // File access for `commet open`: the built bundle (an allowlist: no listing, no traversal, no
-// symlinks). State files under `.git/commet/` are read through src/state/io.ts (Rule 2, #54).
-import { constants } from 'node:fs';
-import { open, readdir, realpath } from 'node:fs/promises';
+// symlinks). Bundle files and the state files under `.git/commet/` are both read through src/state/io.ts's
+// one checked reader (Rules 2 and 10, #54).
+import { readdir, realpath } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WEB_DIST } from '../core/contract/api.js';
 import { CommetError, EXIT } from '../core/errors.js';
+import { readChecked } from '../state/io.js';
 
 /** `dist/web` of this package. src/server and dist/server both sit two levels below the package root. */
 export function packageWebRoot(): string {
@@ -78,31 +79,15 @@ export function bundleKey(pathname: string): string | null {
   }
 }
 
-/** One allowlisted file, re-checked at read time: a file swapped for a symlink since startup is refused. */
+/**
+ * One allowlisted file, re-checked at read time by `readChecked` (`file` is canonical: the walk starts from
+ * a real path): a file swapped since startup for a symlink, a directory or a FIFO (never waited on), or one
+ * grown past MAX_FILE_BYTES, reads as null, a 404, as does any read error.
+ */
 export function readBundleFile(file: string): Promise<Buffer | null> {
-  return readRegularFile(file).catch(() => null);
+  return readChecked(file, MAX_FILE_BYTES).then((r) => (typeof r === 'object' && r !== null ? r.bytes : null), () => null);
 }
 
 /** The state files the server reads, all written by `commet scan`. */
 export const STATE_FILES = { snapshot: 'snapshot.json', layout: 'layout.json' } as const;
 export const NO_SNAPSHOT = 'no snapshot yet: run `commet scan` first';
-
-/**
- * Refuses a symlink anywhere on the path before opening (Rule 2): `file` is already canonical (the
- * bundle walk and the state dir both start from a real path), so its real path must be itself, which
- * also catches a directory swapped for a link after startup. O_NOFOLLOW closes the race on the final
- * component where it exists (not on Windows). Both surface as ELOOP. Reads only a regular file of at
- * most MAX_FILE_BYTES (EFBIG otherwise).
- */
-async function readRegularFile(file: string): Promise<Buffer | null> {
-  if ((await realpath(file)) !== file) throw Object.assign(new Error('refusing to read through a symlink'), { code: 'ELOOP' });
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const st = await handle.stat();
-    if (!st.isFile()) return null;
-    if (st.size > MAX_FILE_BYTES) throw Object.assign(new Error('file too large'), { code: 'EFBIG' });
-    return await handle.readFile();
-  } finally {
-    await handle.close();
-  }
-}

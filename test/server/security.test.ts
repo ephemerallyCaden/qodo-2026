@@ -1,5 +1,6 @@
 // R14 server security suite (#32): every case is a real round trip on a 127.0.0.1 socket.
-import { mkdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, mkdirSync, openSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
@@ -455,6 +456,24 @@ describe('R14 server on a real socket', () => {
         const r = await req(f.port, { path });
         expect(r.status, path).toBe(404);
         expect(r.body).not.toContain(SECRET);
+      }
+    });
+
+    it('answers 404 for a bundle file swapped for a FIFO or grown past the cap after startup, without waiting on the FIFO (#54, Rule 10)', async () => {
+      const g = await fixture();
+      const fifo = join(g.web, 'assets', 'app.js');
+      try {
+        expect((await req(g.port, { path: '/assets/app.js' })).status).toBe(200); // the bundle is listed
+        rmSync(fifo);
+        execFileSync('mkfifo', [fifo]);
+        const r = await Promise.race([req(g.port, { path: '/assets/app.js' }), new Promise<'hung'>((ok) => setTimeout(ok, 5_000, 'hung'))]);
+        expect(r === 'hung' ? r : r.status).toBe(404);
+        truncateSync(join(g.web, 'index.html'), MAX_FILE_BYTES + 1); // sparse: no disk used
+        expect((await req(g.port, { path: '/' })).status).toBe(404);
+      } finally {
+        // A reader blocked in open() on the FIFO waits for a writer: give it one so its thread is freed.
+        try { closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK)); } catch { /* no reader waiting */ }
+        await teardown(g);
       }
     });
   });
