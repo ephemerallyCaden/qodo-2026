@@ -88,15 +88,30 @@ jobs:
       - run: npm run test:local
 
   goldens:
-    # Every commit that changes test/golden/ needs a `Golden-Update: <reason>` line (AGENTS.md Testing).
-    if: github.event_name == 'pull_request'
+    # Every commit that changes test/golden/ needs a `Golden-Update: <reason>` line (AGENTS.md Testing): a PR's
+    # own commits, and the commits a push brings to main or a session branch, which no PR checked (#389).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: sh .github/scripts/golden-update.sh "$BASE" "$HEAD"
+      - name: Golden-Update lines
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          if [ "$EVENT" = pull_request ]; then
+            BASE=$PR_BASE HEAD=$PR_HEAD
+          else
+            BASE=$BEFORE HEAD=$GITHUB_SHA
+            # A new branch has no previous tip: check what it adds to main.
+            if [ "$BASE" = 0000000000000000000000000000000000000000 ]; then BASE=$(git merge-base origin/main "$HEAD"); fi
+            # A force-push's old tip can be on no branch: fetch it. If that fails too, the script fails on the
+            # unreadable range rather than checking nothing.
+            git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --quiet origin "$BASE" || true
+          fi
+          sh .github/scripts/golden-update.sh "$BASE" "$HEAD"

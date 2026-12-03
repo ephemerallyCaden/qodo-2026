@@ -121,12 +121,53 @@ describe('every actions/checkout step sets persist-credentials: false, so no art
 describe('Golden-Update gate (.github/scripts/golden-update.sh)', () => {
   const SCRIPT = join(import.meta.dirname, '../.github/scripts/golden-update.sh');
 
-  it('runs on every pull request over the PR\'s own commits', () => {
+  /** The goldens job's run block, dedented: it picks the range for the event and calls the gate. */
+  const gateStep = () => {
+    const m = /^( +)run: \|\n((?:\1 {2}.*\n|\n)*)/m.exec(job('goldens'));
+    if (!m) throw new Error('no run block in the goldens job');
+    return m[2]!.split('\n').map((l) => l.slice(m[1]!.length + 2)).join('\n');
+  };
+
+  it('runs on every pull request and every push to main or a session branch, with no `if:` to skip it (#389)', () => {
     const body = job('goldens');
-    expect(body).toMatch(/^ +if: github\.event_name == 'pull_request'$/m);
-    expect(runs(body)).toEqual(['sh .github/scripts/golden-update.sh "$BASE" "$HEAD"']);
-    expect(body).toContain('BASE: ${{ github.event.pull_request.base.sha }}');
-    expect(body).toContain('HEAD: ${{ github.event.pull_request.head.sha }}');
+    expect(body).not.toMatch(/^ {4}if:/m);
+    expect(body).toContain('PR_BASE: ${{ github.event.pull_request.base.sha }}');
+    expect(body).toContain('PR_HEAD: ${{ github.event.pull_request.head.sha }}');
+    expect(body).toContain('BEFORE: ${{ github.event.before }}');
+    expect(gateStep()).toContain('sh .github/scripts/golden-update.sh "$BASE" "$HEAD"');
+  });
+
+  it('checks a PR\'s own commits, the commits a push brings, and a new branch\'s commits since main (#389)', () => {
+    const dir = tempDir('commet-golden-range-');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    const commit = (file: string, message: string) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), message);
+      git('add', file);
+      git('-c', 'user.name=Gate', '-c', 'user.email=gate@example.com', 'commit', '-q', '-m', message);
+      return git('rev-parse', 'HEAD');
+    };
+    git('init', '-q');
+    mkdirSync(join(dir, '.github/scripts'), { recursive: true });
+    writeFileSync(join(dir, '.github/scripts/golden-update.sh'), readFileSync(SCRIPT));
+    const main = commit('README.md', 'chore: base');
+    git('update-ref', 'refs/remotes/origin/main', main);
+    const good = commit('test/golden/a.json', 'test: golden with a reason\n\nGolden-Update: new fixture');
+    const bad = commit('test/golden/b.json', 'test: golden, no line');
+    const step = (env: Record<string, string>) =>
+      spawnSync('sh', ['-c', gateStep()], { cwd: dir, encoding: 'utf8', env: { PATH: process.env['PATH'] ?? '', HOME: dir, ...env } }).status;
+    expect(step({ EVENT: 'pull_request', PR_BASE: main, PR_HEAD: good })).toBe(0);
+    expect(step({ EVENT: 'pull_request', PR_BASE: main, PR_HEAD: bad })).toBe(1);
+    // A push: from the branch's previous tip.
+    expect(step({ EVENT: 'push', BEFORE: main, GITHUB_SHA: good })).toBe(0);
+    expect(step({ EVENT: 'push', BEFORE: good, GITHUB_SHA: bad })).toBe(1);
+    expect(step({ EVENT: 'push', BEFORE: bad, GITHUB_SHA: bad })).toBe(0);
+    // A new branch (no previous tip): from where it leaves main.
+    const zero = '0000000000000000000000000000000000000000';
+    expect(step({ EVENT: 'push', BEFORE: zero, GITHUB_SHA: good })).toBe(0);
+    expect(step({ EVENT: 'push', BEFORE: zero, GITHUB_SHA: bad })).toBe(1);
+    // A force-push's old tip that can't be fetched: the range is unreadable, so the gate fails.
+    expect(step({ EVENT: 'push', BEFORE: 'f'.repeat(40), GITHUB_SHA: good })).toBe(2);
   });
 
   it('fails a commit that changes test/golden/ without a Golden-Update: <reason> line, and only that commit', () => {
