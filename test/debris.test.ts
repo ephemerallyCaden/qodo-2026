@@ -96,8 +96,12 @@ describe('which refs are debris (one row per input)', () => {
       refs: [row('refs/heads/r', { age: 40, upstream: 'refs/remotes/origin/r' })], cherry: { 'refs/heads/r': false } }, { 'refs/heads/r': 'branch' }],
     ['upstream gone, not in HEAD, 5 days: nothing yet', {
       refs: [row('refs/heads/r', { age: 5, upstream: 'refs/remotes/origin/r' })], cherry: { 'refs/heads/r': false } }, {}],
-    ['upstream present, cherry never read', { refs: [row('refs/heads/r', { age: 5, upstream: 'refs/remotes/origin/r' }), row('refs/remotes/origin/r', { age: 5 })],
-      cherry: { 'refs/heads/r': true } }, {}],
+    // #21: git cherry is read whatever the upstream, so a rebase or squash merge is found with it live or never set.
+    ['upstream present, merged by a rebase, 5 days', { refs: [row('refs/heads/r', { age: 5, upstream: 'refs/remotes/origin/r' }), row('refs/remotes/origin/r', { age: 5 })],
+      cherry: { 'refs/heads/r': true } }, { 'refs/heads/r': 'merged' }],
+    ['no upstream, merged by a rebase, 5 days', { refs: [row('refs/heads/r', { age: 5 })], cherry: { 'refs/heads/r': true } }, { 'refs/heads/r': 'merged' }],
+    ['no upstream, not in HEAD, 5 days: nothing yet', { refs: [row('refs/heads/r', { age: 5 })], cherry: { 'refs/heads/r': false } }, {}],
+    ['no upstream, merged by a rebase, 2 days: within the grace', { refs: [row('refs/heads/r', { age: 2 })], cherry: { 'refs/heads/r': true } }, {}],
     ['remote-only, unmerged, 40 days', { refs: [row('refs/remotes/origin/x', { age: 40 })] }, { 'refs/remotes/origin/x': 'branch' }],
     ['remote-only, merged, 10 days', { refs: [row('refs/remotes/origin/x', { age: 10, merged: true })] }, { 'refs/remotes/origin/x': 'merged' }],
     ['a local branch and its remote copy are one item', {

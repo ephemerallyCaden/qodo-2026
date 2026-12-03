@@ -298,7 +298,7 @@ export interface DebrisItem {
   worktree: { prunable: boolean; locked: boolean; folder: string | null } | null;
   /** #363: the other worktrees the branch is checked out in (`git worktree add --force`), in listing order. Absent when none. */
   moreWorktrees?: { prunable: boolean; locked: boolean; folder: string | null }[];
-  /** Not an ancestor of HEAD, but `git cherry HEAD <tip>` marks every commit `-` (its upstream is gone). */
+  /** Not an ancestor of HEAD, but `git cherry HEAD <tip>` marks every commit `-`: merged by a rebase or a one-commit squash (#21). */
   rebased: boolean;
   /**
    * #401: a merged item's remote copies left out of `remotes`, since no other branch on their remote holds their

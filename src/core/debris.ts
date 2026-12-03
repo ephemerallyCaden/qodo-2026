@@ -72,15 +72,13 @@ export interface DebrisGroup {
   /** Every member is an ancestor of HEAD. */
   merged: boolean;
   ageDays: number;
-  /** A local branch whose upstream is set but isn't among the refs (`[gone]`): `git cherry` may find it merged. */
-  upstreamGone: boolean;
   remotes: { name: string; ref: string; sha: string }[];
 }
 
 export interface DebrisPlan {
   settings: Debris['settings'];
   defaults: string[];
-  /** Groups old enough to be debris, by key: merged ones, and unmerged ones (their commits, and `git cherry` when gone). */
+  /** Groups old enough to be debris, by key: merged ones, and unmerged ones (their commits, and `git cherry`). */
   groups: DebrisGroup[];
   /** Every linked worktree that isn't bare: on a debris branch it folds in, and a prunable one is debris itself. */
   worktrees: WorktreeRow[];
@@ -123,7 +121,7 @@ export function defaultBranches(g: Pick<DebrisGit, 'refs' | 'initDefault'>): str
  * (its upstream, or `<remote>/<name>`) are one group, as in `branches[]`. Never debris: symbolic refs, HEAD's
  * own branch and its upstream (with their copies), a group whose tip is HEAD's commit, and the default branches
  * as a local branch or `<remote>/<name>`. A merged group is read once past the grace; an unmerged one once it
- * could be an agent's or abandoned, or, with its upstream gone, once a rebase-then-merge could make it merged.
+ * could be merged by a rebase or a squash (the merged grace, whatever its upstream, #21).
  * `ahead` holds each unmerged ref's commits ahead of HEAD (the branch reads'), so a group is read from its most
  * advanced tip, as `branches[]` is.
  */
@@ -133,7 +131,6 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
   // HEAD's upstream is never debris, and leaves before grouping: another branch tracking it too keeps its own
   // group, rather than going with it (Qodo PR248 89adcd24).
   const rows = g.refs.filter((r) => !r.symref && r.ref !== headUpstream);
-  const present = new Set(g.refs.map((r) => r.ref));
 
   const groups = new Map<string, RefRow[]>();
   const byUpstream = new Map<string, string>();
@@ -171,13 +168,14 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
     if (best.sha === g.head) continue;
     const merged = members.every((m) => m.merged);
     const local = members.find((m) => m.ref.startsWith(HEADS));
-    const upstreamGone = local !== undefined && local.upstream !== '' && !present.has(local.upstream);
     const ageDays = debrisAge(g.headCt, best.ct);
     const due = merged ? ageDays >= settings.mergedGraceDays
-      : ageDays >= Math.min(settings.agentDays, settings.abandonedDays) || (upstreamGone && ageDays >= settings.mergedGraceDays);
+      // An unmerged one is read from the merged grace too: `git cherry` may find it merged by a rebase or a squash,
+      // whatever its upstream (live, gone or none, #21). One it doesn't find merged is debris only from agentDays.
+      : ageDays >= Math.min(settings.mergedGraceDays, settings.agentDays, settings.abandonedDays);
     // #349: a member whose date can't be read can't be aged, so the group is planned and counted unreadable.
     if (!due && !members.some((m) => m.badDate)) continue;
-    out.push({ key, members, best, merged, ageDays, upstreamGone, remotes: remoteCopies(members, local, g.remotes, trackers) });
+    out.push({ key, members, best, merged, ageDays, remotes: remoteCopies(members, local, g.remotes, trackers) });
   }
   out.sort((a, b) => byCodepoint(a.key, b.key));
   return { settings, defaults, groups: out, worktrees: g.worktrees, remotes: g.remotes };
@@ -208,7 +206,7 @@ export interface DebrisCommit { sha: string; ct: number; name: string; email: st
 /**
  * What the scan read about a group or a worktree. `commits`: the branch's own commits HEAD lacks, newest first
  * (unmerged), or its tip alone (merged, or a worktree's HEAD). `paths`: the changed paths, excluded and
- * binary-only ones left out. `cherryMerged`: `git cherry HEAD <tip>` marked every commit `-` (read only when gone).
+ * binary-only ones left out. `cherryMerged`: `git cherry HEAD <tip>` marked every commit `-` (read for every unmerged group, #21).
  */
 export interface DebrisRead {
   commits: DebrisCommit[]; aheadCount: number; lines: number; paths: string[]; cherryMerged: boolean;

@@ -152,8 +152,8 @@ async function holdersOf(git: Git, shas: readonly string[]): Promise<Record<stri
 
 /**
  * What planDebris() asked for, keyed as buildDebris() reads it: a merged group's tip, with what holds its remote copies (#401); an unmerged group's own
- * commits (HEAD..tip) with its work from the branch reads (`work`, no extra numstat), and `git cherry` when its
- * upstream is gone; a prunable worktree's HEAD, with the commits HEAD lacks when it's detached. A failed or
+ * commits (HEAD..tip) with its work from the branch reads (`work`, no extra numstat), and `git cherry`, whatever its
+ * upstream (#21); a prunable worktree's HEAD, with the commits HEAD lacks when it's detached. A failed or
  * malformed read is null (counted as unreadable, never guessed).
  */
 export async function readDebris(git: Git, plan: DebrisPlan, work: ReadonlyMap<string, RefWork>, head: string, emptyTree: string):
@@ -168,7 +168,7 @@ export async function readDebris(git: Git, plan: DebrisPlan, work: ReadonlyMap<s
       const w = work.get(g.best.ref);
       if (!w) return null;
       const [log, cherry] = await Promise.all([tryGit(git, ['log', '--use-mailmap', '-z', COMMIT_FORMAT, `${head}..${g.best.sha}`, '--']),
-        g.upstreamGone ? cherryMerged(git, head, g.best.sha) : false]);
+        cherryMerged(git, head, g.best.sha)]);
       const parsed = log === null ? null : parseCommits(log);
       if (!parsed || parsed.commits.length === 0 || cherry === null) return null;
       return { commits: parsed.commits, aheadCount: w.aheadCount, lines: w.lines, paths: [...w.paths], cherryMerged: cherry };

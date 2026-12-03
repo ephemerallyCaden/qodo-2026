@@ -287,3 +287,42 @@ describe('a branch merged only into an unpushed HEAD (Qodo 53155acc, #401)', () 
       cleanup: expect.stringContaining("git push --delete '--force-with-lease=refs/heads/teammate-x:") });
   });
 });
+
+describe('a branch merged by rebase or squash, its upstream live or never set (#21)', () => {
+  it('is merged debris (rebased), never abandoned work, whatever its upstream', async () => {
+    const root = realTempDir('commet-debris-rebased-');
+    const dir = join(root, 'r');
+    let date = '2026-01-01T10:00:00Z';
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe',
+      env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date, GIT_AUTHOR_NAME: 'Pip', GIT_AUTHOR_EMAIL: 'pip@debris.test',
+        GIT_COMMITTER_NAME: 'Pip', GIT_COMMITTER_EMAIL: 'pip@debris.test' } }).trim();
+    git(root, 'init', '-q', '--bare', '-b', 'main', 'origin.git');
+    git(root, 'init', '-q', '-b', 'main', dir);
+    git(dir, 'remote', 'add', 'origin', join(root, 'origin.git'));
+    writeFileSync(join(dir, 'a.ts'), 'export const a = 1;\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'start');
+    const branch = (name: string, file: string) => {
+      git(dir, 'checkout', '-q', '-b', name, 'main');
+      writeFileSync(join(dir, file), `export const x = '${name}';\n`);
+      git(dir, 'add', '-A');
+      git(dir, 'commit', '-q', '-m', name);
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    date = '2026-01-02T10:00:00Z';
+    const live = branch('rebased-live', 'live.ts');
+    git(dir, 'push', '-q', '-u', 'origin', 'rebased-live');
+    const none = branch('squashed-none', 'none.ts');
+    // HEAD takes both changes as new commits (a rebase merge, a one-commit squash), 40 days later.
+    git(dir, 'checkout', '-q', 'main');
+    date = '2026-02-11T10:00:00Z';
+    git(dir, 'cherry-pick', live);
+    git(dir, 'cherry-pick', none);
+    expect((await scanIn(dir)).code).toBe(0);
+    const view = await readDebrisView(dir);
+    for (const name of ['rebased-live', 'squashed-none']) {
+      expect(await readDebrisDetail(dir, { id: debrisId(`refs/heads/${name}`), at: view.head }), name)
+        .toMatchObject({ ok: true, cls: 'merged', rebased: true, warning: DEBRIS_WARNINGS.rebased });
+    }
+  });
+});
