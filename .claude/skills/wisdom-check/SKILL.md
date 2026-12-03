@@ -38,12 +38,16 @@ the feature agent's sandbox will start from.
 
 ### 1. Preflight and pin the commit
 ```sh
-Q=$(command -v qodo || echo ~/.qodo/bin/qodo)
+Q=$(command -v qodo || echo ~/.qodo/bin/qodo); S=.claude/skills/wisdom-check/scripts/qread.sh
+D=$($S init <N>)                              # a new private run directory; every later step writes only here
 $Q --version                                  # 2.x needed
 $Q read whoami --json                         # signed in; note the trace id it prints
 git ls-remote origin refs/heads/<base>        # SHA: every code read names it with --ref <SHA>
-gh issue view <N> --json number,title,state,body > /tmp/wisdom-check-<N>/ticket.json
+gh issue view <N> --json number,title,state,body > $D/ticket.json
 ```
+`init` prints a new directory each run (`mktemp -d`: mode 700, a random suffix, under `$TMPDIR` or `/tmp`), and
+`qread.sh` refuses any directory that isn't one: a fixed `/tmp/wisdom-check-<N>` could be made first by another
+local user, who could then read the answers. Keep `D` for the whole run, and name it in your report.
 If the version is wrong, `whoami` fails, or the base branch isn't on origin, stop with verdict `unavailable` and
 the reason. Don't log in or update the CLI from here; that's the human's call.
 
@@ -57,7 +61,6 @@ A ticket's line numbers and SHAs are claims too.
 
 ### 3. Check each claim with Qodo
 ```sh
-S=.claude/skills/wisdom-check/scripts/qread.sh; D=/tmp/wisdom-check-<N>
 $S $D <label> codebase grep      --repo <owner/repo> --ref <SHA> --pattern '<ERE>' [--path-glob '<glob>']
 $S $D <label> codebase read-file --repo <owner/repo> --ref <SHA> --path <file> --start-line <a> --limit-lines <n>
 $S $D <label> codebase get-issue --repo <owner/repo> --number <M>     # each ticket it depends on
@@ -87,7 +90,7 @@ A failed `pull-request` call on its own doesn't make a check unavailable when th
 through `codebase`. Record it under "Prior art and history" as **no review history**, never as "no prior findings".
 
 ### 5. Write the report
-`/tmp/wisdom-check-<N>/report.md`, in this order:
+`$D/report.md`, in this order:
 1. **Title, verdict and counts** in the first lines.
 2. **Checked at:** the branch, the pinned SHA and the mirror's `sha` and `last_fetched_at`.
 3. **Qodo:** the CLI version, the whoami trace, the call count and every failure with its `error_code`.
@@ -104,7 +107,7 @@ agent-log text into the report (Rule 2).
 
 ### 6. Next step for each verdict
 - **`ready`:** spawn the feature agent with the report's path in its prompt.
-- **`revise`:** draft the revised ticket body at `/tmp/wisdom-check-<N>/ticket-revised.md`, title unchanged, with
+- **`revise`:** draft the revised ticket body at `$D/ticket-revised.md`, title unchanged, with
   the original body kept verbatim in `<details>`. List the decisions that need the human, each with a default. **Take
   it to the human.** After their approval the lead edits the issue (one GitHub edit) and records the decision in
   JOURNAL in one line. Build only then.
