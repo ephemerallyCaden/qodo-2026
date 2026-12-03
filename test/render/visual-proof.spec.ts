@@ -166,6 +166,9 @@ test.describe('visual-proof takes', () => {
       name: 'spec-drone', summary: 'a drone selected', reducedMotion: true,
       async run(s) {
         await s.dismissOffer();
+        // map chrome C (#440): the review card opened to dismiss the offer closes again, the start state, so it covers no drone
+        await s.page.locator('#panel button[data-key="close"]').click();
+        await s.settle();
         await s.waitFor('one drone', async () => (await s.page.$eval('#drones-hud', (e) => e.textContent ?? '')).includes('1 drone shown'));
         await s.record(1);
         // clicked where the build draws it, from the page's own pixels
@@ -199,6 +202,7 @@ test.describe('visual-proof takes', () => {
       async run(s) {
         await openReview(s.page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
         await s.page.waitForSelector('#panel:not([hidden]) button');
+        await s.settle(500); // its unseen list (none, after the baseline) has landed, so the card is done changing
         await s.record(1);
         s.still('measured');
         measured.push(await s.measureFog((x) => (x < 640 ? 'left' : 'right')));
