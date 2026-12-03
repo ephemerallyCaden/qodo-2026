@@ -66,6 +66,8 @@ html[data-contrast=high] :is(#panel, #mission, #drill, #chain, #drone-panel, #cr
 #panel :is(.card-cta, .card-ghost) { line-height: 0; }
 #panel .review { gap: 8px; min-height: 12em; }
 :is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more-body { max-height: 40vh; overflow-y: auto; }
+/* a body taller than that scrolls; its rows keep their own height, never squeezed (a button cut to its border at 200% in OpenDyslexic) */
+:is(#panel, #mission, #drill, #chain, #drone-panel, #crew-panel, #debris-panel) .card-more-body > * { flex: none; }
 @media (max-width: 720px) { #panel, :is(#mission, #drill, #chain) { width: auto; } }
 
 /* The mission, drill and chain cards (mission/, drill/, chain/): the mission's name as the kicker, the question as the
