@@ -32,6 +32,8 @@ export interface ServerOptions extends FeatureOptions {
    * `/api/snapshot`, or `api` / `static`. Never the URL, headers or body, so never the token.
    */
   onError?: (e: unknown, route: string) => void;
+  /** Told each time an event stream is closed because its view stopped reading (#364), with the count so far. */
+  onStreamDropped?: (dropped: number) => void;
 }
 
 export interface CommetServer {
@@ -46,6 +48,12 @@ export interface CommetServer {
 }
 
 const MAX_STREAMS = 32;
+/**
+ * Most bytes an event stream may have queued and unsent (#364, Rule 14). An event is under 200 bytes, so
+ * only a view that stopped reading (its socket buffers already full) gets here; its stream is closed and
+ * counted, and the view reloads when it reconnects, as after any drop. 32 streams × this bounds the total.
+ */
+const MAX_STREAM_BACKLOG = 64 * 1024;
 
 export async function startServer(o: ServerOptions): Promise<CommetServer> {
   const streams = new Set<ServerResponse>();
@@ -54,9 +62,16 @@ export async function startServer(o: ServerOptions): Promise<CommetServer> {
   const webMissing = bundle === null;
 
   const frame = (ev: LiveEvent) => `data: ${JSON.stringify(ev)}\n\n`;
+  let dropped = 0;
   const broadcast = (ev: LiveEvent) => {
     const line = frame(ev);
-    for (const res of streams) res.write(line);
+    for (const res of streams) {
+      res.write(line);
+      if (res.writableLength <= MAX_STREAM_BACKLOG) continue;
+      streams.delete(res);
+      res.destroy();
+      o.onStreamDropped?.(++dropped);
+    }
   };
   /** #95: the last rescan failure, until a rescan works again, so a view that connects meanwhile hears it too. */
   let failedRescan: LiveEvent | null = null;

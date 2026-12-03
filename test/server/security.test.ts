@@ -655,4 +655,52 @@ describe('R14 server: missing bundle, missing snapshot, and the R5 seams', () =>
       await teardown(f);
     }
   });
+
+  it('closes, and counts, a stream whose client stopped reading once its backlog passes the cap; a reading stream keeps every event (#364)', async () => {
+    const root = realTempDir('commet-server-');
+    const token = newToken();
+    const dropped: number[] = [];
+    const server = await startServer({ stateDir: root, webRoot: join(root, 'web'), port: 0, token, onStreamDropped: (n) => dropped.push(n) });
+    const reading = openStream(server.port, API.events, { [TOKEN_HEADER]: token });
+    // A client that reads the response head, then never reads again: the kernel's socket buffers fill, then the server's.
+    const stalled = connect(server.port, '127.0.0.1');
+    let stalledEnded = false;
+    stalled.on('error', () => {});
+    stalled.on('close', () => (stalledEnded = true));
+    try {
+      expect(await reading.status).toBe(200);
+      const head = await new Promise<string>((resolve) => {
+        stalled.once('data', (d: Buffer) => (stalled.pause(), resolve(d.toString('utf8'))));
+        stalled.write(`GET ${API.events} HTTP/1.1\r\nHost: 127.0.0.1:${server.port}\r\n${TOKEN_HEADER}: ${token}\r\n\r\n`);
+      });
+      expect(head).toMatch(/^HTTP\/1\.1 200 /);
+      const ev = { type: 'layout', head: 'e'.repeat(64) } as const;
+      const frameBytes = Buffer.byteLength(`data: ${JSON.stringify(ev)}\n\n`);
+      // Far past what loopback socket buffers hold (a few MiB each way): without a cap the server queues all of it.
+      const limit = 32 * 2 ** 20;
+      let sent = 0;
+      while (dropped.length === 0 && sent * frameBytes < limit) {
+        for (let i = 0; i < 256; i++) server.announce(ev);
+        sent += 256;
+        await new Promise((r) => setImmediate(r));
+      }
+      expect(dropped).toEqual([1]);
+      // The reading view got every event and still gets more; a new stream (the dropped view reconnecting) opens.
+      await waitFor(() => reading.text().split('data: ').length - 1 === sent, 20_000, 'the reading stream to catch up');
+      server.announce({ type: 'rescan', ok: false, exitCode: 5 });
+      await waitFor(() => reading.text().endsWith(`data: ${JSON.stringify({ type: 'rescan', ok: false, exitCode: 5 })}\n\n`), 10_000, 'the next event');
+      // The stalled client, reading again, finds its stream closed: that is what makes the view reconnect.
+      stalled.resume();
+      await waitFor(() => stalledEnded, 20_000, 'the stalled stream to end');
+      const again = openStream(server.port, API.events, { [TOKEN_HEADER]: token });
+      expect(await again.status).toBe(200);
+      again.close();
+      expect(dropped).toEqual([1]);
+    } finally {
+      stalled.destroy();
+      reading.close();
+      await server.close();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 60_000);
 });

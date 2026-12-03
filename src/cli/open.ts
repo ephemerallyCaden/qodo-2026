@@ -65,6 +65,7 @@ export async function runOpen(argv: string[], io: Io, ctl: OpenControl = {}): Pr
     // Like startup errors, a failed request's details (which can hold absolute paths) only show on
     // request: the route, the error's message, code and stack. Nothing from the request itself.
     if (io.env['COMMET_DEBUG']) opts.onError = (e, route) => io.stderr(`commet: a request to ${route} failed\n${debugText(e)}\n`);
+    opts.onStreamDropped = (n) => io.stderr(`commet: a view stopped reading live updates, so its event stream was closed (${n} so far); it reloads when it reconnects\n`);
     const server = await startServer(opts).catch((e: unknown) => {
       throw bindError(e as NodeJS.ErrnoException, args.port);
     });
