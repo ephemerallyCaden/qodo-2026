@@ -19,6 +19,7 @@ vi.mock('../../../web/src/render/pixel.js', () => ({
     canvas = { width: 1280, height: 720, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1280, height: 720 }) };
     renderer = { info: { programs: [] }, compileAsync: () => Promise.resolve() };
     takeShaderErrors() { return []; }
+    shaderErrorsOf() { return []; }
     compileOverlay() {}
   },
 }));
