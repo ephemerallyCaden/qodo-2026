@@ -130,7 +130,7 @@ export function startRescans(o: RescanOptions): Rescans {
     async close() {
       closed = true;
       clearTimeout(timer);
-      // A scan publishes its layout and snapshot as two renames under publish.lock (main.ts writePair).
+      // A scan publishes its layout and snapshot as two renames under publish.lock (src/state/io.ts writePair).
       // Holding that lock while the child is stopped means it is never stopped between the two, which
       // would leave the pair from different scans until the next one (Qodo local 992fb9c8).
       const release = await lockOrExit(join(o.stateDir, 'publish.lock'), () => child === undefined);

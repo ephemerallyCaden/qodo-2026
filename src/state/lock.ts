@@ -86,6 +86,24 @@ export function tryLock(lock: string): (() => void) | null {
 }
 
 /**
+ * Leaves a request beside a lock (`commet hook refresh`'s `.pending`): an empty file, mode 0600,
+ * created exclusively in one call, so nothing planted there is written through. One already there is
+ * the same request (EEXIST).
+ */
+export function markRequest(file: string): void {
+  try {
+    writeFileSync(file, '', { flag: 'wx', mode: 0o600 });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+  }
+}
+
+/** Takes the request away (the entry itself, never a link's target); none there is fine. */
+export function clearRequest(file: string): void {
+  rmSync(file, { force: true });
+}
+
+/**
  * Runs `fn` holding the lock, waiting up to `tries` × `waitMs` for another holder to finish. Null
  * when it never came free (the caller says what that means). An async `fn` holds it until it settles.
  */
