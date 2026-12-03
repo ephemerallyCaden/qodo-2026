@@ -304,6 +304,10 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
   const refusals = by('refused').flatMap((p) => p.plan.refusals);
   const usable = by('installed', 'missing', 'moved');
   const notHere = `${refusals.length > 0 ? `; not here: ${refusals.join('; ')}` : ''}${unreadNote}`;
+  // An answer covers only the parts it was asked about: with one unread it isn't saved, so that part is
+  // offered once it reads, never called declined or removed (#411, Qodo 6c7fc0d8; Rule 8).
+  const notSaved = unread.length > 0 ? "; the answer didn't cover every part, so it isn't saved: the next start asks again" : '';
+  const answered = (a: HookAnswer): HookAnswer | null => (unread.length > 0 ? null : a);
   if (usable.length === 0) {
     say(`can't be installed here (${refusals.join('; ')})${unreadNote}; the map still follows every commit while it's open`);
     return null;
@@ -345,8 +349,8 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
       return null;
     }
     if (!(await write())) return null;
-    say(`updated to this commet; ${UNDO}${unreadNote}`);
-    return 'yes';
+    say(`updated to this commet; ${UNDO}${unreadNote}${notSaved}`);
+    return answered('yes');
   }
 
   // Something to install. Asked once: a saved answer is said, never asked again.
@@ -366,12 +370,12 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
   io.stdout(unread.map((u) => `  ${u}\n`).join(''));
   const yes = await question('Install the agent hooks? [y/N/show] ');
   if (yes !== true) {
-    say(`${which}${yes === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`}${unreadNote}`);
-    return yes === null ? null : 'no';
+    say(`${which}${yes === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`}${unreadNote}${yes === null ? '' : notSaved}`);
+    return yes === null ? null : answered('no');
   }
   if (!(await write())) return null;
-  say(`${which}installed; ${UNDO}${unreadNote}`);
-  return 'yes';
+  say(`${which}installed; ${UNDO}${unreadNote}${notSaved}`);
+  return answered('yes');
 }
 
 /** A hook part whose plan couldn't be read, in one line: a CommetError's own text, else only its code (Rule 2). */

@@ -23,6 +23,7 @@ import { realTempDir } from './fixtures/tmp.js';
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude') };
 const URL_LINE = /^Commet is open at http:\/\/127\.0\.0\.1:(\d+)\/#t=([A-Za-z0-9_-]{43})$/m;
 const SETTINGS = '.claude/settings.local.json';
+const NOT_SAVED = "; the answer didn't cover every part, so it isn't saved: the next start asks again";
 const PATHS = fakeCli();
 const WEB = realTempDir('commet-start-web-');
 writeFileSync(join(WEB, 'index.html'), '<!doctype html><title>commet view</title>');
@@ -212,9 +213,10 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     // Yes installs the git hooks only and says the Claude part again.
     const r2 = await start(dir, ['--no-root'], scripted(['y']));
     expect([r2.code, r2.err, r2.opened]).toEqual([0, '', true]);
-    expect(r2.out).toContain(`hooks: the git hooks are installed; undo with \`commet hook remove\`; ${unread}\n`);
+    expect(r2.out).toContain(`hooks: the git hooks are installed; undo with \`commet hook remove\`; ${unread}${NOT_SAVED}\n`);
     expect(readFileSync(join(dir, '.git/hooks/post-commit'), 'utf8')).toContain(PATHS.cli);
-    expect(JSON.parse(read(dir, 'start.json'))).toEqual({ hooks: 'yes', start: 1 });
+    // The answer didn't cover the Claude Code hook, so it isn't saved (#411, Qodo 6c7fc0d8).
+    expect(existsSync(state(dir, 'start.json'))).toBe(false);
     // Next time: never asked again, and never "installed" for the part that couldn't be read.
     const again = scripted([]);
     const r3 = await start(dir, ['--no-root'], again);
@@ -225,7 +227,7 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expect(readFileSync(join(dir, SETTINGS), 'utf8')).toBe('{}\n');
   });
 
-  it.skipIf(process.getuid?.() === 0)('a Claude settings file that can\'t be read, with no question asked (no terminal, or a saved no): the line names the git hooks and says the Claude part (#381)', async () => {
+  it.skipIf(process.getuid?.() === 0)('a Claude settings file that can\'t be read, with no question asked (no terminal) or answered: the line names the git hooks and says the Claude part (#381)', async () => {
     const { dir } = appRepo();
     mkdirSync(join(dir, '.claude'));
     writeFileSync(join(dir, SETTINGS), '{}\n');
@@ -234,14 +236,37 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     const quiet = await start(dir, ['--no-root']);
     expect([quiet.code, quiet.err, quiet.opened]).toEqual([0, '', true]);
     expect(quiet.out).toContain(`hooks: the git hooks are not installed (no terminal to ask); add them with \`commet hook install\`; ${unread}\n`);
-    expect((await start(dir, ['--no-root'], scripted(['n']))).out).toContain(`hooks: the git hooks are not installed; add them with \`commet hook install\` any time; ${unread}\n`);
+    expect((await start(dir, ['--no-root'], scripted(['n']))).out).toContain(`hooks: the git hooks are not installed; add them with \`commet hook install\` any time; ${unread}${NOT_SAVED}\n`);
+    // That no covered only the git hooks, so it wasn't saved: asked again, never "you said no" (#411, Qodo 6c7fc0d8).
     const again = scripted([]);
-    const saved = await start(dir, ['--no-root'], again);
-    expect(again.asked).toEqual([AI_QUESTION]);
-    expect(saved.out).toContain(`hooks: the git hooks are not installed (you said no); add them with \`commet hook install\`; ${unread}\n`);
-    expectNoPaths(dir, quiet.out, saved.out);
+    const next = await start(dir, ['--no-root'], again);
+    expect(again.asked).toEqual(['Install the agent hooks? [y/N/show] ', AI_QUESTION]);
+    expect(next.out).not.toContain('you said no');
+    expectNoPaths(dir, quiet.out, next.out);
     expect(existsSync(join(dir, '.git/hooks/post-commit'))).toBe(false);
     chmodSync(join(dir, SETTINGS), 0o600);
+  });
+
+  it.skipIf(process.getuid?.() === 0)('an answer given while a hook part was unread covers only what was offered: once it reads, it is offered (#411, Qodo 6c7fc0d8)', async () => {
+    for (const answer of ['y', 'n']) {
+      const { dir } = appRepo();
+      mkdirSync(join(dir, '.claude'));
+      writeFileSync(join(dir, SETTINGS), '{}\n');
+      chmodSync(join(dir, SETTINGS), 0o000);
+      const first = scripted([answer]);
+      const r = await start(dir, ['--no-root'], first);
+      expect([r.code, first.asked[0]], answer).toEqual([0, 'Install the agent hooks? [y/N/show] ']);
+      // Nothing saved: the answer never covered the Claude Code hook.
+      expect(existsSync(state(dir, 'start.json')), answer).toBe(false);
+      expect(r.out, answer).toContain(NOT_SAVED);
+      // The settings read now: the Claude Code hook is offered, never called declined or removed.
+      chmodSync(join(dir, SETTINGS), 0o600);
+      const again = scripted(['n']);
+      const r2 = await start(dir, ['--no-root'], again);
+      expect(again.asked[0], answer).toBe('Install the agent hooks? [y/N/show] ');
+      expect(r2.out, answer).toContain(`${SETTINGS} (this worktree): adds one PostToolUse hook`);
+      expect(r2.out, answer).not.toMatch(/you said no|changed or removed since you said yes/);
+    }
   });
 
   it.skipIf(process.getuid?.() === 0)('neither hook part readable: one line, and the map still opens (Qodo 29e7c438)', async () => {
