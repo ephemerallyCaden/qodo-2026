@@ -2,7 +2,7 @@
 // background. An existing hook is chained, never replaced: it's renamed to `<hook>.commet-chained`
 // and run first, and its exit code is the hook's. `remove` renames it back, so its bytes and mode
 // come back exactly. Hooks are only written inside this repo's git dir (see hooksTarget).
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
 import { tryGit, type Git } from '../scan/git.js';
@@ -146,17 +146,32 @@ export function planInstall(dir: string, node: string, cli: string): HookStep[] 
   });
 }
 
-/** Writes `text` at `target` by renaming a staged copy over it, with `mode` whatever the umask. */
-function putScript(dir: string, target: string, text: string, beforeRename: () => void = () => undefined, mode = 0o755): void {
+/**
+ * Writes `text` at `target` from a staged copy (exclusive create, `mode` whatever the umask), which `place`
+ * puts there: by default renamed over the target.
+ */
+function putScript(dir: string, target: string, text: string, place: (staged: string) => void = (staged) => renameSync(staged, target), mode = 0o755): void {
   const staged = join(dir, `.${basename(target)}.commet-${process.pid}`);
   rmSync(staged, { force: true });
   writeFileSync(staged, text, { mode, flag: 'wx' });
   try {
     chmodSync(staged, mode);
-    beforeRename();
-    renameSync(staged, target);
+    place(staged);
   } finally {
     rmSync(staged, { force: true });
+  }
+}
+
+/**
+ * Runs `create`, an atomic create that fails with EEXIST when `name` is there (AGENTS.md Rule 10: one step,
+ * never a check and then a write): something made it after the plan, so nothing is written (#355).
+ */
+function createNew(name: string, create: () => void): void {
+  try {
+    create();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new CommetError(`state error: ${name} appeared after the plan; nothing was written`, EXIT.state);
+    throw e;
   }
 }
 
@@ -177,17 +192,25 @@ export function applyInstall(dir: string, steps: HookStep[]): () => void {
     for (const step of steps) {
       const target = join(dir, step.hook);
       if (step.action === 'write') {
-        putScript(dir, target, step.script);
+        // The plan saw no hook here: the staged copy is hard-linked in, which never replaces one made since (#355).
+        putScript(dir, target, step.script, (staged) => createNew(step.hook, () => linkSync(staged, target)));
         undo.push(() => rmSync(target, { force: true }));
       } else if (step.action === 'chain-and-write') {
+        let claimed = false;
         let moved = false;
         try {
-          putScript(dir, target, step.script, () => {
+          putScript(dir, target, step.script, (staged) => {
+            // The chained name is claimed by an exclusive create first, so a copy made since the plan is never
+            // replaced (#355); the hook itself (a link as the link) is then renamed onto the claim.
+            createNew(step.hook + CHAINED, () => writeFileSync(target + CHAINED, '', { flag: 'wx', mode: 0o600 }));
+            claimed = true;
             renameSync(target, target + CHAINED);
             moved = true;
+            renameSync(staged, target);
           });
         } catch (e) {
           if (moved) renameSync(target + CHAINED, target);
+          else if (claimed) rmSync(target + CHAINED, { force: true });
           throw e;
         }
         undo.push(() => renameSync(target + CHAINED, target));
