@@ -129,7 +129,16 @@ export function qodoState(
   if (!q) return { kind: 'pending', why: 'qodo output unreadable' };
   const onHead = q.runs.filter((r) => r.commit_sha === head);
   if (!onHead.length) return { kind: 'pending', why: 'no review run on head yet' };
-  const run = onHead.reduce((a, b) => ((Date.parse(b.started_at ?? '') || 0) > (Date.parse(a.started_at ?? '') || 0) ? b : a));
+  // The latest run decides. One with no usable started_at can't be shown older than any other, so
+  // it counts as the newest, and among runs tied for newest an unfinished one wins (Qodo PR #93
+  // 6475fa12): an undated pending run never loses to an older completed one.
+  const at = (r: ReviewRun) => {
+    const t = Date.parse(r.started_at ?? '');
+    return Number.isFinite(t) ? t : Infinity;
+  };
+  const newest = Math.max(...onHead.map(at));
+  const tied = onHead.filter((r) => at(r) === newest);
+  const run = tied.find((r) => r.status !== 'completed') ?? tied[0]!;
   if (run.review_effort === 'skip') return { kind: 'skipped', run };
   if (run.status !== 'completed') return { kind: 'pending', why: `run status ${run.status}` };
   if (q.truncated) return { kind: 'pending', why: 'qodo output truncated' };
