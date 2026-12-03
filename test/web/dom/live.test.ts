@@ -24,8 +24,8 @@ import { droneView, session } from '../../fixtures/drones.js';
 
 // The review panel (#75) needs a DOM and is tested in the render suite: a no-op here.
 vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { setFog() {} select() {} scale() {} } }));
-vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; constructor(host: unknown) { onboarding.missions.push({ panel: this, host: host as never }); } start() {} close() {} } })); // #203; recorded for #213's notice
-vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
+vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; constructor(host: unknown) { onboarding.missions.push({ panel: this, host: host as never }); } start(t: unknown) { onboarding.started.push(t); } close() {} } })); // #203; recorded for #213's notice
+vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() { onboarding.chainCloses++; } answer() {} } })); // #204; its closes counted for #213
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
 vi.mock('../../../web/src/drill/panel.js', () => ({ DrillPanel: class { element = { hidden: true }; open = false; start() {} close() {} focusChanged() {} } })); // #206
 // The drone panel stub records what its session-detail section is told to show (#148).
@@ -42,7 +42,7 @@ vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: clas
 // The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
 // Each stand-in records itself, so the debrief notice's tests (#213) can open and close them.
 const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; opened(): void; replay: (() => void) | null }[],
-  missions: [] as { panel: { open: boolean }; host: { opened(): void; closed(): void } }[] }));
+  missions: [] as { panel: { open: boolean }; host: { opened(): void; closed(): void } }[], started: [] as unknown[], chainCloses: 0 }));
 vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); } show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
 vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; opened = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
 
@@ -535,11 +535,11 @@ describe('drones in live mode (#80)', () => {
 describe('the debrief notice waits out the help legend and the tour, which it would cover (#213)', () => {
   const [a] = miniLayout.planets.map((p) => p.dirId);
   /** The notice's element as DebriefNotice finds it by id; its text and buttons are made with document.createElement. */
-  type Fake = { textContent: string; className: string; hidden: boolean; children: Fake[] };
+  type Fake = { textContent: string; className: string; hidden: boolean; children: Fake[]; click: (() => void) | undefined };
   let notice: Fake;
   beforeEach(() => {
-    const el = () => ({ textContent: '', className: '', type: '', hidden: true, children: [] as Fake[],
-      append(...c: Fake[]) { this.children.push(...c); }, replaceChildren(...c: Fake[]) { this.children = c; }, addEventListener() {} });
+    const el = () => ({ textContent: '', className: '', type: '', hidden: true, children: [] as Fake[], click: undefined as (() => void) | undefined,
+      append(...c: Fake[]) { this.children.push(...c); }, replaceChildren(...c: Fake[]) { this.children = c; }, addEventListener(_t: string, fn: () => void) { this.click = fn; } });
     notice = el();
     els.set('debrief-notice', notice);
     Object.assign(document, { createElement: el, querySelector: () => null }); // the notice's parts; the tour finds no marked target here
@@ -569,6 +569,15 @@ describe('the debrief notice waits out the help legend and the tour, which it wo
     await on.arrive();
     expect(offered()).toBe(true);
     expect(notice.children.find((c) => c.className === 'actions')?.children.map((b) => b.textContent)).toEqual(['debrief it', 'not now', "don't offer again"]);
+  });
+
+  it('"debrief it" closes the call chain panel first, as every mission start does: one panel in the mission spot (#299, #311)', async () => {
+    const { arrive } = await withNewSession();
+    await arrive();
+    const closes = onboarding.chainCloses;
+    notice.children.find((c) => c.className === 'actions')!.children.find((b) => b.textContent === 'debrief it')!.click!();
+    expect(onboarding.chainCloses).toBe(closes + 1);
+    expect(onboarding.started.at(-1)).toMatchObject({ mode: 'debrief', session: session(7, a!).key });
   });
 
   it('holds it while the legend is open and shows it once the legend closes', async () => {
