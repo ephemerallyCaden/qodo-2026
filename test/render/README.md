@@ -54,6 +54,8 @@ npm test                            # Vitest, which includes test/render/checks.
 UPDATE_GOLDEN=1 npm run test:render # rewrite goldens, on purpose only (below)
 ```
 Vitest only runs `*.test.ts` and Playwright only runs `*.spec.ts`, so neither picks up the other's files.
+On CI (`CI` set) Playwright retries a failed spec once, for load flakes: a real failure fails both tries,
+and a pass on the retry is reported as flaky, not hidden. Locally a failure is never retried.
 
 ## How a page is served
 `harness.ts` answers every request by interception at `http://render.commet.test`, from an
