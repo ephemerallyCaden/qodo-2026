@@ -22,6 +22,24 @@ export function uniqueName(dir: string, base: string, suffixes: readonly string[
   }
 }
 
+/** What a run was asked to do: main.ts's parsed arguments. */
+export interface RunCommand { mode: 'run' | 'try'; base: string; head: string | null; worktree: boolean; scene: string; out: string | null; keep: boolean }
+
+/** A word as a POSIX shell reads it back: as it is when it is plain, else in single quotes. */
+const shellWord = (w: string) => (/^[A-Za-z0-9_./:@%+=,-]+$/.test(w) ? w : `'${w.split("'").join(`'\\''`)}'`);
+
+/**
+ * The command that runs it again, as it was given (Qodo be4d46f6, #333): its --out and --keep too, so a
+ * replay writes where the first run did. The summary (a PR's text) leaves out --out: where this machine
+ * keeps its records isn't part of what was filmed, and a path there would be a privacy hit.
+ */
+export function commandLine(a: RunCommand, forWhat: 'record' | 'summary' = 'record'): string {
+  const words = ['.claude/skills/visual-proof/scripts/vp.sh', a.mode, ...(a.mode === 'try' ? [] : ['--base', a.base]),
+    ...(a.worktree ? ['--worktree'] : ['--head', a.head ?? '']), '--scene', a.scene,
+    ...(a.out !== null && forWhat === 'record' ? ['--out', a.out] : []), ...(a.keep ? ['--keep'] : [])];
+  return words.map((w, i) => (i === 0 || w.startsWith('--') ? w : shellWord(w))).join(' ');
+}
+
 export class RunRecord {
   private steps = 0;
   private constructor(readonly path: string, private readonly literals: readonly Literal[]) {}

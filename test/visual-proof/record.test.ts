@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RunRecord, redact, uniqueName } from '../../.claude/skills/visual-proof/scripts/record.js';
+import { commandLine, RunRecord, redact, uniqueName } from '../../.claude/skills/visual-proof/scripts/record.js';
 import { tempDir } from '../fixtures/tmp.js';
 
 describe('RunRecord', () => {
@@ -52,5 +52,17 @@ describe('RunRecord', () => {
     r.step('s', ['built /tmp/visual-proof-x/head']);
     expect(readFileSync(r.path, 'utf8')).not.toContain('/Users/a');
     expect(readFileSync(r.path, 'utf8')).toContain('built $SCRATCH/head');
+  });
+});
+
+describe('commandLine (Qodo be4d46f6, #333)', () => {
+  const run = { mode: 'run' as const, base: '8cf028c', head: '4f3fe57', worktree: false, scene: 'debris', out: null, keep: false };
+  it('runs it again as it was given: --out and --keep included, each word quoted for a shell where it needs it', () => {
+    expect(commandLine({ ...run, out: '/tmp/my proofs', keep: true })).toBe(".claude/skills/visual-proof/scripts/vp.sh run --base 8cf028c --head 4f3fe57 --scene debris --out '/tmp/my proofs' --keep");
+    expect(commandLine({ ...run, base: 'HEAD~1', out: 'evidence/it\'s' })).toBe(".claude/skills/visual-proof/scripts/vp.sh run --base 'HEAD~1' --head 4f3fe57 --scene debris --out 'evidence/it'\\''s'");
+    expect(commandLine({ ...run, mode: 'try', base: '', head: null, worktree: true, scene: 'crew' })).toBe('.claude/skills/visual-proof/scripts/vp.sh try --worktree --scene crew');
+  });
+  it("leaves out --out for the summary, a PR's text: where this machine keeps its records isn't part of what was filmed", () => {
+    expect(commandLine({ ...run, out: '/tmp/my proofs', keep: true }, 'summary')).toBe('.claude/skills/visual-proof/scripts/vp.sh run --base 8cf028c --head 4f3fe57 --scene debris --keep');
   });
 });

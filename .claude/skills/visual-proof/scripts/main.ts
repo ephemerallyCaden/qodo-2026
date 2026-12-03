@@ -16,7 +16,7 @@ import { checkTakes, settleScratch, type TakeFailed } from './checks.js';
 import { compose, GITHUB_IMAGE_LIMIT } from './compose.js';
 import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
-import { RunRecord, redact, uniqueName, type Literal } from './record.js';
+import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
 import { DATA_PATHS, dataPathsTouched, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
 import { partsOf, type Scene, type ScenePart, type Served, type TakeLog } from './scene.js';
 import { preflightDrones, readersOf, readServed } from './served.js';
@@ -99,9 +99,10 @@ async function run(a: RunArgs): Promise<number> {
     for (const h of early) process.stdout.write(`  ${h.rule} in ${h.where}: ${h.excerpt}\n`);
     return 3;
   }
-  const command = `.claude/skills/visual-proof/scripts/vp.sh ${a.mode}${trying ? '' : ` --base ${a.base}`} ${a.worktree ? '--worktree' : `--head ${a.head}`} --scene ${scene.name}`;
+  // The record's command runs the run again as given, --out and --keep too; the summary's leaves out --out (Qodo be4d46f6, #333)
+  const command = commandLine(a, 'summary');
   const record = RunRecord.create(join(evidence, `${id}.md`), trying ? `visual-proof try: ${head.short}, scene ${scene.name}` : `visual-proof: ${base.short} → ${head.short}, scene ${scene.name}`, [
-    `Command: \`${command}\``,
+    `Command: \`${commandLine(a)}\``,
     ...(trying ? ['A try: one build and one take, to check the scene; no before, no comparison, no GIF.'] : [`Base (before): \`${base.sha}\` ${base.subject}`]),
     `Head (after): ${head.worktree ? `the working tree on \`${head.sha}\` (changes sha256 ${head.diffHash})` : `\`${head.sha}\``} ${head.subject}`,
     `Scene: ${scene.name}: ${scene.summary}`,
@@ -118,9 +119,9 @@ async function run(a: RunArgs): Promise<number> {
   const machinePaths = literals.map((l) => ({ name: `this machine's path (${l.name})`, value: l.value }));
   const refuse = (hits: readonly Hit[]) => { const leak = privacyStop(hits); if (leak) throw leak; };
   process.stdout.write(`record: ${record.path}\n`);
-  try {
   // Made only now, with the record: every exit from here on goes through the catch below, which settles it (Qodo 2abd3347, #330)
   makeScratch(scratch);
+  try {
     // 1. Tools
     const node = process.versions.node.split('.').map(Number);
     const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
@@ -345,9 +346,9 @@ async function run(a: RunArgs): Promise<number> {
     record.finish(`incomplete: internal error after step ${at}: ${first}; scratch ${kept ? 'kept at $SCRATCH (--keep)' : 'removed'}`);
     where(`record: ${record.path}`);
     say(`ERROR: ${first}`);
-    return 1;
     if (kept) where(`scratch kept (--keep): ${scratch}`);
     else say('scratch removed');
+    return 1;
   }
 }
 
