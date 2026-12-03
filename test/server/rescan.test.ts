@@ -423,8 +423,8 @@ async function launch(dir: string, ctl: OpenControl, launchEnv: NodeJS.ProcessEn
   return { port, auth, out: () => out, err: () => err, events, stop: async () => (stream.close(), ac.abort(), done) };
 }
 
-/** The real CLI from source, through vite-node (vitest's own runner), so the rescans are real scans of this code. */
-const VITE_NODE = join(createRequire(createRequire(import.meta.url).resolve('vitest/package.json')).resolve('vite-node/package.json'), '..', 'vite-node.mjs');
+/** The real CLI from source, through vite-node (the npm scripts' TypeScript runner), so the rescans are real scans of this code. */
+const VITE_NODE = join(createRequire(import.meta.url).resolve('vite-node/package.json'), '..', 'vite-node.mjs');
 const REAL_SCAN: RescanCommand = { node: process.execPath, argv: [VITE_NODE, join(import.meta.dirname, '..', '..', 'src', 'cli.ts')] };
 
 describe('commet open rescans on its own (#95)', () => {

@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { miniRepo } from './fixtures/mini.js';
 
-/** The real entry from source, through vite-node (vitest's own runner), as test/server/rescan.test.ts runs it. */
-const VITE_NODE = join(createRequire(createRequire(import.meta.url).resolve('vitest/package.json')).resolve('vite-node/package.json'), '..', 'vite-node.mjs');
+/** The real entry from source, through vite-node (the npm scripts' TypeScript runner), as test/server/rescan.test.ts runs it. */
+const VITE_NODE = join(createRequire(import.meta.url).resolve('vite-node/package.json'), '..', 'vite-node.mjs');
 const CLI = join(import.meta.dirname, '..', 'src', 'cli.ts');
 const env = { ...process.env, CLAUDE_CONFIG_DIR: join(tmpdir(), 'commet-no-claude') };
 
