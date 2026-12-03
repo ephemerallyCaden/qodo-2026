@@ -195,14 +195,29 @@ export function makeClone(main: string, sha: string, dest: string): string[] {
 }
 
 /**
+ * Code points HFS+ leaves out when it compares names (git's own is_hfs_dotgit list): `.g\u200cit` is `.git` there.
+ */
+const HFS_IGNORED = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+
+/**
+ * Whether a path part names the repo's git dir on some file system: `.git` in any case (APFS and HFS+ are
+ * case-insensitive by default, so `.GIT/config` is `.git/config`: Qodo 47404715), with the marks HFS+ ignores
+ * left out, in either Unicode form, and NTFS's short name `git~1`. `.gitignore` and `.github` are files like any other.
+ */
+function isDotGit(part: string): boolean {
+  const name = part.normalize('NFC').replace(HFS_IGNORED, '').toLowerCase();
+  return name === '.git' || name === 'git~1';
+}
+
+/**
  * A fixture file's key as a path inside its repo: plain relative parts only. A `..`, `.`, empty or `.git` part,
  * a leading `/` or a backslash is refused (bad-input): joined to the repo it could write outside it, or into
  * its git dir, where a hook would run at the commit (Qodo ae6469e5, #336).
  */
 function fixturePath(key: string): string {
   const parts = key.split('/');
-  if (!key || key.includes('\\') || parts.some((p) => p === '' || p === '.' || p === '..' || p === '.git')) {
-    throw new Stop('bad-input', `a scene fixture's file ${JSON.stringify(key)} isn't a plain relative path inside its repo: no "..", ".", empty or ".git" part, no leading "/" or backslash`);
+  if (!key || key.includes('\\') || parts.some((p) => p === '' || p === '.' || p === '..' || isDotGit(p))) {
+    throw new Stop('bad-input', `a scene fixture's file ${JSON.stringify(key)} isn't a plain relative path inside its repo: no "..", ".", empty or ".git" part (in any case), no leading "/" or backslash`);
   }
   return key;
 }
