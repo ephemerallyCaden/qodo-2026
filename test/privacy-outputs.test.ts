@@ -60,12 +60,14 @@ function leaksIn(texts: Record<string, string>, forbidden: readonly string[], al
 
 /** What no commet output may hold: the token (in HOME, the user name and every canary path), the repo, and the real machine's dirs. */
 const commetForbidden = () => [T, USER, HOME, REPO, CLAUDE, REAL.home, REAL.tmp, REAL.realTmp];
-const leaks = (texts: Record<string, string>) => leaksIn(texts, commetForbidden());
 /**
- * System paths the runner's own code names (factory/launchd.ts's job PATH, the self-test's probe shell,
- * factory/config.ts's gh default): the same on every Mac, naming no one.
+ * System paths the code itself names, the same on every machine and naming no one, so no leak under
+ * Rule 2: the git hook's `#!/bin/sh` (`commet hook install` shows the hook it would write), the
+ * factory's probe shell, its launchd job PATH (factory/launchd.ts) and gh default (factory/config.ts).
  */
-const FACTORY_ALLOWED = ['/bin/sh', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin',
+const SYSTEM_PATHS = ['/bin/sh', '/usr/bin', '/bin', '/usr/sbin', '/sbin', '/opt/homebrew/bin'];
+const leaks = (texts: Record<string, string>) => leaksIn(texts, commetForbidden(), SYSTEM_PATHS);
+const FACTORY_ALLOWED = [...SYSTEM_PATHS,
   // Qodo's rule-search scope for the GitHub repo (`/<owner>/<repo>/`), not a path on this machine.
   '/owner/repo/'];
 
@@ -289,11 +291,30 @@ describe('commet status text', () => {
       ['beacon remove', ['beacon', '--remove', '--', 'src/app.ts'], REPO], ['beacon remove unplaced', ['beacon', '--remove-unplaced'], REPO],
       ['agent status', ['agent', 'status'], REPO], ['agent on --cli', ['agent', 'on', '--cli', cliPath], REPO], ['agent status, on', ['agent', 'status'], REPO],
       ['agent off', ['agent', 'off'], REPO],
-      ['hook install', ['hook', 'install'], REPO], ['hook install --claude-only', ['hook', 'install', '--claude-only'], REPO], ['hook remove', ['hook', 'remove'], REPO],
     ]);
     expect(codes).toMatchObject({ 'chart status': 0, 'chart a file': 0, 'chart with a note': 0, 'chart outside': 2, 'beacon leave': 0, 'agent on --cli': 0 });
     expect(texts['agent status, on stdout']).toContain('AI features: on');
     expect(leaks(texts)).toEqual([]);
+  });
+
+  it('hook install and remove, refused or planned, name no path', async () => {
+    const hooks: [string, string[], string][] = [['hook install', ['hook', 'install'], REPO],
+      ['hook install --claude-only', ['hook', 'install', '--claude-only'], REPO], ['hook remove', ['hook', 'remove'], REPO]];
+    // As this machine's git config has it (a system core.hooksPath, like git-defender's, refuses the git hooks)...
+    const asIs = await runAll(hooks);
+    // ...and with no system config, as on CI: the git hooks' plan, with the hook it would write (#397).
+    const was = process.env['GIT_CONFIG_NOSYSTEM'];
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    let plain: Awaited<ReturnType<typeof runAll>>;
+    try {
+      plain = await runAll(hooks.map(([name, args, cwd]) => [`${name}, no system config`, args, cwd]));
+    } finally {
+      vi.stubEnv('GIT_CONFIG_NOSYSTEM', was);
+    }
+    expect(plain.codes['hook install, no system config'], JSON.stringify(plain.texts)).toBe(7);
+    expect(plain.texts['hook install, no system config stdout']).toContain('/post-commit: new hook');
+    expect(plain.texts['hook install, no system config stdout']).toContain('#!/bin/sh');
+    expect(leaks({ ...asIs.texts, ...plain.texts })).toEqual([]);
   });
 
   it('damaged state names the file, never its path or contents', async () => {
