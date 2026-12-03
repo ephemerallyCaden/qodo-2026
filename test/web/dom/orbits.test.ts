@@ -1,7 +1,7 @@
 // Focus on orbiting planets in live mode (#60): planets orbit slowly, a focused planet stays centred
 // as it orbits (the camera follows it, keeping the user's angle and zoom), Escape returns to free
 // flight where the camera is, Home turns with the orbits, and under reduced motion the orbits hold
-// still (frame 0 from the start, or the frame where it was switched on) and focus cuts. Driven through runLive and the real free-flight rig, with a fake view that
+// still (frame 0 from the start, or the frame where it was switched on, in the settings or the OS, #175) and focus cuts. Driven through runLive and the real free-flight rig, with a fake view that
 // records what each frame draws and a requestAnimationFrame the test steps by hand.
 import { DebrisState } from '../../../web/src/debris/state.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -40,8 +40,15 @@ vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend:
 let queued: FrameRequestCallback[] = [];
 let now = 0;
 
+/** The OS's prefers-reduced-motion query as runLive sees it: `matches` and its change listeners (#175). */
+let media: { matches: boolean; listeners: ((e: Event) => void)[] } = { matches: false, listeners: [] };
+
 function stubPage(reduced: boolean): void {
-  vi.stubGlobal('matchMedia', () => ({ matches: reduced, addEventListener: () => {} }));
+  media = { matches: reduced, listeners: [] };
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return media.matches; },
+    addEventListener: (type: string, fn: (e: Event) => void) => { if (type === 'change') media.listeners.push(fn); },
+  }));
   vi.stubGlobal('devicePixelRatio', 1);
   vi.stubGlobal('innerWidth', 640);
   vi.stubGlobal('innerHeight', 360);
@@ -132,7 +139,9 @@ async function live(reduced = false) {
       now += ms;
     }
   };
-  return { model: () => model!, drawn, key, click, tick, last: () => drawn.at(-1)!, reduceMotion: (on: boolean) => { reduceMotion.set(on); } }; // the accessibility settings' reduce-motion choice
+  /** The OS switch (#175): the query's answer changes, then its change event fires, as a browser does. */
+  const osReduce = (on: boolean) => { media.matches = on; for (const fn of media.listeners) fn(new Event('change')); };
+  return { model: () => model!, drawn, key, click, tick, last: () => drawn.at(-1)!, reduceMotion: (on: boolean) => { reduceMotion.set(on); }, osReduce }; // the accessibility settings' reduce-motion choice
 }
 
 const close = (a: readonly number[], b: readonly number[], digits = 9) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, digits));
@@ -259,5 +268,45 @@ describe('reduced motion (#60 AC 3)', () => {
     expect(resumed[0]!.frame - before.frame).toBeLessThanOrEqual(3); // carries on from the held frame (one tick is at most 3 frames)
     expect(resumed.at(-1)!.frame).toBeGreaterThan(before.frame); // and moves again
     close(resumed.at(-1)!.pose.target, planetCentre(m.planets[0]!, resumed.at(-1)!.frame)); // still following src
+  });
+
+  // #175: the OS's prefers-reduced-motion switch is the other way into setReduced; it must freeze the view the same way
+  it('the OS switch turned on mid-session freezes on the frame it was showing, and turned off resumes from there (#175)', async () => {
+    const l = await live();
+    l.tick(1500); // 150 s: the orbits have turned about 90°
+    const m = l.model(), before = l.last();
+    expect(before.frame).toBeGreaterThan(4000);
+    expect(media.listeners.length, 'runLive listens to the OS switch').toBeGreaterThan(0);
+    l.osReduce(true);
+    l.tick(20); // 2 s with the OS's reduced motion on
+    const held = l.drawn.slice(l.drawn.indexOf(before) + 1);
+    expect(held.length).toBeGreaterThan(0);
+    for (const d of held) {
+      expect(d.frame).toBe(before.frame); // not frame 0: the planets stay where they were
+      expect(d.pose).toEqual(before.pose);
+      for (let i = 0; i < m.planets.length; i++) expect(onScreen(d, m, i)).toEqual(onScreen(before, m, i));
+    }
+    l.key(']');
+    l.tick(1);
+    const cut = l.last();
+    expect(cut.frame).toBe(before.frame);
+    expect(cut.pose).toEqual(focusPose(before.pose, planetCentre(m.planets[0]!, before.frame), m.planets[0]!.radius)); // a cut, at the held frame
+    l.osReduce(false);
+    l.tick(10);
+    const resumed = l.drawn.slice(l.drawn.indexOf(cut) + 1);
+    expect(resumed.length).toBeGreaterThan(0);
+    expect(resumed[0]!.frame - before.frame).toBeLessThanOrEqual(3); // carries on from the held frame (one tick is at most 3 frames)
+    expect(resumed.at(-1)!.frame).toBeGreaterThan(before.frame); // and moves again
+    close(resumed.at(-1)!.pose.target, planetCentre(m.planets[0]!, resumed.at(-1)!.frame)); // still following src
+  });
+
+  it('a reader\'s own motion choice wins over the OS switch (#175, S8)', async () => {
+    const l = await live();
+    l.reduceMotion(false); // the settings say: keep the motion
+    l.tick(100);
+    const before = l.last();
+    l.osReduce(true);
+    l.tick(20);
+    expect(l.last().frame).toBeGreaterThan(before.frame); // still orbiting
   });
 });
