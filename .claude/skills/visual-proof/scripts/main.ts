@@ -14,7 +14,7 @@ import { chromium } from '@playwright/test';
 import { SCENES } from '../scenes/index.js';
 import { checkTakes, settleScratch, type TakeFailed } from './checks.js';
 import { compose, copyStills, GITHUB_IMAGE_LIMIT } from './compose.js';
-import { addNodeModules, buildTree, bundleOf, changedFiles, contained, copyState, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
+import { addNodeModules, buildTree, bundleOf, changedFiles, configDigest, contained, copyState, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, readDataRepo, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, withScratchGit, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
 import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
 import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, readRegular, Stop, takeFailure, takeLogOf } from './rules.js';
@@ -181,9 +181,11 @@ async function run(a: RunArgs): Promise<number> {
     const clone = join(scratch, 'repo'), claudeDir = join(scratch, 'claude-empty'), stateStart = join(scratch, 'state-start');
     mkdirSync(claudeDir);
     const cli = join(cliTree, 'dist', 'cli.js');
-    const made = scene.repo ? await scene.repo(clone)
+    // Every git call in the data repo turns off core.fsmonitor and hooks (#447), a scene's own builder's too
+    const made = scene.repo ? await withScratchGit(() => scene.repo!(clone))
       : scene.fixture ? makeFixtureRepo(scene.fixture.files, scene.fixture.at, clone, scene.fixture.earlier) : makeClone(main, resolveRev(top, scene.repoAt ?? base.sha).sha, clone);
-    const repoAt = resolveRev(clone, 'HEAD');
+    // Its git config as the run made it: once the revision's scan and CLI steps have run in it, it is read only if unchanged (#447)
+    const dataConfig = configDigest(clone, scratch);
     const dataCmds = [...made, ...scanClone(cli, clone, scene.roots ?? ['src'], claudeDir, profile)];
     const state = join(clone, '.git', 'commet');
     // What the revision's scan wrote, read only as regular files under the scratch dir (#241)
@@ -204,7 +206,8 @@ async function run(a: RunArgs): Promise<number> {
     }));
     const sessions = snapshotSessions(state, scratch);
     copyState(state, stateStart, scratch); // each file as readRegular reads it: never through a link (#241)
-    const files = git(clone, 'ls-files', '-z').split('\0').filter(Boolean);
+    // HEAD and the files, by git under the sandbox with fsmonitor and hooks off, once the config is unchanged (#447)
+    const { repoAt, files } = readDataRepo(clone, profile, dataConfig, scratch);
     const filesJson = join(scratch, 'files.json');
     writeFileSync(filesJson, JSON.stringify(files));
     const parts = sceneStep('parts', () => partsOf(scene));
