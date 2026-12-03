@@ -17,11 +17,12 @@ const SCRATCH = realTempDir('commet-guard-scratch-');
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', TMPDIR: SCRATCH };
 
 type Call = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string };
-const run = (argv: string[], call: Call | string, opts: { shell?: string; cwd?: string } = {}) => {
+const run = (argv: string[], call: Call | string, opts: { shell?: string; cwd?: string; env?: Record<string, string> } = {}) => {
   const input = typeof call === 'string' ? call : JSON.stringify({ hook_event_name: 'PreToolUse', cwd: opts.cwd ?? ROOT, ...call });
+  const env = { ...ENV, ...opts.env };
   const r = opts.shell
-    ? spawnSync('/bin/sh', ['-c', opts.shell], { input, encoding: 'utf8', env: { ...ENV, CLAUDE_PROJECT_DIR: ROOT } })
-    : spawnSync(process.execPath, [GUARD, ...argv], { input, encoding: 'utf8', env: ENV });
+    ? spawnSync('/bin/sh', ['-c', opts.shell], { input, encoding: 'utf8', env: { ...env, CLAUDE_PROJECT_DIR: ROOT } })
+    : spawnSync(process.execPath, [GUARD, ...argv], { input, encoding: 'utf8', env });
   return { status: r.status, stderr: r.stderr };
 };
 const bash = (role: string, command: string, cwd = ROOT) => run([role], { tool_name: 'Bash', tool_input: { command }, cwd }, { cwd });
@@ -333,6 +334,52 @@ const R3 = [
   "sed --in 's/x/y/' src/cli.ts",
   'sort --o=src/cli.ts test/input',
 ];
+
+describe('feature role: no Edit or Write to governance files (#328, Qodo 173fe859)', () => {
+  // A checkout with a worktree in .sandboxes/, in the guard's temp dir (a checkout there is still one).
+  const repo = join(SCRATCH, 'gov-repo');
+  const sandbox = join(repo, '.sandboxes/s');
+  const home = join(SCRATCH, 'gov-home');
+  spawnSync('git', ['init', '-q', repo], { env: ENV });
+  for (const d of ['src', 'docs', 'test', '.github/workflows', 'sandboxes-x']) mkdirSync(join(repo, d), { recursive: true });
+  mkdirSync(join(sandbox, 'src'), { recursive: true });
+  writeFileSync(join(sandbox, '.git'), `gitdir: ${join(repo, '.git/worktrees/s')}\n`);
+  writeFileSync(join(repo, 'AGENTS.md'), '# rules\n');
+  symlinkSync(join(repo, 'AGENTS.md'), join(repo, 'docs/rules.md'));
+  symlinkSync(join(repo, '.github'), join(repo, 'test/ghlink'));
+  mkdirSync(join(home, '.claude'), { recursive: true });
+  const as = (path: string, tool = 'Write', cwd = repo) => run(['feature'], { tool_name: tool, tool_input: { file_path: path }, cwd }, { cwd, env: { HOME: home } });
+  const statuses = (paths: string[]) => paths.flatMap((path) => ['Write', 'Edit', 'MultiEdit'].map((tool) => ({ path, tool, status: as(path, tool).status })));
+
+  it('blocks the lead\'s files in any checkout and the user\'s Claude config, by any path', () => {
+    const blocked = [
+      ...['AGENTS.md', 'CLAUDE.md', 'CLAUDE.local.md', 'CONSTITUTION.md', 'JOURNAL.md', 'REVIEW.md', '.pr_agent.toml', '.mcp.json', 'claude.md', 'Agents.md']
+        .map((f) => join(repo, f)),
+      join(repo, '.claude/agents/feature-agent.md'), join(repo, '.claude/hooks/agent-guard.mjs'), join(repo, '.claude/settings.json'),
+      join(repo, '.claude/skills/visual-proof/SKILL.md'), join(repo, '.github/workflows/ci.yml'), join(repo, '.git/config'), join(repo, '.git/hooks/pre-push'),
+      // Instruction files an agent reads in any folder, and the same files reached another way.
+      join(repo, 'src/CLAUDE.md'), join(repo, 'docs/AGENTS.md'), join(repo, 'docs/../AGENTS.md'), join(repo, 'docs/rules.md'), join(repo, 'test/ghlink/workflows/ci.yml'),
+      'AGENTS.md', '.claude/agents/x.md', join(sandbox, 'AGENTS.md'), join(sandbox, '.claude/settings.json'),
+      join(home, '.claude/settings.json'), join(home, '.claude/agents/x.md'), join(home, '.claude/CLAUDE.md'), join(home, '.claude/hooks/h.sh'),
+    ];
+    expect(statuses(blocked)).toEqual(blocked.flatMap((path) => ['Write', 'Edit', 'MultiEdit'].map((tool) => ({ path, tool, status: 2 }))));
+    expect(as(join(repo, 'AGENTS.md')).stderr).toContain('feature-agent never edits governance files (AGENTS.md)');
+  });
+
+  it('lets code, tests, docs, skill code and temp files through', () => {
+    const allowed = [
+      join(repo, 'src/cli.ts'), join(repo, 'test/x.test.ts'), join(repo, 'docs/features/x.md'), join(repo, 'README.md'), join(repo, 'sandboxes-x/AGENTS.txt'),
+      join(repo, '.claude/skills/visual-proof/scenes/new.ts'), join(repo, '.claude/skills/visual-proof/scripts/privacy.ts'), join(sandbox, 'src/x.ts'),
+      'src/y.ts', join(SCRATCH, 'notes.md'), join(home, '.claude/projects/-x/notes.md'),
+    ];
+    expect(statuses(allowed)).toEqual(allowed.flatMap((path) => ['Write', 'Edit', 'MultiEdit'].map((tool) => ({ path, tool, status: 0 }))));
+  });
+
+  it('blocks a call it cannot place', () => {
+    expect(run(['feature'], { tool_name: 'Write', tool_input: {} }).status).toBe(2);
+    expect(as('$HOME/.claude/settings.json').status).toBe(2);
+  });
+});
 
 describe('readonly role (scout, bar-raiser): never changes the checkout', () => {
   it('blocks mutating git verbs, aliases and unknown verbs', () => {
@@ -702,6 +749,15 @@ describe('agent definitions wire the guard', () => {
     expect(hookStatus('feature-agent', 'Bash', { command: 'gh pr merge --help' })).toBe(2);
     expect(hookStatus('feature-agent', 'Bash', { command: 'npm publish' })).toBe(2);
     expect(hookStatus('feature-agent', 'Bash', { command: 'git status' })).toBe(0);
+  });
+
+  // Needs feature-agent.md's PreToolUse matcher to take the file tools too ("Bash|Edit|MultiEdit|Write"): that file is
+  // the other lead's (#328). Until then the guard's check above never runs for a feature agent's Edit or Write.
+  it.fails('feature-agent blocks Edit and Write to governance files (#328)', () => {
+    for (const tool of ['Write', 'Edit']) {
+      expect(hookStatus('feature-agent', tool, { file_path: join(ROOT, 'AGENTS.md') })).toBe(2);
+      expect(hookStatus('feature-agent', tool, { file_path: join(ROOT, 'src/cli.ts') })).toBe(0);
+    }
   });
 
   it('debugger blocks app-code writes', () => {
