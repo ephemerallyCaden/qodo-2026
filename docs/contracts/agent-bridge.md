@@ -139,7 +139,7 @@ Checks:
   - anything `exclusionOf(path, binary)` matches
   - secret paths: `.env*`, `*.pem|key|p12|pfx|keystore|jks`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.netrc`, `credentials*`, `secrets.*`, `.aws/`, `.ssh/`
   - secret content: `-----BEGIN [A-Z ]*PRIVATE KEY-----`, `AKIA[0-9A-Z]{16}`, `gh[pousr]_[A-Za-z0-9]{36}`, `github_pat_`, `sk-ant-`, `xox[abpr]-`, `AIza[0-9A-Za-z_-]{35}`
-  - NUL bytes, non-UTF-8, more than 64 KiB, more than 1,500 lines
+  - NUL bytes, non-UTF-8 (and a U+FFFD the file holds itself: as text it can't be told apart), more than 64 KiB, more than 1,500 lines. One verdict decides, the core's `blobRefusal`; the bridge's `sendable` decodes the bytes and asks it (#307)
   - a file git treats as binary, by an attribute (`binary`, `-diff`) as well as by content: the scan's own `numstat:-` verdict, as `excluded` (PR #276 8c6784ec)
   - an empty or all-blank file, as `empty` (no call is spent on it; 130b0293)
 - A summary's rendered diff is checked at the bridge too, whatever the renderer did: every path it names (`=== <path>`, a rename's old path, a `- <path> (…)` file line, a `diff --git` header) goes through the path rules, and any secret or excluded one refuses the whole call (PR #276 c0fcdf7c).

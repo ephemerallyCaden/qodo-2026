@@ -48,15 +48,18 @@ const utf8Bytes = (text: string): number => new TextEncoder().encode(text).lengt
 const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0));
 
 /**
- * Why a whole file's text (a HEAD blob) can't be sent, or null when it can. `excluded` is the scan's own
- * verdict (`exclusionOf(path, binary)`); its path by `pathNameRefusal`, as every name sent (Qodo c65f4aa8); the
- * order is the most specific reason first.
+ * Why a whole file's text (a HEAD blob) can't be sent, or null when it can: the one verdict (#307, AGENTS.md
+ * Rule 9). The bridge's `sendable` (src/agent/send.ts) decodes a file's bytes and asks this, so the layers
+ * never disagree. `excluded` is the scan's own verdict (`exclusionOf(path, binary)`); its path by
+ * `pathNameRefusal`, as every name sent (Qodo c65f4aa8); the order is the most specific reason first, and a
+ * file with nothing to ask about is `empty` (no call is spent on it, Qodo 130b0293).
  */
 export function blobRefusal(path: string, text: string, excluded: boolean): NotSendableWhy | null {
   const named = pathNameRefusal(path);
   if (named === 'secret' || secretContent(text)) return 'secret';
   if (excluded || named === 'excluded' || unsendableText(text)) return 'excluded';
   if (utf8Bytes(text) > SEND_LIMITS.bytes || lineCount(text) > SEND_LIMITS.lines) return 'too-large';
+  if (text.trim() === '') return 'empty';
   return null;
 }
 

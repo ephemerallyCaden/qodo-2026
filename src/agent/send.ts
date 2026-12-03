@@ -2,18 +2,16 @@
 // `git`, never the worktree and never a symlink. A file is refused whole, never redacted: anything the
 // scan excludes, secret paths and secret content, NUL bytes, non-UTF-8, over 64 KiB or 1,500 lines.
 // The bridge re-checks everything it is handed here too, so no caller can send around it.
-import { isUtf8 } from 'node:buffer';
 import { isSha } from '../core/sha.js';
 import type { FileId, Sha } from '../core/snapshot/types.js';
 import type { AgentContext, AgentNotFound, LineRange, NotSendable, NotSendableWhy, ReadSendableResult, SendableWhy } from '../core/contract/agent.js';
 import { fileId } from '../core/hash.js';
-import { pathNameRefusal, secretContent, SEND_LIMITS } from '../core/send-rules.js';
+import { blobRefusal, pathNameRefusal, secretContent, SEND_LIMITS } from '../core/send-rules.js';
 import { exclusionOf } from '../scan/exclusions.js';
 import { DIFF_OPTS, gitBytes } from '../scan/git.js';
 import { emptyTreeFor } from '../scan/repo.js';
 
 export const MAX_SEND_BYTES = SEND_LIMITS.bytes;
-export const MAX_SEND_LINES = SEND_LIMITS.lines;
 /** All files of one call together (a debrief sends several), in UTF-8 bytes as each file's own cap. */
 export const MAX_SEND_TOTAL = 192 * 1024;
 /** A file's share of MAX_SEND_TOTAL: its text's UTF-8 bytes, the measure each file's cap uses too (#331). */
@@ -43,19 +41,15 @@ export type Sendable = { ok: true; text: string; lines: string[] } | NotSendable
 
 const refuse = (why: NotSendableWhy): NotSendable => ({ ok: false, error: 'not-sendable', why });
 
-/** §9's check of one file's bytes, under its path. */
+/**
+ * §9's check of one file's bytes, under its path: decoded, then the one verdict, the core's `blobRefusal`
+ * (#307, AGENTS.md Rule 9), with the scan's exclusions as its `excluded`. Bytes that aren't UTF-8 decode to
+ * U+FFFD and a NUL stays one, so the text rule refuses both, as it refuses a U+FFFD the file holds itself.
+ */
 export function sendable(path: string, bytes: Uint8Array): Sendable {
-  const byPath = pathRefusal(path);
-  if (byPath) return refuse(byPath);
-  if (bytes.includes(0) || !isUtf8(bytes)) return refuse('excluded');
-  if (bytes.length > MAX_SEND_BYTES) return refuse('too-large');
   const text = Buffer.from(bytes).toString('utf8');
-  if (hasSecret(text)) return refuse('secret');
-  const lines = linesOf(text);
-  if (lines.length > MAX_SEND_LINES) return refuse('too-large');
-  // Nothing to ask about: no call is spent on it (Qodo 130b0293).
-  if (text.trim() === '') return refuse('empty');
-  return { ok: true, text, lines };
+  const why = blobRefusal(path, text, exclusionOf(path) !== null);
+  return why ? refuse(why) : { ok: true, text, lines: linesOf(text) };
 }
 
 /** The same check for lines a caller already holds (the bridge's own re-check). */
