@@ -101,6 +101,7 @@ describe('the incident drill panel (#206)', () => {
     const { host, sent, panel } = setup();
     await panel.start();
     expect(root.byClass('prompt')[0]!.textContent).toBe('Incident: Totals are off by one.');
+    expect(root.byClass('card-title')[0]!.textContent, 'one "the" (the video capture read "Find the the line")').toBe('Find the planet');
     expect(root.byClass('error')[0]!.textContent).toBe('Error: <b>sum</b>'); // text, never parsed
     expect(button('here')!.textContent).toBe("it's in the root files (the star)");
     button('here')!.fire('click');
@@ -122,6 +123,7 @@ describe('the incident drill panel (#206)', () => {
     await flush();
     // The file step offers the server's choices for the drill's own scan, in its order.
     expect(root.byClass('choices')[0]!.children.map((b) => b.dataset['key'])).toEqual(CHOICES.map((c) => `file:${c.fileId}`));
+    expect(root.byClass('card-title')[0]!.textContent).toBe('Find the file');
     button(`file:${FILE}`)!.fire('click');
     await flush();
     const list = button('file')!;
