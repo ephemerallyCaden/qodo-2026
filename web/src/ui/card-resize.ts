@@ -15,11 +15,13 @@ export type SideCard = (typeof SIDE_CARDS)[number];
  * The side cards that open only when asked for: one opened while crowded closes the connections panel (the latest
  * asked for wins). The review card also opens when the focus moves (Panel.select: following a connections row, a
  * planet click), which is no ask for it, so its opening closes nothing: it stays stepped aside, and its own openers
- * close the connections panel themselves (live.ts closeCards, wouldCrowd).
+ * close the connections panel themselves (closeCrowding: live.ts closeCards, a star click on the map).
  */
 const ASKED_FOR: readonly SideCard[] = ['mission', 'drill', 'chain'];
 /** One arrow-key step, CSS px; Shift takes four. */
 export const STEP = 16;
+/** At this window width and narrower the side cards are bottom sheets (style.css #panel, mission.css), CSS px. */
+const SHEET_MAX = 720;
 
 /** The text size's factor (settings S5): the card's own minimum grows with it, as card.css's does. */
 const textK = (): number => Number(getPref('textSize')) / 100;
@@ -29,7 +31,8 @@ export interface CardResizeHost {
   changed(): void;
   /**
    * A mission, drill or chain card opened while the connections panel stood in its place (no room for both,
-   * data-side-crowded): the connections panel closes, so the card just asked for shows (ASKED_FOR). Absent: nothing closes it.
+   * data-side-crowded), or the review card is about to open on the reader's ask where it would (closeCrowding): the
+   * connections panel closes, so the card just asked for shows (ASKED_FOR). Absent: nothing closes it.
    */
   crowdedOut?(): void;
 }
@@ -116,8 +119,9 @@ export class CardResize {
     const vw = globalThis.innerWidth || 1280;
     const c = document.getElementById('uncharted')?.getBoundingClientRect();
     // the corner HUD counts only when it shares the card's band from the top (it is fixed at the top left): the top
-    // card.css gives the card, so a card stepped aside, drawn as nothing, is bounded as it would be drawn (#440 review)
-    const beside = c && c.width > 0 && c.bottom > cardTopEdge() ? c.right : null;
+    // card.css gives the card, so a card stepped aside, drawn as nothing, is bounded as it would be drawn (#440 review);
+    // never under a bottom sheet, which is nowhere near that band
+    const beside = vw > SHEET_MAX && c && c.width > 0 && c.bottom > cardTopEdge() ? c.right : null;
     const min = Math.min(Math.round(CARD_WIDTH_MIN * textK()), vw - 2 * INSET);
     return { min, max: Math.max(min, cardMax(vw, beside)) };
   }
@@ -139,14 +143,24 @@ export class CardResize {
   }
 
   /**
-   * Whether side card `id`, opened now, would leave no room beside it for a readable connections panel, so card.css
-   * would step it aside while that is open: at its wider code default (the diff its openers ask for), with the kept
-   * width and the bounds now. The review card's openers close the connections panel on it (live.ts closeCards).
+   * Whether a side card, opened now, would leave no room beside it for a readable connections panel, so card.css would
+   * step it aside while that is open: at its wider code default (the diff the review card's openers ask for), with the
+   * kept width and the bounds now. The same for every side card: card.css gives them one width rule.
    */
-  wouldCrowd(id: SideCard): boolean { return this.crowds(id, true, this.bounds().max); }
+  wouldCrowd(): boolean { return this.crowds(true, this.bounds().max); }
 
-  /** Whether card `id`, `code` open in it, leaves no room beside it for a readable connections panel (sideCrowded). */
-  private crowds(id: SideCard, code: boolean, max: number): boolean {
+  /**
+   * Before the review card opens on the reader's ask (live.ts closeCards' openers, a star click on the map): closes the
+   * open connections panel (host.crowdedOut) when the card, once open, would leave it no room, so the card asked for
+   * shows (the latest asked for wins). The card may still be closed, and nothing crowded yet, so this asks wouldCrowd,
+   * never crowded.
+   */
+  closeCrowding(): void {
+    if (connectionsOpen() && this.wouldCrowd()) this.host.crowdedOut?.();
+  }
+
+  /** Whether a side card, `code` open in it, leaves no room beside it for a readable connections panel (sideCrowded). */
+  private crowds(code: boolean, max: number): boolean {
     const vw = globalThis.innerWidth || 1280;
     return sideCrowded(vw, sideCardWidth({ viewport: vw, k: textK(), code, kept: getPref('cardWidth'), max }), textK());
   }
@@ -166,7 +180,7 @@ export class CardResize {
     // The card the reader has open (its own `hidden`, whatever card.css shows now) and the width card.css gives it:
     // with no room beside it for a readable connections panel, the card steps aside while that is open (card.css).
     const open = SIDE_CARDS.find((id) => { const c = document.getElementById(id); return c !== null && !c.hidden; });
-    this.tight = open !== undefined && this.crowds(open, document.getElementById(open)!.querySelector(CODE[open]) !== null, max);
+    this.tight = open !== undefined && this.crowds(document.getElementById(open)!.querySelector(CODE[open]) !== null, max);
     if (this.tight) document.documentElement.dataset['sideCrowded'] = '';
     else delete document.documentElement.dataset['sideCrowded'];
     for (const id of SIDE_CARDS) {

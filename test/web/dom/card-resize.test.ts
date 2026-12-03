@@ -200,14 +200,14 @@ describe('the side card\'s width handle (follow-up D)', () => {
     prefs.startPrefs('');
     const { CardResize } = await import('../../../web/src/ui/card-resize.js');
     const r = new CardResize({ changed: () => {} });
-    expect(r.wouldCrowd('panel'), '1024 at 100%: 480 px beside its diff').toBe(false);
+    expect(r.wouldCrowd(), '1024 at 100%: 480 px beside its diff').toBe(false);
     prefs.setPref('textSize', '200');
     expect(r.crowded, 'no card open, so nothing is crowded yet').toBe(false);
     expect(dataset['sideCrowded']).toBeUndefined();
-    expect(r.wouldCrowd('panel'), '880 px once open: 112 px beside it').toBe(true);
+    expect(r.wouldCrowd(), '880 px once open: 112 px beside it').toBe(true);
     vi.stubGlobal('innerWidth', 1280);
     prefs.setPref('textSize', '100');
-    expect(r.wouldCrowd('panel'), '1280 at 100%').toBe(false);
+    expect(r.wouldCrowd(), '1280 at 100%').toBe(false);
   });
 
   it('decides the crowding from where card.css puts the card, not its drawn box, which is empty while it steps aside: a kept width never flips it on each pass (#440 review)', async () => {
@@ -238,6 +238,25 @@ describe('the side card\'s width handle (follow-up D)', () => {
     for (let i = 0; i < 3; i++) { r.place(); passes.push(dataset['sideCrowded']); } // the ResizeObserver passes that follow
     expect(passes, 'crowded on every pass: the card stays stepped aside').toEqual(['', '', '', '']);
     expect(rootStyle.get('--card-max')).toBe('716px');
+  });
+
+  it('bounds the card by the corner HUD only where it docks beside it: at 720 px and narrower it is a bottom sheet (#440 review L4)', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} });
+    // the corner HUD at the top left, reaching below the card's top edge (--hud-bottom unset: 48 + 8 px)
+    const corner = new FakeEl('div');
+    corner.rect = { left: 8, top: 8, right: 400, bottom: 200, width: 392, height: 192 };
+    (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) => (id === 'panel' ? panel : id === 'uncharted' ? corner : null);
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    prefs.startPrefs('');
+    const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+    const r = new CardResize({ changed: () => {} });
+    expect(r.bounds().max, 'docked beside it at 1280: short of its right edge').toBe(1280 - 8 - 400 - 8);
+    vi.stubGlobal('innerWidth', 700); // style.css, mission.css: a bottom sheet, nowhere near the corner HUD's band
+    expect(r.bounds().max, '70% of the window, not cut short by the corner HUD').toBe(Math.floor(0.7 * 700));
+    vi.stubGlobal('innerWidth', 720);
+    expect(r.bounds().max).toBe(Math.floor(0.7 * 720));
+    vi.stubGlobal('innerWidth', 721); // docked on the right again
+    expect(r.bounds().max).toBe(Math.max(440, 721 - 8 - 400 - 8));
   });
 });
 
