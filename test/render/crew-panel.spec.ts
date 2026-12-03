@@ -14,8 +14,10 @@ import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import { readFileSync } from 'node:fs';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
-import { applyChart, readFog } from '../../src/state/chart.js';
+import { applyChart, readDroneDetail, readDrones, readFog } from '../../src/state/chart.js';
+import { applyBeacon, readBeacons } from '../../src/state/beacons.js';
 import { readCoChange } from '../../src/state/cochange.js';
+import { readDebrisDetail, readDebrisView } from '../../src/state/debris.js';
 import { readCrew, readCrewDetail } from '../../src/state/crew.js';
 import { project, startPose } from '../../web/src/camera/pose.js';
 import { belowShip, placeShip, portholes, shipCorners } from '../../web/src/crew/place.js';
@@ -63,9 +65,11 @@ async function serve(more = 0): Promise<{ server: CommetServer; layout: LayoutV1
     stateDir: join(dir, '.git', 'commet'), webRoot: WEB, port: 0, token: newToken(), pollMs: 100,
     fog: () => readFog(dir), chart: (a) => applyChart(dir, a),
     crew: () => readCrew(dir), crewDetail: (q) => readCrewDetail(dir, q),
-    // as `commet open` always serves it: without it every fog event's co-change refresh says "co-change unavailable:
-    // … 501" on the status line, over the crew panel's own line (#440's CI, d88c0b98)
-    cochange: () => readCoChange(dir),
+    // the map's other routes, as `commet open` always serves them (none adds anything here: the fixture has no agent
+    // sessions or stale branches). A route left out answers 501, and its refresh says "… unavailable: … 501" on the
+    // status line over the line under test whenever it lands (#440's CI, d88c0b98: co-change; beacons locally)
+    cochange: () => readCoChange(dir), beacons: () => readBeacons(dir), beacon: (a) => applyBeacon(dir, a),
+    drones: () => readDrones(dir), droneDetail: (q) => readDroneDetail(dir, q), debris: () => readDebrisView(dir), debrisDetail: (q) => readDebrisDetail(dir, q),
   });
   servers.push(server);
   return { server, layout: JSON.parse(readFileSync(join(dir, '.git', 'commet', 'layout.json'), 'utf8')) as LayoutV1 };
