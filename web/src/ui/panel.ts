@@ -70,6 +70,8 @@ export class Panel {
   private listStale = false;
   private open: OpenDiff | null = null;
   private note = '';
+  /** #384: the note the list's last failed request left, so the next one that works takes it down. */
+  private listNote = '';
   private busy = false;
   /** The baseline offer was turned down: not offered again this launch (Rule 6: no nagging). */
   private dismissed = false;
@@ -146,7 +148,7 @@ export class Panel {
     // A diff still loading for the old selection must not open under the new one (Qodo local r1 #2).
     this.diffGen++;
     this.closed = false;
-    this.note = '';
+    this.note = this.listNote = '';
     this.files = [];
     this.shown = LIST_PAGE;
     void this.loadList();
@@ -189,16 +191,20 @@ export class Panel {
     try {
       const r = await this.host.client.unseen(this.home.id, fog.head);
       if (gen !== this.listGen) return;
-      if (r.ok) this.files = r.files;
-      else if (r.head !== undefined) {
+      if (r.ok) {
+        this.files = r.files;
+        // #384 (Qodo 5172a149): an earlier failure's note is out of date now; a note something else left stays.
+        if (this.listNote !== '' && this.note === this.listNote) this.note = '';
+        this.listNote = '';
+      } else if (r.head !== undefined) {
         if (retry) await this.refetchFog();
         return;
       } else {
         this.files = [];
-        this.note = 'This planet is no longer in the layout.';
+        this.note = this.listNote = 'This planet is no longer in the layout.';
       }
     } catch (e) {
-      if (gen === this.listGen) this.note = say(e);
+      if (gen === this.listGen) this.note = this.listNote = say(e);
     }
     if (!this.open) this.render();
   }

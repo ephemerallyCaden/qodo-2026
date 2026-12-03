@@ -1,6 +1,6 @@
 // The review panel's list and diff states against a small fake document (Vitest has no DOM), with a scripted
-// client: what is drawn after a reload finds the file gone (#383, Qodo 54137ee5). The fake records what is built
-// and fires clicks.
+// client: what is drawn after a reload finds the file gone (#383, Qodo 54137ee5), and after a list reload that
+// works following one that didn't (#384, Qodo 5172a149). The fake records what is built and fires clicks.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiffResult, DiffView, UnseenFile, UnseenResult } from '../../../src/core/contract/api.js';
 import type { FogView } from '../../../src/core/contract/fog.js';
@@ -90,5 +90,37 @@ describe('the review panel: a reload that finds the file gone (#383, Qodo 54137e
     expect(told.at(-1), 'the map no longer draws its constellation').toBeNull();
     expect(root.all().some((e) => e.tag === 'ul'), 'the list is shown in its place').toBe(true);
     expect(byKey(`file:${FILE}`), 'reloaded: the file gone is not listed').toBeUndefined();
+  });
+});
+
+describe('the review panel: a list reload that works after one that failed (#384, Qodo 5172a149)', () => {
+  it.each([
+    ['an error', new Error('boom')],
+    ['the planet gone from the layout', { ok: false, error: 'no-such-home' } as UnseenResult],
+  ])('clears the note %s left', async (_, failure) => {
+    const { p } = panel([failure, { ok: true, at: miniFog.head, home: WEB, files: [unseen] }]);
+    p.select(WEB, 'web'); // before any fog: nothing is asked until the first one comes
+    p.setFog(miniFog);
+    await flush();
+    const note = root.children.at(-1)!.textContent;
+    expect(note).not.toBe('');
+    p.setFog(moved); // a fog event: the list is asked again, and this time it comes
+    await flush();
+    expect(byKey(`file:${FILE}`), 'the fresh list').toBeDefined();
+    expect(root.text(), 'without the old note over it').not.toContain(note);
+  });
+
+  it('keeps a note the list didn\'t leave (a file gone, said by the diff) when the list then reloads', async () => {
+    const { p } = panel([{ ok: true, at: miniFog.head, home: WEB, files: [unseen] }, { ok: true, at: miniFog.head, home: WEB, files: [] }],
+      [diff, { ok: false, error: 'no-such-file' }]);
+    p.select(WEB, 'web'); // before any fog: nothing is asked until the first one comes
+    p.setFog(miniFog);
+    await flush();
+    byKey(`file:${FILE}`)!.click();
+    await flush();
+    p.setFog(moved);
+    byKey('reload')!.click();
+    await flush();
+    expect(root.text()).toContain('web/app.ts is no longer in the repository at this head.');
   });
 });
