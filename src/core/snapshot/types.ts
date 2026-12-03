@@ -180,9 +180,11 @@ export interface Unreadable {
   /**
    * #353: what needed a blob this partial clone doesn't store, which is never fetched. `files`: HEAD files read as 0
    * lines with unknown debt; `commits`: window commits whose changes are unread (no rows, never `human`);
-   * `exactRenames`: renames were found only where the blob is unchanged. Absent when every blob was read.
+   * `exactRenames`: the lineage found renames only where the blob is unchanged (the fog's history is re-read the
+   * same way); `exactSides`: so did the merged branches' own commits read for folder births (Qodo f2d20c87).
+   * Absent when every blob was read.
    */
-  blobs?: { files: number; commits: number; exactRenames: boolean };
+  blobs?: { files: number; commits: number; exactRenames: boolean; exactSides: boolean };
 }
 
 /** #211 (R9): one co-change pair, `a` < `b` by codepoint: commits with both (`both`) over commits with either, ×1000, floored. */

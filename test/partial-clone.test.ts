@@ -73,7 +73,7 @@ describe('a scan of a partial (blobless) clone', () => {
     expect(result.code, result.err).toBe(0);
     const unread = snap.commits.filter((c) => c.files.length === 0);
     expect(unread.length).toBeGreaterThan(0);
-    expect(snap.unreadable.blobs).toEqual({ files: 0, commits: unread.length, exactRenames: true });
+    expect(snap.unreadable.blobs).toEqual({ files: 0, commits: unread.length, exactRenames: true, exactSides: false });
     // A commit whose changes weren't read is never human (Rule 1).
     for (const c of unread) expect(c.attribution.class).toBe('unknown');
     // The side branch's own commit needs a blob the clone lacks: left out and counted, never guessed.
@@ -110,5 +110,32 @@ describe('a scan of a sparse partial clone, whose HEAD lacks some blobs too', ()
     expect(s.files.map((f) => [f.path, f.loc, f.debt === null])).toEqual([['README.md', 2, false], ['lib/b.ts', 0, true], ['src/moved.ts', 0, true]]);
     expect(s.unreadable.blobs?.files).toBe(2);
     expect(s.unreadable.files).toBe(2);
+  });
+});
+
+describe('a partial clone whose first-parent history reads whole but a merged branch needs a missing blob (Qodo f2d20c87)', () => {
+  it('records the lineage as read with full renames and only the merge sides as exact, so the fog re-reads it the same way', async () => {
+    const src = join(root, 'sides-remote');
+    mkdirSync(src);
+    git(src, ['init', '-q', '-b', 'main']);
+    git(src, ['config', 'uploadpack.allowFilter', 'true']);
+    git(src, ['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+    commit(src, { 'a/x.ts': 'export const x = 1;\n' }, 'start', 1);
+    // The side branch makes b/ and then moves and edits its file: finding that rename needs the old blob, which
+    // no checkout ever fetches. The merge's first-parent diff only adds b/new.ts.
+    git(src, ['checkout', '-q', '-b', 'side']);
+    commit(src, { 'b/old.ts': 'export const b = 1;\nexport const c = 2;\nexport const d = 3;\n' }, 'side: b', 2);
+    git(src, ['mv', 'b/old.ts', 'b/new.ts']);
+    commit(src, { 'b/new.ts': 'export const b = 1;\nexport const c = 2;\nexport const d = 4;\n' }, 'side: move b', 3);
+    git(src, ['checkout', '-q', 'main']);
+    git(src, ['merge', '-q', '--no-ff', '-m', 'merge side', 'side'], { GIT_AUTHOR_DATE: at(4), GIT_COMMITTER_DATE: at(4) });
+    const dir = join(root, 'sides-clone');
+    git(root, ['clone', '-q', '--filter=blob:none', `file://${src}`, dir], { GIT_NO_LAZY_FETCH: '0' });
+    const was = missing(dir);
+    expect(was.length).toBeGreaterThan(0);
+    const r = await scanIn(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(missing(dir)).toEqual(was);
+    expect(snapshotOf(dir).unreadable.blobs).toEqual({ files: 0, commits: 0, exactRenames: false, exactSides: true });
   });
 });

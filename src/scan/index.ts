@@ -156,14 +156,18 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   selfTimes.catch(() => undefined);
   const headRef = repo.branch === 'HEAD' ? '' : `refs/heads/${repo.branch}`;
   // #353: a read that finds renames needs both blobs of an edited one. In a partial clone missing one, it is read
-  // again with renames found by blob id only (never fetched), and the snapshot says so.
-  let exactRenames = false;
-  const renamesRead = <T>(read: (exact: boolean) => Promise<T>): Promise<T> => read(exactRenames).catch((e: unknown) => {
-    if (!repo.partial || exactRenames) throw e;
-    exactRenames = true;
-    return read(true);
-  });
-  const [head, raw, found, history, debt, rawBranches, debrisGit] = await Promise.all([
+  // again with renames found by blob id only (never fetched), and the snapshot says so. Each read keeps its own
+  // flag (Qodo f2d20c87): the lineage's is the one the fog's history re-read follows (state/chart.ts readHistory),
+  // so a merge side read exactly never makes a lineage that followed edited renames read as exact.
+  const renamesRead = async <T>(read: (exact: boolean) => Promise<T>): Promise<{ value: T; exact: boolean }> => {
+    try {
+      return { value: await read(false), exact: false };
+    } catch (e) {
+      if (!repo.partial) throw e;
+      return { value: await read(true), exact: true };
+    }
+  };
+  const [head, raw, found, lineageRead, debt, rawBranches, debrisGit] = await Promise.all([
     headFiles(git, repo.head, repo.emptyTree, repo.partial),
     rawP,
     o.ingest ? discoverClaude(o.claudeProjectsDir, repo.commonDir, repo.worktreeRoots, o.maxTranscriptBytes, selfTimes) : null,
@@ -172,6 +176,7 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
     unmergedBranches(git, repo.head, headRef),
     readDebrisGit(git, repo.head, repo.headMs / 1000, headRef, repo.worktrees),
   ]);
+  const history = lineageRead.value;
   const kept: [string, NumstatRow][] = [];
   for (const [path, row] of head) {
     const rule = exclusionOf(path, row.binary);
@@ -193,7 +198,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
   const lineage = buildLineage(history, lineageExcluded, asked.roots);
   // Folders born in a merge are looked through to the merged branch's own commits (#18 AC8), for
   // content planets too (#71).
-  const sides = await renamesRead((exact) => mergeSides(git, history, lineage, lineageExcluded, exact));
+  const sidesRead = await renamesRead((exact) => mergeSides(git, history, lineage, lineageExcluded, exact));
+  const sides = sidesRead.value;
   const births = topBirthInfo(lineage, sides.tops);
   const { targets: testOf, bulkSkipped } = matchTests(headPaths, lineage.paths);
   const structure = dirsAtHead(lineage, headPaths, births);
@@ -298,7 +304,8 @@ async function scanUntil(o: ScanOptions, signal: AbortSignal): Promise<ScanResul
     branches,
     unreadable: { dirs: structure.unreadable, files: files.filter((f) => f.debt === null).length, branches: rawBranches.unreadable,
       bulkCommits: bulkSkipped,
-      ...(head.missing.size > 0 || unread > 0 || exactRenames ? { blobs: { files: head.missing.size, commits: unread, exactRenames } } : {}) },
+      ...(head.missing.size > 0 || unread > 0 || lineageRead.exact || sidesRead.exact
+        ? { blobs: { files: head.missing.size, commits: unread, exactRenames: lineageRead.exact, exactSides: sidesRead.exact } } : {}) },
     qodo: qodo.source,
     people: crew.people.map((p) => ({ ...p, displayName: redactPaths(p.displayName) })),
     commits,
