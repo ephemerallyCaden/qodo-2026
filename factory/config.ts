@@ -107,8 +107,18 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
   };
 }
 
-/** The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox self-test works. */
-const TEMP_DIRS = [...new Set([tmpdir(), realpathSync(tmpdir())])];
+/**
+ * The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox
+ * self-test works; only as given when it can't be resolved (a deleted TMPDIR, Qodo 44010008).
+ */
+function tempDirs(): string[] {
+  const dir = tmpdir();
+  try {
+    return [...new Set([dir, realpathSync(dir)])];
+  } catch {
+    return [dir];
+  }
+}
 
 /**
  * Machine paths that logs, CLI output and GitHub posts show as `.` and `~` instead, plus the agent
@@ -120,7 +130,7 @@ export function machinePaths(c: Config): [string, string][] {
   const inside = (dir: string) => paths.some(([p]) => dir === p || dir.startsWith(`${p}/`));
   const cliDir = dirname(c.claude);
   if (!inside(cliDir)) paths.push([cliDir, '<agent-cli-dir>']);
-  for (const dir of TEMP_DIRS) if (!inside(dir)) paths.push([dir, '<tmp>']);
+  for (const dir of tempDirs()) if (!inside(dir)) paths.push([dir, '<tmp>']);
   return paths;
 }
 

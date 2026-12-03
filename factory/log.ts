@@ -39,18 +39,22 @@ const SECRETS: [RegExp, string][] = [
 ];
 
 /**
- * Removes secrets and replaces machine paths, so text is safe to log or post. A path is replaced only
- * where no word character runs on from it, before or after (#121): `/tmp` stays in `fix/tmp-cleanup`
- * and `/tmpx`. A JSON escape's letter (the `n` of `\n/Users/…` in a log line) doesn't count.
+ * Removes secrets and replaces machine paths, so text is safe to log or post. A path starts where no
+ * word character runs into it (#121), so `/tmp` stays in `fix/tmp-cleanup`; a JSON escape's letter
+ * (the `n` of `\n/Users/…` in a log line) doesn't count. One that runs on into a longer name is another
+ * path that only starts the same (`/Users/meg` for HOME `/Users/me`), so that name goes whole, as
+ * `<path>` (Qodo b0c66405).
  */
 export function redact(text: string, paths: readonly [string, string][] = []): string {
   let out = text;
   for (const [re, sub] of SECRETS) out = out.replace(re, sub);
   // Longest path first, so the repo path wins over the HOME that contains it.
-  for (const [path, sub] of [...paths].sort((a, b) => b[0].length - a[0].length)) {
-    if (path.length < 2) continue;
-    const whole = String.raw`(?<!(?<!\\)\w)` + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + String.raw`(?!\w)`;
-    out = out.replace(new RegExp(whole, 'g'), () => sub);
+  const sorted = [...paths].filter(([p]) => p.length > 1).sort((a, b) => b[0].length - a[0].length);
+  for (const [path, sub] of sorted) {
+    const at = String.raw`(?<!(?<!\\)\w)` + path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + String.raw`((?:[\w-]|\.(?=[\w-]))*)`;
+    // A longer name inside a shorter machine path (`~/repo2` beside the repo) is left to that path's turn.
+    out = out.replace(new RegExp(at, 'g'), (m: string, longer: string) =>
+      !longer ? sub : sorted.some(([p]) => p.length < path.length && m.startsWith(`${p}/`)) ? m : '<path>');
   }
   return out;
 }

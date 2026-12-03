@@ -26,7 +26,7 @@ import { realTempDir } from './fixtures/tmp.js';
 const T = 'Zq7x';
 const USER = `canaryuser-${T}`;
 /** The real machine's, read before HOME is swapped: no output may hold them either. */
-const REAL = { home: homedir(), tmp: tmpdir(), realTmp: realpathSync(tmpdir()) };
+const REAL = { home: homedir(), tmp: tmpdir(), realTmp: realpathSync(tmpdir()), tmpEnv: process.env['TMPDIR'] };
 
 let ROOT = '';
 let HOME = '';
@@ -35,7 +35,7 @@ let CLAUDE = '';
 
 // ---- The check ----
 
-/** Links, not machine paths. */
+/** Links, not machine paths (a file URL is read as its path first). */
 const URLS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()|[\]]*/gi;
 /**
  * Absolute paths: a `/` that starts a word (so not `src/a.ts`, `./x`, `../x`, `~/x`, `<git-common-dir>/x` or
@@ -45,9 +45,12 @@ const URLS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()|[\]]*/gi;
  */
 const ABSOLUTE = /(?<![\w.~/\\<>*])\/(?![\s/])[^\s"'`|()<>[\]{},;:]*|(?<!\w)~[A-Za-z0-9._-]+\/|(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[\w.$-]+\\/g;
 
-/** Every absolute path in `text`. JSON escapes (`\n/x`) are read as the whitespace they stand for. */
+/** A file URL's scheme and host: what's left is its local path (Qodo 57a5ab25). */
+const FILE_URL = /\bfile:\/\/[^/\s]*/gi;
+
+/** Every absolute path in `text`, file URLs' included. JSON escapes (`\n/x`) are read as the whitespace they stand for. */
 function absolutePaths(text: string): string[] {
-  return text.replace(URLS, ' ').replace(/\\[nrt]/g, ' ').match(ABSOLUTE) ?? [];
+  return text.replace(FILE_URL, ' ').replace(URLS, ' ').replace(/\\[nrt]/g, ' ').match(ABSOLUTE) ?? [];
 }
 
 /** Every leak in `texts`, as `<channel>: <what>`: a forbidden string, or an absolute path not in `allowed`. */
@@ -184,12 +187,15 @@ async function runAll(cases: [name: string, args: string[], cwd: string][]) {
 describe('the leak check', () => {
   it('catches every leak form in a deliberately leaky string, and nothing in a clean one (#135)', () => {
     const leaky = [`wrote ${HOME}/x.json`, 'read /opt/elsewhere/secret.txt', '--prefix=/usr/local/secret', 'path:/srv/data', 'fix-/Users/alice/private.txt',
-      'C:\\Users\\bob\\notes.txt', 'D:/work/x', '\\\\host\\share\\x', '~alice/notes', JSON.stringify({ detail: 'line one\n/home/carol/x' })].join('\n');
+      'C:\\Users\\bob\\notes.txt', 'D:/work/x', '\\\\host\\share\\x', '~alice/notes', JSON.stringify({ detail: 'line one\n/home/carol/x' }),
+      // A file URL is a local path, not a link (Qodo 57a5ab25).
+      'open file:///opt/private.txt', 'and file://localhost/srv/notes'].join('\n');
     expect(leaksIn({ fixture: leaky }, [T])).toEqual([
       `fixture: contains ${T}`,
       `fixture: absolute path ${HOME}/x.json`, 'fixture: absolute path /opt/elsewhere/secret.txt', 'fixture: absolute path /usr/local/secret',
       'fixture: absolute path /srv/data', 'fixture: absolute path /Users/alice/private.txt', 'fixture: absolute path C:\\', 'fixture: absolute path D:/',
       'fixture: absolute path \\\\host\\', 'fixture: absolute path ~alice/', 'fixture: absolute path /home/carol/x',
+      'fixture: absolute path /opt/private.txt', 'fixture: absolute path /srv/notes',
     ]);
     const clean = 'wrote <git-common-dir>/commet/snapshot.json, src/a.ts, ./b, ../c and ~/d; see https://github.com/o/r/pull/1 (1/2, and/or, 12:30)';
     expect(leaksIn({ clean }, [T])).toEqual([]);
@@ -418,10 +424,28 @@ function factoryDeps(w: World, out: string[], err: string[]): CliDeps {
 /** A path outside HOME, the checkout and the OS temp dir: the runner knows nothing of it, so only a scrub of every absolute path removes it. */
 const foreign = () => `/opt/${USER}/secret.txt, C:\\Users\\${USER}\\notes.txt and ${REAL.realTmp}/agent-scratch-${T}/x`;
 
+describe('factory: machinePaths()', () => {
+  it('a TMPDIR that does not exist neither breaks loading the runner nor is left out (Qodo 44010008)', async () => {
+    const gone = join(ROOT, 'deleted-tmp');
+    vi.resetModules();
+    vi.stubEnv('TMPDIR', gone);
+    try {
+      const config = await import('../factory/config.js');
+      expect(config.machinePaths(config.defaults('/h', '/r', '/r/.git', 'o/r'))).toContainEqual([gone, '<tmp>']);
+    } finally {
+      vi.stubEnv('TMPDIR', REAL.tmpEnv);
+    }
+  });
+});
+
 describe('factory: redact()', () => {
   it('replaces a machine path only as a whole path, also after a JSON escape, and before a long value is cut short', () => {
     const tmp: [string, string][] = [['/tmp', '<tmp>'], ['/Users/me', '~']];
-    expect(redact('cd /tmp/x; fix/tmp-cleanup /tmpx /tmp-a "/Users/me" /Users/meg', tmp)).toBe('cd <tmp>/x; fix/tmp-cleanup /tmpx <tmp>-a "~" /Users/meg');
+    expect(redact('cd /tmp/x; fix/tmp-cleanup src/tmp/y "/Users/me" /Users/me.', tmp)).toBe('cd <tmp>/x; fix/tmp-cleanup src/tmp/y "~" ~.');
+    // A sibling that only starts like a machine path (another user's home) is no path the runner knows: it goes whole (Qodo b0c66405).
+    expect(redact('/Users/meg/private.txt /tmpx/a /tmp-a /Users/me.bak/x', tmp)).toBe('<path>/private.txt <path>/a <path> <path>/x');
+    // One beside a longer machine path, inside a shorter one, keeps the shorter one's name.
+    expect(redact('/Users/me/repo2/x /Users/me/repo/y', [...tmp, ['/Users/me/repo', '.']])).toBe('~/repo2/x ./y');
     expect(redact(JSON.stringify({ detail: 'fatal:\n/Users/me/x' }), tmp)).toBe('{"detail":"fatal:\\n~/x"}');
     const printed: string[] = [];
     const home = `/Users/${USER}`;
