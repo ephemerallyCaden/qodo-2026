@@ -218,6 +218,7 @@ export class SettingsDialog {
   open(from: HTMLElement | null): void {
     if (this.root.open) return;
     this.opener = from;
+    this.status.textContent = ''; // closed() may not have run yet for the last time
     this.sync();
     this.root.showModal();
     this.selected().tab.focus({ preventScroll: true });
@@ -330,11 +331,19 @@ export class SettingsDialog {
     else if (!e.shiftKey && (at === last || !this.root.contains(at))) { e.preventDefault(); first.focus(); }
   }
 
-  /** Focus goes back to what opened the dialog, if it can still take it, else to the map. */
+  /**
+   * Focus goes back to what opened the dialog, if it can still take it, else to the map. The browser already gives
+   * focus back as the dialog shuts; this close event comes a task later (about 46 ms on a busy page, #440 CI), so a
+   * focus the reader moved on since is left where it is, and an event that lands after the dialog opened again is the
+   * last time's and does nothing.
+   */
   private closed(): void {
+    if (this.root.open) return;
     this.status.textContent = '';
     const back = this.opener;
     this.opener = null;
+    const at = document.activeElement;
+    if (at && at !== document.body && !this.root.contains(at)) return;
     if (back?.isConnected && back.getClientRects().length > 0 && !back.closest('[inert]')) back.focus({ preventScroll: true });
     else byId('view').focus({ preventScroll: true });
   }
