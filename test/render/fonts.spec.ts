@@ -167,8 +167,14 @@ const clipped = (page: Page, root: string) => page.evaluate((sel) => {
   const rb = r.getBoundingClientRect();
   if (r.scrollWidth > r.clientWidth + 1) out.push(`${sel} scrolls sideways: ${r.scrollWidth} > ${r.clientWidth}`);
   if (rb.left < -0.5 || rb.top < -0.5 || rb.right > innerWidth + 0.5 || rb.bottom > innerHeight + 0.5) out.push(`${sel} leaves the window: ${[rb.left, rb.top, rb.right, rb.bottom].map(Math.round)}`);
+  // screen-reader-only text (the .sr class, or the same visually hidden box by CSS, as #counts' count lines under their
+  // chips, ui/chrome.css) is clipped to 1 px by design: not text a reader sees
+  const srOnly = (e: Element) => {
+    for (let a: Element | null = e; a && a !== r; a = a.parentElement) { const cs = getComputedStyle(a); if (cs.position === 'absolute' && cs.clipPath === 'inset(50%)') return true; }
+    return false;
+  };
   for (const e of r.querySelectorAll<HTMLElement>('*')) {
-    if (e.closest('.sr, [hidden]') || e.getClientRects().length === 0) continue;
+    if (e.closest('.sr, [hidden]') || e.getClientRects().length === 0 || srOnly(e)) continue;
     const cs = getComputedStyle(e);
     const scroller = /auto|scroll/.test(cs.overflowY) && e.scrollHeight > e.clientHeight; // its own scroller (the detail, a diff)
     if (cs.textOverflow !== 'ellipsis' && !/auto|scroll/.test(cs.overflowX) && cs.overflowX !== 'visible' && e.scrollWidth > e.clientWidth + 1) out.push(`${name(e)} clips its text across: ${e.scrollWidth} > ${e.clientWidth}`);
@@ -304,8 +310,14 @@ for (const { font, family, sizes } of CASES) {
         expect(await page.locator('#help-toggle canvas.icon').count()).toBe(1);
         if (family) expect(await page.locator('#help-toggle .tip .ui-text').textContent()).toBe('help');
         await expect(page.getByRole('button', { name: 'Help: the legend and the first-run tour', exact: true })).toHaveCount(1);
+        // the panels redesign: the star's card title shows its short name, "root files" (ui/panel.ts place()), and its
+        // accessible name is the whole one, said once: the shown words are hidden from assistive tech
         const h2 = page.locator('#panel h2');
-        await expect(h2).toHaveText('the star: root files and unmatched tests');
+        await expect(h2.locator('.sr')).toHaveText('the star: root files and unmatched tests');
+        if (family) {
+          await expect(h2.locator('.ui-text')).toHaveText('root files');
+          await expect(h2.locator('.ui-text')).toHaveAttribute('aria-hidden', 'true');
+        } else expect(await h2.locator('canvas').count(), 'the title in the bitmap font').toBe(1);
         await expect(page.getByRole('heading', { name: 'the star: root files and unmatched tests', exact: true })).toHaveCount(1);
         for (const size of sizes) {
           await textSize(page, size, family);
@@ -317,7 +329,9 @@ for (const { font, family, sizes } of CASES) {
             const hit = await page.evaluate((sel) => { const e = document.querySelector(sel)!, r = e.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return h !== null && (h === e || e.contains(h)); }, s);
             expect(hit, `${size}%: a pointer at ${s}'s centre lands on it`).toBe(true);
           }
-          for (const s of [...HUD, '#counts']) expect(await clipped(page, s), `${size}%: ${s}`).toEqual([]); // #counts sits apart, at the top centre
+          // map chrome C: #counts is the count chips now, at the bottom left; its count lines are their screen-reader text
+          expect(await page.locator('#counts .chip:not([hidden])').count(), `${size}%: the count chips are shown`).toBeGreaterThan(0);
+          for (const s of [...HUD, '#counts']) expect(await clipped(page, s), `${size}%: ${s}`).toEqual([]);
           await expect.poll(async () => overlap((await boxOf(page, '#hud'))!, (await boxOf(page, '#panel'))!), { message: `${size}%: the review panel opens under the HUD` }).toBe(0);
           expect(await clipped(page, '#panel'), `${size}%: the review panel's list`).toEqual([]);
         }
