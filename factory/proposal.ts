@@ -36,14 +36,6 @@ export function postedIds(commentBodies: string[]): Set<string> {
   return out;
 }
 
-/**
- * Machine-local paths the redaction of this checkout and HOME can't know about: another user's
- * home, macOS temp folders (R8). Run after `redact`, which turns this machine's own into `.` and `~`.
- */
-export const scrubLocalPaths = (s: string) => s
-  .replace(/(?:\/private)?\/var\/folders\/[^\s`'")\]]*/g, '<tmp>')
-  .replace(/\/(?:Users|home)\/[^/\s`'")\]]+/g, '<home>');
-
 /** No `@name` in a post pings anyone (a Qodo description can quote `@param` or `@types/node`). */
 const noMentions = (s: string) => s.replace(/@(?=[A-Za-z0-9_-])/g, '@\u200b');
 
@@ -177,7 +169,9 @@ export function proposalBody(o: {
     '## How to decide',
     `- **Adopt:** label this issue \`${LABELS.ready}\`. The agent runner then writes the check above (if any) and the AGENTS.md change as a PR against the session branch; Qodo reviews it and you merge, or not.`,
     '- **Reject:** close it.',
-    '- The runner never edits AGENTS.md or Qodo rules, and never labels or closes this issue. Later findings of the same mistake are added here as comments.',
+    // Once approved it is a ticket, which the runner relabels like any other (Qodo 7ca2be36).
+    '- The runner never edits AGENTS.md or Qodo rules, and never labels or closes this issue on its own; once you label it `ready-for-agent`, it is a ticket like any other. ' +
+      'Later findings of the same mistake are added here as comments.',
     '',
     '## Acceptance criteria',
     ...d.criteria.map((c, i) => `${i + 1}. ${line(c)}`),
