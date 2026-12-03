@@ -87,8 +87,13 @@ export interface FogBase {
   /** snapshot.files sorted by id: the order of every per-file array. */
   readonly files: readonly FileEntry[];
   readonly home: ReadonlyMap<FileId, DirId | null>;
-  /** No usable path history: renames can't be followed, so every touch may hide older changes. */
+  /**
+   * No usable path history: renames can't be followed, so every touch may hide older changes, and a change with no
+   * row in the snapshot can't be seen at all.
+   */
   readonly degraded: boolean;
+  /** The window's first seq; null when it holds no commit. */
+  readonly firstSeq: number | null;
   readonly seqOf: ReadonlyMap<Sha, number>;
   /** SHA for every seq a file's fog can point at (a gap in the window points at the commit after it). */
   readonly shaAt: ReadonlyMap<number, Sha>;
@@ -207,7 +212,8 @@ export function fogBase(snapshot: SnapshotV02, history: PathHistory | null, root
   }
   // Still here after undoing the window's first commit: the file had this name before the window too.
   for (const i of byPath.values()) endName(i, minSeq - 1);
-  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, seqOf, shaAt, touches, unknownAt, names, weights: weightsOf(snapshot, files),
+  return { snapshot, files, home: homes(snapshot, roots), degraded: !usable, firstSeq: headSeq < 0 ? null : minSeq, seqOf, shaAt, touches, unknownAt, names,
+    weights: weightsOf(snapshot, files),
     startable: files.map((f) => !isTestData(f.path) && (drawn === null || drawn.has(f.id))) };
 }
 
@@ -256,6 +262,9 @@ export function chartedFileId(base: FogBase, e: ChartEntry): FileId | null {
  *   follow came after it, else haze, never fogged: the change re-hazes it until a quiz on it clears it
  *   again (U2). Lost history that a later chart or baseline covers is seen, not understood (Rule 1).
  * - Without one: fogged while a content change that isn't yours is newer than `through`, else haze.
+ * - Without usable lineage, "no change in the window" isn't evidence (a change can hide behind a rename, or have no
+ *   row), so a file with no review record at all (`through` -1) is fogged `lineage-unknown` from the window's start,
+ *   never haze (#414, Rule 1).
  */
 function fileFog(base: FogBase, i: number, through: number, cleared: number): FileFog {
   const fileId = base.files[i]!.id;
@@ -279,6 +288,10 @@ function fileFog(base: FogBase, i: number, through: number, cleared: number): Fi
     if (!x.content) continue;
     if (x.seq > cleared) changedSinceClear = true;
     if (x.reasons.length > 0 && x.seq > through) fog(x.seq, x.reasons);
+  }
+  if (base.degraded && through < 0 && why.size === 0 && base.firstSeq !== null) {
+    fog(base.firstSeq, ['lineage-unknown']);
+    lost = true;
   }
   if (!lost && cleared >= 0) return { fileId, state: changedSinceClear || lostSinceClear ? 'haze' : 'clear', reasons: [], since: null };
   if (why.size === 0) return { fileId, state: 'haze', reasons: [], since: null };
