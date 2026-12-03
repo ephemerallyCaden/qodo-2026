@@ -5,7 +5,7 @@
 // CLAUDE_CONFIG_DIR (R12): never this repo's own .git/commet.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { deniedReads, type Denied } from '../../../../factory/sandbox.js';
 import { tokenRuns } from './privacy.js';
@@ -272,8 +272,15 @@ export function stateDigest(state: string): string[] {
 
 /** The run's scratch dir, readable by this user only (0700): its raw takes hold page text and API bodies (PR #199 868113ad). */
 export function makeScratch(dir: string): void {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  // Not recursive: a dir already there is never this run's, so it throws (EEXIST) and is left as it was;
+  // and the one it made goes again when its mode can't be set (Qodo aa13036f, PR #423)
+  mkdirSync(dir, { mode: 0o700 });
+  try {
+    chmodSync(dir, 0o700);
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
 }
 
 /** The environment a revision's code gets: these names only, so no token or key reaches a build, a scan or a take (PR #199 6683b8a2). */

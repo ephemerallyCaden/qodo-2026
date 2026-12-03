@@ -119,9 +119,13 @@ async function run(a: RunArgs): Promise<number> {
   const machinePaths = literals.map((l) => ({ name: `this machine's path (${l.name})`, value: l.value }));
   const refuse = (hits: readonly Hit[]) => { const leak = privacyStop(hits); if (leak) throw leak; };
   process.stdout.write(`record: ${record.path}\n`);
-  // Made only now, with the record: every exit from here on goes through the catch below, which settles it (Qodo 2abd3347, #330)
-  makeScratch(scratch);
+  // Made only now, with the record, and inside the try, so every exit from here on goes through the catch below
+  // (Qodo 2abd3347, #330; aa13036f): which settles the scratch dir only once this run made it (makeScratch never
+  // takes over a dir that is there, and removes its own when it can't finish it)
+  let scratchMade = false;
   try {
+    makeScratch(scratch);
+    scratchMade = true;
     // 1. Tools
     const node = process.versions.node.split('.').map(Number);
     const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
@@ -329,7 +333,7 @@ async function run(a: RunArgs): Promise<number> {
       // A privacy stop's words are masked hits already; any other stop's may carry a build's or a scene's output
       const words = e.code === 'privacy' ? [e.message, ...e.detail] : screened([e.message, ...e.detail], `the ${e.code} stop`);
       const [message, ...detail] = words.length === 1 + e.detail.length ? words : [words[0]!];
-      const keepScratch = settleScratch(e, a.keep, scratch);
+      const keepScratch = scratchMade && settleScratch(e, a.keep, scratch);
       record.step(`STOP: ${e.code}`, [message!, ...detail.map((d) => `- ${d}`), '',
         keepScratch ? 'The scratch dir is kept for a look: $SCRATCH (remove it with `rm -rf` when done).'
           : e.code === 'privacy' ? 'The scratch dir, with the raw takes that held it, was removed.' : 'Nothing was captured; the scratch dir (two builds) was removed.']);
@@ -341,16 +345,17 @@ async function run(a: RunArgs): Promise<number> {
     }
     const msg = e instanceof Error ? e.message : String(e);
     // It may have come before the privacy scan read the raw takes: the scratch dir goes unless --keep, and the record says which (Qodo 2abd3347, #330)
-    const kept = settleScratch(e instanceof Error ? e : new Error(msg), a.keep, scratch);
-    const scratchLine = kept ? 'The scratch dir is kept (--keep): $SCRATCH. It may hold raw takes no privacy scan read: look, then remove it with `rm -rf`.'
+    const kept = scratchMade && settleScratch(e instanceof Error ? e : new Error(msg), a.keep, scratch);
+    const scratchLine = !scratchMade ? 'No scratch dir was made: this run never had one (a dir already at $SCRATCH is left as it was).'
+      : kept ? 'The scratch dir is kept (--keep): $SCRATCH. It may hold raw takes no privacy scan read: look, then remove it with `rm -rf`.'
       : 'The scratch dir (the builds, the data clone, any raw takes) was removed: an internal error may have come before the privacy scan.';
     record.step('Internal error', [...block(screened((e instanceof Error ? (e.stack ?? msg) : msg).split('\n').slice(0, 12), 'the internal error')), '', scratchLine]);
     const first = screened([msg.split('\n')[0] ?? ''], 'the internal error')[0];
-    record.finish(`incomplete: internal error after step ${at}: ${first}; scratch ${kept ? 'kept at $SCRATCH (--keep)' : 'removed'}`);
+    record.finish(`incomplete: internal error after step ${at}: ${first}; scratch ${!scratchMade ? 'never made' : kept ? 'kept at $SCRATCH (--keep)' : 'removed'}`);
     where(`record: ${record.path}`);
     say(`ERROR: ${first}`);
     if (kept) where(`scratch kept (--keep): ${scratch}`);
-    else say('scratch removed');
+    else say(scratchMade ? 'scratch removed' : 'no scratch dir was made');
     return 1;
   }
 }
