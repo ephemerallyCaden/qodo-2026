@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "bullets": [
+    "Added `src/api/routes/users.ts`, `src/api/schema/users.ts` and `src/api/server.ts` with draft, pending, active and archived in-memory stores.",
+    "Added order route and schema modules in `src/api/routes/orders.ts` and `src/api/schema/orders.ts`, plus `test/fixtures/orders.json` fixture data.",
+    "Added shared and cached stores to `src/api/routes/users.ts`, `src/api/routes/orders.ts` and `src/api/server.ts`, plus batch and remote user stores.",
+    "Changed `userRouteDraftLimit` from 10 to 25 and `userRouteActiveLimit` from 24 to 40 in `src/api/routes/users.ts`.",
+    "Added tests for draft, pending and active user route stores in `src/api/routes/users.test.ts`."
+  ],
+  "range": {
+    "from": "e1e7edfd081971c3f16af846ce2700ead04f40d5",
+    "to": "aedc48f74a37d8551da0fea57245433cef74bb86",
+    "commits": 6
+  },
+  "cached": false,
+  "recorded": true
+}

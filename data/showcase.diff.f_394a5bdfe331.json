@@ -1,9 +1,9 @@
 {
   "ok": true,
   "fileId": "f_394a5bdfe331",
-  "at": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "since": "6d53661f65a14ef9348d73c46f0978cc61ca1ef6",
-  "base": "10f9b94c7dc3103261527ed91a131f27b24ba21c",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "ade5e13e2e8fe1c0e5809561db15662a7e8ea332",
+  "base": "8f891b1a2a257bfd1edf68a32af025b62b392256",
   "sections": [
     {
       "status": "modified",
@@ -12,7 +12,7 @@
       "binary": false,
       "hunks": [
         {
-          "header": "@@ -17,7 +17,7 @@ export interface ExportRowArchived { id: string; label: string }",
+          "header": "@@ -18,7 +18,7 @@ export interface ExportRowArchived { id: string; label: string }",
           "lines": [
             " const exportRowArchivedStore = new Map<string, ExportRowArchived>();",
             " export function loadExportRowArchived(id: string): ExportRowArchived | undefined { return exportRowArchivedStore.get(id); }",
@@ -25,7 +25,7 @@
           ]
         },
         {
-          "header": "@@ -71,3 +71,9 @@ export function loadExportRowExpired(id: string): ExportRowExpired | undefined {",
+          "header": "@@ -72,3 +72,9 @@ export function loadExportRowExpired(id: string): ExportRowExpired | undefined {",
           "lines": [
             " export function saveExportRowExpired(item: ExportRowExpired): void { exportRowExpiredStore.set(item.id, item); }",
             " export const exportRowExpiredLimit = 11;",

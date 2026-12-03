@@ -1,9 +1,9 @@
 {
   "ok": true,
   "fileId": "f_cc1ff6b04e25",
-  "at": "bfc296837450a831c2704205437ecc4406e1e3b3",
-  "since": "10f9b94c7dc3103261527ed91a131f27b24ba21c",
-  "base": "e16fc9ce0f7f1c012d9d1349e7a1be0cd06b24ed",
+  "at": "bee9711060347b0b074bcdd18a47270c41e632ee",
+  "since": "8f891b1a2a257bfd1edf68a32af025b62b392256",
+  "base": "3762fc21e0de3e4afcb0af639a00c1b011546442",
   "sections": [
     {
       "status": "modified",
@@ -12,7 +12,7 @@
       "binary": false,
       "hunks": [
         {
-          "header": "@@ -28,3 +28,18 @@ const tableCachedStore = new Map<string, TableCached>();",
+          "header": "@@ -29,3 +29,18 @@ const tableCachedStore = new Map<string, TableCached>();",
           "lines": [
             " export function loadTableCached(id: string): TableCached | undefined { return tableCachedStore.get(id); }",
             " export function saveTableCached(item: TableCached): void { tableCachedStore.set(item.id, item); }",

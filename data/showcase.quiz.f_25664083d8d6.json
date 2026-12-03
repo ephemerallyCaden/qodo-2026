@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "demo-quiz.1",
+  "fileId": "f_25664083d8d6",
+  "path": "src/sync/queue.ts",
+  "blobSha": "c51252c46de595038b9a8bad81b402874669d7e8",
+  "lines": [
+    "import { loadEventDraft } from '../core/events.js';",
+    "import { loadSettingDraft } from '../core/config.js';",
+    "export interface JobDraft { id: string; label: string }",
+    "const jobDraftStore = new Map<string, JobDraft>();",
+    "export function loadJobDraft(id: string): JobDraft | undefined { return jobDraftStore.get(id); }",
+    "export function saveJobDraft(item: JobDraft): void { jobDraftStore.set(item.id, item); }",
+    "export const jobDraftLimit = 10;",
+    "export interface JobPending { id: string; label: string }",
+    "const jobPendingStore = new Map<string, JobPending>();",
+    "export function loadJobPending(id: string): JobPending | undefined { return jobPendingStore.get(id); }",
+    "export function saveJobPending(item: JobPending): void { jobPendingStore.set(item.id, item); }",
+    "export const jobPendingLimit = 17;",
+    "export interface JobActive { id: string; label: string }",
+    "const jobActiveStore = new Map<string, JobActive>();",
+    "export function loadJobActive(id: string): JobActive | undefined { return jobActiveStore.get(id); }",
+    "export function saveJobActive(item: JobActive): void { jobActiveStore.set(item.id, item); }",
+    "export const jobActiveLimit = 24;",
+    "export interface JobArchived { id: string; label: string }",
+    "const jobArchivedStore = new Map<string, JobArchived>();",
+    "export function loadJobArchived(id: string): JobArchived | undefined { return jobArchivedStore.get(id); }",
+    "export function saveJobArchived(item: JobArchived): void { jobArchivedStore.set(item.id, item); }",
+    "export const jobArchivedLimit = 31;",
+    "export interface JobShared { id: string; label: string }",
+    "const jobSharedStore = new Map<string, JobShared>();",
+    "export function loadJobShared(id: string): JobShared | undefined { return jobSharedStore.get(id); }",
+    "export function saveJobShared(item: JobShared): void { jobSharedStore.set(item.id, item); }",
+    "export const jobSharedLimit = 38;",
+    "export interface JobCached { id: string; label: string }",
+    "const jobCachedStore = new Map<string, JobCached>();",
+    "export function loadJobCached(id: string): JobCached | undefined { return jobCachedStore.get(id); }",
+    "export function saveJobCached(item: JobCached): void { jobCachedStore.set(item.id, item); }",
+    "export const jobCachedLimit = 45;",
+    "export interface JobBatch { id: string; label: string }",
+    "const jobBatchStore = new Map<string, JobBatch>();",
+    "export function loadJobBatch(id: string): JobBatch | undefined { return jobBatchStore.get(id); }",
+    "export function saveJobBatch(item: JobBatch): void { jobBatchStore.set(item.id, item); }",
+    "export const jobBatchLimit = 52;",
+    "export interface JobRemote { id: string; label: string }",
+    "const jobRemoteStore = new Map<string, JobRemote>();",
+    "export function loadJobRemote(id: string): JobRemote | undefined { return jobRemoteStore.get(id); }",
+    "export function saveJobRemote(item: JobRemote): void { jobRemoteStore.set(item.id, item); }",
+    "export const jobRemoteLimit = 59;",
+    "export interface JobLocal { id: string; label: string }",
+    "const jobLocalStore = new Map<string, JobLocal>();",
+    "export function loadJobLocal(id: string): JobLocal | undefined { return jobLocalStore.get(id); }",
+    "export function saveJobLocal(item: JobLocal): void { jobLocalStore.set(item.id, item); }",
+    "export const jobLocalLimit = 66;",
+    "export interface JobRecent { id: string; label: string }",
+    "const jobRecentStore = new Map<string, JobRecent>();",
+    "export function loadJobRecent(id: string): JobRecent | undefined { return jobRecentStore.get(id); }",
+    "export function saveJobRecent(item: JobRecent): void { jobRecentStore.set(item.id, item); }",
+    "export const jobRecentLimit = 73;",
+    "export interface JobSigned { id: string; label: string }",
+    "const jobSignedStore = new Map<string, JobSigned>();",
+    "export function loadJobSigned(id: string): JobSigned | undefined { return jobSignedStore.get(id); }",
+    "export function saveJobSigned(item: JobSigned): void { jobSignedStore.set(item.id, item); }",
+    "export const jobSignedLimit = 80;",
+    "export interface JobQueued { id: string; label: string }",
+    "const jobQueuedStore = new Map<string, JobQueued>();",
+    "export function loadJobQueued(id: string): JobQueued | undefined { return jobQueuedStore.get(id); }",
+    "export function saveJobQueued(item: JobQueued): void { jobQueuedStore.set(item.id, item); }",
+    "export const jobQueuedLimit = 87;"
+  ],
+  "model": "claude-haiku-5-5",
+  "questions": [
+    {
+      "kind": "choice",
+      "difficulty": 1,
+      "prompt": "What does saveJobPending(item) do?",
+      "choices": [
+        "Appends item to an array of pending jobs, keeping duplicates",
+        "Stores item in a Map keyed by item.id, replacing any earlier entry with the same id",
+        "Writes item to disk so it survives a process restart",
+        "Rejects item when the pending limit of 17 has been reached"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 9,
+        "endLine": 11
+      },
+      "explanation": "Each job type has its own module-level Map keyed by id, and save is a plain Map.set, so a later save with the same id overwrites the earlier one."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 2,
+      "prompt": "After saveJobActive is never called for id 'x', what does loadJobActive('x') return?",
+      "choices": [
+        "It throws an error for the missing id",
+        "It returns null",
+        "It returns undefined",
+        "It returns an empty JobActive object"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 14,
+        "endLine": 15
+      },
+      "explanation": "The load function returns the result of Map.get, which is undefined for a missing key, and its declared return type includes undefined."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "jobPendingLimit is exported as 17. What does this file do to enforce that limit?",
+      "choices": [
+        "saveJobPending throws once the Map holds 17 entries",
+        "Nothing: the limit is exported but never read here, so the pending Map grows without bound",
+        "The Map is trimmed to 17 entries on every load call",
+        "The limit caps the length of item.label"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 8,
+        "endLine": 12
+      },
+      "explanation": "saveJobPending calls Map.set unconditionally and nothing in this file references jobPendingLimit, so changing the constant alone has no effect here; any cap would have to live in a caller."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "saveJobDraft is called with {id:'a', label:'x'} and then with {id:'a', label:'y'}. What does loadJobDraft('a') return?",
+      "choices": [
+        "The first item, because ids are unique and the first save wins",
+        "The second item with label 'y', because the Map replaces the earlier entry",
+        "An array holding both items",
+        "It throws because the id was already saved"
+      ],
+      "answer": 1,
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 4,
+        "endLine": 6
+      },
+      "explanation": "Map.set on an existing key overwrites the value, so only the most recent save for an id is kept and it is the one loaded back."
+    },
+    {
+      "kind": "choice",
+      "difficulty": 3,
+      "prompt": "All job stores here are module-level Maps with no disk or database calls. What happens to saved jobs when the process restarts?",
+      "choices": [
+        "They are restored automatically from the imported events.js module",
+        "They are persisted by Node's Map implementation and reloaded",
+        "They are lost, since nothing in this file writes them to storage",
+        "They are kept in a file that the limit constants point to"
+      ],
+      "answer": 2,
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 4,
+        "endLine": 4
+      },
+      "explanation": "The stores are in-memory Maps only, so their contents exist for the life of the process and are gone after a restart."
+    },
+    {
+      "kind": "point",
+      "difficulty": 2,
+      "prompt": "Click the line that writes an item into the active-job store.",
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 16,
+        "endLine": 16
+      },
+      "explanation": "Line 16 is the only write to jobActiveStore; the load function on line 15 only reads from it."
+    },
+    {
+      "kind": "point",
+      "difficulty": 1,
+      "prompt": "Click the line that lets a caller read a pending job back by its id.",
+      "cite": {
+        "path": "src/sync/queue.ts",
+        "startLine": 10,
+        "endLine": 10
+      },
+      "explanation": "loadJobPending on line 10 is the read path for the pending store; it does a Map.get on the id."
+    }
+  ]
+}

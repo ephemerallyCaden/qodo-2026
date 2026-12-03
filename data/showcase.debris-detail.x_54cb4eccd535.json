@@ -1,15 +1,15 @@
 {
   "ok": true,
   "schemaVersion": "debris-detail.1",
-  "head": "bfc296837450a831c2704205437ecc4406e1e3b3",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
   "id": "x_54cb4eccd535",
   "cls": "merged",
   "name": "fix/tax-rounding",
   "remoteOnly": false,
   "ageDays": 61,
   "lastCommit": {
-    "sha": "03587843dc72a341cec1d47c4fc2767194bd75e8",
-    "short": "0358784",
+    "sha": "9226fd440069f44b549d9869c7b6ffe6e8de2b33",
+    "short": "9226fd4",
     "subject": "fix(billing): tax rounding",
     "date": "2026-09-18T11:00:00Z"
   },

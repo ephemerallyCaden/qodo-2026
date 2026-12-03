@@ -9,6 +9,7 @@
     "/api/cochange": "showcase.cochange.json",
     "/api/beacons": "showcase.beacons.json",
     "/api/debris": "showcase.debris.json",
+    "/api/imports": "showcase.imports.json",
     "/api/drone-detail?key=s_0295f07886d79d": "showcase.drone-detail.s_0295f07886d79d.json",
     "/api/drone-detail?key=s_368a86c40335f1": "showcase.drone-detail.s_368a86c40335f1.json",
     "/api/drone-detail?key=s_4b181c5aedd9a8": "showcase.drone-detail.s_4b181c5aedd9a8.json",
@@ -56,6 +57,16 @@
     "/api/debris-detail?id=x_3b8ba8162dd0": "showcase.debris-detail.x_3b8ba8162dd0.json",
     "/api/debris-detail?id=x_54cb4eccd535": "showcase.debris-detail.x_54cb4eccd535.json",
     "/api/debris-detail?id=x_5d1ecd3693e7": "showcase.debris-detail.x_5d1ecd3693e7.json",
-    "/api/debris-detail?id=x_d7bcf879dd1d": "showcase.debris-detail.x_d7bcf879dd1d.json"
+    "/api/debris-detail?id=x_d7bcf879dd1d": "showcase.debris-detail.x_d7bcf879dd1d.json",
+    "/api/summary?person=p_13896572004f": "showcase.summary.p_13896572004f.json",
+    "/api/summary?person=p_22c0ac0ea593": "showcase.summary.p_22c0ac0ea593.json",
+    "/api/summary?person=p_2402d3b4c57d": "showcase.summary.p_2402d3b4c57d.json",
+    "/api/summary?person=p_6dcd19a841dc": "showcase.summary.p_6dcd19a841dc.json",
+    "/api/summary?person=p_700f3911cf39": "showcase.summary.p_700f3911cf39.json",
+    "/api/quiz/start?fileId=f_25664083d8d6": "showcase.quiz.f_25664083d8d6.json",
+    "/api/quiz/start?fileId=f_593d80a0699a": "showcase.quiz.f_593d80a0699a.json",
+    "/api/quiz/start?fileId=f_aa2833cd23c2": "showcase.quiz.f_aa2833cd23c2.json",
+    "/api/drill/start?fileId=f_0ef1938598db": "showcase.drill.f_0ef1938598db.json",
+    "/api/chain/start?fileId=f_dc203112eb44": "showcase.chain.f_dc203112eb44.json"
   }
 }

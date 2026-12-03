@@ -1,15 +1,15 @@
 {
   "ok": true,
   "schemaVersion": "debris-detail.1",
-  "head": "bfc296837450a831c2704205437ecc4406e1e3b3",
+  "head": "bee9711060347b0b074bcdd18a47270c41e632ee",
   "id": "x_5d1ecd3693e7",
   "cls": "agent",
   "name": "claude/legacy-cleanup",
   "remoteOnly": false,
   "ageDays": 59,
   "lastCommit": {
-    "sha": "17224aab26e2b4b8168bc62cd3a6ea94e4cb3154",
-    "short": "17224aa",
+    "sha": "0a7df17fbc64731762774f02cbb937b8f56545d0",
+    "short": "0a7df17",
     "subject": "refactor(legacy): chunked reads",
     "date": "2026-09-20T11:00:00Z"
   },
