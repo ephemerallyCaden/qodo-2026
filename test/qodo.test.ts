@@ -9,6 +9,7 @@ import type { PrFindings } from '../src/core/qodo.js';
 import { parsePrFindings, tallyFindings } from '../src/core/qodo.js';
 import { formatSummary } from '../src/core/summary.js';
 import { scan } from '../src/scan/index.js';
+import { QODO_CACHE_MAX_BYTES } from '../src/scan/qodo.js';
 import { BIND_HOST } from '../src/server/guard.js';
 import { cli } from './fixtures/cli.js';
 import { SELF } from './fixtures/build/basic.js';
@@ -422,6 +423,27 @@ describe('#17 AC4: files[].qodo, and a scan without the flag reads the cache', (
     rmSync(CACHE(repo));
     symlinkSync(target, CACHE(repo));
     expect((await onPath(s, () => scanCli(repo))).out).toContain('qodo findings: unavailable (cache unreadable)');
+  });
+
+  it('reads the cache through the guarded state reader: one over its cap or a FIFO is unreadable, never read whole or waited on (#390, Qodo 57e29a74)', async () => {
+    const s = stubs();
+    await onPath(s, () => scanCli(repo, ['--with-qodo']));
+    const good = readFileSync(CACHE(repo), 'utf8');
+    expect(readSnap(repo).qodo).toMatchObject({ status: 'read' });
+    // Still valid JSON, padded past the cap.
+    writeFileSync(CACHE(repo), `${good}${' '.repeat(QODO_CACHE_MAX_BYTES)}`);
+    const r = await onPath(s, () => scanCli(repo));
+    expect(r.code).toBe(0);
+    expect(readSnap(repo).qodo).toEqual({ status: 'unavailable', reason: 'cache unreadable' });
+    expect(readSnap(repo).files.every((f) => f.qodo === null)).toBe(true);
+    rmSync(CACHE(repo));
+    execFileSync('mkfifo', [CACHE(repo)]);
+    const fifo = await onPath(s, () => scanCli(repo));
+    expect([fifo.code, readSnap(repo).qodo]).toEqual([0, { status: 'unavailable', reason: 'cache unreadable' }]);
+    rmSync(CACHE(repo));
+    writeFileSync(CACHE(repo), good);
+    await onPath(s, () => scanCli(repo));
+    expect(readSnap(repo).qodo).toMatchObject({ status: 'read' });
   });
 });
 

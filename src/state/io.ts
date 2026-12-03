@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -80,7 +80,7 @@ export const MAX_STATE_BYTES = 256 * 1024 * 1024;
 const openFlags = () => constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const symlinked = (name: string) => new CommetError(`state error: .git/commet/${name} is or sits behind a symlink; refusing to read it`, EXIT.state);
 const notFile = (name: string) => new CommetError(`state error: .git/commet/${name} is not a regular file`, EXIT.state);
-const tooBig = (name: string) => new CommetError(`state error: .git/commet/${name} is larger than ${MAX_STATE_BYTES >> 20} MiB`, EXIT.state);
+const tooBig = (name: string, max: number) => new CommetError(`state error: .git/commet/${name} is larger than ${max >> 20} MiB`, EXIT.state);
 
 /**
  * A file's identity as one stat says it (device, inode, size, and its content and metadata times to the
@@ -124,12 +124,45 @@ export async function readChecked(file: string, max: number): Promise<{ bytes: B
  * the server isn't blocked by a large snapshot. `dir` is canonical (stateDir and `commet open` build
  * it from a real path), so a file whose real path isn't itself sits behind a symlink, the file or a
  * folder swapped for one, and is refused; so is a dangling link, anything but a regular file, or one
- * over MAX_STATE_BYTES (exit 5). Messages name the file, never its absolute path.
+ * over `maxBytes` (MAX_STATE_BYTES unless the file has a smaller cap of its own; exit 5). Messages name the
+ * file, never its absolute path.
  */
-export async function readStateBytes(dir: string, name: string): Promise<Buffer | null> {
-  const r = await readChecked(join(dir, name), MAX_STATE_BYTES);
+export async function readStateBytes(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Promise<Buffer | null> {
+  return checkedBytes(name, await readChecked(join(dir, name), maxBytes), maxBytes);
+}
+
+/** A checked read as a state read: absent is null, a refusal is a state error naming the file (exit 5). */
+function checkedBytes(name: string, r: Awaited<ReturnType<typeof readChecked>>, max: number): Buffer | null {
   if (r === 'link') throw symlinked(name);
   if (r === 'not-file') throw notFile(name);
-  if (r === 'too-big') throw tooBig(name);
+  if (r === 'too-big') throw tooBig(name, max);
   return r?.bytes ?? null;
+}
+
+/** readChecked for a synchronous caller: the same checks on the same handle, the same outcomes. */
+export function readCheckedSync(file: string, max: number): Awaited<ReturnType<typeof readChecked>> {
+  let fd: number;
+  try {
+    if (realpathSync.native(file) !== file) return 'link';
+    fd = openSync(file, openFlags());
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    const present = lstatSync(file, { throwIfNoEntry: false }) !== undefined;
+    if (code === 'ENOENT' && !present) return null;
+    if (code === 'ENOENT' || code === 'ELOOP') return 'link';
+    throw e;
+  }
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile()) return 'not-file';
+    if (st.size > BigInt(max)) return 'too-big';
+    return { bytes: readFileSync(fd), mode: Number(st.mode) & 0o777, id: statId(st) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** readStateBytes for a synchronous caller (the scan's Qodo cache read): the same checks, the same outcomes. */
+export function readStateBytesSync(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Buffer | null {
+  return checkedBytes(name, readCheckedSync(join(dir, name), maxBytes), maxBytes);
 }
