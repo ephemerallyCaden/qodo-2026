@@ -41,3 +41,14 @@ describe('posts (#386)', () => {
     expect(body).not.toContain('](https:__evil)');
   });
 });
+
+describe('local exports (#321)', () => {
+  it('an export whose ingest fails is not marked done, so the unchanged file is read again next sweep', async () => {
+    const w = world();
+    w.startLedger();
+    // A title that is no string: ingest can't take it.
+    w.writeExport('t16-local-r1.json', [kinded('t1', 'framing', { title: { text: 'x' } as unknown as string })]);
+    await w.sweep();
+    expect(ledger(w).files['t16-local-r1.json']?.done).not.toBe(true);
+  });
+});

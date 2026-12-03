@@ -311,12 +311,14 @@ class Sweep {
       if (known?.done && known.size === size && known.mtimeMs === mtimeMs) continue;
       const exp = size > MAX_EXPORT_BYTES ? { kind: 'partial' as const, why: 'over 5 MiB' } : parseLocalExport(readFileSync(path, 'utf8'), namedLikeExport(rel));
       if (exp.kind === 'other') continue;
-      this.ledger.files[rel] = { size, mtimeMs, done: exp.kind === 'export' };
       if (exp.kind === 'partial') {
+        this.ledger.files[rel] = { size, mtimeMs, done: false };
         this.s.exportsPartial.push(rel);
         continue;
       }
       const added = ingest(this.ledger, `file:${rel}`, exp.findings, () => exp.reviewedAt);
+      // Done only once it is ingested: if that throws, the saved ledger still reads it again next sweep (#321).
+      this.ledger.files[rel] = { size, mtimeMs, done: true };
       this.s.exports++;
       this.s.newFindings += added.length;
       this.log.event('findings-export', { file: rel, findings: exp.findings.length, new: added.length });
