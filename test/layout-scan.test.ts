@@ -277,6 +277,24 @@ describe('scan --out never writes in the git dir (Rule 10)', () => {
     expect({ ...state(), sepDir: contents([join(sepDir, 'repo.git'), join(sepDir, 'work')]) }).toEqual(before);
   });
 
+  it('checks again right before the write: a folder on the way swapped for a link into .git during the scan gets nothing (Rule 10)', async () => {
+    const r = oneCommit();
+    const git = join(r.dir, '.git');
+    const folder = join(realTempDir('commet-out-swap-'), 'd');
+    mkdirSync(folder);
+    const before = contents([git]);
+    // The roots question is asked mid-scan, after the first check: the swap happens there.
+    const ask = async () => {
+      rmSync(folder, { recursive: true });
+      symlinkSync(git, folder);
+      return null;
+    };
+    const res = await cli(['scan', '--no-ingest', '--ask', '--out', join(folder, 'snap.json')], r.dir, { CLAUDE_CONFIG_DIR: NO_LOGS }, ask);
+    expect([res.code, res.err]).toEqual([2, GIT_DIR_REFUSAL]);
+    expect(lstatSync(folder).isSymbolicLink()).toBe(true); // the swap happened
+    expect(contents([git])).toEqual(before);
+  });
+
   it('refuses before the scan (Rule 14): a repo with no commits, which the scan would refuse with exit 4, still says exit 2', async () => {
     const dir = realTempDir('commet-out-empty-');
     execFileSync('git', ['init', '-q', dir]);

@@ -168,6 +168,8 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   const { json, layoutJson, commonDir } = result;
   // A repo the scan read but git named no dirs for: never an unchecked --out (Rule 8).
   if (out && !owned) throw new Error("git didn't name the repository's git dirs");
+  // Again right before the write (Rule 10): a folder on the way swapped for a link into .git during the scan.
+  if (out && owned) refuseOut(out, owned);
   // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
   const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
   // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
