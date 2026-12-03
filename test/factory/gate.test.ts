@@ -431,6 +431,12 @@ describe('GATE_JQ', () => {
     expect(code).not.toMatch(/factory\/|test\/|\.github\/|\bnpm\b|GITHUB_WORKSPACE|checkout|^\s*-?\s*uses:|(?:^|\s)\.\/|^\s*(?:source|\.)\s+\S/m);
   });
 
+  it('names the Actions policy pull_request_target needs on a public repo, scoped to this workflow', () => {
+    const header = readFileSync(WORKFLOW, 'utf8').split('\non:')[0]!;
+    expect(header).toMatch(/Since 2026-12-02 GitHub blocks\n#\s+pull_request_target in public repositories by default/);
+    expect(header).toMatch(/target the workflow \.github\/workflows\/qodo-gate\.yml only, and\n#\s+allow both pull_request_target and issue_comment/);
+  });
+
   it('says it runs only from the default branch (d3cceeb2)', () => {
     const header = readFileSync(WORKFLOW, 'utf8').split('\non:')[0]!;
     expect(header).toMatch(/Runs only once this file is on the default branch \(main\)/);
@@ -587,6 +593,8 @@ interface Step {
   statuses?: Json[];
   /** This workflow's runs (`id`, `status`) as the Actions API lists them. */
   runs?: Json[];
+  /** Every qodo read prints this and exits 1. */
+  fail?: { stdout: string; stderr: string };
   env?: Record<string, string>;
 }
 
@@ -678,9 +686,16 @@ function runStep(stepId: string, s: Step) {
   write(join(bin, 'timeout'), '#!/bin/bash\nshift\nexec "$@"\n', true);
   write(join(bin, 'sleep'), '#!/bin/bash\nexit 0\n', true);
   write(join(bin, 'gh'), STUB_GH, true);
+  if (s.fail) {
+    write(join(dir, 'fail.out'), s.fail.stdout);
+    write(join(dir, 'fail.err'), s.fail.stderr);
+  }
   write(join(home, '.qodo/bin/qodo'), `#!/bin/bash
 n=$(( $(cat "$SIM/read.n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$SIM/read.n"
 [ -n "$QODO_API_KEY" ] || exit 3
+# The key exactly as the CLI would see it (none of the step's own whitespace).
+[ -z "$EXPECT_KEY" ] || [ "$QODO_API_KEY" = "$EXPECT_KEY" ] || exit 4
+if [ -f "$SIM/fail.out" ]; then cat "$SIM/fail.out"; cat "$SIM/fail.err" >&2; exit 1; fi
 while [ "$n" -gt 0 ] && [ ! -f "$SIM/read.$n.json" ]; do n=$((n - 1)); done
 [ "$n" -gt 0 ] || exit 7
 cat "$SIM/read.$n.json"\n`, true);
@@ -806,6 +821,39 @@ describe.runIf(HAS_JQ)('the workflow\'s Gate step (stub gh and qodo)', () => {
     expect(k.code).toBe(1);
     expect(k.posts).toEqual([['failure', 'the QODO_API_KEY secret is missing']]);
     expect(k.reads).toBe(0);
+  });
+
+  // The live gate's first runs failed "qodo read failed (exit 1), 3 times in a row" with nothing more to go
+  // on: the step threw away qodo's output. Now only its error code shows, never the output or the key.
+  it.each<[string, { stdout: string; stderr: string }, string]>([
+    ['a rejected key (the CLI\'s JSON error)', {
+      stdout: '{"error":{"code":"invalid_token","message":"Your API key was rejected (invalid or revoked). Run `qodo login` to sign in again."}}\n',
+      stderr: '  trace 004d85fddf5728c473dc2759bdd2ec22\n' }, 'qodo read failed (exit 1, invalid_token), 3 times in a row'],
+    ['a managed-tool error on stderr', { stdout: '', stderr: 'error: MT-AUTH-FORBIDDEN: the key cannot read this repository\n' },
+      'qodo read failed (exit 1, MT-AUTH-FORBIDDEN), 3 times in a row'],
+    ['tools that never loaded (no usable credentials)', { stdout: '', stderr: "error: unknown option '--pr-url'\n" },
+      'qodo read failed (exit 1, tools-not-loaded), 3 times in a row'],
+    ['nothing recognisable', { stdout: 'oops', stderr: 'something broke\n' }, 'qodo read failed (exit 1), 3 times in a row'],
+  ])('names the CLI\'s error code on a failed read: %s', (_, fail, status) => {
+    const r = runStep('gate', { reads: [DONE], fail });
+    expect(r.code).toBe(1);
+    expect(r.posts.at(-1)).toEqual(['failure', status]);
+    expect(r.log).not.toMatch(/rejected|cannot read this repository|something broke|oops|trace 004d/);
+  });
+
+  it('never prints the key, even when the CLI echoes it as its "code"', () => {
+    const key = 'QK-SECRET-0123456789';
+    const r = runStep('gate', {
+      reads: [DONE], env: { QODO_API_KEY: key },
+      fail: { stdout: JSON.stringify({ error: { code: key, message: key } }), stderr: `${key} QK-SECRET\n` },
+    });
+    expect(r.posts.at(-1)).toEqual(['failure', 'qodo read failed (exit 1), 3 times in a row']);
+    expect(`${r.log}${JSON.stringify(r.all)}`).not.toContain('QK-SECRET');
+  });
+
+  it('reads with the key trimmed of the whitespace a paste can leave around it', () => {
+    const r = runStep('gate', { reads: [DONE], env: { QODO_API_KEY: ' stub-key\n', EXPECT_KEY: 'stub-key', ACTION: 'labeled' } });
+    expect(r.posts.at(-1)).toEqual(['success', expect.stringMatching(/^pass, tier low/)]);
   });
 
   it('PRs into main report under their own context, never `qodo-gate` (1967fe4a)', () => {

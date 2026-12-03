@@ -12,6 +12,13 @@ run-name: "qodo-gate #${{ github.event.pull_request.number || github.event.issue
 # workflow for pull_request_target, like issue_comment, from the default branch, whatever the PR's base
 # (Qodo PR #393 d3cceeb2). It goes live from main's copy (a PR into main with this file alone), for PRs
 # into session/week1 and main; a change to it takes effect when it lands on main.
+#   0. An Actions policy that allows pull_request_target for this workflow. Since 2026-12-02 GitHub blocks
+#      pull_request_target in public repositories by default, so every such run ends in startup_failure
+#      ("GitHub restricts pull_request_target on public repositories by default";
+#      docs.github.com/en/actions/reference/security/securely-using-pull_request_target). The owner adds it
+#      under Settings > Actions > Policies: target the workflow .github/workflows/qodo-gate.yml only, and
+#      allow both pull_request_target and issue_comment. An event policy permits only the events it lists,
+#      so a policy aimed at the whole repository would stop CI's push and pull_request runs.
 #   1. The QODO_API_KEY Actions secret (a personal Qodo key; prefer a 90-day one) and the repo variable
 #      QODO_GATE=on. Off, the job never runs and sets no status.
 #   2. Until the first live status, `npm run factory -- gate --pr <N>` is the check of record.
@@ -312,6 +319,9 @@ jobs:
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           }
+          # A key pasted with a newline or spaces around it is still the key; a Qodo key has no whitespace.
+          QODO_API_KEY="${QODO_API_KEY//[[:space:]]/}"
+          export QODO_API_KEY
           if [ -z "${QODO_API_KEY:-}" ]; then
             post failure "the QODO_API_KEY secret is missing"
             echo "::error::the QODO_API_KEY secret is missing"
@@ -337,9 +347,16 @@ jobs:
           while :; do
             rc=0
             timeout 120 "$HOME/.qodo/bin/qodo" read pr-review-session findings --pr-url "https://github.com/$REPO/pull/$PR" \
-              --extended --json > "$work/findings.json" 2> /dev/null || rc=$?
+              --extended --json > "$work/findings.json" 2> "$work/qodo.err" || rc=$?
             if [ "$rc" -ne 0 ]; then
-              if [ "$rc" -eq 124 ]; then why="qodo read timed out"; else why="qodo read failed (exit $rc)"; fi
+              # Only the CLI's error code reaches the log and the status (e.g. invalid_token, MT-AUTH-FORBIDDEN),
+              # never its output, its stderr or the key. "unknown option" means its tools never loaded.
+              code=$(jq -r 'if type == "object" and (.error | type) == "object" then .error.code // "" else "" end' \
+                "$work/findings.json" 2> /dev/null | head -n 1 || true)
+              [[ "$code" =~ ^[A-Za-z0-9_.:-]{1,64}$ ]] || code=$(grep -oE '[A-Z][A-Z0-9]+(-[A-Z0-9]+)+' "$work/qodo.err" | head -n 1 || true)
+              if [ -z "$code" ] && grep -q "unknown option" "$work/qodo.err"; then code=tools-not-loaded; fi
+              if [ -n "$code" ] && [[ "$QODO_API_KEY" == *"$code"* ]]; then code=""; fi
+              if [ "$rc" -eq 124 ]; then why="qodo read timed out"; else why="qodo read failed (exit $rc${code:+, $code})"; fi
               misses=$((misses + 1))
               echo "$why ($misses in a row)"
               if [ "$misses" -ge 3 ]; then
