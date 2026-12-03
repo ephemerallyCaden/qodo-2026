@@ -85,7 +85,6 @@ async function run(a: RunArgs): Promise<number> {
   const tmp = realpathSync('/tmp');
   while (existsSync(join(tmp, id))) id = uniqueName(evidence, `${id}-r`, ['.md', '']);
   const scratch = join(tmp, id);
-  makeScratch(scratch);
   const out = join(evidence, id);
   const literals: Literal[] = [
     { name: '$SCRATCH', value: scratch }, { name: '$SCRATCH', value: join('/tmp', id) },
@@ -96,7 +95,6 @@ async function run(a: RunArgs): Promise<number> {
   const changed = trying ? null : changedFiles(top, base, head);
   const early = privacyHits(runTexts({ base, head, scene, refs: [...(a.base ? [a.base] : []), a.head ?? '--worktree'], branch, ...(changed ? { changed } : {}) }), { literals });
   if (early.length) {
-    rmSync(scratch, { recursive: true, force: true });
     process.stdout.write(`STOP privacy: ${early.length} hit${early.length === 1 ? '' : 's'} in what the run would write; nothing was written\n`);
     for (const h of early) process.stdout.write(`  ${h.rule} in ${h.where}: ${h.excerpt}\n`);
     return 3;
@@ -121,6 +119,8 @@ async function run(a: RunArgs): Promise<number> {
   const refuse = (hits: readonly Hit[]) => { const leak = privacyStop(hits); if (leak) throw leak; };
   process.stdout.write(`record: ${record.path}\n`);
   try {
+  // Made only now, with the record: every exit from here on goes through the catch below, which settles it (Qodo 2abd3347, #330)
+  makeScratch(scratch);
     // 1. Tools
     const node = process.versions.node.split('.').map(Number);
     const has = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8' }).status === 0;
@@ -336,12 +336,18 @@ async function run(a: RunArgs): Promise<number> {
       return 3;
     }
     const msg = e instanceof Error ? e.message : String(e);
-    record.step('Internal error', block(screened((e instanceof Error ? (e.stack ?? msg) : msg).split('\n').slice(0, 12), 'the internal error')));
+    // It may have come before the privacy scan read the raw takes: the scratch dir goes unless --keep, and the record says which (Qodo 2abd3347, #330)
+    const kept = settleScratch(e instanceof Error ? e : new Error(msg), a.keep, scratch);
+    const scratchLine = kept ? 'The scratch dir is kept (--keep): $SCRATCH. It may hold raw takes no privacy scan read: look, then remove it with `rm -rf`.'
+      : 'The scratch dir (the builds, the data clone, any raw takes) was removed: an internal error may have come before the privacy scan.';
+    record.step('Internal error', [...block(screened((e instanceof Error ? (e.stack ?? msg) : msg).split('\n').slice(0, 12), 'the internal error')), '', scratchLine]);
     const first = screened([msg.split('\n')[0] ?? ''], 'the internal error')[0];
-    record.finish(`incomplete: internal error after step ${at}: ${first}`);
+    record.finish(`incomplete: internal error after step ${at}: ${first}; scratch ${kept ? 'kept at $SCRATCH (--keep)' : 'removed'}`);
     where(`record: ${record.path}`);
     say(`ERROR: ${first}`);
     return 1;
+    if (kept) where(`scratch kept (--keep): ${scratch}`);
+    else say('scratch removed');
   }
 }
 

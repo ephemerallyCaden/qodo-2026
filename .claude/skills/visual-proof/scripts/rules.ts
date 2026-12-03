@@ -106,11 +106,13 @@ const HOW_TO_GET: Record<string, string> = {
 
 /**
  * Whether a stopped run keeps its scratch dir: a privacy stop never does (its raw takes hold what was
- * found: PR #199 868113ad), a run with nothing to film only with --keep, any other stop for a look.
+ * found: PR #199 868113ad), a run with nothing to film only with --keep, any other stop for a look. An
+ * internal error (`null`: no stop code) only with --keep: it may have come before the privacy scan read
+ * the raw takes (Qodo 2abd3347, #330).
  */
-export function keepsScratch(code: StopCode, keep: boolean): boolean {
+export function keepsScratch(code: StopCode | null, keep: boolean): boolean {
   if (code === 'privacy') return false;
-  if (code === 'no-view-change') return keep;
+  if (code === 'no-view-change' || code === null) return keep;
   return true;
 }
 

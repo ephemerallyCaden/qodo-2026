@@ -96,6 +96,10 @@ describe('after a stop', () => {
     expect(keepsScratch('takes-differ', false)).toBe(true);
     expect(keepsScratch('scene-unreachable', false)).toBe(true);
   });
+  it("an internal error (no stop code) removes the scratch dir unless --keep: it may hold raw takes no privacy scan read (Qodo 2abd3347, #330)", () => {
+    expect(keepsScratch(null, false)).toBe(false);
+    expect(keepsScratch(null, true)).toBe(true);
+  });
   it("a take that exits with a STOP line stops with that code; one that crashes without one is an internal error, not the scene's (PR #199 c0e3cb31)", () => {
     const stop = takeFailure('after-2', 3, 'STOP scene-unreachable: scene x: the click opened nothing\n');
     expect(stop).toBeInstanceOf(Stop);

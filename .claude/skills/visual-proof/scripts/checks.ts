@@ -48,9 +48,9 @@ export async function checkTakes(o: { done: readonly TakeDone[]; failed?: TakeFa
   return { hits, compared, stop: null, removed };
 }
 
-/** After a stop: removes the scratch dir unless the stop keeps it (keepsScratch). Returns whether it was kept. */
-export function settleScratch(stop: Stop, keep: boolean, scratch: string): boolean {
-  const kept = keepsScratch(stop.code, keep);
+/** After a stop, or an internal error (any other throw): removes the scratch dir unless it is kept (keepsScratch). Returns whether it was kept. */
+export function settleScratch(stop: Stop | Error, keep: boolean, scratch: string): boolean {
+  const kept = keepsScratch(stop instanceof Stop ? stop.code : null, keep);
   if (!kept) rmSync(scratch, { recursive: true, force: true });
   return kept;
 }

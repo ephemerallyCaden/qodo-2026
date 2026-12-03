@@ -190,7 +190,8 @@ mask. The record's start lines say where both are.
 ## Stopping (early or not)
 
 The run cleans up after itself: on `DONE` it removes the scratch dir (unless `--keep`), and on
-`no-view-change` too; on `privacy` always. On any other stop it keeps it for a look; once you've reported, remove it:
+`no-view-change` and an internal error (exit 1, which may come before the privacy scan) too; on `privacy`
+always. On any other stop it keeps it for a look; the record's last step says which. Once you've reported, remove it:
 `rm -rf /tmp/visual-proof-<id>` (the id is the record's name). The run never touches a branch, the
 worktree or this repo's `.git/commet`; `git status` is as it was.
 
