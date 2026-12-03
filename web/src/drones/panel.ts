@@ -67,8 +67,10 @@ function detailNodes(state: DetailState): HTMLElement[] {
   axis.style.width = graph.style.width;
   const [start, end] = axisEnds(d);
   axis.append(el('span', start), el('span', end));
-  const out: HTMLElement[] = [el('h3', 'edits over time'), graph, axis, el('h3', 'files edited')];
+  const out: HTMLElement[] = [el('h3', 'edits over time'), graph, axis];
   const groups = detailGroups(d.files);
+  // A heading only over a list (#192): with no file at HEAD, the other-files line says what there is.
+  if (groups.length > 0) out.push(el('h3', 'files edited'));
   for (const g of groups) {
     out.push(el('p', g.folder, 'folder'));
     const list = el('ul');

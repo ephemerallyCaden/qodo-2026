@@ -118,6 +118,18 @@ describe('the drone panel\'s session detail (#148)', () => {
     expect(canvas.style['width']).toBe(`${(canvas.width * 3) / 1.25}px`);
   });
 
+  it('with no files at HEAD, no "files edited" heading over an empty list: the other files and the timeline stay (#192)', () => {
+    open().showDetail({ kind: 'ready', detail: { ...detail, files: [], otherFiles: 9, otherEdits: 16 } });
+    const lines = section().children.filter((c) => c.tag !== 'canvas').map((c) => c.text());
+    expect(lines).not.toContain('files edited');
+    expect(lines).toEqual([
+      'edits over time', '09:00 UTC 11:00 UTC',
+      '9 other files not at HEAD (deleted, renamed, excluded, on another branch or in a removed worktree): 16 edits',
+      timelineText({ ...detail, files: [], otherFiles: 9, otherEdits: 16 }),
+    ]);
+    expect(section().children.some((c) => c.tag === 'canvas')).toBe(true);
+  });
+
   it('a session with no edits says so instead of an empty list', () => {
     open().showDetail({ kind: 'ready', detail: { ...detail, files: [], otherFiles: 0, otherEdits: 0, buckets: new Array<number>(DETAIL_BUCKETS).fill(0) } });
     expect(section().children.map((c) => c.text())).toContain('no edits recorded');
