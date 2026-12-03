@@ -13,6 +13,7 @@ import {
 } from '../core/contract/agent.js';
 import { CommetError } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
+import { renderedPaths } from '../core/r1x.js';
 import { SUMMARY_SYSTEM, summaryPrompt } from '../core/teammate-summary.js';
 import { callsToday, readAgentConfig, readCache, releaseCall, reserveCall, writeAgentConfig, writeCache, type CacheEntry } from '../state/agent.js';
 import { agentArgs, agentEnv, realAgentExec } from './exec.js';
@@ -249,31 +250,6 @@ const isRanges = (r: unknown): r is LineRange[] => Array.isArray(r) && r.every(i
 const isChange = (r: unknown): r is LineRange[] => isRanges(r) && r.length > 0;
 const NOTHING_CHANGED = 'nothing changed';
 
-/**
- * The paths a rendered diff names (#208's r1x renderer: `=== <path>` and `=== <path> (renamed from <old>)`
- * sections, `- <path> (<status>, +a -r[, in n commits])` file lines; git's own `diff --git a/x b/y`
- * headers too). A rename line is checked both whole and split, since a path may hold the marker text.
- */
-export function renderedPaths(rendered: string): string[] {
-  const out: string[] = [];
-  for (const line of rendered.split('\n')) {
-    const section = /^=== (.+)$/.exec(line)?.[1];
-    if (section !== undefined) {
-      out.push(section);
-      const renamed = /^(.+) \(renamed from (.+)\)$/.exec(section);
-      if (renamed) out.push(renamed[1]!, renamed[2]!);
-      continue;
-    }
-    const listed = /^- (.+) \([a-z]+, \+\d+ -\d+(?:, in \d+ commits?)?\)$/.exec(line)?.[1];
-    if (listed !== undefined) {
-      out.push(listed);
-      continue;
-    }
-    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (header) out.push(header[1]!, header[2]!);
-  }
-  return out;
-}
 
 /**
  * §9's per-file refusal for a rendered diff: the first path it names that may never be sent, or null (Qodo

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createBridge } from '../src/agent/bridge.js';
 import { MAX_SEND_TOTAL, readSendable } from '../src/agent/send.js';
-import { checkSummary } from '../src/core/agent-check.js';
+import { checkSummary, namedIn } from '../src/core/agent-check.js';
 import { checkedBullets } from '../src/core/teammate-summary.js';
 import type { AgentExecResult, QuizInput } from '../src/core/contract/agent.js';
 import { readAgentConfig, writeAgentConfig } from '../src/state/agent.js';
@@ -272,6 +272,48 @@ describe('c4ff00c8 (#338): a bullet\'s names must be whole names in the input, n
 
   it('the view\'s bullets agree (checkedBullets, the same check)', () => {
     expect(checkedBullets([...near, ...whole], input)).toEqual({ bullets: whole.slice(0, 5), dropped: near.length });
+  });
+});
+
+describe('3a7692b1, 8231fe53, 9a3c88ec: one table for whole names, paths and code alike', () => {
+  // Files the input lists (a root one too, with no folder), a path in an import, and code with member chains.
+  const input = [
+    '=== src/foo.ts.bak', '- src/foo.ts.bak (modified, +2 -1)', '=== src/foo.ts..bak', '=== src/core/zoom.ts', '=== foo.ts.bak',
+    '+use(process.env.HOME);', '+app.config.timeout = 1;', '+other$foo();', '+const MAX_ZOOM = 8;', "+import { x } from '../core/x.js';", '+// see src/core/zoom.ts.',
+  ].join('\n');
+  const TABLE: [string, boolean, string][] = [
+    ['src/foo.ts', false, 'only src/foo.ts.bak and src/foo.ts..bak are listed (#338, 8231fe53)'],
+    ['src/foo.ts.bak', true, 'a listed path, whole'],
+    ['foo.ts', false, 'only foo.ts.bak, a root file, and src/foo.ts.bak'],
+    ['foo.ts.bak', true, 'a root file, whole'],
+    ['zoom.ts', true, 'the file name of a listed path'],
+    ['core/zoom.ts', true, 'a path\'s last folders and file'],
+    ['ore/zoom.ts', false, 'not from a folder boundary'],
+    ['src/core', true, 'a folder of a listed path'],
+    ['src/core/', true, 'the same folder with its slash'],
+    ['src/co', false, 'part of a folder name'],
+    ['x.js', true, 'the file an import path names'],
+    ['core/x', false, 'part of a file name in a path'],
+    ['process.env', true, 'code: a member chain inside a longer one (9a3c88ec)'],
+    ['env.HOME', true, 'code: the end of a member chain'],
+    ['config.timeout', true, 'code: a member chain after another member (9a3c88ec)'],
+    ['config', true, 'code: an identifier before its member'],
+    ['MAX_ZOOM', true, 'code: an identifier, whole'],
+    ['MAX', false, 'code: part of a longer identifier'],
+    ['foo', false, 'code: `other$foo` is one identifier ($ is an identifier character, 3a7692b1)'],
+    ['$foo', false, 'code: part of other$foo'],
+  ];
+
+  it('decides each name the same way, whether it reads as a path or as code', () => {
+    for (const [name, named, why] of TABLE) expect(namedIn(name, input), `${name}: ${why}`).toBe(named);
+  });
+
+  it('the bridge\'s and the view\'s bullet checks agree with it', () => {
+    const named = TABLE.filter(([, n]) => n).map(([name]) => `Changed \`${name}\`.`);
+    const not = TABLE.filter(([, n]) => !n).map(([name]) => `Changed \`${name}\`.`);
+    for (const b of not) expect(checkSummary({ bullets: [b, named[0]!, named[1]!] }, input), b).toMatchObject({ ok: true, dropped: 1 });
+    for (const b of named) expect(checkSummary({ bullets: [b, named[0]!] }, input), b).toMatchObject({ ok: true, dropped: 0 });
+    for (const b of [...named, ...not]) expect(checkedBullets([b], input).bullets.length, b).toBe(named.includes(b) ? 1 : 0);
   });
 });
 

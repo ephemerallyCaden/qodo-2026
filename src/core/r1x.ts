@@ -211,3 +211,30 @@ export function renderR1x(input: R1xInput): R1xText {
   parts.push('', ...footer(input));
   return { text: parts.join('\n').trimEnd(), truncated: true, cap };
 }
+
+/**
+ * The paths a rendered diff names (#208's r1x renderer: `=== <path>` and `=== <path> (renamed from <old>)`
+ * sections, `- <path> (<status>, +a -r[, in n commits])` file lines; git's own `diff --git a/x b/y`
+ * headers too). A rename line is checked both whole and split, since a path may hold the marker text. Here, beside
+ * the renderer, so the bridge's path check and the summary's name check read one list (AGENTS.md Rule 9).
+ */
+export function renderedPaths(rendered: string): string[] {
+  const out: string[] = [];
+  for (const line of rendered.split('\n')) {
+    const section = /^=== (.+)$/.exec(line)?.[1];
+    if (section !== undefined) {
+      out.push(section);
+      const renamed = /^(.+) \(renamed from (.+)\)$/.exec(section);
+      if (renamed) out.push(renamed[1]!, renamed[2]!);
+      continue;
+    }
+    const listed = /^- (.+) \([a-z]+, \+\d+ -\d+(?:, in \d+ commits?)?\)$/.exec(line)?.[1];
+    if (listed !== undefined) {
+      out.push(listed);
+      continue;
+    }
+    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (header) out.push(header[1]!, header[2]!);
+  }
+  return out;
+}

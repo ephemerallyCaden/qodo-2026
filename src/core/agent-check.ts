@@ -5,6 +5,7 @@
 import { canonicalJson } from './canonical-json.js';
 import type { AgentChain, AgentCite, AgentDrill, AgentHop, AgentQuestion, LineRange } from './contract/agent.js';
 import { CHAIN } from './contract/chain.js';
+import { renderedPaths } from './r1x.js';
 import { sha256Hex } from './hash.js';
 
 export const MIN_QUESTIONS = 6;
@@ -265,28 +266,43 @@ const backticked = (s: string): string[] => [...s.matchAll(/`([^`]+)`/g)].map((m
 const PATHISH = /(?<![\w./-])((?:[\w.-]+\/)+[\w.-]*|[\w-]+(?:\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{1,7})(?![\w/-])/g;
 const pathish = (s: string): string[] => [...s.replace(/`[^`]*`/g, ' ').matchAll(PATHISH)].map((m) => m[1]!.replace(/\.+$/, '')).filter((p) => p !== '');
 
-/** A name that reads as a path: it has a `/`, or ends in a file extension (`zoom.ts`). */
-const PATH_LIKE = /\/|\.[A-Za-z][A-Za-z0-9]{1,7}$/;
+/** A character of an identifier (`$` too: `other$foo` is one name, Qodo 3a7692b1). */
+const IDENT = /[\w$]/;
+/** A character of a token a name sits in: a path (`src/x.ts`, `../core/x.js`) or a member chain (`a.b.c`). */
+const TOKEN = /[\w$./-]/;
 
 /**
- * Whether `input` names `name` whole, never as a part of a longer name (#338, Qodo c4ff00c8; the one check
- * for the bridge and the view's bullets). A path may start at a folder boundary (`zoom.ts` in `src/zoom.ts`)
- * and end at one (`src/core` in `src/core/x.ts`), but never inside a name: `src/foo.ts` isn't in
- * `src/foo.ts.bak`, nor `a/x.ts` in `data/x.ts`. Any other name stands apart from a longer identifier:
- * `MAX` isn't in `MAX_ZOOM`, while `config` is in `config.timeout`.
+ * Whether `input` names `name` whole, never as a part of a longer name (#338, Qodo c4ff00c8, 3a7692b1, 8231fe53,
+ * 9a3c88ec; the one check for the bridge and the view's bullets). Each place `name` occurs is judged by the
+ * token it sits in:
+ * - a path (the token has a `/`, or is a file the input lists: a root file has none): `name` covers whole
+ *   segments, starting at the token's start or a `/` and ending at its end (a sentence's dots aside) or a
+ *   `/`. So `zoom.ts` and `src/core` are in `src/core/zoom.ts`, but `src/foo.ts` isn't in `src/foo.ts.bak` or
+ *   `src/foo.ts..bak`, nor `ore/zoom.ts` in `src/core/zoom.ts`.
+ * - code (anywhere else): `name` touches no identifier character on either side, while a `.` may (a member
+ *   chain): `process.env` is in `process.env.HOME` and `config.timeout` in `app.config.timeout`, but `MAX`
+ *   isn't in `MAX_ZOOM`, nor `foo` in `other$foo`.
  */
 export function namedIn(name: string, input: string): boolean {
   if (name === '') return false;
-  const path = PATH_LIKE.test(name);
-  const word = /\w/;
+  const listed = new Set(renderedPaths(input));
   for (let at = input.indexOf(name); at !== -1; at = input.indexOf(name, at + 1)) {
-    const before = input[at - 1] ?? '';
-    const after = input[at + name.length] ?? '';
-    const starts = path ? !/[\w.-]/.test(before) : !(word.test(name[0]!) && word.test(before));
-    const ends = path
-      ? name.endsWith('/') || (!/[\w-]/.test(after) && !(after === '.' && word.test(input[at + name.length + 1] ?? '')))
-      : !(word.test(name.at(-1)!) && word.test(after));
-    if (starts && ends) return true;
+    const end = at + name.length;
+    let s = at;
+    while (s > 0 && TOKEN.test(input[s - 1]!)) s--;
+    let e = end;
+    while (e < input.length && TOKEN.test(input[e]!)) e++;
+    while (e > end && input[e - 1] === '.') e--; // a sentence's full stop isn't part of the path before it
+    const token = input.slice(s, e);
+    if (token.includes('/') || listed.has(token)) {
+      const starts = at === s || input[at - 1] === '/' || name.startsWith('/');
+      const ends = end === e || input[end] === '/' || name.endsWith('/');
+      if (starts && ends) return true;
+    } else {
+      const starts = !(IDENT.test(name[0]!) && IDENT.test(input[at - 1] ?? ''));
+      const ends = !(IDENT.test(name.at(-1)!) && IDENT.test(input[end] ?? ''));
+      if (starts && ends) return true;
+    }
   }
   return false;
 }
