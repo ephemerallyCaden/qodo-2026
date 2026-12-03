@@ -110,6 +110,21 @@ describe('the review panel: a list reload that works after one that failed (#384
     expect(root.text(), 'without the old note over it').not.toContain(note);
   });
 
+  it('clears the error of the fog refetch a list\'s unknown-head answer started, once a list loads (#428 Qodo abc4a242)', async () => {
+    const OTHER = '4'.repeat(40);
+    const { p } = panel([{ ok: false, error: 'unknown-head', head: OTHER } as UnseenResult, { ok: true, at: miniFog.head, home: WEB, files: [unseen] }]);
+    (p as unknown as { host: PanelHost }).host.client.fog = async () => { throw new Error('the fog refetch failed'); };
+    p.select(WEB, 'web');
+    p.setFog(miniFog);
+    await flush();
+    const note = root.children.at(-1)!.textContent;
+    expect(note, "the refetch's error is said").not.toBe('');
+    p.setFog(moved); // the next fog event: the list is asked again, and this time it comes
+    await flush();
+    expect(byKey(`file:${FILE}`), 'the fresh list').toBeDefined();
+    expect(root.text(), 'without the old error over it').not.toContain(note);
+  });
+
   it('keeps a note the list didn\'t leave (a file gone, said by the diff) when the list then reloads', async () => {
     const { p } = panel([{ ok: true, at: miniFog.head, home: WEB, files: [unseen] }, { ok: true, at: miniFog.head, home: WEB, files: [] }],
       [diff, { ok: false, error: 'no-such-file' }]);

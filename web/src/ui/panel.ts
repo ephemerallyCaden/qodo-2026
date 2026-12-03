@@ -225,7 +225,8 @@ export class Panel {
         if (this.listNote !== '' && this.note === this.listNote) this.note = '';
         this.listNote = '';
       } else if (r.head !== undefined) {
-        if (retry) await this.refetchFog();
+        // #428 (Qodo abc4a242): a failed refetch's error is this list's too, so the next list that loads clears it
+        if (retry && (await this.refetchFog()) === null) this.listNote = this.note;
         return;
       } else {
         this.files = [];
