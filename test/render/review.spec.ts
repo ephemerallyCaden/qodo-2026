@@ -21,6 +21,7 @@ import { fontScale, lineHeight } from '../../web/src/labels/overlay.js';
 import { placeLabels } from '../../web/src/labels/place.js';
 import { CORONA } from '../../web/src/model/star.js';
 import { planetCentre, systemModel, type SystemModel } from '../../web/src/model/system.js';
+import { PREFS_KEY } from '../../web/src/ui/prefs.js';
 import { newToken } from '../../src/server/guard.js';
 import { startServer, type CommetServer } from '../../src/server/server.js';
 import { applyBeacon, readBeacons } from '../../src/state/beacons.js';
@@ -625,6 +626,10 @@ test.describe('#169 labels clear of the open panels', () => {
   test("a focused planet's 48-character note sits fully clear of the open review panel, none of it under (AC 1, 2)", async ({ page }) => {
     const f = await fixture();
     await page.emulateMedia({ reducedMotion: 'reduce' }); // a still frame: the label canvas changes only with the note
+    // The panels redesign's review card is 440 px at 100% text (ui/card.css), so at 1280x720 its left edge (832) is past
+    // the note's right end (817): the note would never reach under it. At the reader's 150% text the card is 660 px
+    // (its left edge 612); the map's bitmap labels keep their size, so the note centred on the planet runs under it.
+    await page.addInitScript(([k, v]) => localStorage.setItem(k, v), [PREFS_KEY, JSON.stringify({ v: 1, textSize: '150' })] as const);
     await open(page, f, 'aa');
     const note = 'the entry point reads its config before each run';
     expect([...note].length).toBe(48);
