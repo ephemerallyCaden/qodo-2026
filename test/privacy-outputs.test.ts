@@ -75,9 +75,9 @@ const leaks = (texts: Record<string, string>) => leaksIn(texts, commetForbidden(
 const FACTORY_ALLOWED = [...SYSTEM_PATHS,
   // Qodo's rule-search scope for the GitHub repo (`/<owner>/<repo>/`), not a path on this machine.
   '/owner/repo/',
-  // A path under a shared temp root names no one (the machine-wide /tmp/commet-fullsuite.lock, Linux's self-test
-  // scratch): the runner's logs are dev tooling, outside Rule 2 (AGENTS.md), so only machine-specific dirs are kept out.
-  /^\/(?:private\/)?(?:var\/)?tmp\//];
+  // The runner's own paths under a shared temp root, which name no one: the machine-wide full-suite lock, and the
+  // self-test's scratch dir (mkdtemp's 6 characters), where Linux's TMPDIR is /tmp. Any other path there is a leak (Qodo 53aa8e91).
+  /^\/(?:private\/)?(?:var\/)?tmp\/(?:commet-fullsuite\.lock|factory-selftest-[A-Za-z0-9]{6}(?:\/[\w.-]+)*)$/];
 
 // ---- The fixture: a repo, an agent session and a few broken checkouts, all under the canary HOME ----
 
@@ -430,14 +430,19 @@ function factoryDeps(w: World, out: string[], err: string[]): CliDeps {
 const foreign = () => `/opt/${USER}/secret.txt, C:\\Users\\${USER}\\notes.txt and ${REAL.realTmp}/agent-scratch-${T}/x`;
 
 describe('factory: machinePaths()', () => {
-  it('leaves a shared temp root (Linux\'s /tmp) as it is: the full-suite lock reads the same on every machine', () => {
-    vi.stubEnv('TMPDIR', '/tmp');
-    try {
-      const paths = machinePaths(defaults('/h', '/r', '/r/.git', 'o/r'));
-      expect(paths.map(([p]) => p).filter((p) => SHARED_TEMP_DIRS.includes(p))).toEqual([]);
-      expect(redact('lock=/tmp/commet-fullsuite.lock', paths)).toBe('lock=/tmp/commet-fullsuite.lock');
-    } finally {
-      vi.stubEnv('TMPDIR', REAL.tmpEnv);
+  it('leaves a shared temp root (Linux\'s /tmp, /var/tmp) as it is, as given or resolved: the full-suite lock reads the same on every machine', () => {
+    const shared = ['/tmp', '/private/tmp', '/var/tmp', '/private/var/tmp'];
+    for (const tmp of ['/tmp', '/var/tmp']) {
+      vi.stubEnv('TMPDIR', tmp);
+      try {
+        const paths = machinePaths(defaults('/h', '/r', '/r/.git', 'o/r'));
+        expect(paths.map(([p]) => p).filter((p) => shared.includes(p)), tmp).toEqual([]);
+        // macOS resolves /var/tmp to /private/var/tmp (Qodo 084e90c9).
+        const text = shared.map((d) => `lock=${d}/commet-fullsuite.lock`).join(' ');
+        expect(redact(text, paths), tmp).toBe(text);
+      } finally {
+        vi.stubEnv('TMPDIR', REAL.tmpEnv);
+      }
     }
   });
 
@@ -451,6 +456,17 @@ describe('factory: machinePaths()', () => {
     } finally {
       vi.stubEnv('TMPDIR', REAL.tmpEnv);
     }
+  });
+});
+
+describe('factory: the leak check', () => {
+  it('allows only the runner\'s own paths under a shared temp root, never another one quoted (Qodo 53aa8e91)', () => {
+    const text = '/tmp/commet-fullsuite.lock /tmp/factory-selftest-AbC123/work /private/var/tmp/factory-selftest-x1Y2z3/denied/canary.txt '
+      + '/tmp/alice/private.txt /var/tmp/factory-selftest-AbC123x/y /tmp/commet-fullsuite.lock.bak';
+    expect(leaksIn({ factory: text }, [], FACTORY_ALLOWED)).toEqual([
+      'factory: absolute path /tmp/alice/private.txt', 'factory: absolute path /var/tmp/factory-selftest-AbC123x/y',
+      'factory: absolute path /tmp/commet-fullsuite.lock.bak',
+    ]);
   });
 });
 

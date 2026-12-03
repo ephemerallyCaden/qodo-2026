@@ -107,8 +107,17 @@ export function defaults(home: string, repoDir: string, commonDir: string, slug:
   };
 }
 
-/** Temp roots shared by every user and the same on every machine (Linux's TMPDIR): they name no one. */
-export const SHARED_TEMP_DIRS: readonly string[] = ['/tmp', '/private/tmp', '/var/tmp'];
+/**
+ * Temp roots shared by every user and the same on every machine (Linux's TMPDIR), as given and as this
+ * machine resolves them (macOS: `/private/tmp`, `/private/var/tmp`, Qodo 084e90c9): they name no one.
+ */
+export const SHARED_TEMP_DIRS: readonly string[] = [...new Set(['/tmp', '/var/tmp'].flatMap((d) => {
+  try {
+    return [d, realpathSync(d)];
+  } catch {
+    return [d];
+  }
+}))];
 
 /**
  * The OS temp dir as given and resolved (`/var/…` and `/private/var/…` on macOS), where the sandbox
