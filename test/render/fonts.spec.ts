@@ -215,6 +215,13 @@ const HUD = ['#uncharted', '#settings-open', '#tree-toggle', '#help-toggle'] as 
  * the whole window (the human's mockup B), its text in the font and nothing in it clipped, in every pane. Then shuts it
  * with Escape.
  */
+/**
+ * Opens a card's "details" row (#440's panels redesign: the drone's, crew's and debris's rows sit behind it), so the
+ * clip check reads those rows as a reader who opens it sees them. A closed row's content isn't rendered at all
+ * (content-visibility), so its boxes keep an old layout and say nothing about the text size now.
+ */
+const openDetails = (page: Page, root: string) => page.$$eval(`${root} details.card-more`, (ds) => { for (const d of ds) (d as HTMLDetailsElement).open = true; });
+
 async function textSize(page: Page, size: TextSize, family: RegExp | null): Promise<void> {
   await page.getByRole('button', { name: 'Accessibility settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Accessibility settings' });
@@ -413,6 +420,7 @@ for (const { font, family, sizes } of CASES) {
         for (const f of Object.values(await families(page, ['#drone-panel h2', '#drone-panel dd', '#drone-panel li .name', '#drone-panel .axis'])).flat()) expect(f).toMatch(family);
         for (const size of sizes) {
           await textSize(page, size, family);
+          await openDetails(page, '#drone-panel');
           expect(await clipped(page, '#drone-panel'), `${size}%: the drone panel`).toEqual([]);
           expect(await page.$eval('#drone-panel .axis', (e) => e.getClientRects().length === 1 && e.scrollWidth <= e.clientWidth + 1), `${size}%: the timeline axis on one line, in the graph's width (#191)`).toBe(true);
         }
@@ -437,6 +445,7 @@ for (const { font, family, sizes } of CASES) {
         for (const f of Object.values(await families(page, ['#crew-panel h2', '#crew-panel dd', '#crew-panel li .name'])).flat()) expect(f).toMatch(family);
         for (const size of sizes) {
           await textSize(page, size, family);
+          await openDetails(page, '#crew-panel');
           expect(await clipped(page, '#crew-panel'), `${size}%: the crew panel`).toEqual([]);
         }
         await server.close();
@@ -477,6 +486,7 @@ for (const { font, family, sizes } of CASES) {
         expect(await page.$eval('#debris-panel .command code', (e) => getComputedStyle(e).fontFamily), 'the cleanup command stays monospace').toMatch(/monospace/);
         for (const size of sizes) {
           await textSize(page, size, family);
+          await openDetails(page, '#debris-panel');
           expect(await clipped(page, '#debris-panel'), `${size}%: the debris panel`).toEqual([]);
         }
       });
