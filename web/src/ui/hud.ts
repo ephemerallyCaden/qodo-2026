@@ -8,6 +8,8 @@ import { CHROME_ICONS, paintIconButton, tip } from './chrome-icons.js';
 import { UI_COLOURS } from './colours.js';
 import { byId as $ } from './dom.js';
 import { onFontChange, readingFont, uiText } from './font-pref.js';
+import { cardTop } from './card-width.js';
+import { CARD_WIDTH_MIN, getPref, subscribe } from './prefs.js';
 
 /** The HUD's body text and icons (map chrome C): half again its label scale, in whole device px (at least 16 px type at the default size). */
 export const bodyPx = (px: number): number => Math.max(1, Math.round(px * 1.5));
@@ -45,15 +47,23 @@ export class Hud {
   show(): void {
     this.hud.hidden = false;
     if (this.watch) return;
+    let corner: HTMLElement | null = null; // the corner block (ui/corner-hud.ts), built after the HUD shows
     const publish = () => {
+      if (!corner && (corner = document.getElementById('uncharted'))) this.watch?.observe(corner);
       const root = document.documentElement.style;
-      root.setProperty('--hud-bottom', `${Math.ceil(this.bottom())}px`);
+      // the cards docked under the HUD (review, mission, drill, chain: ui/card.css) open under the corner block too when
+      // even their narrowest reaches it (a big text size in a small window), so they never cover "review next file"
+      const c = corner && !corner.hidden ? corner.getBoundingClientRect() : null;
+      const min = CARD_WIDTH_MIN * (Number(getPref('textSize')) / 100);
+      root.setProperty('--hud-bottom', `${Math.ceil(cardTop(innerWidth, min, this.bottom(), c && c.height > 0 ? c : null))}px`);
       // map chrome C: the corner block at the top left stops short of the controls' left edge (chrome.css #uncharted)
       root.setProperty('--hud-left', `${Math.floor(this.hud.getBoundingClientRect().left)}px`);
     };
     this.watch = new ResizeObserver(publish);
     this.watch.observe(this.hud);
     this.watch.observe(this.counts); // map chrome C: the count chips, fixed at the bottom left, outside the controls' box
+    addEventListener('resize', publish); // the cards' width follows the window's
+    subscribe((key) => { if (key === 'textSize') publish(); }); // and the text size, which needn't resize the HUD
     publish();
   }
 
