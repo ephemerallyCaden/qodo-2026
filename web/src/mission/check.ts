@@ -6,10 +6,10 @@ import type { DailyView } from '../../../src/core/contract/daily.js';
 import { SEND_LIMITS } from '../../../src/core/send-rules.js';
 import { QUIZ_MAX, type QuizAnswerResult, type QuizFileResult, type QuizFlagResult, type QuizStartResult } from '../../../src/core/contract/quiz.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const QUIZ_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** The longest path, line and agent text shown (the bridge's own limits are tighter, §5). */
@@ -59,7 +59,7 @@ const doneProblems = (v: unknown): string[] =>
 const done = <T>(errors: string[], v: unknown): Checked<T> => (errors.length === 0 ? { ok: true, value: v as T } : { ok: false, errors: errors.slice(0, 8) });
 
 /** A refusal every quiz route can give: the head moved (409), with the current head. */
-const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && typeof v['head'] === 'string' && SHA.test(v['head']);
+const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && isSha(v['head']);
 
 export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
   if (!isObj(v)) return { ok: false, errors: ['the quiz answer must be an object'] };
@@ -75,7 +75,7 @@ export function checkQuizStart(v: unknown): Checked<QuizStartResult> {
   const e: string[] = [];
   if (typeof v['quizId'] !== 'string' || !QUIZ_ID.test(v['quizId'])) e.push('quizId must be an id');
   if (!['file', 'change', 'debrief'].includes(v['mode'] as string)) e.push('mode must be file, change or debrief');
-  if (typeof v['at'] !== 'string' || !SHA.test(v['at'])) e.push('at must be the commit the quiz is on');
+  if (!isSha(v['at'])) e.push('at must be the commit the quiz is on');
   if (v['recorded'] !== undefined && v['recorded'] !== true) e.push('recorded is true or absent');
   const files = v['files'];
   if (!Array.isArray(files) || files.length === 0 || files.length > 16 || !files.every((f) => isObj(f) && typeof f['fileId'] === 'string' && FILE_ID.test(f['fileId']) && str(f['path'], MAX_PATH))) {
@@ -124,7 +124,7 @@ export function checkDaily(v: unknown): Checked<DailyView> {
   if (!isObj(v) || v['schemaVersion'] !== 'daily.1') return { ok: false, errors: ['the daily mission must be a daily.1 object'] };
   const e: string[] = [];
   if (typeof v['day'] !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v['day'])) e.push('day must be YYYY-MM-DD');
-  if (typeof v['head'] !== 'string' || !SHA.test(v['head'])) e.push('head must be a commit id');
+  if (!isSha(v['head'])) e.push('head must be a commit id');
   if (typeof v['done'] !== 'boolean') e.push('done must be a boolean');
   const m = v['mission'];
   if (m !== null && !(isObj(m) && typeof m['fileId'] === 'string' && /^f_[0-9a-f]{12,64}$/.test(m['fileId']) && typeof m['path'] === 'string'

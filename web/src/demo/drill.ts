@@ -5,6 +5,7 @@ import type { DemoDrill, DrillChoice, DrillDone, DrillStep } from '../../../src/
 import type { DirId, FileId, Sha } from '../../../src/core/snapshot/types.js';
 import type { DrillClient } from '../data/client.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -14,7 +15,7 @@ export function checkDemoDrill(v: unknown): Checked<DemoDrill> {
   const d = v['drill'];
   const lines = v['lines'];
   const ok = typeof v['fileId'] === 'string' && /^f_[0-9a-f]{12,64}$/.test(v['fileId']) && typeof v['path'] === 'string' && v['path'].length > 0
-    && typeof v['blobSha'] === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v['blobSha']) && typeof v['model'] === 'string'
+    && isSha(v['blobSha']) && typeof v['model'] === 'string'
     && Array.isArray(lines) && lines.length > 0 && lines.length <= 1500 && lines.every((l) => typeof l === 'string')
     && isObj(d) && typeof d['symptom'] === 'string' && typeof d['error'] === 'string' && typeof d['explanation'] === 'string'
     && Array.isArray(d['hints']) && d['hints'].length === 3 && isObj(d['patch']) && isObj(d['bug']) && Array.isArray(d['patch']['lines'])

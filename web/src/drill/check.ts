@@ -5,10 +5,10 @@ import { AGENT_REASONS } from '../../../src/core/contract/agent.js';
 import { DRILL_STEPS, type DrillAnswerResult, type DrillFileResult, type DrillHintResult, type DrillStartResult } from '../../../src/core/contract/drill.js';
 import { SEND_LIMITS } from '../../../src/core/send-rules.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const str = (v: unknown, max: number, empty = false): v is string => typeof v === 'string' && v.length <= max && (empty || v.length > 0);
 const int = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
@@ -18,7 +18,7 @@ const step = (v: unknown) => DRILL_STEPS.includes(v as never);
 const done = <T>(e: string[], v: unknown): Checked<T> => (e.length === 0 ? { ok: true, value: v as T } : { ok: false, errors: e.slice(0, 8) });
 /** The file step's choices at most: every file one body draws. */
 const MAX_CHOICES = 10_000;
-const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && typeof v['head'] === 'string' && SHA.test(v['head']);
+const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && isSha(v['head']);
 
 export function checkDrillStart(v: unknown): Checked<DrillStartResult> {
   if (!isObj(v)) return { ok: false, errors: ['the drill must be an object'] };

@@ -7,12 +7,12 @@ import { CHAIN, type ChainAnswerResult, type ChainStartResult, type DemoChain, t
 import type { FileId, Sha } from '../../../src/core/snapshot/types.js';
 import type { ChainClient } from '../data/client.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const DIR_ID = /^d_[0-9a-f]{12,64}$/;
-const SHA = /^[0-9a-f]{40}$/;
 
 /** A recorded chain's shape (the site build checks it holds on its files: web/demo/site.ts). */
 export function checkDemoChain(v: unknown): Checked<DemoChain> {
@@ -21,7 +21,7 @@ export function checkDemoChain(v: unknown): Checked<DemoChain> {
   if (typeof v['fileId'] !== 'string' || !FILE_ID.test(v['fileId']) || typeof v['path'] !== 'string' || typeof v['model'] !== 'string') e.push('a recorded chain names its file and model');
   const files = v['files'];
   if (!Array.isArray(files) || files.length < 2 || files.length > CHAIN.maxFiles + 1 || !files.every((f) => isObj(f) && typeof f['fileId'] === 'string' && FILE_ID.test(f['fileId'])
-    && typeof f['path'] === 'string' && typeof f['blobSha'] === 'string' && SHA.test(f['blobSha']) && Array.isArray(f['lines']) && f['lines'].every((l) => typeof l === 'string')
+    && typeof f['path'] === 'string' && isSha(f['blobSha']) && Array.isArray(f['lines']) && f['lines'].every((l) => typeof l === 'string')
     && (f['home'] === 'star' || (typeof f['home'] === 'string' && DIR_ID.test(f['home']))))) e.push('a recorded chain lists the files it was sent');
   const n = Array.isArray(files) ? files.length : 0;
   if (!Array.isArray(v['edges']) || !v['edges'].every((x) => Array.isArray(x) && x.length === 2 && x.every((i) => Number.isInteger(i) && i >= 0 && i < n))) e.push('edges are index pairs');

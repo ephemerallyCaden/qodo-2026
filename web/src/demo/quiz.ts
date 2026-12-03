@@ -7,6 +7,7 @@ import type { DemoQuiz, QuizAnswerResult, QuizStartResult } from '../../../src/c
 import type { FileId, Sha } from '../../../src/core/snapshot/types.js';
 import type { QuizClient } from '../data/client.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 interface Running { rec: DemoQuiz; state: QuizState }
 
@@ -106,7 +107,7 @@ export function checkDemoQuiz(v: unknown): Checked<DemoQuiz> {
   const e: string[] = [];
   if (typeof v['fileId'] !== 'string' || !/^f_[0-9a-f]{12,64}$/.test(v['fileId'])) e.push('fileId must be a file id');
   if (typeof v['path'] !== 'string' || v['path'].length === 0 || v['path'].length > 4096) e.push('path must be a path');
-  if (typeof v['blobSha'] !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v['blobSha'])) e.push('blobSha must be a blob id');
+  if (!isSha(v['blobSha'])) e.push('blobSha must be a blob id');
   if (typeof v['model'] !== 'string' || v['model'].length > 64) e.push('model must be a model name');
   const lines = v['lines'];
   if (!Array.isArray(lines) || lines.length === 0 || lines.length > 1500 || !lines.every((l) => typeof l === 'string' && l.length <= 4096)) e.push('lines must be the file\'s lines');

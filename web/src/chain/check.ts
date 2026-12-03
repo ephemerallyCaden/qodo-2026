@@ -5,10 +5,10 @@ import { AGENT_REASONS } from '../../../src/core/contract/agent.js';
 import { CHAIN, type ChainAnswerResult, type ChainStartResult } from '../../../src/core/contract/chain.js';
 import { SEND_LIMITS } from '../../../src/core/send-rules.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const DIR_ID = /^d_[0-9a-f]{12,64}$/;
 const CHAIN_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -36,14 +36,14 @@ function hopProblems(v: unknown): string[] {
   return ok ? [] : ['the hop is its place in the chain, a prompt and where the flow is now'];
 }
 
-const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && typeof v['head'] === 'string' && SHA.test(v['head']);
+const unknownHead = (v: Obj) => v['error'] === 'unknown-head' && isSha(v['head']);
 
 export function checkChainStart(v: unknown): Checked<ChainStartResult> {
   if (!isObj(v)) return { ok: false, errors: ['the chain start must be an object'] };
   if (v['ok'] === true) {
     const e = [...stepProblems(v['start']), ...hopProblems(v['hop'])];
     if (typeof v['chainId'] !== 'string' || !CHAIN_ID.test(v['chainId'])) e.push('chainId must be an id');
-    if (typeof v['at'] !== 'string' || !SHA.test(v['at'])) e.push('at must be a commit SHA');
+    if (!isSha(v['at'])) e.push('at must be a commit SHA');
     if (v['recorded'] !== undefined && v['recorded'] !== true) e.push('recorded is true or absent');
     return done(e, v);
   }

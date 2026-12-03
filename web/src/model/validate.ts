@@ -58,6 +58,9 @@ class Checker {
   sha(v: unknown, at: string): void {
     if (!isSha(v)) this.fail(at, 'must be a full commit id (40 or 64 lowercase hex digits)');
   }
+  nullableSha(v: unknown, at: string): void {
+    if (v !== null) this.sha(v, at);
+  }
   /** FogCounts: total and a count per level (#201), the levels adding up to total. */
   counts(o: Obj, at: string): void {
     const keys = ['total', 'fogged', 'haze', 'clear'] as const;
@@ -191,7 +194,7 @@ export function checkFog(v: unknown): Checked<FogView> {
     return c.result(v);
   }
   c.sha(f['head'], 'fog.head');
-  c.nullableStr(f['baseline'], 'fog.baseline');
+  c.nullableSha(f['baseline'], 'fog.baseline');
   if (typeof f['charted'] !== 'boolean') c.fail('fog.charted', 'must be a boolean');
   c.arr(f['files'], 'fog.files').forEach((x, i) => {
     const at = `fog.files[${i}]`;
@@ -200,7 +203,7 @@ export function checkFog(v: unknown): Checked<FogView> {
     c.str(o['fileId'], `${at}.fileId`, 'f_');
     c.oneOf(o['state'], `${at}.state`, FOG_STATES);
     c.arr(o['reasons'], `${at}.reasons`).forEach((r, k) => c.oneOf(r, `${at}.reasons[${k}]`, FOG_REASONS));
-    c.nullableStr(o['since'], `${at}.since`);
+    c.nullableSha(o['since'], `${at}.since`);
   });
   c.arr(f['planets'], 'fog.planets').forEach((x, i) => {
     const o = c.obj(x, `fog.planets[${i}]`);
@@ -302,7 +305,7 @@ export function checkUnseen(v: unknown): Checked<UnseenResult> {
   const o = c.obj(v, 'unseen');
   if (!o) return c.result(v);
   if (o['ok'] !== true) { refusal(c, o, 'unseen'); return c.result(v); }
-  c.str(o['at'], 'unseen.at');
+  c.sha(o['at'], 'unseen.at');
   c.nullableStr(o['home'], 'unseen.home');
   c.arr(o['files'], 'unseen.files').forEach((x, i) => {
     const at = `unseen.files[${i}]`;
@@ -310,7 +313,7 @@ export function checkUnseen(v: unknown): Checked<UnseenResult> {
     if (!f) return;
     c.str(f['fileId'], `${at}.fileId`, 'f_');
     c.str(f['path'], `${at}.path`);
-    c.str(f['since'], `${at}.since`);
+    c.sha(f['since'], `${at}.since`);
     c.arr(f['reasons'], `${at}.reasons`).forEach((r, k) => c.oneOf(r, `${at}.reasons[${k}]`, FOG_REASONS));
   });
   return c.result(v);
@@ -322,9 +325,9 @@ export function checkDiff(v: unknown): Checked<DiffResult> {
   if (!o) return c.result(v);
   if (o['ok'] !== true) { refusal(c, o, 'diff'); return c.result(v); }
   c.str(o['fileId'], 'diff.fileId', 'f_');
-  c.str(o['at'], 'diff.at');
-  c.nullableStr(o['since'], 'diff.since');
-  c.nullableStr(o['base'], 'diff.base');
+  c.sha(o['at'], 'diff.at');
+  c.nullableSha(o['since'], 'diff.since');
+  c.nullableSha(o['base'], 'diff.base');
   if (typeof o['truncated'] !== 'boolean') c.fail('diff.truncated', 'must be a boolean');
   c.int(o['shownLines'], 'diff.shownLines');
   c.arr(o['sections'], 'diff.sections').forEach((x, i) => {

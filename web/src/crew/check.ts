@@ -14,7 +14,6 @@ import type { Checked } from '../model/validate.js';
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (n: unknown, min = 0): n is number => typeof n === 'number' && Number.isInteger(n) && n >= min && n <= Number.MAX_SAFE_INTEGER;
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const PERSON = /^p_[0-9a-f]{12,64}$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
@@ -38,7 +37,7 @@ export function checkCrew(v: unknown): Checked<CrewView> {
   if (!isObj(v)) return { ok: false, errors: ['the crew view must be an object'] };
   const errors: string[] = [];
   if (v['schemaVersion'] !== 'crew.1') errors.push('schemaVersion must be "crew.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   const members = Array.isArray(v['members']) ? v['members'] : (errors.push('members must be an array'), []);
   members.forEach((m, i) => {
     const at = `members[${i}]`;
@@ -67,12 +66,12 @@ export function checkCrewDetail(v: unknown): Checked<CrewDetailResult> {
   if (!isObj(v)) return { ok: false, errors: ['the crew detail must be an object'] };
   if (v['ok'] !== true) {
     if (v['error'] === 'no-such-person' && v['head'] === undefined) return { ok: true, value: v as unknown as CrewDetailResult };
-    if (v['error'] === 'unknown-head' && typeof v['head'] === 'string' && HEX.test(v['head'])) return { ok: true, value: v as unknown as CrewDetailResult };
+    if (v['error'] === 'unknown-head' && isSha(v['head'])) return { ok: true, value: v as unknown as CrewDetailResult };
     return { ok: false, errors: ['a refusal must be no-such-person, or unknown-head with the current head'] };
   }
   const errors: string[] = [];
   if (v['schemaVersion'] !== 'crew-detail.1') errors.push('schemaVersion must be "crew-detail.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   if (typeof v['person'] !== 'string' || !PERSON.test(v['person'])) errors.push('person must be a person id (p_…)');
   if (!isName(v['displayName'])) errors.push('displayName must be a string');
   if (typeof v['captain'] !== 'boolean') errors.push('captain must be a boolean');

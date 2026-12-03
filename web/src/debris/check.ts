@@ -6,11 +6,11 @@
 import { DEBRIS_WARNINGS, type DebrisDetailResult, type DebrisView } from '../../../src/core/contract/debris.js';
 import { byCodepoint } from '../../../src/core/canonical-json.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const SHORT = /^[0-9a-f]{7}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const ID = /^x_[0-9a-f]{12}$/;
@@ -37,7 +37,7 @@ export function checkDebris(v: unknown): Checked<DebrisView> {
   if (!isObj(v)) return { ok: false, errors: ['the debris view must be an object'] };
   const errors: string[] = [];
   if (v['schemaVersion'] !== 'debris.1') errors.push('schemaVersion must be "debris.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   const pieces = Array.isArray(v['pieces']) ? v['pieces'] : (errors.push('pieces must be an array'), []);
   pieces.forEach((p, i) => {
     const at = `pieces[${i}]`;
@@ -69,19 +69,19 @@ export function checkDebrisDetail(v: unknown): Checked<DebrisDetailResult> {
   if (!isObj(v)) return { ok: false, errors: ['the debris detail must be an object'] };
   if (v['ok'] !== true) {
     if (v['error'] === 'no-such-item' && v['head'] === undefined) return { ok: true, value: v as unknown as DebrisDetailResult };
-    if (v['error'] === 'unknown-head' && typeof v['head'] === 'string' && HEX.test(v['head'])) return { ok: true, value: v as unknown as DebrisDetailResult };
+    if (v['error'] === 'unknown-head' && isSha(v['head'])) return { ok: true, value: v as unknown as DebrisDetailResult };
     return { ok: false, errors: ['a refusal must be no-such-item, or unknown-head with the current head'] };
   }
   const errors: string[] = [];
   if (v['schemaVersion'] !== 'debris-detail.1') errors.push('schemaVersion must be "debris-detail.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   if (typeof v['id'] !== 'string' || !ID.test(v['id'])) errors.push('id must be a debris id (x_…)');
   if (!CLASSES.has(v['cls'] as string)) errors.push('cls must be pr, branch, merged or agent');
   if (v['name'] !== null && (typeof v['name'] !== 'string' || v['name'].length === 0)) errors.push('name must be a non-empty string or null');
   if (typeof v['remoteOnly'] !== 'boolean') errors.push('remoteOnly must be a boolean');
   for (const k of ['ageDays', 'aheadCount', 'lines', 'filesOutside']) if (!isCount(v[k])) errors.push(`${k} must be a count`);
   const c = v['lastCommit'];
-  if (!isObj(c) || typeof c['sha'] !== 'string' || !HEX.test(c['sha']) || typeof c['short'] !== 'string' || !SHORT.test(c['short']) || !c['sha'].startsWith(c['short'])
+  if (!isObj(c) || !isSha(c['sha']) || typeof c['short'] !== 'string' || !SHORT.test(c['short']) || !c['sha'].startsWith(c['short'])
     || typeof c['subject'] !== 'string' || !isTime(c['date'])) errors.push('lastCommit must be a SHA, its 7-hex short form, a subject and a UTC date');
   const who = v['creator'];
   if (!isObj(who) || typeof who['displayName'] !== 'string' || typeof who['captain'] !== 'boolean' || typeof who['agent'] !== 'boolean') errors.push('creator must be a display name and two booleans');

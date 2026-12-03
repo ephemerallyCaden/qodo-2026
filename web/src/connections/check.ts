@@ -2,10 +2,10 @@
 // only ever reach the page as DOM textContent, never as HTML. Pure.
 import type { ImportView } from '../../../src/core/contract/imports.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const FILE_ID = /^f_[0-9a-f]{12,64}$/;
 const DIR_ID = /^d_[0-9a-f]{12,64}$/;
 const MAX_ERRORS = 8;
@@ -21,7 +21,7 @@ export function checkImports(v: unknown): Checked<ImportView> {
   const bad = (e: string) => { if (errors.length <= MAX_ERRORS) errors.push(e); };
   if (!isObj(v)) return { ok: false, errors: ['the import view must be an object'] };
   if (v['schemaVersion'] !== 'imports.1') bad('schemaVersion must be "imports.1"');
-  if (typeof v['head'] !== 'string' || !SHA.test(v['head'])) bad('head must be a full commit SHA');
+  if (!isSha(v['head'])) bad('head must be a full commit SHA');
   if (typeof v['needsRescan'] !== 'boolean') bad('needsRescan must be true or false');
   if (!isCount(v['read'])) bad('read must be a whole number');
   const list = (key: string): unknown[] => {

@@ -4,10 +4,10 @@
 import type { DroneDetailResult, DroneView } from '../../../src/core/contract/drones.js';
 import { droneDetailProblems } from '../../../src/core/drone-detail-check.js';
 import type { Checked } from '../model/validate.js';
+import { isSha } from '../../../src/core/sha.js';
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const HEX = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/;
 const KEY = /^s_.+/;
 const MAX_ERRORS = 8;
@@ -52,7 +52,7 @@ export function checkDroneDetail(v: unknown): Checked<DroneDetailResult> {
   if (!isObj(v)) return { ok: false, errors: ['the session detail must be an object'] };
   if (v['ok'] !== true) {
     if (v['error'] === 'no-such-session' && v['head'] === undefined) return { ok: true, value: v as unknown as DroneDetailResult };
-    if (v['error'] === 'unknown-head' && typeof v['head'] === 'string' && HEX.test(v['head'])) return { ok: true, value: v as unknown as DroneDetailResult };
+    if (v['error'] === 'unknown-head' && isSha(v['head'])) return { ok: true, value: v as unknown as DroneDetailResult };
     return { ok: false, errors: ['a refusal must be no-such-session, or unknown-head with the current head'] };
   }
   const errors = droneDetailProblems(v);
@@ -63,7 +63,7 @@ export function checkDrones(v: unknown): Checked<DroneView> {
   const errors: string[] = [];
   if (!isObj(v)) return { ok: false, errors: ['the drone view must be an object'] };
   if (v['schemaVersion'] !== 'drones.1') errors.push('schemaVersion must be "drones.1"');
-  if (typeof v['head'] !== 'string' || !HEX.test(v['head'])) errors.push('head must be a full commit SHA');
+  if (!isSha(v['head'])) errors.push('head must be a full commit SHA');
   const sessions = Array.isArray(v['sessions']) ? v['sessions'] : (errors.push('sessions must be an array'), []);
   sessions.forEach((s, i) => checkSession(s, `sessions[${i}]`, errors));
   const keys = sessions.flatMap((s) => (isObj(s) && typeof s['key'] === 'string' ? [s['key']] : []));

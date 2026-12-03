@@ -5,7 +5,7 @@ import type { FogView } from '../../src/core/contract/fog.js';
 import { FONT_HEIGHT, MISSING, glyph, hasGlyph, rasterText } from '../../web/src/labels/font.js';
 import { EventStreamParser, parseLiveEvent } from '../../web/src/data/sse.js';
 import { tokenFromHash } from '../../web/src/data/token.js';
-import { MAX_GRID_CELLS, checkFog, checkLayout, checkTreeSource, checkUnseen } from '../../web/src/model/validate.js';
+import { MAX_GRID_CELLS, checkDiff, checkFog, checkLayout, checkTreeSource, checkUnseen } from '../../web/src/model/validate.js';
 import { cellHash, crackMask, crackShare, poolField, snoise, voronoiCells } from '../../web/src/render/noise.js';
 import { miniFog, miniLayout } from '../fixtures/contract/mini.js';
 
@@ -91,7 +91,7 @@ describe('checkFog', () => {
   it('refuses a fog view with its required fields missing', () => {
     const c = checkFog({ schemaVersion: 'fog.2', head: '1'.repeat(40), files: [], planets: [{}], star: {} });
     expect(c.ok ? [] : c.errors).toEqual([
-      'fog.baseline must be a non-empty string',
+      'fog.baseline must be a full commit id (40 or 64 lowercase hex digits)',
       'fog.charted must be a boolean',
       'fog.planets[0].dirId must be a non-empty string',
       'fog.planets[0].total must be an integer',
@@ -117,7 +117,7 @@ describe('checkFog', () => {
       'fog.files[0].fileId must start with "f_"',
       'fog.files[0].state must be one of fogged, haze, clear',
       'fog.files[0].reasons must be an array',
-      'fog.files[0].since must be a non-empty string',
+      'fog.files[0].since must be a full commit id (40 or 64 lowercase hex digits)',
     ]);
   });
 });
@@ -267,6 +267,36 @@ describe('#270: the view refuses a head that isn\'t a full commit id (src/core/s
     const p = new EventStreamParser();
     expect(p.push('data: {"type":"layout","head":"abc"}\n\n')).toEqual([]);
     expect(p.rejected).toBe(1);
+  });
+});
+
+describe('#270: the view\'s other commit-id fields refuse a short or garbage id too', () => {
+  const BAD = ['abc', 'HEAD~1', 'A'.repeat(40), 'a'.repeat(39), `${'a'.repeat(40)}\n`, 7];
+  const SHA = '9'.repeat(40), SHA256 = 'b'.repeat(64);
+  const says = (c: { ok: boolean; errors?: string[] }, at: string) => !c.ok && c.errors!.some((e) => e.startsWith(`${at} must be a full commit id`));
+  const firstSince = miniFog.files.findIndex((f) => f.since !== null);
+  const unseen = { ok: true, at: SHA, home: null, files: [{ fileId: 'f_00000000000a', path: 'a.ts', since: SHA, reasons: ['agent'] }] };
+  const diff = { ok: true, fileId: 'f_00000000000a', at: SHA, since: SHA, base: SHA, truncated: false, shownLines: 0, sections: [] };
+  const cases: [string, (id: unknown) => { ok: boolean; errors?: string[] }][] = [
+    ['fog.baseline', (id) => checkFog({ ...structuredClone(miniFog), baseline: id })],
+    [`fog.files[${firstSince}].since`, (id) => checkFog({ ...structuredClone(miniFog), files: miniFog.files.map((f, i) => (i === firstSince ? { ...f, since: id } : f)) })],
+    ['unseen.at', (id) => checkUnseen({ ...unseen, at: id })],
+    ['unseen.files[0].since', (id) => checkUnseen({ ...unseen, files: [{ ...unseen.files[0]!, since: id }] })],
+    ['diff.at', (id) => checkDiff({ ...diff, at: id })],
+    ['diff.since', (id) => checkDiff({ ...diff, since: id })],
+    ['diff.base', (id) => checkDiff({ ...diff, base: id })],
+  ];
+
+  it.each(cases)('%s', (at, check) => {
+    expect(firstSince).toBeGreaterThanOrEqual(0);
+    for (const id of BAD) expect(says(check(id), at), `${at} = ${JSON.stringify(id)}`).toBe(true);
+    expect(check(SHA).ok, 'a full id').toBe(true);
+    expect(check(SHA256).ok, 'a SHA-256 repo\'s').toBe(true);
+  });
+
+  it('keeps null where the contract allows it (no baseline, no unseen range, no base)', () => {
+    expect(checkFog({ ...structuredClone(miniFog), baseline: null }).ok).toBe(true);
+    expect(checkDiff({ ...diff, since: null, base: null }).ok).toBe(true);
   });
 });
 
