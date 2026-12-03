@@ -20,7 +20,7 @@ function lowLeft(data: SceneData): DronePick {
   const model = systemModel(data.layout);
   const index = model.planets.findIndex((p) => p.path === PLANET);
   if (index < 0) throw new Error(`panel-labels: the layout has no planet ${PLANET}`);
-  const d = findDrone(model, bracketPose(model, index, 0, data.served), 0, VIEW.width, VIEW.height, (p) => p.inFront && p.label !== null && p.label.x > 60 && p.label.x < 250 && p.label.y > 500 && p.label.y < 660, [PLANET]);
+  const d = findDrone(model, bracketPose(model, index, 0, data.served), 0, VIEW.width, VIEW.height, (p) => p.inFront && p.label !== null && p.label.x > 60 && p.label.x < 250 && p.label.y > 500 && p.label.y < 660, [PLANET], 5000, data.served);
   if (!d) throw new Error(`panel-labels: no seed puts a drone low on the left of ${PLANET}`);
   return d;
 }

@@ -72,7 +72,7 @@ export function bracketPose(model: SystemModel, index: number, frame = 0, served
 export interface DronePick {
   home: DirId;
   seed: number;
-  /** Where to click it. */
+  /** Where to click it: its pick sphere's centre, where the view's own picking looks (DroneFleet.spheres). */
   click: Point;
   /** Where its label would go, centred under it (placeLabels), before any panel moved it; null when placeLabels gives it none. */
   label: Point | null;
@@ -80,9 +80,15 @@ export interface DronePick {
   inFront: boolean;
 }
 
-/** The drone at `frame` for a session with this home and seed: where it is, where its label would go, and whether it is in front of its planet. Null off screen. */
-export function droneAt(model: SystemModel, pose: OrbitPose, home: DirId, seed: number, frame: number, width: number, height: number): DronePick | null {
-  const d = placeDrone(model, home, seed, frame);
+/**
+ * The drone at `frame` for a session with this home and seed, placed as the view places it with `served`'s debris
+ * (a body drawing debris has a wider drone lane: homeBody clears its shell): where it is, where its label would go,
+ * and whether it is in front of its planet. Null off screen. Its `click` is the pick sphere's centre, not the centre
+ * of the drone's drawn pixels: its body and animation sit around it, 6-23 px off in #200's run, so a scene that
+ * must click where a build draws the drone uses locateDrone instead (drone-panel).
+ */
+export function droneAt(model: SystemModel, pose: OrbitPose, home: DirId, seed: number, frame: number, width: number, height: number, served: Served = NOTHING_SERVED): DronePick | null {
+  const d = placeDrone(servedModel(model, served), home, seed, frame);
   const p = model.planets.find((x) => x.dirId === home);
   if (!d || !p) return null;
   const at = onScreen(pose, d.centre, width, height), body = onScreen(pose, planetCentre(p, frame), width, height);
@@ -91,12 +97,12 @@ export function droneAt(model: SystemModel, pose: OrbitPose, home: DirId, seed: 
   return { home, seed, click: { x: at.x, y: at.y }, label: l ? { x: l.x, y: l.y } : null, inFront: !body || at.depth < body.depth };
 }
 
-/** The first (seed, planet) whose drone at `frame`, seen from `pose`, satisfies `want`: the search the #169 test does. `homes` limits the planets. */
-export function findDrone(model: SystemModel, pose: OrbitPose, frame: number, width: number, height: number, want: (d: DronePick) => boolean, homes?: readonly string[], seeds = 5000): DronePick | null {
+/** The first (seed, planet) whose drone at `frame`, seen from `pose`, satisfies `want`: the search the #169 test does. `homes` limits the planets; `served` places them (droneAt). */
+export function findDrone(model: SystemModel, pose: OrbitPose, frame: number, width: number, height: number, want: (d: DronePick) => boolean, homes?: readonly string[], seeds = 5000, served: Served = NOTHING_SERVED): DronePick | null {
   for (let seed = 0; seed < seeds; seed++) {
     for (const p of model.planets) {
       if (homes && !homes.includes(p.path)) continue;
-      const d = droneAt(model, pose, p.dirId as DirId, seed, frame, width, height);
+      const d = droneAt(model, pose, p.dirId as DirId, seed, frame, width, height, served);
       if (d && want(d)) return d;
     }
   }

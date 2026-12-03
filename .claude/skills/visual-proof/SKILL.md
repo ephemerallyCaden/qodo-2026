@@ -232,7 +232,9 @@ of the GIF. In a `run`:
   CLI in the clone, mid-take; then `s.waitFor` its effect), `s.waitFor(what, check)`, `s.fail(why)`.
 - Where things are on screen comes from this checkout's own camera and drone code: `scenes/helpers.ts`
   (`homePose`, Home framing the crew and debris the take serves (`s.served`, `data.served` in `drones`),
-  `bracketPose` for the camera after `]` presses from there under reduced motion, `droneAt`,
+  `bracketPose` for the camera after `]` presses from there under reduced motion, `droneAt` (where the
+  view's picking looks for a drone, placed with the served debris; not its drawn pixels' centre, which
+  `locateDrone` finds, #200),
   `findDrone`, `scriptedDrone`, `scriptedDetail`) and `scenes/parcels.ts` (`parcelsOnScreen`: which
   file's fog parcel each pixel shows, by the fog shader's nearest-cell rule, for `measureFog`); `servedModel`
   and `servedShip` give the model and the ship as the take serves them, for a click on the ship (`crew`). Check
