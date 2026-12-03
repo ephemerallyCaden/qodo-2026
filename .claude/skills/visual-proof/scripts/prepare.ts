@@ -195,11 +195,26 @@ export function makeClone(main: string, sha: string, dest: string): string[] {
 }
 
 /**
+ * A fixture file's key as a path inside its repo: plain relative parts only. A `..`, `.`, empty or `.git` part,
+ * a leading `/` or a backslash is refused (bad-input): joined to the repo it could write outside it, or into
+ * its git dir, where a hook would run at the commit (Qodo ae6469e5, #336).
+ */
+function fixturePath(key: string): string {
+  const parts = key.split('/');
+  if (!key || key.includes('\\') || parts.some((p) => p === '' || p === '.' || p === '..' || p === '.git')) {
+    throw new Stop('bad-input', `a scene fixture's file ${JSON.stringify(key)} isn't a plain relative path inside its repo: no "..", ".", empty or ".git" part, no leading "/" or backslash`);
+  }
+  return key;
+}
+
+/**
  * A scene's own repo: the `earlier` commits, oldest first, then these files in one commit at `at`, each
  * commit by a fixed author at its own date, so the same files always give the same SHA. Its git dir is
  * its own, like the clone's.
  */
 export function makeFixtureRepo(files: Readonly<Record<string, string>>, at: string, dest: string, earlier: readonly FixtureCommit[] = []): string[] {
+  // Every key, of every commit, before anything is written: this runs in the run's own process, unsandboxed (Qodo ae6469e5, #336)
+  for (const c of [...earlier, { files }]) for (const path of Object.keys(c.files)) fixturePath(path);
   mkdirSync(dest, { recursive: true });
   git(dest, 'init', '-q', '-b', 'main');
   for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']] as const) git(dest, 'config', k, v);
