@@ -1,6 +1,6 @@
-import { readFileSync, renameSync, rmSync } from 'node:fs';
+import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
 import { formatLayout } from '../core/layout/index.js';
@@ -164,6 +164,10 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   });
   const { json, layoutJson, commonDir } = result;
   const out = args.out ? resolve(io.cwd, args.out) : null;
+  // Nothing in the state dir is an output: the Qodo cache, chart, key or locks would be overwritten (#318).
+  if (out && inside(out, stateDir(commonDir))) {
+    throw new CommetError("--out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it", EXIT.usage);
+  }
   // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
   const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
   // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
@@ -172,6 +176,22 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
     writePair([[layoutOut || join(stateDir(commonDir), 'layout.json'), layoutJson], [out || join(stateDir(commonDir), 'snapshot.json'), json]]));
   if (!published) throw new CommetError('state error: another scan has been writing its results for 5 s; nothing was written, scan again', EXIT.state);
   return { ...result, out, layoutOut };
+}
+
+/**
+ * Whether `file` would be written in `dir` (a real path) or a folder under it: its own folder is compared by
+ * real path, so a linked folder on the way counts (Rule 10). A folder that can't be resolved isn't there,
+ * and the write into it fails on its own.
+ */
+function inside(file: string, dir: string): boolean {
+  let parent: string;
+  try {
+    parent = realpathSync.native(dirname(file));
+  } catch {
+    return false;
+  }
+  const rel = relative(dir, parent);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 /** A CLI failure on stderr: a CommetError's own message, anything else only with COMMET_DEBUG. Returns its exit code. */

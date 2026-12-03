@@ -501,6 +501,21 @@ describe('#17 AC5: a failed fetch exits 0 with qodo null and an "unavailable (<r
     expect(r.out).toContain('qodo findings cache could not be written; a scan without --with-qodo will not see these counts');
   });
 
+  it('refuses an --out in the state dir, the Qodo cache\'s own path or through a linked folder, before writing anything (#318, Qodo c0a928ab)', async () => {
+    await onPath(stubs(), () => scanCli(repo, ['--with-qodo']));
+    const before = { cache: readFileSync(CACHE(repo), 'utf8'), snapshot: readFileSync(SNAPSHOT(repo), 'utf8') };
+    const link = join(tempDir('commet-qodo-link-'), 'state');
+    symlinkSync(join(repo.dir, '.git/commet'), link);
+    for (const out of [CACHE(repo), '.git/commet/qodo-findings.json', '.git/commet/other.json', join(link, 'qodo-findings.json')]) {
+      const r = await onPath(stubs(), () => scanCli(repo, ['--with-qodo', '--out', out]));
+      expect(r.code, out).toBe(2);
+      expect(r.err, out).toBe("commet: --out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it\n");
+      expect(readFileSync(CACHE(repo), 'utf8'), out).toBe(before.cache);
+      expect(readFileSync(SNAPSHOT(repo), 'utf8'), out).toBe(before.snapshot);
+    }
+    expect(readdirSync(join(repo.dir, '.git/commet')).filter((f) => f.startsWith('other'))).toEqual([]);
+  });
+
   it('a failed fetch keeps the earlier cache instead of overwriting it with nothing', async () => {
     await onPath(stubs(), () => scanCli(repo, ['--with-qodo']));
     const before = readFileSync(CACHE(repo), 'utf8');
