@@ -5,6 +5,7 @@ import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
 import { formatLayout } from '../core/layout/index.js';
 import { formatSummary } from '../core/summary.js';
+import { gitRunner, tryGit } from '../scan/git.js';
 import { scan, type ScanResult } from '../scan/index.js';
 import { QODO_CACHE_FILE } from '../scan/qodo.js';
 import { AGENT_USAGE, agentCommand } from './agent.js';
@@ -166,6 +167,10 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   if (out && inside(out, state(commonDir))) {
     throw new CommetError("--out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it", EXIT.usage);
   }
+  // Nor is anything else of git's: `--out .git/config` or `.git/HEAD` would replace the repository's own files.
+  if (out && (await gitOwned(io.cwd, commonDir)).some((dir) => inside(out, dir))) {
+    throw new CommetError("--out can't be in the git dir, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it", EXIT.usage);
+  }
   // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
   const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
   // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
@@ -174,6 +179,21 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   const published = out && layoutOut ? { value: publish() } : await withLock(join(stateDir(commonDir), 'publish.lock'), publish);
   if (!published) throw new CommetError('state error: another scan has been writing its results for 5 s; nothing was written, scan again', EXIT.state);
   return { ...result, out, layoutOut };
+}
+
+/**
+ * What git owns for the worktree at `cwd`: the common dir, this worktree's own git dir (a linked one's is
+ * `<common>/worktrees/<id>`, or wherever `GIT_DIR` points) and its `.git` entry (a linked worktree's is a
+ * file pointing at its git dir). A bare repo has no work tree, so only its git dir. A git dir git can't
+ * name is an internal error, never an unchecked --out (Rule 8).
+ */
+async function gitOwned(cwd: string, commonDir: string): Promise<string[]> {
+  const git = gitRunner(cwd);
+  const named = await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir', '--show-toplevel'])
+    ?? await tryGit(git, ['rev-parse', '--path-format=absolute', '--git-dir']);
+  const [gitDir, top] = (named ?? '').split('\n');
+  if (!gitDir) throw new Error("git didn't name the repository's git dir");
+  return [commonDir, gitDir, ...(top ? [join(top, '.git')] : [])];
 }
 
 /**

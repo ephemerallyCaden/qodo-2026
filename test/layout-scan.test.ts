@@ -205,6 +205,45 @@ describe('Qodo PR51 r1', () => {
   });
 });
 
+describe('scan --out never writes in the git dir (Rule 10)', () => {
+  const GIT_DIR_REFUSAL = "commet: --out can't be in the git dir, where git keeps the repository itself (its config, HEAD, refs and objects); pick a file outside it\n";
+  /** Each folder's entries with their bytes (folders as `dir/`), so a write, a staged file or a `.layout.json` beside a target shows. */
+  const contents = (dirs: string[]) => dirs.map((d) => readdirSync(d).sort().map((e) => {
+    const p = join(d, e);
+    return `${p}: ${lstatSync(p).isDirectory() ? 'dir/' : readFileSync(p, 'latin1')}`;
+  }));
+
+  it('refuses .git/config, .git/HEAD and other paths in the git dir, by real path, exit 2, writing nothing', async () => {
+    const r = miniRepo([{ id: 'one', at: '2026-10-01T10:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
+    const git = join(r.dir, '.git');
+    const link = join(realTempDir('commet-out-gitlink-'), 'g');
+    symlinkSync(git, link);
+    const before = contents([git, join(git, 'refs/heads')]);
+    for (const out of ['.git/config', '.git/HEAD', '.git', '.git/refs/heads/main', '.git/objects/new/x.json', join(git, 'description'), join(link, 'config'), 'src/../.git/HEAD']) {
+      const res = await cli(['scan', '--no-ingest', '--out', out], r.dir, { CLAUDE_CONFIG_DIR: NO_LOGS });
+      expect([res.code, res.err], out).toEqual([2, GIT_DIR_REFUSAL]);
+    }
+    expect(contents([git, join(git, 'refs/heads')])).toEqual(before);
+    expect(existsSync(join(git, 'objects/new'))).toBe(false);
+    // Beside the git dir is still fine.
+    expect((await cli(['scan', '--no-ingest', '--out', 'snap.json'], r.dir, { CLAUDE_CONFIG_DIR: NO_LOGS })).code).toBe(0);
+  }, 120_000); // nine scans: each refusal comes after its scan
+
+  it('in a linked worktree, refuses its own git dir and its .git file as well as the common dir', async () => {
+    const r = miniRepo([{ id: 'one', at: '2026-10-01T10:00:00Z', path: 'src/a.ts', lines: ['export const a = 1;'] }]);
+    const wt = join(realTempDir('commet-out-wt-'), 'wt');
+    execFileSync('git', ['worktree', 'add', '-q', '-b', 'side', wt], { cwd: r.dir });
+    const own = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-dir'], { cwd: wt, encoding: 'utf8' }).trim();
+    expect(own).not.toBe(join(r.dir, '.git'));
+    const before = { own: contents([own]), wt: contents([wt]), common: contents([join(r.dir, '.git')]) };
+    for (const out of [join(own, 'HEAD'), join(own, 'gitdir'), '.git', join(r.dir, '.git/config')]) {
+      const res = await cli(['scan', '--no-ingest', '--out', out], wt, { CLAUDE_CONFIG_DIR: NO_LOGS });
+      expect([res.code, res.err], out).toEqual([2, GIT_DIR_REFUSAL]);
+    }
+    expect({ own: contents([own]), wt: contents([wt]), common: contents([join(r.dir, '.git')]) }).toEqual(before);
+  }, 120_000);
+});
+
 /**
  * A repo whose merged branch adds `<prefix><odd>/x.ts` alone, then touches `<prefix>core/` in another
  * commit, where `odd` holds U+0001, a newline and a tab. Read whole, the folder's own commit doesn't
