@@ -306,9 +306,19 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
     note(text) { log.notes.push(text); },
     fail(message): never { throw new Stop('scene-unreachable', `scene ${scene.name}: ${message}`); },
     async dismissOffer() {
-      const b = await page.$('#panel button[data-key="dismiss"]');
-      if (!b) ctx.fail('the start panel has no baseline offer to dismiss');
-      await b.click();
+      // map chrome C (#440): the review card starts closed, so open it as a reader does (the corner HUD's count), and
+      // the baseline offer sits behind its "more" row
+      // (locators, not element handles: the card rebuilds as its list and fog land, and a locator retries on the new node)
+      if (await page.$('#panel[hidden]')) {
+        const opened = await page.locator('#review-open').click({ timeout: 10_000 }).then(() => true, () => false);
+        if (!opened) ctx.fail('the corner HUD has no review count to open the review card with');
+        await page.waitForSelector('#panel:not([hidden]) li button', { timeout: 10_000 }).catch(() => ctx.fail('the review count never opened the review card on its files'));
+        await settle();
+      }
+      const more = page.locator('#panel details.card-more:not([open]) > summary');
+      if (await more.count()) await more.first().click({ timeout: 10_000 });
+      const dismissed = await page.locator('#panel button[data-key="dismiss"]').click({ timeout: 10_000 }).then(() => true, () => false);
+      if (!dismissed) ctx.fail('the start panel has no baseline offer to dismiss');
       await settle();
     },
     // the heading's text: its screen-reader name beside the bitmap, or in a reading font the words themselves (readable-fonts R3)
@@ -346,12 +356,14 @@ export async function runTake(page: Page, url: string, deps: TakeDeps & { run?: 
     if (blocked.size) throw new Stop('privacy', `the view tried to reach ${[...blocked].sort().join(', ')}, past the local server; refused, and nothing was composed or kept from this run`);
   };
   await page.goto(url);
+  // ready: the map has loaded (live.ts writes the screen-reader summary once a layout is drawn), not the review card,
+  // which starts closed under map chrome C (#440)
   const up = await page.waitForFunction(() => {
-    const p = document.getElementById('panel');
-    return Boolean(p && !p.hidden && p.querySelector('button')) && document.fonts.status === 'loaded';
+    const s = document.getElementById('summary');
+    return Boolean(s && (s.textContent ?? '').trim() !== '') && document.fonts.status === 'loaded';
   }, null, { timeout: 30_000, polling: 100 }).then(() => true, () => false);
   reached();
-  if (!up) ctx.fail(`the view never showed its review panel (errors: ${[...(deps.serverErrors ?? []), ...log.errors].join('; ') || 'none'})`);
+  if (!up) ctx.fail(`the view never loaded its map (errors: ${[...(deps.serverErrors ?? []), ...log.errors].join('; ') || 'none'})`);
   await settle(500);
   await tick(); // the first tick: dt 0, the frame clock at 0
   try {
