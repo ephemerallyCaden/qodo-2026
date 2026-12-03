@@ -388,10 +388,8 @@ describe('commet agent bridge', () => {
     expect(leaks({ status: odd.texts['status']! })).toEqual([]);
   });
 
-  // KNOWN LEAK (#121): the model ids the agent CLI reports are joined unfiltered into the result's `model`
-  // (served to the view) and the cache file's `model` (src/agent/bridge.ts:354 `ran`), though modelWarning()
-  // filters the same ids. Owner: src/agent/bridge.ts (the agent bridge, #202), outside this change's files.
-  it.fails('a path-shaped model id the agent CLI reports reaches neither the result nor the cache', async () => {
+  // Once a known leak (#121): bridge.ts joined the model ids unfiltered into the result and the cache; ranModels() now keeps only model ids.
+  it('a path-shaped model id the agent CLI reports reaches neither the result nor the cache', async () => {
     const { calls, texts } = await bridgeRun('model', [pathModel()]);
     expect(calls[0]!.ok).toBe(true);
     expect(leaks(texts)).toEqual([]);
