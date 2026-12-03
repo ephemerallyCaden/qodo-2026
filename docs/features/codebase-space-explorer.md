@@ -96,4 +96,4 @@ Done: #1 and #5 (R1, R2 scan and attribution), #16 (R3 scan structure), #19 (tox
 - #33: fog of war and chart state (R5); #58: chart actions are recorded at the head the user saw.
 End to end: `commet scan` → `commet open` → the view renders this repo, and a chart write over the API clears fog.
 
-After Phase 2: #34 hackathon mode (R15), the art follow-ups #59–#62 and #65, test hygiene #49 and #53 (P0), and #68. `[~]` means the core has shipped and parts remain (R3: rename lineage #40; R4: warp, 2D map, fog and drone visuals; R5: fog visuals and comprehension questions; R8: #68). Scan follow-ups: #17 (in progress), #21, #22, #24, #25, #28.
+After Phase 2: #34 hackathon mode (R15), the art follow-ups #59–#62 and #65, test hygiene #49 and #53 (P0), and #68. `[~]` means the core has shipped and parts remain (R3: rename lineage #40; R4: warp, 2D map, fog and drone visuals; R5: fog visuals and comprehension questions; R8: #68). Scan follow-ups: #21, #22, #25, #28 (#17 shipped in PR #35; #24 is closed).
