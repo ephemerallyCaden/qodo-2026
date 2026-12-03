@@ -201,23 +201,23 @@ class Tick {
   }
 
   /**
-   * The oldest open `ready-for-agent` issue (R1), or the `--issue` preview. The same single list
-   * call finds `agent-working` orphans, which are swept first.
+   * The oldest open `ready-for-agent` issue (R1), or the `--issue` preview. `agent-working` orphans
+   * are swept first. Two lists, so claimed tickets can't fill the ready one's page (Qodo PR #93
+   * 108543c9): a ticket carrying both labels is a claimed one.
    */
   private async pick(): Promise<number | null> {
     if (this.cfg.previewIssue !== null) {
       this.log.event('picked', { issue: this.cfg.previewIssue, preview: true });
       return this.cfg.previewIssue;
     }
-    const list = this.json<{ number: number; createdAt: string; labels?: { name: string }[] }[]>(await this.ghOk(['issue', 'list',
-      '--repo', this.cfg.slug, '--state', 'open', '--search', `sort:created-asc label:${LABELS.ready},${LABELS.working}`,
-      '--limit', '100', '--json', 'number,createdAt,labels'], 'list labelled issues'), 'labelled issues');
-    const has = (i: (typeof list)[number], label: string) => !!i.labels?.some((l) => l.name === label);
+    type Listed = { number: number; createdAt: string };
+    const list = async (search: string, what: string) => this.json<Listed[]>(await this.ghOk(['issue', 'list', '--repo', this.cfg.slug, '--state', 'open',
+      '--search', search, '--limit', '100', '--json', 'number,createdAt'], `list ${what}`), what);
     let live = false;
-    for (const claimed of list.filter((i) => has(i, LABELS.working))) live = (await this.sweep(claimed.number)) || live;
+    for (const claimed of await list(`label:${LABELS.working}`, 'claimed issues')) live = (await this.sweep(claimed.number)) || live;
     // One run at a time (R1): a live run outside the lock (its lockf gone) still owns the machine.
     if (live) return null;
-    const ready = list.filter((i) => has(i, LABELS.ready) && !has(i, LABELS.working));
+    const ready = await list(`sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`, 'ready issues');
     if (!ready.length) return null;
     ready.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.number - b.number));
     this.log.event('picked', { issue: ready[0]!.number, labelled: ready.map((i) => i.number) });

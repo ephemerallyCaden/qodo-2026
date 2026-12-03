@@ -33,11 +33,12 @@ describe('pick (R1)', () => {
     const w = world();
     w.addIssue(5, { labels: new Set() });
     expect(await w.tick()).toEqual({ state: 'idle' });
-    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list']);
+    // Claimed tickets, then ready ones (#325).
+    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue list']);
     expect(w.callsTo('claude')).toHaveLength(0);
     expect(w.callsTo('qodo')).toHaveLength(0);
     const ticks = w.readLog(join(w.commonDir, 'factory/ticks.jsonl'));
-    expect(ticks.map((e) => e['event'])).toEqual(['tick', 'exec', 'idle']);
+    expect(ticks.map((e) => e['event'])).toEqual(['tick', 'exec', 'exec', 'idle']);
     expect(existsSync(join(w.commonDir, 'factory/runs'))).toBe(false);
   });
 
@@ -65,7 +66,7 @@ describe('a run that died mid-way (Qodo PR37 db513e99)', () => {
     expect(labels(w, 21)).toEqual([LABELS.help]);
     expect(w.issues.get(21)!.comments[0]).toMatch(/stopped mid-run/);
     expect(out).toMatchObject({ issue: 24 });
-    expect(w.callsTo('gh').filter((c) => c.args[1] === 'list')).toHaveLength(1);
+    expect(w.callsTo('gh').filter((c) => c.args[1] === 'list')).toHaveLength(2);
   });
 
   it('an idle tick with an orphan still makes one list call, then sweeps', async () => {
@@ -142,7 +143,7 @@ describe('a ticket revoked before the claim is left alone (Qodo PR37 d3e445f7)',
     w.addIssue(24);
     const exec: typeof w.exec = async (cmd, args, opts) => {
       const res = await w.exec(cmd, args, opts);
-      if (args[0] === 'issue' && args[1] === 'list') change(w, 24);
+      if (args[0] === 'issue' && args[1] === 'list' && args.some((a) => a.includes(`label:${LABELS.ready}`))) change(w, 24);
       return res;
     };
     expect(await w.tick({}, { exec })).toMatchObject({ state: 'skipped', issue: 24 });

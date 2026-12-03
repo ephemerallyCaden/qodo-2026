@@ -430,12 +430,19 @@ export class World {
     };
     if (a === 'api' && b === 'user') return this.ghAuth ? ok(`${this.ghUser}\n`) : fail();
     if (a === 'issue' && b === 'list') {
-      // `--label x`, or GitHub search's `label:a,b` (either label).
-      const wanted = args.includes('--label') ? [flag('--label')] : (/\blabel:(\S+)/.exec(flag('--search'))?.[1] ?? '').split(',');
-      // Newest first, so the runner has to sort for itself.
+      // `--label x`, or GitHub search's `label:a,b` (either label) and `-label:c` (not c).
+      const search = args.includes('--search') ? flag('--search') : '';
+      const wanted = args.includes('--label') ? [flag('--label')] : (/(?<![-\w])label:(\S+)/.exec(search)?.[1] ?? '').split(',');
+      const unwanted = (/-label:(\S+)/.exec(search)?.[1] ?? '').split(',').filter(Boolean);
       const all = args.includes('--state') && flag('--state') === 'all';
       if (args.includes('--label') && flag('--label') === LABELS.proposal && !this.proposalListOk) return fail();
-      const list = [...this.issues.values()].filter((i) => (all || i.state === 'OPEN') && wanted.some((l) => i.labels.has(l))).sort((x, y) => y.number - x.number);
+      let list = [...this.issues.values()].filter((i) => (all || i.state === 'OPEN') && wanted.some((l) => i.labels.has(l)) && !unwanted.some((l) => i.labels.has(l)));
+      // The page GitHub serves: the oldest `--limit` for sort:created-asc, else the newest.
+      const limit = args.includes('--limit') ? Number(flag('--limit')) : 30;
+      const asc = (x: FakeIssue, y: FakeIssue) => (x.createdAt < y.createdAt ? -1 : x.createdAt > y.createdAt ? 1 : x.number - y.number);
+      list = search.includes('sort:created-asc') ? list.sort(asc).slice(0, limit) : list.sort((x, y) => y.number - x.number).slice(0, limit);
+      // Newest first, so the runner has to sort for itself.
+      list.sort((x, y) => y.number - x.number);
       return ok(JSON.stringify(list.map((i) => ({
         number: i.number, createdAt: i.createdAt, labels: [...i.labels].map((name) => ({ name })), title: i.title, body: i.body, author: { login: i.author }, state: i.state,
       }))));

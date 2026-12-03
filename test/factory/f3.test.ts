@@ -80,3 +80,22 @@ describe('#323: done is only reported for a PR still open on the reviewed head',
     expect(await w.tick()).toMatchObject({ state: 'needs-help', reason: expect.stringContaining('could not re-read the PR') });
   });
 });
+
+describe('#325: claimed tickets can\'t hide a ready one', () => {
+  it('over 100 older agent-working tickets: the oldest ready ticket is still picked', async () => {
+    const w = world();
+    // Numbered clear of the fake's PR numbers (100 up).
+    for (let n = 1001; n <= 1101; n++) w.addIssue(n, { labels: new Set([LABELS.working]), createdAt: `2026-10-01T00:00:${String(n % 60).padStart(2, '0')}Z` });
+    w.addIssue(500, { createdAt: '2026-11-01T00:00:00Z' });
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'done', issue: 500 });
+  });
+
+  it('asks for ready tickets without agent-working, oldest first, and for claimed ones on their own', async () => {
+    const w = world();
+    w.addIssue(5, { labels: new Set() });
+    expect(await w.tick()).toEqual({ state: 'idle' });
+    const lists = w.callsTo('gh').filter((c) => c.args[1] === 'list').map((c) => c.args[c.args.indexOf('--search') + 1]);
+    expect(lists).toEqual([`label:${LABELS.working}`, `sort:created-asc label:${LABELS.ready} -label:${LABELS.working}`]);
+  });
+});

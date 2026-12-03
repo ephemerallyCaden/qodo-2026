@@ -42,8 +42,8 @@ describe('one run at a time (R1)', () => {
     w.inner = () => main(['--once'], { ...d, env: { ...d.env, COMMET_FACTORY_LOCKED: '1' } });
     expect(await main(['--once'], d)).toBe(0);
     expect(w.callsTo('lockf')).toHaveLength(1);
-    // The ticket pick, then the findings sweep (repeat-findings R3) with nothing to read.
-    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'pr list']);
+    // The ticket pick (claimed tickets, then ready ones, #325), then the findings sweep (repeat-findings R3) with nothing to read.
+    expect(w.callsTo('gh').map((c) => c.args.slice(0, 2).join(' '))).toEqual(['issue list', 'issue list', 'pr list']);
     expect(w.callsTo('claude')).toHaveLength(0);
   });
 
