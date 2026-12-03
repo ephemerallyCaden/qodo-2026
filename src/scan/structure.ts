@@ -3,7 +3,7 @@
 import { byCodepoint } from '../core/canonical-json.js';
 import type { Branch, DebtCounts } from '../core/snapshot/types.js';
 import { DEBT_KEYS, fileHome, zeroDebt, type Change, type Lineage, type LineageCommit, type MergeSides } from '../core/structure.js';
-import { isoUtc } from '../core/time.js';
+import { commitSeconds, gitSeconds, isoUtc } from '../core/time.js';
 import { exclusionOf } from './exclusions.js';
 import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 
@@ -96,15 +96,15 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   return commits;
 }
 
-// `%ct` as git writes it: unsigned decimal seconds with no padding, sign, space or exponent.
-const COMMIT_TIME = /^(?:0|[1-9][0-9]*)$/;
-// The latest second a Date holds, so isoUtc can't throw on a lineage date.
-const MAX_DATE_S = 8.64e12;
-
-/** A lineage header's commit time in ms; a malformed one is a misframed or cut-off record. */
+/**
+ * A lineage header's commit time in ms; a malformed one is a misframed or cut-off record. One past what a snapshot
+ * writes is read as 9999-12-31T23:59:59Z (`commitSeconds`), so isoUtc never throws on, or writes a malformed date
+ * for, a commit in HEAD's history (#349).
+ */
 function commitMs(t: string): number {
-  if (!COMMIT_TIME.test(t) || Number(t) > MAX_DATE_S) throw new Error('lineage log holds a malformed commit timestamp');
-  return Number(t) * 1000;
+  const s = commitSeconds(t);
+  if (s === null) throw new Error('lineage log holds a malformed commit timestamp');
+  return s * 1000;
 }
 
 /**
@@ -263,6 +263,9 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
   }
 
   const read = async ([ref, , sha, ct]: (typeof rows)[number]): Promise<Tip | null> => {
+    // #349: a tip dated past what a snapshot writes (git accepts any date) is unreadable, never a RangeError.
+    const tipS = gitSeconds(ct);
+    if (tipS === null) return null;
     const range = `${head}..${sha}`;
     // --cc: a merge lists only files it changed against every parent (its own resolutions), not
     // the work it merged in, which HEAD..tip lists through those commits (Qodo local r1 #2).
@@ -297,7 +300,7 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
       const slash = path.indexOf('/');
       if (slash > 0) tops.add(path.slice(0, slash));
     }
-    return { aheadCount: Number(count.trim()), ct: Number(ct), tops, remote: ref.startsWith('refs/remotes/'), lines, paths };
+    return { aheadCount: Number(count.trim()), ct: tipS, tops, remote: ref.startsWith('refs/remotes/'), lines, paths };
   };
   const tips = new Map<string, Tip | null>();
   for (let i = 0; i < rows.length; i += BRANCH_READS) {

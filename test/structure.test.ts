@@ -684,16 +684,18 @@ describe('PR #93 Qodo review (6d5aa4b1): every lineage timestamp is checked', ()
   });
 
   it('a timestamp that is not plain digits in range is refused, mid-stream or as the last header', async () => {
-    for (const ct of ['abc', ' 100', '100 ', '+100', '-100', '1e3', '0x10', '100.5', '0100', '1_000', '１', '8640000000001', '9'.repeat(400)]) {
+    for (const ct of ['abc', ' 100', '100 ', '+100', '-100', '1e3', '0x10', '100.5', '0100', '1_000', '１']) {
       await refused(['', a, ct, '\nA', 'd/a.ts', '', b, '200', ''], /malformed commit timestamp/);
       await refused(['', a, '100', '\nA', 'd/a.ts', '', b, ct], /malformed commit timestamp/);
     }
   });
 
+  // One past 9999-12-31T23:59:59Z, the last second a snapshot date holds, is read as that second (#349).
   it('a well-formed last timestamp without its closing NUL still parses (an empty HEAD commit)', async () => {
-    for (const ct of ['0', '200', '1794444294', '8640000000000']) {
+    for (const [ct, s] of [['0', 0], ['200', 200], ['1794444294', 1794444294], ['253402300799', 253402300799], ['253402300800', 253402300799],
+      ['8640000000001', 253402300799], ['9'.repeat(400), 253402300799]] as const) {
       for (const git of runners(['', a, '100', '\nA', 'd/a.ts', '', b, ct].join('\0'))) {
-        expect((await lineageLog(git, 'HEAD')).map((c) => [c.sha, c.dateMs])).toEqual([[a, 100_000], [b, Number(ct) * 1000]]);
+        expect((await lineageLog(git, 'HEAD')).map((c) => [c.sha, c.dateMs])).toEqual([[a, 100_000], [b, s * 1000]]);
       }
     }
   });

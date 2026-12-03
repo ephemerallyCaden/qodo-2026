@@ -5,6 +5,7 @@ import { redactPaths } from '../attrib/parsers/claude.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { DebrisCommit, DebrisGit, DebrisPlan, DebrisRead, RefRow, RemoteRow, WorktreeRow } from '../core/debris.js';
 import { worktreeKeys, worktreeReadKey } from '../core/debris.js';
+import { gitSeconds } from '../core/time.js';
 import { exclusionOf } from './exclusions.js';
 import { tryGit, type Git } from './git.js';
 import type { RefWork } from './structure.js';
@@ -35,7 +36,10 @@ export async function readDebrisGit(git: Git, head: string, headCt: number, head
     if (f.length !== 7 || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES)) || (!symref && (!SHA.test(sha) || !CT.test(ct)))) {
       throw new Error('for-each-ref listed a malformed ref');
     }
-    return { ref, symref, sha, ct: Number(ct), upstream, upstreamRemote, upstreamRemoteRef, merged: mergedSet.has(ref) };
+    // #349: a tip dated past what a snapshot writes keeps its place among the refs (its upstream, its group), unread.
+    const secs = gitSeconds(ct);
+    return { ref, symref, sha, ct: secs ?? 0, upstream, upstreamRemote, upstreamRemoteRef, merged: mergedSet.has(ref),
+      ...(!symref && secs === null ? { badDate: true as const } : {}) };
   });
   return { head, headCt, headRef, refs, remotes: remotesOf(fetch ?? ''), initDefault: initDefault?.trim() || null, worktrees };
 }
@@ -85,7 +89,7 @@ export function parseCommits(out: string, extra = 0): { commits: DebrisCommit[];
   for (let i = 0; i < tokens.length; i += width) {
     // With -z, git ends each record with NUL and starts the next right after it: no newline to drop.
     const [sha, ct, name, email, subject, ...rest] = tokens.slice(i, i + width) as [string, string, string, string, string, ...string[]];
-    if (!SHA.test(sha) || !CT.test(ct)) return null;
+    if (!SHA.test(sha) || gitSeconds(ct) === null) return null;
     commits.push({ sha, ct: Number(ct), name: redactPaths(name), email: email.toLowerCase(), subject: redactPaths(subject) });
     extras.push(rest);
   }

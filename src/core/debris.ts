@@ -36,6 +36,8 @@ export interface RefRow {
   upstreamRemote: string;
   upstreamRemoteRef: string;
   merged: boolean;
+  /** #349: its committer date is past what a snapshot writes (9999-12-31T23:59:59Z), so `ct` is 0: its group is unreadable. */
+  badDate?: true;
 }
 
 /**
@@ -165,7 +167,8 @@ export function planDebris(g: DebrisGit, settings: Debris['settings'] = { ...DEB
     const ageDays = debrisAge(g.headCt, best.ct);
     const due = merged ? ageDays >= settings.mergedGraceDays
       : ageDays >= Math.min(settings.agentDays, settings.abandonedDays) || (upstreamGone && ageDays >= settings.mergedGraceDays);
-    if (!due) continue;
+    // #349: a member whose date can't be read can't be aged, so the group is planned and counted unreadable.
+    if (!due && !members.some((m) => m.badDate)) continue;
     out.push({ key, members, best, merged, ageDays, upstreamGone, remotes: remoteCopies(members, local, g.remotes) });
   }
   out.sort((a, b) => byCodepoint(a.key, b.key));
@@ -273,7 +276,7 @@ export function buildDebris(plan: DebrisPlan, reads: ReadonlyMap<string, DebrisR
 
   for (const group of plan.groups) {
     const read = reads.get(group.key);
-    if (!read || read.commits.length === 0) {
+    if (!read || read.commits.length === 0 || group.members.some((m) => m.badDate)) {
       unreadable++;
       for (const m of group.members) unreadableRefs.add(m.ref);
       continue;
