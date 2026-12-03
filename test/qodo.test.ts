@@ -1,7 +1,7 @@
 // Issue #17: opt-in Qodo findings as a code-health input. One describe per acceptance criterion.
 // `gh` and `qodo` are fake binaries on an isolated PATH, so no test touches the network.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { FileQodo, SnapshotV02 } from '../src/core/snapshot/types.js';
@@ -515,10 +515,10 @@ describe('#17 AC5: a failed fetch exits 0 with qodo null and an "unavailable (<r
   it('a cache that cannot be written still gives the snapshot and says so (Qodo local r1 #3)', async () => {
     await onPath(stubs({ omit: ['gh', 'qodo'] }), () => scanCli(repo));
     mkdirSync(CACHE(repo));
-    const out = join(tempDir('commet-qodo-out-'), 'snap.json');
-    const r = await onPath(stubs(), () => scanCli(repo, ['--with-qodo', '--out', out]));
+    // (Without --out: an --out scan never writes the cache, #154.)
+    const r = await onPath(stubs(), () => scanCli(repo, ['--with-qodo']));
     expect(r.code).toBe(0);
-    expect((JSON.parse(readFileSync(out, 'utf8')) as SnapshotV02).qodo).toMatchObject({ status: 'read', prs: 4 });
+    expect(readSnap(repo).qodo).toMatchObject({ status: 'read', prs: 4 });
     expect(r.out).toContain('qodo findings: 6 open: 5 on 2 file(s)');
     expect(r.out).toContain('qodo findings cache could not be written; a scan without --with-qodo will not see these counts');
   });
@@ -650,5 +650,60 @@ describe('PR #35 Qodo review r1', () => {
     const snap = (await onPath(stubs({ omit: ['gh', 'qodo'] }), () => scanCli(repo)), readSnap(repo));
     expect(qodoOf(snap)['src/b.ts']).toBeNull();
     expect(qodoOf(snap)['src/a.ts']).toEqual(open(levels(1, 1, 1, 1)));
+  });
+});
+
+describe('#154: a scan with --out writes nothing under .git/commet', () => {
+  /** Every entry under the state dir: its kind, mode, inode, mtime and bytes; null when the dir is absent. */
+  const tree = (dir: string): Record<string, string> | null => {
+    if (!existsSync(dir)) return null;
+    const out: Record<string, string> = {};
+    const walk = (d: string, rel: string) => {
+      for (const name of readdirSync(d).sort()) {
+        const p = join(d, name);
+        const st = lstatSync(p);
+        out[`${rel}${name}`] = `${st.mode}:${st.ino}:${st.mtimeMs}:${st.isFile() ? readFileSync(p, 'base64') : ''}`;
+        if (st.isDirectory()) walk(p, `${rel}${name}/`);
+      }
+    };
+    const st = lstatSync(dir);
+    out['.'] = `${st.mode}:${st.ino}:${st.mtimeMs}`; // a lock made and removed in it changes its mtime
+    walk(dir, '');
+    return out;
+  };
+
+  it('with no state dir yet: none is made, and the snapshot and layout are written to the --out files', async () => {
+    const repo = buildRepo();
+    const out = join(tempDir('commet-qodo154-'), 'snap.json');
+    const r = await onPath(stubs(), () => scanCli(repo, ['--with-qodo', '--out', out]));
+    expect([r.code, r.err]).toEqual([0, '']);
+    expect(existsSync(join(repo.dir, '.git/commet'))).toBe(false);
+    expect((JSON.parse(readFileSync(out, 'utf8')) as SnapshotV02).qodo).toMatchObject({ status: 'read', prs: 4 });
+    expect(existsSync(out.replace(/\.json$/, '.layout.json'))).toBe(true);
+    expect(r.out).toContain('qodo findings cache not written: an --out scan writes nothing to .git/commet\n');
+  });
+
+  it('with one: every file in it is left as it was (key, config, snapshot, layout, Qodo cache), and its key is read, never replaced', async () => {
+    const repo = buildRepo();
+    await onPath(stubs(), () => scanCli(repo, ['--with-qodo', '--root', 'src']));
+    const state = join(repo.dir, '.git/commet');
+    const before = tree(state);
+    expect(Object.keys(before!)).toEqual(expect.arrayContaining(['key', 'config.json', 'snapshot.json', 'layout.json', 'qodo-findings.json']));
+    const out = join(tempDir('commet-qodo154-'), 'snap.json');
+    for (const args of [['--with-qodo'], [], ['--root', 'src'], ['--ask']]) {
+      const r = await onPath(stubs(), () => scanCli(repo, [...args, '--out', out]));
+      expect([r.code, r.err], args.join(' ')).toEqual([0, '']);
+      expect(tree(state), args.join(' ')).toEqual(before);
+    }
+  });
+
+  it('a damaged key is still a state error (exit 5), never replaced by a run-local one', async () => {
+    const repo = buildRepo();
+    await onPath(stubs(), () => scanCli(repo));
+    writeFileSync(join(repo.dir, '.git/commet/key'), 'short');
+    const r = await onPath(stubs(), () => scanCli(repo, ['--out', join(tempDir('commet-qodo154-'), 'snap.json')]));
+    expect(r.code).toBe(5);
+    expect(r.err).toContain('.git/commet/key');
+    expect(readFileSync(join(repo.dir, '.git/commet/key'), 'utf8')).toBe('short');
   });
 });

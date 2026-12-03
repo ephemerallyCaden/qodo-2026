@@ -80,7 +80,7 @@ export const MAX_STATE_BYTES = 256 * 1024 * 1024;
 const openFlags = () => constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const symlinked = (name: string) => new CommetError(`state error: .git/commet/${name} is or sits behind a symlink; refusing to read it`, EXIT.state);
 const notFile = (name: string) => new CommetError(`state error: .git/commet/${name} is not a regular file`, EXIT.state);
-const tooBig = (name: string, max: number) => new CommetError(`state error: .git/commet/${name} is larger than ${max >> 20} MiB`, EXIT.state);
+const tooBig = (name: string, max: number) => new CommetError(`state error: .git/commet/${name} is larger than ${max >= 1 << 20 ? `${max >> 20} MiB` : `${max} bytes`}`, EXIT.state);
 
 /**
  * A file's identity as one stat says it (device, inode, size, and its content and metadata times to the
@@ -162,7 +162,7 @@ export function readCheckedSync(file: string, max: number): Awaited<ReturnType<t
   }
 }
 
-/** readStateBytes for a synchronous caller (the scan's Qodo cache read): the same checks, the same outcomes. */
+/** readStateBytes for a synchronous caller (the scan's key and Qodo cache reads): the same checks, the same outcomes. */
 export function readStateBytesSync(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Buffer | null {
   return checkedBytes(name, readCheckedSync(join(dir, name), maxBytes), maxBytes);
 }

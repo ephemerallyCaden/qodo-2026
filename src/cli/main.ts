@@ -10,7 +10,7 @@ import { QODO_CACHE_FILE } from '../scan/qodo.js';
 import { AGENT_USAGE, agentCommand } from './agent.js';
 import { BEACON_USAGE, beaconCommand } from './beacon.js';
 import { CHART_USAGE, chartCommand } from './chart.js';
-import { loadOrCreateKey } from '../state/key.js';
+import { loadOrCreateKey, runKey } from '../state/key.js';
 import { stateDir, writeAtomic } from '../state/io.js';
 import { withLock } from '../state/lock.js';
 import { HOOK_USAGE, hookCommand } from './hook.js';
@@ -155,42 +155,52 @@ export interface Published extends ScanResult { out: string | null; layoutOut: s
  */
 export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
   const claudeDir = io.env['CLAUDE_CONFIG_DIR'] || join(homedir(), '.claude');
+  // A --out scan is an experiment that writes nothing under .git/commet (#154): it reads the state dir in
+  // place, never making it, with the saved key or one for this run only, and publishes without its lock.
+  const experiment = args.out !== undefined;
+  const state = (commonDir: string) => (experiment ? join(commonDir, 'commet') : stateDir(commonDir));
   const result = await scan({
     repoDir: io.cwd, windowMonths: args.window, ingest: args.ingest,
-    claudeProjectsDir: join(claudeDir, 'projects'), keyFor: (dir) => loadOrCreateKey(stateDir(dir)),
-    qodo: { fetch: args.withQodo, stateDir },
+    claudeProjectsDir: join(claudeDir, 'projects'), keyFor: (dir) => (experiment ? runKey(state(dir)) : loadOrCreateKey(stateDir(dir))),
+    qodo: { fetch: args.withQodo, stateDir: state },
     // A --out scan is an experiment: its roots are for that run only, never saved to config.json (#115).
     roots: (head) => chooseRoots(args.roots, head, io.stdout, io.ask, { save: !args.out }),
   });
   const { json, layoutJson, commonDir } = result;
   const out = args.out ? resolve(io.cwd, args.out) : null;
   // Nothing in the state dir is an output: the Qodo cache, chart, key or locks would be overwritten (#318).
-  if (out && inside(out, stateDir(commonDir))) {
+  if (out && inside(out, state(commonDir))) {
     throw new CommetError("--out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it", EXIT.usage);
   }
   // With --out, the layout goes beside the snapshot (x.json → x.layout.json), so the state dir keeps one scan's pair.
   const layoutOut = out && out.replace(/(\.json)?$/, '.layout.json');
   // One scan publishes at a time (a git hook's refresh can run beside one typed by hand, or in
   // another worktree), so the pair on disk always comes from a single scan.
-  const published = await withLock(join(stateDir(commonDir), 'publish.lock'), () =>
-    writePair([[layoutOut || join(stateDir(commonDir), 'layout.json'), layoutJson], [out || join(stateDir(commonDir), 'snapshot.json'), json]]));
+  const publish = () => writePair([[layoutOut || join(stateDir(commonDir), 'layout.json'), layoutJson], [out || join(stateDir(commonDir), 'snapshot.json'), json]]);
+  const published = out && layoutOut ? { value: publish() } : await withLock(join(stateDir(commonDir), 'publish.lock'), publish);
   if (!published) throw new CommetError('state error: another scan has been writing its results for 5 s; nothing was written, scan again', EXIT.state);
   return { ...result, out, layoutOut };
 }
 
 /**
- * Whether `file` would be written in `dir` (a real path) or a folder under it: its own folder is compared by
- * real path, so a linked folder on the way counts (Rule 10). A folder that can't be resolved isn't there,
- * and the write into it fails on its own.
+ * Whether `file` would be written at `dir` or in it: both are compared by real path, so a linked folder
+ * on the way counts (Rule 10). A folder that can't be resolved isn't there, and the write into it fails on
+ * its own.
  */
 function inside(file: string, dir: string): boolean {
-  let parent: string;
+  let target: string;
   try {
-    parent = realpathSync.native(dirname(file));
+    target = join(realpathSync.native(dirname(file)), basename(file));
   } catch {
     return false;
   }
-  const rel = relative(dir, parent);
+  let real = dir;
+  try {
+    real = realpathSync.native(dir);
+  } catch {
+    // Not there (an --out scan never makes it): compared as named.
+  }
+  const rel = relative(real, target);
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
@@ -215,7 +225,8 @@ async function runScan(rest: string[], io: Io): Promise<number> {
   try {
     const { snapshot, json, layout, layoutJson, layoutNotes, commonDir, logs, qodoCache, out, layoutOut } = await publishScan(args, io);
     io.stdout(formatSummary(snapshot, logs, !args.withQodo) + formatLayout(layout, layoutNotes));
-    if (qodoCache !== null && !saveQodoCache(commonDir, qodoCache)) {
+    if (qodoCache !== null && out) io.stdout('qodo findings cache not written: an --out scan writes nothing to .git/commet\n');
+    else if (qodoCache !== null && !saveQodoCache(commonDir, qodoCache)) {
       io.stdout('qodo findings cache could not be written; a scan without --with-qodo will not see these counts\n');
     }
     const written = (what: string, where: string, text: string) =>
