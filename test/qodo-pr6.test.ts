@@ -74,6 +74,48 @@ describe('#44: a bashEditDiff that says more changed than it carries is a drop, 
   });
 });
 
+describe('#45: an edit result with no toolUseResult is a drop, never a silent skip', () => {
+  /** An Edit (or Write) call in `dir` and its result as `result` builds it; the control logs neither. */
+  const edit = (name: string, result: (s: ReturnType<typeof session>) => object, subagent = false) => {
+    const [a, b] = [repoWith(), repoWith()];
+    const rows = (dir: string, trigger: boolean): Row[] => {
+      const s = session(SID, dir);
+      return [s.user('u1', at('09:00:00')), ...(trigger ? [s.call('a2', at('09:30:00'), name, { file_path: join(dir, PATH) }), result(s)] : []),
+        s.user('u4', at('10:30:00'))];
+    };
+    const projects = (dir: string, trigger: boolean) => {
+      if (!subagent) return miniClaude({ [IDLE]: idle(dir), [SID]: rows(dir, trigger) });
+      // A subagent's own transcript, beside its session's: <session>/subagents/agent-<id>.jsonl.
+      const p = miniClaude({ [IDLE]: idle(dir), [SID]: [session(SID, dir).user('u0', at('08:59:00'))] });
+      mkdirSync(join(p, '-mini', SID, 'subagents'), { recursive: true });
+      writeFileSync(join(p, '-mini', SID, 'subagents', 'agent-a1.jsonl'), `${rows(dir, trigger).map((r) => JSON.stringify(r)).join('\n')}\n`);
+      return p;
+    };
+    return Promise.all([scanMini(a, projects(a.dir, false)), scanMini(b, projects(b.dir, true))]).then(([control, withCase]) => ({ control, withCase }));
+  };
+  /** A tool_result for `t-a2` with no toolUseResult at all, as 771 subagent results were logged. */
+  const bare = (isError?: boolean) => (s: ReturnType<typeof session>) => {
+    const r = s.result('u3', 'a2', at('09:30:01'), {}) as Record<string, unknown>;
+    delete r['toolUseResult'];
+    if (isError !== undefined) r['message'] = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't-a2', content: 'x', is_error: isError }] };
+    return r;
+  };
+  it.each([['Edit', false], ['Write', false], ['Edit', true]] as const)('%s result without toolUseResult (subagent: %s): the transcript is partial, so the commit is never human',
+    async (name, subagent) => {
+      const { control, withCase } = await edit(name, bare(), subagent);
+      expect(control.attr('target')).toMatchObject({ class: 'human' });
+      expect(withCase.logs.dropped).toBe(1);
+      expect(withCase.attr('target')).toMatchObject({ class: 'unknown', tier: 'none' });
+    });
+  it('a failed edit (is_error) or one whose result is a plain error string changed nothing: no drop', async () => {
+    for (const result of [bare(true), (s: ReturnType<typeof session>) => ({ ...s.result('u3', 'a2', at('09:30:01'), {}), toolUseResult: 'Error: String to replace not found' })]) {
+      const { withCase } = await edit('Edit', result);
+      expect(withCase.logs.dropped).toBe(0);
+      expect(withCase.attr('target')).toMatchObject({ class: 'human' });
+    }
+  });
+});
+
 describe('Qodo PR6 #1: a drop outside the datable records still widens the partial span', () => {
   // The dropped Write result is malformed, so it has no usable timestamp of its own.
   const malformedWrite = (dir: string) => JSON.stringify(session(SID, dir).result('u0', 'a0', at('09:30:01'),

@@ -29,6 +29,8 @@ const DENIED_TYPE = /"type"\s*:\s*"(last-prompt|attachment|api-request[^"]*|file
 const RESULT_KEYS = /"(structuredPatch|bashEditDiff|gitOperation|stdout)"/;
 const EDIT_CALL = /"name"\s*:\s*"(Edit|Write|MultiEdit|NotebookEdit|Bash)"/;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash']);
+/** The tools whose every successful result edits a file (Bash only sometimes does). */
+const FILE_EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** Global git options that take their value as the next word (`-C <dir>`, `--git-dir <path>`). */
 const GIT_VALUE_OPT = '(?:C|c|-git-dir|-work-tree|-namespace|-config-env|-super-prefix)';
 /** One character of a shell word, or a whole quoted run: each input has exactly one parse. */
@@ -416,6 +418,12 @@ function toolResultIds(r: Obj): string[] {
   const content = isObj(r['message']) ? r['message']['content'] : undefined;
   if (!Array.isArray(content)) return [];
   return content.flatMap((c) => (isObj(c) && c['type'] === 'tool_result' && typeof c['tool_use_id'] === 'string' ? [c['tool_use_id']] : []));
+}
+
+/** Whether a result record's tool_result says its call failed (`is_error`): a failed edit changed nothing. */
+function reportsError(r: Obj): boolean {
+  const content = isObj(r['message']) ? r['message']['content'] : undefined;
+  return Array.isArray(content) && content.some((c) => isObj(c) && c['type'] === 'tool_result' && c['is_error'] === true);
 }
 
 /** A Bash call whose command may create a commit. `input.command` is only tested, never kept (design §6). */
@@ -927,6 +935,9 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
     const issuedAt = new Map<string, number>();
     // Calls whose git command may commit, until their own result arrives (Qodo PR6 #2, #7).
     const gitCalls = new Map<string, { at: number; sid: string; agentId: string | undefined; r: Obj }>();
+    // Edit and Write calls not yet answered, by use and record key: a result for one that carries no
+    // toolUseResult (as many subagent results are logged) is an edit we can't read (#45).
+    const editCalls = new Set<string>();
     const touch = (sid: string, agentId: string | undefined, ts: number, r: Obj): SessionMeta => {
       const key = sessionKey(TOOL, sid, agentId);
       fileKeys.add(key);
@@ -971,7 +982,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       const isResult = line.includes('"toolUseResult"') && RESULT_KEYS.test(line);
       const editish = isResult || EDIT_CALL.test(line);
       // Any result may answer a pending git call, whatever its shape (Qodo PR8 #6).
-      const mayAnswer = gitCalls.size > 0 && line.includes('"tool_result"');
+      const mayAnswer = (gitCalls.size > 0 || editCalls.size > 0) && line.includes('"tool_result"');
       if (!editish && !mayAnswer && (model || !line.includes('"model"'))) continue;
       if (DENIED_TYPE.test(line)) continue;
       const r = line.length > MAX_LINE ? null : parseLine(line);
@@ -995,6 +1006,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
         for (const u of uses) {
           const id = str(u['id']);
           if (id) issuedAt.set(`use:${id}`, resultTs);
+          if (FILE_EDIT_TOOLS.has(str(u['name']) ?? '')) for (const k of [...(id ? [`use:${id}`] : []), `rec:${uuid}`]) editCalls.add(k);
           // `git commit -q`, or discarded output, names no SHA, so the call's window marks the
           // commits instead (Qodo PR6 #2). The command is tested, never kept.
           if (!isGitCommitCall(u)) continue;
@@ -1014,6 +1026,11 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       const callKeys = useIds.length > 0 ? useIds.map((id) => `use:${id}`) : callId ? [`rec:${callId}`] : [];
       const gitKey = callKeys.find((k) => gitCalls.has(k));
       const gitCall = gitKey === undefined ? undefined : gitCalls.get(gitKey);
+      if (callKeys.some((k) => editCalls.has(k))) {
+        for (const k of callKeys) editCalls.delete(k);
+        // No toolUseResult at all, and not a failure the call reports: an edit that happened unread (#45, Rule 1).
+        if (res === undefined && !reportsError(r)) drop(li);
+      }
       if (!isObj(res)) {
         // A failed or refused call logs its result as a plain string (or none): it still ends the
         // call's window. Nothing is read from the string.
