@@ -126,8 +126,19 @@ async function tipRead(git: Git, sha: string, emptyTree: string): Promise<Omit<D
   return paths && { commits: parsed.commits, lines: 0, paths, cherryMerged: false };
 }
 
-/** `git cherry HEAD <tip>`: every line `- <sha>` (its change is in HEAD), and at least one. Null when it fails. */
+/**
+ * Rule 14: `git cherry HEAD <tip>` diffs every commit HEAD has past the branch (about 0.2 ms each, merges left out), so
+ * it runs only while there are at most this many; past it the branch's read is unknown (counted unreadable).
+ */
+export const CHERRY_SPAN = 2000;
+
+/**
+ * `git cherry HEAD <tip>`: every line `- <sha>` (its change is in HEAD), and at least one. Null when it fails, or when
+ * HEAD has more than CHERRY_SPAN commits past the branch (counted first, and no further than past the cap).
+ */
 async function cherryMerged(git: Git, head: string, tip: string): Promise<boolean | null> {
+  const span = await tryGit(git, ['rev-list', '--count', '--no-merges', `--max-count=${CHERRY_SPAN + 1}`, `${tip}..${head}`, '--']);
+  if (span === null || !CT.test(span.trim()) || Number(span.trim()) > CHERRY_SPAN) return null;
   const out = await tryGit(git, ['cherry', head, tip]);
   if (out === null) return null;
   const lines = out.split('\n').filter(Boolean);
@@ -153,8 +164,8 @@ async function holdersOf(git: Git, shas: readonly string[]): Promise<Record<stri
 /**
  * What planDebris() asked for, keyed as buildDebris() reads it: a merged group's tip, with what holds its remote copies (#401); an unmerged group's own
  * commits (HEAD..tip) with its work from the branch reads (`work`, no extra numstat), and `git cherry`, whatever its
- * upstream (#21); a prunable worktree's HEAD, with the commits HEAD lacks when it's detached. A failed or
- * malformed read is null (counted as unreadable, never guessed).
+ * upstream (#21), within CHERRY_SPAN; a prunable worktree's HEAD, with the commits HEAD lacks when it's detached. A
+ * failed, malformed or (cherry past its span) unbounded read is null (counted as unreadable, never guessed).
  */
 export async function readDebris(git: Git, plan: DebrisPlan, work: ReadonlyMap<string, RefWork>, head: string, emptyTree: string):
   Promise<Map<string, DebrisRead | null>> {

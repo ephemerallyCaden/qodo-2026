@@ -206,7 +206,8 @@ export interface DebrisCommit { sha: string; ct: number; name: string; email: st
 /**
  * What the scan read about a group or a worktree. `commits`: the branch's own commits HEAD lacks, newest first
  * (unmerged), or its tip alone (merged, or a worktree's HEAD). `paths`: the changed paths, excluded and
- * binary-only ones left out. `cherryMerged`: `git cherry HEAD <tip>` marked every commit `-` (read for every unmerged group, #21).
+ * binary-only ones left out. `cherryMerged`: `git cherry HEAD <tip>` marked every commit `-` (read for every unmerged
+ * group, #21, while HEAD has at most the scan's CHERRY_SPAN commits past it; past that the read is null).
  */
 export interface DebrisRead {
   commits: DebrisCommit[]; aheadCount: number; lines: number; paths: string[]; cherryMerged: boolean;

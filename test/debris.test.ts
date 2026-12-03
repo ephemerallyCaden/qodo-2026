@@ -10,7 +10,7 @@ import {
 } from '../src/core/debris.js';
 import { sha256Hex } from '../src/core/hash.js';
 import type { Debris, DebrisItem, DirId, FileId, Session, SnapshotV02 } from '../src/core/snapshot/types.js';
-import { numstatPaths, parseCommits, readDebris, readDebrisGit, remotesOf } from '../src/scan/debris.js';
+import { CHERRY_SPAN, numstatPaths, parseCommits, readDebris, readDebrisGit, remotesOf } from '../src/scan/debris.js';
 import type { Git } from '../src/scan/git.js';
 import { realTempDir } from './fixtures/tmp.js';
 import { parseWorktrees } from '../src/scan/repo.js';
@@ -543,6 +543,34 @@ describe("the scan's parsers", () => {
     const d = buildDebris(plan, reads, { headCt: HEAD_CT, sessions: [], fileIds: new Map(), selfEmails: new Set() });
     expect(d.items).toMatchObject([{ ref: 'refs/heads/a', cls: 'agent', aheadCount: 2, lines: 9, subject: 'tip', worktreeOnly: false,
       worktree: { prunable: true, folder: 'a-dir' } }]);
+  });
+
+  it("runs git cherry only while HEAD has at most CHERRY_SPAN commits of its own past the branch, else counts it unreadable (Rule 14, Qodo a9f2fb6a)", async () => {
+    const tip = sha('refs/heads/r');
+    const rec = [tip, String(HEAD_CT - 40 * DAY), HUMAN.name, HUMAN.email, 'tip'].join('\0');
+    const plan = planDebris({ head: HEAD, headCt: HEAD_CT, headRef: 'refs/heads/session', refs: [row('refs/heads/r', { age: 40 })],
+      remotes: [], initDefault: null, worktrees: [] });
+    const work = new Map([['refs/heads/r', { aheadCount: 1, lines: 3, paths: new Set(['src/a.ts']) }]]);
+    const scan = async (span: number) => {
+      const asked: string[][] = [];
+      const git = (async (args: string[]) => {
+        asked.push(args);
+        if (args[0] === 'log') return `${rec}\0`;
+        if (args[0] === 'rev-list') return `${Math.min(span, CHERRY_SPAN + 1)}\n`;
+        if (args[0] === 'cherry') return `- ${tip}\n`;
+        throw new Error(`unexpected git ${args.join(' ')}`);
+      }) as Git;
+      const reads = await readDebris(git, plan, work, HEAD, '4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+      return { asked, debris: buildDebris(plan, reads, { headCt: HEAD_CT, sessions: [], fileIds: new Map(), selfEmails: new Set() }) };
+    };
+    const within = await scan(CHERRY_SPAN);
+    // HEAD's own commits are counted (merges left out, as cherry leaves them) before cherry diffs them, and no further than past the cap.
+    expect(within.asked).toContainEqual(['rev-list', '--count', '--no-merges', `--max-count=${CHERRY_SPAN + 1}`, `${tip}..${HEAD}`, '--']);
+    expect(within.asked.map((a) => a[0])).toContain('cherry');
+    expect(within.debris).toMatchObject({ items: [{ ref: 'refs/heads/r', cls: 'merged', rebased: true }], unreadable: 0 });
+    const past = await scan(CHERRY_SPAN + 1);
+    expect(past.asked.map((a) => a[0])).not.toContain('cherry');
+    expect(past.debris).toMatchObject({ items: [], unreadable: 1 }); // unknown, never "HEAD doesn't have this work"
   });
 
   it('reads diff-tree numstat on NUL only (Rule 7: U+0001, newline and tab in a path), leaving out binaries and excluded paths', () => {
