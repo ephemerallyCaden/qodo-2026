@@ -54,18 +54,20 @@ const diff: DiffView = { ok: true, fileId: FILE, at: miniFog.head, since: SINCE,
 const moved: FogView = { ...miniFog, files: miniFog.files.map((f) => (f.fileId === FILE ? { ...f, since: '3'.repeat(40) } : f)) };
 
 /** A panel whose client answers each unseen and diff request with the next scripted answer (an Error is thrown). */
-function panel(lists: (UnseenResult | Error)[], diffs: (DiffResult | Error)[] = []) {
+function panel(lists: (UnseenResult | Error)[], diffs: (DiffResult | Error)[] = [], covered?: () => boolean) {
   const told: (string | null)[] = [];
+  const charts: unknown[] = [];
   const next = <T>(q: (T | Error)[]): T => { const a = q.shift(); if (a === undefined) throw new Error('no answer scripted'); if (a instanceof Error) throw a; return a; };
   const host: PanelHost = {
     client: {
       fog: async () => miniFog, unseen: async () => next(lists), diff: async () => next(diffs),
-      chart: async () => { throw new Error('no chart here'); }, beacon: async () => { throw new Error('no beacon here'); },
+      chart: async (a: unknown) => { charts.push(a); throw new Error('no chart here'); }, beacon: async () => { throw new Error('no beacon here'); },
     } as unknown as PanelHost['client'],
     fogTicket: () => 1, applyFog: () => true, announce: () => {}, release: () => {}, beaconTicket: () => 1, applyBeacons: () => {},
     focusFile: (id) => { told.push(id); },
+    ...(covered ? { covered } : {}),
   };
-  return { p: new Panel(host), told };
+  return { p: new Panel(host), told, charts };
 }
 const byKey = (k: string) => root.all().find((e) => e.dataset['key'] === k);
 const diffShown = () => root.all().some((e) => e.tag === 'pre' && e.className === 'diff');
@@ -137,5 +139,47 @@ describe('the review panel: a list reload that works after one that failed (#384
     byKey('reload')!.click();
     await flush();
     expect(root.text()).toContain('web/app.ts is no longer in the repository at this head.');
+  });
+});
+
+describe('the review panel under a mission, drill or chain card (PR #440 bar-raiser High)', () => {
+  /** web/app.ts's whole diff: opening it on screen marks it read (seenOnOpen). */
+  const whole: DiffView = { ...diff, truncated: false, shownLines: 2 };
+  const list: UnseenResult = { ok: true, at: miniFog.head, home: WEB, files: [unseen] };
+
+  it('opens no diff and marks nothing read while a card stands in its place ("review next file" behind a quiz)', async () => {
+    let covering = true;
+    const { p, charts } = panel([list, list], [whole, whole], () => covering);
+    p.select(WEB, 'web');
+    p.setFog(miniFog);
+    await flush();
+    p.show(FILE, 'web/app.ts'); // the corner HUD's "review next file" while a mission is open
+    await flush();
+    await flush();
+    expect(diffShown(), 'no diff behind the card').toBe(false);
+    expect(charts, 'nothing marked read: it was never on screen').toEqual([]);
+    covering = false; // the card closed: the same request opens the diff, on screen, and marks it read
+    byKey(`file:${FILE}`)!.click();
+    await flush();
+    await flush();
+    expect(diffShown()).toBe(true);
+    expect(charts).toEqual([{ kind: 'chart', fileId: FILE, at: miniFog.head }]);
+  });
+
+  it('drops a diff that finishes loading after a card opened over the panel, unread', async () => {
+    let covering = false;
+    let answer!: (r: DiffResult) => void;
+    const { p, charts } = panel([list], [], () => covering);
+    (p as unknown as { host: PanelHost }).host.client.diff = () => new Promise<DiffResult>((r) => { answer = r; });
+    p.select(WEB, 'web');
+    p.setFog(miniFog);
+    await flush();
+    byKey(`file:${FILE}`)!.click();
+    covering = true; // a quiz opened while the diff loaded
+    answer(whole);
+    await flush();
+    await flush();
+    expect(diffShown()).toBe(false);
+    expect(charts).toEqual([]);
   });
 });

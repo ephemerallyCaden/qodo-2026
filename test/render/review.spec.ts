@@ -31,6 +31,7 @@ import { cli } from '../fixtures/cli.js';
 import { droneView, session } from '../fixtures/drones.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
 import { dialog, openSettings } from './settings-helpers.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const STAR = 'the star: root files and unmatched tests';
@@ -104,6 +105,8 @@ function gate(): { wait: Promise<void>; open: () => void } {
   return { wait, open };
 }
 
+/** The panels redesign: the review card keeps its baseline, start-here list, drill, connections and chain behind one "details" row. */
+const openMore = async (page: Page) => { if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary'); };
 const heading = (page: Page) => page.$eval('#panel h2 .sr', (h) => h.textContent);
 const listed = (page: Page) => page.$$eval('#panel li button .sr', (xs) => xs.map((x) => (x.textContent ?? '').split(',')[0]));
 const has = async (page: Page, key: string) => (await page.$(`#panel button[data-key="${key}"]`)) !== null;
@@ -115,8 +118,9 @@ const activeInPanel = (page: Page) => page.evaluate(() => {
 /** Opens the view, turns down the baseline offer (unless `keepOffer`), and focuses planet `name` with the bracket keys. */
 async function open(page: Page, f: Fixture, name: string, keepOffer = false): Promise<void> {
   await page.goto(f.server.url);
+  await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
   await page.waitForSelector('#panel:not([hidden]) li button');
-  if (!keepOffer) await page.click('#panel button[data-key="dismiss"]');
+  if (!keepOffer) { await openMore(page); await page.click('#panel button[data-key="dismiss"]'); }
   await page.focus('#view');
   for (let i = 0; i < 4 && (await heading(page)) !== name; i++) {
     await page.keyboard.press(']');
@@ -256,6 +260,7 @@ test.describe('#75 review panel', () => {
       await later(500);
       return r;
     };
+    await openMore(page);
     await page.click('#panel button[data-key="baseline"]');
     await expect.poll(() => has(page, 'undo'), { timeout: 10_000 }).toBe(true);
     expect(await has(page, 'baseline')).toBe(false);
@@ -311,6 +316,29 @@ test.describe('#75 review panel', () => {
     expect(await diffScroll(page)).toEqual([1310, 240]);
   });
 
+  test('with a diff open the card is wider, a long line scrolls sideways inside the diff, and the handle widens it (follow-up D)', async ({ page }) => {
+    const f = await fixture();
+    await longDiff(f);
+    await open(page, f, 'aa');
+    const listWidth = await page.$eval('#panel', (p) => p.getBoundingClientRect().width);
+    await openFile(page, 'aa/one.ts');
+    await page.waitForSelector('#panel pre.diff');
+    // 640 px or half the window, whichever is smaller, at 1280 wide
+    await expect.poll(() => page.$eval('#panel', (p) => Math.round(p.getBoundingClientRect().width))).toBe(640);
+    expect(listWidth).toBeLessThan(640);
+    const box = await page.$eval('#panel pre.diff', (p) => ({ overflowX: getComputedStyle(p).overflowX, whiteSpace: getComputedStyle(p).whiteSpace, scroll: p.scrollWidth, client: p.clientWidth }));
+    expect(box.overflowX).toBe('auto');
+    expect(box.whiteSpace).toBe('pre');
+    expect(box.scroll, 'a 200-character line is wider than the block: it can be scrolled to, not cut').toBeGreaterThan(box.client);
+    await page.$eval('#panel pre.diff', (p) => { p.scrollLeft = 600; });
+    expect(await page.$eval('#panel pre.diff', (p) => p.scrollLeft)).toBe(600);
+    // the separator on its map-side edge widens it by keyboard, up to 70% of the window
+    await page.focus('#card-resize');
+    await page.keyboard.press('End');
+    await expect.poll(() => page.$eval('#panel', (p) => Math.round(p.getBoundingClientRect().width))).toBe(896);
+    expect(await page.getAttribute('#card-resize', 'aria-valuenow')).toBe('896');
+  });
+
   test('a text-size change while a diff is read keeps the same first line in view (#196)', async ({ page }) => {
     const f = await fixture();
     await longDiff(f);
@@ -319,17 +347,17 @@ test.describe('#75 review panel', () => {
     await page.waitForSelector('#panel pre.diff');
     await scrollDiff(page);
     const size = () => page.$eval('#panel pre.diff', (p) => getComputedStyle(p).fontSize);
-    expect(await size()).toBe('12px');
+    expect(await size()).toBe('17px');
     const before = await firstLine(page);
     expect(before, 'well into the diff').toMatch(/^\+\/\/ line [1-9]\d+ /);
     await openSettings(page);
     await dialog(page).getByRole('radio', { name: '200%' }).check();
-    await expect.poll(size).toBe('24px');
+    await expect.poll(size).toBe('34px');
     await expect.poll(() => firstLine(page), { timeout: 5000 }).toBe(before);
     await page.waitForTimeout(300); // and it stays there after the redraws a new size brings
     expect(await firstLine(page)).toBe(before);
     await dialog(page).getByRole('radio', { name: '100%' }).check();
-    await expect.poll(size).toBe('12px');
+    await expect.poll(size).toBe('17px');
     await expect.poll(() => firstLine(page), { timeout: 5000 }).toBe(before);
   });
 
@@ -527,7 +555,9 @@ test.describe('#79 captain\'s log', () => {
   test('in free flight the star\'s note is labelled over the star and read in the summary (Qodo 36a4f942)', async ({ page }) => {
     const f = await fixture();
     await page.goto(f.server.url);
+    await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
     await page.waitForSelector('#panel:not([hidden]) li button');
+    await openMore(page);
     await page.click('#panel button[data-key="dismiss"]');
     await page.emulateMedia({ reducedMotion: 'reduce' }); // reduced motion (the system's, while no choice was made) holds the frame, so the label canvas changes only with the note
     await page.waitForTimeout(500);
@@ -686,7 +716,9 @@ test.describe('#169 labels clear of the open panels', () => {
       await page.setViewportSize({ width: W, height: H });
       await page.emulateMedia({ reducedMotion: 'reduce' }); // frame 0, held: the drones stay where they were placed
       await page.goto(f.server.url);
+      await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
       await page.waitForSelector('#panel:not([hidden]) li button');
+      await openMore(page);
       await page.click('#panel button[data-key="dismiss"]');
       await expect.poll(() => page.$eval('#drones-hud', (e) => e.textContent ?? ''), { timeout: 10_000 }).toContain('2 drones shown');
       await settled(page);

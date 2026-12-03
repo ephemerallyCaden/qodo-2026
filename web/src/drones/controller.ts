@@ -48,6 +48,8 @@ export interface DronesHost {
    * where nothing can keep it (the demo, the dev fixtures): the notice then has no such button.
    */
   turnOffNotices?(): Promise<boolean>;
+  /** The card's REVIEW ITS FILES: opens the review card on this file (the first the session edited). */
+  review?(file: { fileId: FileId; path: string }): void;
 }
 
 const short = (head: string) => head.slice(0, 7);
@@ -93,6 +95,7 @@ export class Drones {
   constructor(private readonly host: DronesHost, notice?: DebriefNotice) {
     this.panel.onClose = () => { this.deselect(); host.release(); };
     this.panel.onDebrief = () => { const s = this.openAgentSession(); if (s) this.startDebrief(s); };
+    this.panel.onReview = (f) => host.review?.(f); // the card's REVIEW ITS FILES
     this.notice = notice ?? new DebriefNotice();
   }
 
@@ -366,6 +369,12 @@ export class Drones {
       this.marksChanged();
     }
     this.say(state, selected);
+  }
+
+  /** The drone drawn under a point of the view, without selecting it (hover), or null. */
+  at(cssX: number, cssY: number, pose: OrbitPose, frame: number): DroneSession | null {
+    const key = this.host.view.pickDroneAt(cssX, cssY, pose, frame);
+    return key === null ? null : this.shown.find((d) => d.key === key) ?? null;
   }
 
   /** A click on the view: selects the drone under it and opens its panel. False when none is there. */

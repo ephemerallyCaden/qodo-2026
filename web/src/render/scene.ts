@@ -173,6 +173,11 @@ export class SystemScene {
     this.fogDirty = true;
   }
 
+  /** Lights this file's own area on the planet it lies on (file-highlight; null: none). Display only: the fog is untouched. */
+  setHighlight(fileId: string | null, hover: string | null = null): void {
+    for (const p of this.planets) p.highlight.set(fileId, hover); // fu-territory: and the hover preview
+  }
+
   /** Writes every body's fog for this frame: a pure function of (fog, events, frame). */
   private poseFog(frame: number): void {
     if (!this.fogDirty && this.fogEvents.length === 0) return;

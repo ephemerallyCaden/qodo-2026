@@ -118,6 +118,11 @@ function hostWith(quiz: QuizClient | undefined, consent = true) {
 
 const prompt = () => root.byClass('prompt')[0]?.textContent;
 const button = (key: string) => root.querySelector(`[data-key="${key}"]`);
+/** The panels redesign: a choice is picked first, then sent with the card's ANSWER, never on the pick itself. */
+const pickAndAnswer = (choice: number) => {
+  button(`choice:${choice}`)!.fire('click');
+  button('answer')!.fire('click');
+};
 /** Progress dots marked right, wrong, or ('') still open. */
 const dots = (k: 'right' | 'wrong' | '') => root.all().filter((e) => e.className === (k ? `dot ${k}` : 'dot')).length;
 
@@ -132,14 +137,17 @@ describe('the mission panel (#203)', () => {
     expect(root.hidden).toBe(false);
     expect(root.text()).toContain('Your agent is writing questions about aa/one.ts');
     await started;
-    expect(root.children[0]!.text()).toContain('Mission: chart aa/one.ts');
+    // the card (the panels redesign): the kicker says where in the mission, the question is the title, the mission's name under it
+    expect(root.children[0]!.text()).toContain('question 1 · up to 5');
+    expect(root.children[1]!.className).toContain('prompt');
+    expect(root.children[2]!.text()).toContain('Mission: chart aa/one.ts');
     // Easy first; no answer or cite anywhere yet.
     for (let n = 0; n < 5 && !root.byClass('win').length; n++) {
       const q = f.pool.find((x) => x.prompt === prompt())!;
       expect(root.byClass('cite')).toHaveLength(0);
       if (q.kind === 'choice') {
         expect(root.byClass('choices')[0]!.children).toHaveLength(4);
-        button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+        pickAndAnswer(RIGHT_CHOICE);
       } else {
         await flush();
         const list = button('file')!;
@@ -181,7 +189,7 @@ describe('the mission panel (#203)', () => {
     expect(dots('')).toBe(5);
     for (let n = 0; n < 6 && !button('retry'); n++) {
       const q = f.pool.find((x) => x.prompt === prompt())!;
-      if (q.kind === 'choice') button(`choice:${(RIGHT_CHOICE + 1) % 4}`)!.fire('click');
+      if (q.kind === 'choice') pickAndAnswer((RIGHT_CHOICE + 1) % 4);
       else { await flush(); root.byClass('line').find((l) => l.dataset['line'] === String(q.cite.endLine + 1 > LINES.length ? 1 : q.cite.endLine + 1))!.fire('click'); }
       await flush();
       expect(root.byClass('verdict')[0]!.textContent).toBe('Not quite.');
@@ -212,6 +220,60 @@ describe('the mission panel (#203)', () => {
       if (!r.ok && r.error === 'unknown-head') expect(host.refreshed).toBe(1);
       p.close();
     }
+  });
+
+  it('sends a choice only with ANSWER: picking one never answers (the panels redesign)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    // to a choice question: "this question is wrong" asks another without counting
+    for (let n = 0; n < 5 && f.pool.find((x) => x.prompt === prompt())!.kind !== 'choice'; n++) { button('flag')!.fire('click'); await flush(); }
+    expect(f.pool.find((x) => x.prompt === prompt())!.kind).toBe('choice');
+    expect(button('answer')!.disabled).toBe(true);
+    button('choice:2')!.fire('click');
+    await flush();
+    expect(f.calls.filter((c) => c === 'answer')).toHaveLength(0);
+    expect(button('choice:2')!.getAttribute('aria-pressed')).toBe('true');
+    expect(button('answer')!.disabled).toBe(false);
+    button('answer')!.fire('click');
+    await flush();
+    expect(f.calls.filter((c) => c === 'answer')).toHaveLength(1);
+    p.close();
+  });
+
+  it('starts every quiz with nothing picked: question ids repeat from quiz to quiz (PR #440 bar-raiser)', async () => {
+    const f = fakeQuiz();
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    const toChoice = async () => {
+      for (let n = 0; n < 5 && f.pool.find((x) => x.prompt === prompt())!.kind !== 'choice'; n++) { button('flag')!.fire('click'); await flush(); }
+    };
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    await toChoice();
+    const first = prompt();
+    button('choice:2')!.fire('click'); // picked, never sent
+    expect(button('answer')!.disabled).toBe(false);
+    p.close();
+    await p.start({ mode: 'file', fileId: FILE, path: PATH }); // a new quiz: the same ids again
+    await toChoice();
+    expect(prompt()).toBe(first);
+    expect([0, 1, 2, 3].map((i) => button(`choice:${i}`)!.getAttribute('aria-pressed'))).toEqual(['false', 'false', 'false', 'false']);
+    expect(button('answer')!.disabled, 'nothing to send until a choice is picked in this quiz').toBe(true);
+    p.close();
+  });
+
+  it('turns the demo\'s dead end into one line and the next file with questions as the one action', async () => {
+    const other = 'f_cccccccccccc';
+    const f = fakeQuiz({ ok: false, error: 'not-recorded', files: ['aa/zz.ts'], fileIds: [other] });
+    const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
+    await p.start({ mode: 'file', fileId: FILE, path: PATH });
+    expect(root.text()).toContain('This demo has questions for a few files only.');
+    expect(root.text()).not.toContain('aa/zz.ts,');
+    const next = button('next-file')!;
+    expect(next.textContent).toBe('quiz me on zz.ts');
+    next.fire('click');
+    await flush();
+    expect(f.calls.filter((c) => c === 'start')).toHaveLength(2); // a mission on that file
+    p.close();
   });
 
   it('asks for consent first, and starts nothing without it', async () => {
@@ -272,13 +334,13 @@ describe('the mission panel, PR #288 round 1', () => {
     const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
     await p.start({ mode: 'file', fileId: FILE, path: PATH });
     const q = f.pool.find((x) => x.prompt === prompt())!;
-    if (q.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    if (q.kind === 'choice') pickAndAnswer(RIGHT_CHOICE);
     else { await flush(); button('file')!.fire('keydown', 'Enter'); }
     await flush();
     await p.start({ mode: 'file', fileId: FILE, path: PATH }); // a restart while that answer hangs
     const q2 = f.pool.find((x) => x.prompt === prompt())!;
     const before = f.calls.filter((c) => c === 'answer').length;
-    if (q2.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    if (q2.kind === 'choice') pickAndAnswer(RIGHT_CHOICE);
     else { await flush(); button('file')!.fire('keydown', 'Enter'); }
     await flush();
     expect(f.calls.filter((c) => c === 'answer').length).toBe(before + 1);
@@ -290,7 +352,7 @@ describe('the mission panel, PR #288 round 1', () => {
     const p = new MissionPanel(hostWith(f.quiz), root as unknown as HTMLElement);
     await p.start({ mode: 'file', fileId: FILE, path: PATH });
     const q = f.pool.find((x) => x.prompt === prompt())!;
-    if (q.kind === 'choice') button(`choice:${(RIGHT_CHOICE + 1) % 4}`)!.fire('click');
+    if (q.kind === 'choice') pickAndAnswer((RIGHT_CHOICE + 1) % 4);
     else { await flush(); button('file')!.fire('keydown', 'End'); button('file')!.fire('keydown', 'Enter'); }
     await flush();
     expect(root.byClass('verdict')[0]!.textContent).toBe('Not quite.');
@@ -311,7 +373,7 @@ describe('the mission panel, PR #288 round 1', () => {
     await p.start({ mode: 'file', fileId: FILE, path: PATH });
     // Answer until a point question shows its file.
     for (let n = 0; n < 5 && !button('file'); n++) {
-      button(`choice:${RIGHT_CHOICE}`)?.fire('click');
+      pickAndAnswer(RIGHT_CHOICE);
       await flush();
       button('continue')?.fire('click');
       await flush();
@@ -329,7 +391,7 @@ describe('the mission panel, #288 follow-up', () => {
   async function hangAnswer(f: ReturnType<typeof fakeQuiz>) {
     f.quiz.answer = () => new Promise(() => {});
     const q = f.pool.find((x) => x.prompt === prompt())!;
-    if (q.kind === 'choice') button(`choice:${RIGHT_CHOICE}`)!.fire('click');
+    if (q.kind === 'choice') pickAndAnswer(RIGHT_CHOICE);
     else { await flush(); button('file')!.fire('keydown', 'Enter'); }
     await flush();
     expect(root.getAttribute('aria-busy')).toBe('true');
@@ -357,7 +419,7 @@ describe('the mission panel, #288 follow-up', () => {
   /** Answers the question shown, right or not: a choice by its button, a point question by clicking a line. */
   async function answerShown(f: ReturnType<typeof fakeQuiz>, right: boolean): Promise<void> {
     const q = f.pool.find((x) => x.prompt === prompt())!;
-    if (q.kind === 'choice') button(`choice:${right ? RIGHT_CHOICE : (RIGHT_CHOICE + 1) % 4}`)!.fire('click');
+    if (q.kind === 'choice') pickAndAnswer(right ? RIGHT_CHOICE : (RIGHT_CHOICE + 1) % 4); // panel cards: a choice is picked, then sent with ANSWER
     else {
       await flush();
       const n = right ? q.cite.startLine : q.cite.startLine === 1 ? 2 : 1;

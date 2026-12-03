@@ -3,7 +3,7 @@
    applies (S10). Colours are the palette's UI roles only (virtual:commet-palette.css, AGENTS.md Rule 5). Nothing is
    translucent, graded, shadowed or animated. */
 
-/* The gear (S2), in the HUD under the pixels slider, where reduce motion was, drawn like the directory toggle. */
+/* The gear (S2), in the HUD's top row, drawn like the directory toggle. */
 #settings-open { background: var(--space); border: 1px solid var(--rule); padding: 2px; cursor: pointer; line-height: 0; }
 #settings-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #settings-open canvas.icon { display: block; image-rendering: pixelated; }
@@ -14,49 +14,94 @@ html[data-click-only] #click-bar { display: flex; flex-direction: column; align-
 #click-bar .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: min(40ch, 40vw); }
 #click-bar .fly { display: grid; grid-template-columns: repeat(3, max-content); gap: 4px; }
 #click-bar button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 6px; cursor: pointer; touch-action: none;
-  font: calc(12px * var(--ui-k, 1))/1.35 var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+  font: calc(12px * var(--ui-k, 1))/var(--ui-leading, 1.35) var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
 #click-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #click-bar button:active { border-color: var(--accent); }
 
-/* The dialog (S1): opaque, docked to the right under the HUD (--hud-bottom, ui/hud.ts; 0 before the HUD shows), so
-   the map stays in view beside it and no HUD control is covered; it scrolls inside when it's taller than the room. */
-#settings { position: fixed; inset: calc(var(--hud-bottom, 0px) + 8px) 8px auto auto; margin: 0; box-sizing: border-box;
-  width: min(54ch, 60vw); min-width: min(320px, calc(100vw - 16px)); max-width: none; max-height: calc(100vh - var(--hud-bottom, 0px) - 16px);
-  overflow: auto; padding: 8px 10px; background: var(--space); color: var(--ink); border: 1px solid var(--rule);
-  font: calc(12px * var(--ui-k, 1))/var(--settings-leading, var(--ui-leading, 1.35)) var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+/* The dialog (S1, the human's mockup B): the whole window, opaque, a sidebar of tabs beside one pane of controls,
+   Reset and Done under the pane. Labels 22 px (scaled by the text size, --ui-k) and every control at least 44 px
+   tall. Only the pane scrolls, so the sidebar and Done stay where they are at any text size. */
+#settings { position: fixed; inset: 0; margin: 0; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none;
+  overflow: hidden; padding: 0; border: 0; background: var(--space); color: var(--ink);
+  font: calc(22px * var(--ui-k, 1))/var(--settings-leading, var(--ui-leading, 1.3)) var(--ui-font, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace); }
+#settings[open] { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
 #settings:not([open]) { display: none; }
-/* The map stays visible round it: the backdrop draws nothing. */
-#settings::backdrop { background: transparent; }
-#settings h2, #settings h3, #settings p { margin: 0; }
-#settings h2, #settings h3 { font-size: 1em; }
-#settings .top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
-#settings .note, #settings .hint, #settings th { color: var(--dim); }
-#settings button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 6px; cursor: pointer; font: inherit; }
-#settings button:focus-visible, #settings input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#settings fieldset { margin: 8px 0 0; padding: 4px 8px 6px; border: 1px solid var(--rule); min-width: 0; }
-#settings legend { padding: 0 4px; }
-#settings .choices { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-#settings label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-#settings label.check { margin-top: 4px; }
-/* T1's slider (camera.ts), its value beside it. */
-#settings label.slide { flex-wrap: wrap; margin-top: 4px; }
-#settings label.slide input { width: min(16em, 100%); height: auto; }
-#settings label.slide .value { min-width: 4ch; }
-/* S4: each font option in its own face, whatever the font now: pixel in the bitmap font (dialog.ts paintFace), the
+#settings::backdrop { background: var(--space); }
+#settings :is(h2, h3, p) { margin: 0; font-size: 1em; font-weight: normal; }
+#settings canvas.bitmap, #settings .face.pixel canvas { display: block; image-rendering: pixelated; }
+#settings button { background: var(--space); color: var(--ink); border: 2px solid var(--rule); padding: 6px 22px; min-height: 44px; cursor: pointer; font: inherit; }
+#settings :is(button, [tabindex="0"]):focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* The sidebar: the title, then the tabs (WAI-ARIA tabs, dialog.ts), the open one filled with an accent bar. */
+#settings .side { display: flex; flex-direction: column; gap: 28px; min-height: 0; max-width: 44vw; overflow-y: auto;
+  padding: 40px 0 16px; border-right: 2px solid var(--rule); }
+#settings .side .title { padding: 0 16px 0 32px; }
+#settings .tabs { display: flex; flex-direction: column; }
+#settings [role=tab] { border: 0; border-left: 6px solid transparent; padding: 10px 28px 10px 26px; text-align: left; color: var(--dim); overflow-wrap: anywhere; }
+#settings [role=tab][aria-selected=true] { background: var(--select); border-left-color: var(--accent); color: var(--ink); }
+#settings [role=tab]:focus-visible { outline-offset: -3px; }
+
+/* The pane: its own scroller; Reset and Done under it, Done the only filled button. */
+#settings .main { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+#settings .panes { min-height: 0; overflow-y: auto; padding: 40px 56px 16px; }
+#settings .pane[hidden] { display: none; }
+#settings .pane:focus-visible { outline-offset: -3px; }
+#settings .pane .heading { margin-bottom: 30px; }
+#settings .rows { display: flex; flex-direction: column; gap: 22px; }
+#settings .actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 56px 36px; }
+/* Bigger text: less margin round the pane, so more of it shows. */
+html[data-text-size] #settings .panes { padding: 28px 32px 16px; }
+html[data-text-size] #settings .actions { padding: 12px 32px 20px; }
+#settings .done { background: var(--accent); color: var(--space); border: 0; padding: 10px 40px; min-height: 52px; }
+#settings .done:focus-visible { outline-color: var(--ink); }
+
+/* A row: its label beside its control, or over it where the text is bigger. A choice is a fieldset whose legend is
+   the label (floated, so it lays out as the grid's first cell). */
+#settings .row { display: grid; grid-template-columns: 9em minmax(0, 1fr); align-items: center; gap: 8px 16px; margin: 0; padding: 0; border: 0; min-width: 0; }
+html[data-text-size] #settings .row { grid-template-columns: minmax(0, 1fr); }
+#settings legend { float: left; padding: 0; }
+#settings label { cursor: pointer; }
+
+/* Segmented controls: native radios, each covering its button, so the button is the hit area; the chosen one filled. */
+#settings .seg { display: flex; flex-wrap: wrap; }
+#settings .seg label { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  min-height: 44px; min-width: 44px; padding: 6px 20px; margin: 0 0 -2px -2px; border: 2px solid var(--rule); }
+#settings .seg label:has(input:checked) { background: var(--select); border-color: var(--accent); z-index: 1; }
+#settings :is(.seg, .switch) input { position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); margin: 0; opacity: 0; cursor: pointer; } /* over the 2 px border too */
+#settings :is(.seg label, .switch):has(input:focus-visible) { outline: 3px solid var(--accent); outline-offset: 3px; z-index: 2; }
+/* S4: each font option in its own face, whatever the font now: pixel in the bitmap font (dialog.ts paint), the
    reading fonts in themselves. */
-#settings .face.pixel canvas { display: block; image-rendering: pixelated; }
 #settings .face.dyslexic { font-family: 'OpenDyslexic', var(--plain-font); }
 #settings .face.plain { font-family: var(--plain-font); }
-#settings input { accent-color: var(--accent); margin: 0; width: 1em; height: 1em; flex: none; }
-#settings .hint { margin: 2px 0 0; overflow-wrap: anywhere; }
-#settings label.check + .hint { padding-left: calc(1em + 6px); }
-#settings section.keys { margin-top: 10px; }
-#settings table.keys { border-collapse: collapse; margin-top: 4px; }
-#settings table.keys th { text-align: left; font-weight: normal; }
-#settings table.keys :is(th, td) { padding: 1px 10px 1px 0; vertical-align: top; }
-#settings table.keys td:first-child { white-space: nowrap; }
-#settings kbd { font: inherit; border: 1px solid var(--rule); padding: 0 3px; }
-#settings .actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+
+/* Switches: native checkboxes, shown On and Off, the setting in force filled. */
+#settings .switch { position: relative; justify-self: start; display: inline-flex; border: 2px solid var(--rule); }
+#settings .switch :is(.on, .off) { display: flex; align-items: center; min-height: 40px; padding: 0 16px; color: var(--dim); }
+#settings .switch:has(input:checked) { border-color: var(--accent); }
+#settings .switch:has(input:checked) .on { background: var(--accent); color: var(--space); }
+#settings .switch:has(input:not(:checked)) .off { background: var(--rule); color: var(--ink); }
+html[data-contrast=high] #settings .switch:has(input:not(:checked)) .off { color: var(--space); }
+
+/* The pixel size: the pixel pass's height (pixels.ts), its value beside it. */
+#settings .slide .control { display: flex; align-items: center; gap: 16px; min-width: 0; }
+#settings .slide input { width: min(12em, 100%); height: 44px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#settings .slide .value { min-width: 3ch; }
+
+/* Reading's preview card: a planet label and a sentence in the font, size and spacing chosen. */
+#settings .preview { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding: 14px 18px; border: 2px solid var(--rule); }
+#settings .preview .planet { line-height: 0; }
+
+/* The Keys pane: the shortcut table (S9). */
+#settings table.keys { border-collapse: collapse; }
+#settings table.keys td { padding: 4px 28px 4px 0; vertical-align: top; }
+#settings table.keys td:first-child { white-space: nowrap; width: 1%; }
+#settings table.keys td:first-child kbd + .sr + kbd { margin-left: 10px; }
+#settings table.keys td + td { overflow-wrap: anywhere; }
+/* Bigger text: each key over what it does, so a long word still fits the pane. */
+html[data-text-size] #settings table.keys :is(tr, td) { display: block; }
+html[data-text-size] #settings table.keys td { padding: 0; width: auto; }
+html[data-text-size] #settings table.keys tr + tr { margin-top: 14px; }
+#settings kbd { font: inherit; border: 2px solid var(--rule); padding: 0 8px; }
 
 /* Text size (S5): the UI's DOM text, scaled by --ui-k; the bitmap text grows in whole device px (a11y.ts textPx).
    The planet and scene labels on the map keep their size. The panels' widths are in ch, so they grow with it, and
@@ -64,10 +109,10 @@ html[data-click-only] #click-bar { display: flex; flex-direction: column; align-
    of it, still at most 40vw, clear of the controls), so they wrap less. */
 html[data-text-size="150"] { --ui-k: 1.5; }
 html[data-text-size="200"] { --ui-k: 2; }
-html[data-text-size] :is(#counts, #counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .cmd, #panel .diff, #panel .log input,
-  .legend :is(dd, .how), #tour #tour-text, .agent-consent, #mission, #drill, #chain, #daily, #debrief-notice) { font-size: calc(12px * var(--ui-k)); }
-html[data-text-size] :is(#drone-panel, #crew-panel, #debris-panel, #tree, #connections) :is(h2, h3, p) { font-size: inherit; }
-html[data-text-size] :is(.agent-consent h2, :is(#mission, #drill, #chain) :is(h2, .prompt, .win)) { font-size: calc(13px * var(--ui-k)); }
+html[data-text-size] :is(#counts, #counts p, #tree, #connections, .legend :is(dd, .how), #tour #tour-text, .agent-consent, #daily, #debrief-notice) { font-size: calc(12px * var(--ui-k)); }
+html[data-text-size] :is(#tree, #connections) :is(h2, h3, p) { font-size: inherit; }
+html[data-text-size] .agent-consent h2 { font-size: calc(13px * var(--ui-k)); }
+/* The side-panel cards (review, mission, drill, chain, drone, crew, debris) size their own text by --ui-k (ui/card.css). */
 html[data-text-size] .legend .cap { font-size: calc(10px * var(--ui-k)); }
 html[data-text-size] #tour h2.plain { font-size: calc(14px * var(--ui-k)); }
 /* The directory view gets more of the window for its bigger text, and a row whose name and counts don't fit on one
@@ -91,8 +136,8 @@ html[data-spacing=wide] :is(code, kbd, #panel .cmd, #panel .diff, :is(#mission, 
    own parts: settings-demo.css). The map draws its own colours, unchanged. */
 html[data-contrast=high] { --dim: var(--dimHigh); --rule: var(--ink); }
 html[data-contrast=high] :is(#hud button, #panel, #panel button, #panel .cmd, #panel .log input, #drone-panel, #drone-panel button, #crew-panel, #crew-panel button,
-  #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #connections, #connections button, #settings, #settings button,
-  #settings fieldset, #settings kbd, .legend, .legend .top button, #tour, #tour button, .agent-consent, .agent-consent button, #mission, #mission button, #drill, #drill button, #chain, #chain button,
+  #debris-panel, #debris-panel button, #debris-panel .command code, #tree, #tree button, #connections, #connections button, #settings .reset,
+  #settings kbd, .legend, .legend .top button, #tour, #tour button, .agent-consent, .agent-consent button, #mission, #mission button, #drill, #drill button, #chain, #chain button,
   #debrief-notice, #debrief-notice button) {
   border-width: 2px; border-style: solid;
 }

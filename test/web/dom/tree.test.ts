@@ -29,7 +29,7 @@ import { miniTree } from '../../fixtures/tree.js';
 const selected = vi.hoisted(() => [] as (string | null)[]);
 /** #210: each review panel's host, so a test can open one of its "start here" files as a click would. */
 const panelHosts = vi.hoisted(() => [] as { openStart?: (f: { fileId: string; path: string; state: 'fogged' | 'haze'; weight: number }, home: string | null) => void }[]);
-vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} } }));
+vi.mock('../../../web/src/ui/panel.js', () => ({ Panel: class { constructor(host: (typeof panelHosts)[number]) { panelHosts.push(host); } setFog() {} select(id: string | null) { selected.push(id); } scale() {} show() {} } })); // show(): the star's panel, opened for a root file (map chrome C)
 vi.mock('../../../web/src/mission/panel.js', () => ({ MissionPanel: class { element = { hidden: true }; open = false; start() {} close() {} } })); // #203
 vi.mock('../../../web/src/chain/panel.js', () => ({ ChainPanel: class { element = { hidden: true }; open = false; awaiting = false; start() {} close() {} answer() {} } })); // #204
 vi.mock('../../../web/src/mission/daily.js', () => ({ DailyChip: class { set() {} }, refreshOnWake: () => () => {} })); // #205
@@ -40,6 +40,8 @@ vi.mock('../../../web/src/drones/panel.js', () => ({ DronePanel: class { onClose
 // The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
 vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
 vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { release = () => {}; replay = null; scale() {} rescale() {} } }));
+// The files toggle's icon (map chrome C) needs canvases: its name and its open state are what's tested here.
+vi.mock('../../../web/src/ui/chrome-icons.js', () => ({ CHROME_ICONS: {}, paintIconButton: () => {} }));
 
 interface FakeEvent { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; defaultPrevented: boolean; stopped: boolean; preventDefault(): void; stopPropagation(): void }
 const event = (props: Partial<FakeEvent> = {}): FakeEvent => ({ key: '', altKey: false, ctrlKey: false, metaKey: false, defaultPrevented: false, stopped: false,
@@ -288,7 +290,7 @@ describe('fog level per file and mastery per folder (#209 AC 2, #201)', () => {
       t.p.setFog(fog);
       expect(['src/', 'web/', 'test/'].map((n) => tagOf(row(n)))).toEqual(['0% · 4 fogged', '0% · 27 fogged', '0% · 28 fogged']);
       expect([tagOf(row('a.ts')), tagOf(row('main.ts'))]).toEqual(['fogged', 'fogged']);
-      expect(note()).toBe('uncharted: unknown, so every file is drawn uncharted');
+      expect(note()).toBe('uncharted: the fog couldn\'t be read, so every file is drawn uncharted');
     }
   });
 });
@@ -453,7 +455,7 @@ async function live(reduced: boolean) {
     reducedMotion: reduced, fogChange: { cleared: 0, refogged: 0 }, fogTicket: () => 1,
     applyFog(f: FogView | null) { view.fog = f; view.onFog?.(f); return true; },
     async load(layout: LayoutV1, fog: FogView | null) { model = systemModel(layout); view.applyFog(fog); },
-    selectedDrone: null, setDrones: async () => true, relabelDrones: () => true, selectedPerson: null, selectedName: '', setCrew: async () => true, pickCrewAt: () => null, crewSpec: null, crewSeat: () => null, homePose: (frame = 0) => (model ? startPoseAt(model, frame) : null), setBeacons: () => true, pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null, pickAt: () => null, resize: () => {},
+    selectedDrone: null, setDrones: async () => true, relabelDrones: () => true, selectedPerson: null, selectedName: '', setCrew: async () => true, pickCrewAt: () => null, crewSpec: null, crewSeat: () => null, homePose: (frame = 0) => (model ? startPoseAt(model, frame) : null), setBeacons: () => true, pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null, pickShipAt: () => false, shipTarget: () => null, pickAt: () => null, resize: () => {},
     setCoChange: () => true, coChangeLines: () => [], arrowAt: () => null, focusFile: null, focusSince: 0, // #211, as orbits.test.ts
     draw: (frame: number, pose: OrbitPose, focus: number | null) => { drawn.push({ frame, pose: structuredClone(pose), focus }); return {}; },
     focusTarget: (i: number, frame: number) => (model ? { centre: planetCentre(model.planets[i]!, frame), radius: model.planets[i]!.radius } : null),

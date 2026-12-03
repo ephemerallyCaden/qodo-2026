@@ -51,6 +51,8 @@ const detail = () => root.children.find((c) => c.className === 'detail')!;
 /** The planets and files part of the detail (#208 put a teammate's summary above it, in the same scroller). */
 const section = () => detail().children.find((c) => c.className === 'files')!;
 const rows = () => root.children.find((c) => c.tag === 'dl')!.children.map((c) => c.textContent);
+/** The line under the title: roughly what they worked on (#207). */
+const lead = () => root.children.find((c) => c.className.split(' ').includes('lead'))!; // the card's line (card-line) too
 
 describe('the crew panel (#207 C5)', () => {
   it('opens with the close button focused, the name and role, and "loading" until the answer comes', () => {
@@ -59,8 +61,13 @@ describe('the crew panel (#207 C5)', () => {
     p.show(memberOf(d));
     p.showDetail({ kind: 'loading' }, nameOf);
     expect(root.hidden).toBe(false);
-    expect(root.children.map((c) => c.tag)).toEqual(['div', 'dl', 'section']);
-    expect(root.children[0]!.text()).toBe('crew member close');
+    // the card (the panels redesign): kicker row (role and ×), the name as the title, the lead line (#207) as its one
+    // sentence, then the rows and the detail
+    expect(root.children.map((c) => c.tag)).toEqual(['div', 'p', 'p', 'dl', 'section']);
+    expect(root.children[0]!.text()).toBe('crew member ×');
+    expect(root.children[1]!.textContent).toBe('Bram Tiller');
+    expect(root.children[2]).toBe(lead());
+    expect(lead().hidden).toBe(true); // nothing to say until the answer comes
     expect(root.all().find((c) => c.tag === 'button')!.focused).toBe(1);
     expect(rows()).toEqual(['name', 'Bram Tiller', 'role', 'teammate', 'last active', '…']);
     expect(section().text()).toBe('loading planets and files…');
@@ -71,7 +78,7 @@ describe('the crew panel (#207 C5)', () => {
     const p = new CrewPanel();
     p.show(memberOf(d));
     p.showDetail({ kind: 'ready', detail: d }, nameOf);
-    expect(root.children[0]!.text()).toBe('you, the captain close');
+    expect(root.children[0]!.text()).toBe('you, the captain ×');
     expect(rows().slice(2, 4)).toEqual(['role', 'captain: you']);
   });
 
@@ -86,6 +93,18 @@ describe('the crew panel (#207 C5)', () => {
       'files touched', 'top level', 'README.md 1 touch', 'docs/', 'guide.md 1 touch',
       TOUCH_NOTE,
     ]);
+  });
+
+  it('says first, under the title, roughly what they worked on: their most-touched planet and file (#207)', () => {
+    const d = panelOf('Ada Quill');
+    const p = new CrewPanel();
+    p.show(memberOf(d));
+    p.showDetail({ kind: 'ready', detail: d }, nameOf);
+    expect(root.children[2]).toBe(lead()); // under the card's title, before their rows and the lists
+    expect(lead().hidden).toBe(false);
+    expect(lead().textContent).toBe('worked mostly on engine · most often engine/physics.ts');
+    p.showDetail({ kind: 'failed', text: 'offline' }, nameOf); // a failed refresh says so below, and the line goes
+    expect(lead().hidden).toBe(true);
   });
 
   it('shows "rescan" for an old snapshot, not an empty panel', () => {

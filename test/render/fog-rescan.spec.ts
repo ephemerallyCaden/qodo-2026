@@ -3,7 +3,7 @@
 // the temp repo (`--no-ingest`, so no agent logs are read); nothing touches this repo's .git/commet.
 //
 // What the page shows is recorded as a timeline of the HUD status line (#status, every announcement) and the
-// screen-reader summary (#summary, the info lines: "uncharted: unknown, so every file is drawn uncharted" is
+// screen-reader summary (#summary, the info lines: "uncharted: the fog couldn't be read, so every file is drawn uncharted" is
 // what the canvas draws when the view holds no usable fog: every file under cloud, the charted look gone).
 //
 // - #120: the panel's fog paths (a chart's own answer, panel.ts:226; the 409 retry's refetch, panel.ts:145-156)
@@ -31,10 +31,11 @@ import { readCoChange } from '../../src/state/cochange.js';
 import { readDiff, readUnseen } from '../../src/state/diff.js';
 import { cli } from '../fixtures/cli.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const STAR = 'the star: root files and unmatched tests';
-const UNKNOWN = 'uncharted: unknown, so every file is drawn uncharted';
+const UNKNOWN = 'uncharted: the fog couldn\'t be read, so every file is drawn uncharted';
 
 interface Hooks { fog?: () => Promise<FogView>; chart?: (a: ChartAction) => Promise<ChartResult> }
 interface Fixture {
@@ -138,8 +139,13 @@ const show = (entries: Entry[]) => entries.map((e) => `  +${e.t}ms #${e.id}: ${e
 async function open(page: Page, f: Fixture, name: string): Promise<void> {
   await record(page);
   await page.goto(f.server.url);
+  await openReview(page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
   await page.waitForSelector('#panel:not([hidden]) li button');
-  if (await page.$('#panel button[data-key="dismiss"]')) await page.click('#panel button[data-key="dismiss"]');
+  if (await page.$('#panel button[data-key="dismiss"]')) {
+    // behind the review card's one "details" row (the panels redesign)
+    if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary');
+    await page.click('#panel button[data-key="dismiss"]');
+  }
   await page.focus('#view');
   for (let i = 0; i < 4 && (await heading(page)) !== name; i++) {
     await page.keyboard.press(']');

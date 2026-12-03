@@ -11,8 +11,8 @@ import { beaconSpots, spotBody } from './model/beacons.js';
 import { FogLedger } from './model/fog.js';
 import { focusedNotes, infoLines, HELP, type BeaconInfo } from './model/describe.js';
 import { systemModel, type SystemModel } from './model/system.js';
-import { LabelLayer, labelBox, lineHeight, type Label } from './labels/overlay.js';
-import { textWidth } from './labels/font.js';
+import { keepApart, LabelLayer, labelBox, lineHeight, type Label } from './labels/overlay.js';
+import { textWidth } from './labels/provider.js'; // the label font now: bitmap or the reader's reading font
 import { clearEach, clearOf, placeLabels, type Placed, type Rect } from './labels/place.js';
 import { coChangeIndex, coChangeLines, focusFor, shortName, type CoIndex, type Focus } from './cochange/model.js';
 import { OVERLAY_COLOURS, planChain, planConstellation, rasterise, type Plan } from './cochange/overlay.js';
@@ -23,7 +23,7 @@ import { PixelPass } from './render/pixel.js';
 import { DroneFleet, type FleetEntry } from './render/drone-fleet.js';
 import { CrewShip, type Rider } from './render/ship.js';
 import type { ShipSpec } from './render/ship-spec.js';
-import { belowShip, hullOccluders, placeShip, portholes } from './crew/place.js';
+import { belowShip, hullOccluders, placeShip, portholes, shipTarget } from './crew/place.js';
 import { capLabels } from './drones/select.js';
 import { SystemScene } from './render/scene.js';
 import { DebrisState } from './debris/state.js';
@@ -31,7 +31,9 @@ import type { Drawable, Piece } from './debris/place.js';
 import { starOccluders } from './render/corona.js';
 
 import { UI_COLOURS } from './ui/colours.js';
-import { dot, sub, type Occluder, type Sphere } from './model/vec.js';
+import { cachedMark, markHover, screenBox, type HoverTarget } from './ui/hover.js';
+import { territoryAt } from './model/territory-pick.js';
+import { dot, sub, type Occluder, type Sphere, type Vec3 } from './model/vec.js';
 
 /** A drone's smallest clickable size, as a share of half the frame height (a planet's is 0.04). */
 const DRONE_MIN_NDC = 0.015;
@@ -109,6 +111,10 @@ export class View {
   /** #211: the focused planet's file whose constellation is drawn (the review panel's open diff), and the frame the focus began (the draw-in). */
   focusFile: string | null = null;
   focusSince = 0;
+  /** file-highlight: the file whose own area is lit on its planet (null: none), drawn while that planet is in focus. */
+  highlight: string | null = null;
+  /** The last read-back of the scene drawn, for the overlay's fit, and what it was drawn from (draw). */
+  private readback: { key: string; refs: readonly unknown[]; pixels: Uint8Array } | null = null;
   /** #211: the edge arrows drawn last frame, in device px of the view canvas, with the body each focuses (-1: the star). */
   private arrows: { box: Rect; body: number }[] = [];
   /** The per-pixel depth fade (RenderInput.depthFade); off leaves only palette colours. */
@@ -118,6 +124,10 @@ export class View {
   showInfo = true;
   /** The parts of the label canvas the open panels cover (#169), read every frame: note and drone labels move out from under them. */
   covered: () => readonly Rect[] = () => [];
+  /** The thing under the pointer (ui/hover.ts), bracketed in the internal target each frame; null draws exactly as before. */
+  hover: HoverTarget | null = null;
+  /** The bracket's overlay alone, kept while its box holds (ui/hover.ts cachedMark). */
+  private readonly hoverMark = cachedMark();
   constructor(viewCanvas: HTMLCanvasElement, labelCanvas: HTMLCanvasElement) {
     this.pass = new PixelPass(viewCanvas);
     this.labels = new LabelLayer(labelCanvas);
@@ -443,6 +453,9 @@ export class View {
     if (this.fogs.prune(frame)) this.pushFog();
     if (this.debris.prepare(s, this.layoutHead!, frame)) this.onHomeMoved?.(); // a body's last piece swept: its shell went
     s.pose(frame, pose, this.pass.height);
+    const lit = this.highlight, onFocus = focus !== null && s.model.planets[focus]?.surface.settlements.some((x) => x.fileId === lit);
+    const hover = this.hover?.kind === 'territory' && this.hover.index === focus ? this.hover.fileId : null; // fu-territory: the preview
+    s.setHighlight(onFocus ? lit : null, hover); // file-highlight: only on the focused planet, so leaving it clears the light
     // #211: the constellation's geometry first (its labels go with the others), then the scene, then the
     // overlay fitted around what the scene drew and every label, then the labels.
     const scale = this.pass.scale, px = this.labels.px;
@@ -457,12 +470,24 @@ export class View {
     const labels = this.labelsFor(s, frame, pose, focus, plan);
     const boxes = labels.map((l) => { const b = labelBox(l, px); return { x: b.x / scale, y: b.y / scale, w: b.w / scale, h: b.h / scale }; });
     const since = Math.max(0, frame - this.focusSince) / FPS;
+    const mark = this.hover ? screenBox(this.hoverSpheres(this.hover, frame), pose, this.pass.width, this.pass.height) : null;
+    // the scene drawn depends only on these: a redraw with all of them unchanged (a hover, a label, a panel) fits the
+    // overlay to the same pixels, so it reuses their last read-back instead of stalling on another (perf: readPixels)
+    const scene = { key: `${frame}|${JSON.stringify(pose)}|${this.pass.width}x${this.pass.height}|${this.depthFade}|${this.reduced}|${this.calm}|${this.selectedDrone}|${this.selectedPerson}`,
+      refs: [s, this.fogs.fog, this.drones, this.crewSeats, this.beaconView, this.debris.plan, onFocus ? lit : null, hover] };
     const stats = this.pass.render(s.scene, s.camera, (pixels) => {
-      const ov = rasterise(plan, { pixels, W: this.pass.width, H: this.pass.height, labels: boxes, since, reduced: this.reduced, frame });
-      if (!ov) return null;
+      const read = () => {
+        const last = this.readback;
+        if (last && last.key === scene.key && last.refs.every((r, k) => r === scene.refs[k])) return last.pixels;
+        this.readback = { ...scene, pixels: pixels() };
+        return this.readback.pixels;
+      };
+      const ov = rasterise(plan, { pixels: read, W: this.pass.width, H: this.pass.height, labels: boxes, since, reduced: this.reduced, frame });
+      if (!ov) return this.hoverMark(mark, this.pass.width, this.pass.height); // the same buffer while the box holds
+      // a fresh buffer each frame: the pass skips uploading a buffer it uploaded last, so a kept one would freeze the rails
       const rgba = new Uint8Array(ov.length * 4);
       ov.forEach((c, i) => { const rgb = OVERLAY_RGB[c]; if (rgb) { rgba.set(rgb, 4 * i); rgba[4 * i + 3] = 255; } });
-      return rgba;
+      return markHover(rgba, mark, this.pass.width, this.pass.height);
     });
     this.labels.draw(labels);
     return stats;
@@ -483,13 +508,13 @@ export class View {
     const moves = clearEach(lone.map((l) => labelBox(l, px)), covers, W, H, 2 * px);
     const drones = lone.map((l, k) => ({ ...l, x: l.x + moves[k]!.dx, y: l.y + moves[k]!.dy }));
     // a planet label under an open panel moves clear of it too (#198), and the constellation names stacked under it follow;
-    // one clear of every panel stays exactly where placeLabels put it
-    const placed = placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
+    // one clear of every panel stays exactly where placeLabels put it (in a reading font, clear of the nearer ones too: keepApart)
+    const placed = keepApart(placeLabels(pose, s.spheres(frame), starBlockers(s, frame), W, H, 2 * px, MAX_LABELS - out.length - drones.length).map((l) => {
       const label: Label = { text: s.model.planets[l.i]!.path, x: l.x, y: l.y, align: 'centre', colour: ink };
       if (!underAny(labelBox(label, px), covers)) return l;
       const [moved] = this.clear([label], covers, W, H);
       return { ...l, x: moved!.x, y: moved!.y };
-    });
+    }), (l) => s.model.planets[l.i]!.path, px, covers, H);
     // #211: the constellation's names, stacked under the planet labels they belong to; the farthest planet labels give way to them
     const co = this.coLabels(s, pose, plan, placed, W, H, px, lh, covers);
     const anchors = new Set([focus, ...plan.lines.map((l) => l.body)]);
@@ -687,7 +712,33 @@ export class View {
     return hit === null ? null : riders[hit]!.rider.person;
   }
 
+  /**
+   * Whether the crew's ship (#207) is under a point of the view canvas: its hull (crew/place.ts hullOccluders), its
+   * portholes included, so ask pickCrewAt first for who is in one. Everything drawn in front hides it (planets, moons,
+   * moonlets, the star and its corona), and a far ship keeps a porthole's screen minimum. False with nobody aboard.
+   */
+  pickShipAt(cssX: number, cssY: number, pose: OrbitPose, frame: number, c: { width: number; height: number } = this.pass.canvas.getBoundingClientRect()): boolean {
+    const s = this.system;
+    if (!s || !s.crew.spec) return false;
+    const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
+    return pick(pose, ndc, hullBlockers(s, frame), [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame)], CREW_MIN_NDC) !== null;
+  }
+
+  /** What focusing the crew's ship targets at this frame, and the side it is framed from (crew/place.ts shipTarget); null with nobody aboard. */
+  shipTarget(frame: number): { sphere: Sphere; facing: Vec3 } | null {
+    const s = this.system;
+    return s ? shipTarget(s.model, s.crew.spec, frame) : null;
+  }
+
   /** The planet under a point of the view canvas (CSS px from its top-left), or null. */
+  /** fu-territory: the file whose territory of planet i is at this point of the view canvas (CSS px), or null. Check pickAt first: this sees through what hides the planet. */
+  territoryAt(i: number, cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
+    const p = this.system?.model.planets[i];
+    const c = this.pass.canvas.getBoundingClientRect();
+    if (!p || c.width === 0 || c.height === 0) return null;
+    return territoryAt(p, pose, { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 }, frame);
+  }
+
   pickAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): number | null {
     const s = this.system;
     if (!s) return null;
@@ -724,6 +775,36 @@ export class View {
     const c = this.pass.canvas.getBoundingClientRect();
     const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
     return this.debris.pickAt(s, pose, ndc, frame, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame)]);
+  }
+
+  /** Whether the star's disc is under a point of the view canvas, in front of everything else drawn there (hover; `c`: the canvas's box, when already read). */
+  pickStarAt(cssX: number, cssY: number, pose: OrbitPose, frame: number, c: { width: number; height: number } = this.pass.canvas.getBoundingClientRect()): boolean {
+    const s = this.system;
+    if (!s) return false;
+    const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
+    return pick(pose, ndc, [{ centre: [0, 0, 0], radius: s.model.star.radius }], [...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame)], 0) !== null;
+  }
+
+  /** The spheres a hovered thing is drawn in at a frame (ui/hover.ts brackets their screen box); none when it isn't drawn. */
+  hoverSpheres(t: HoverTarget, frame: number): Sphere[] {
+    const s = this.system;
+    if (!s) return [];
+    const one = (x: Sphere | null | undefined) => (x ? [x] : []);
+    if (t.kind === 'planet') return one(s.spheres(frame)[t.index]);
+    if (t.kind === 'star') return [{ centre: [0, 0, 0], radius: s.model.star.radius }];
+    if (t.kind === 'territory') return []; // lit on the surface instead (fu-territory)
+    if (t.kind === 'ship') return hullOccluders(s.model, s.crew.spec, frame);
+    if (t.kind === 'drone') {
+      const k = s.fleet.entries.findIndex((e) => e.key === t.key);
+      return k < 0 ? [] : one(s.fleet.spheres(s.model, frame)[k]);
+    }
+    if (t.kind === 'debris') {
+      const k = s.debris.entries.findIndex((e) => e.piece.id === t.id && e.sweep === null);
+      return k < 0 ? [] : one(s.debris.spheres(s.model, frame)[k]);
+    }
+    const seat = this.crewSeat(t.person), spec = s.crew.spec;
+    const hole = seat === null || !spec ? undefined : portholes(spec, placeShip(s.model, frame), loopPhase(frame) * LOOP_SECONDS)[seat];
+    return hole ? [{ centre: hole.centre, radius: hole.radius }] : [];
   }
 
   /** What focusing planet i targets: its sphere at this frame (the hero framing fills 45% of the frame with it). */

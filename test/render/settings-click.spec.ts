@@ -2,7 +2,7 @@
 // button for every key of the map, each doing what its key does (a planet focused, free flight, the camera flying
 // while one is held), the key-only help line goes, and the review panel stays under the taller HUD.
 import { expect, test } from '@playwright/test';
-import { box, dialog, openSettings, play, visit } from './settings-helpers.js';
+import { box, dialog, inSettings, play, visit } from './settings-helpers.js';
 
 test('click-only mode gives every key of the map a button and hides the key hints (T3)', async ({ page }) => {
   const v = await visit(page);
@@ -18,10 +18,8 @@ test('click-only mode gives every key of the map a button and hides the key hint
   });
   const before = await helpInk();
   expect(before, 'the help line, bottom left').toBeGreaterThan(0);
-  await openSettings(page);
-  await dialog(page).getByRole('checkbox', { name: 'Pause all animation' }).check(); // a still map: only the buttons move it
-  await dialog(page).getByRole('checkbox', { name: 'Click-only mode' }).check();
-  await page.keyboard.press('Escape');
+  await inSettings(page, 'Motion', () => dialog(page).getByRole('checkbox', { name: 'Pause animation' }).check()); // a still map: only the buttons move it
+  await inSettings(page, 'Controls', () => dialog(page).getByRole('checkbox', { name: 'Click-only mode' }).check());
   const bar = page.getByRole('group', { name: 'Map controls: a button for every key' });
   await expect(bar).toBeVisible();
   for (const name of ['focus the next planet', 'focus the previous planet', 'back to the start view', 'back to free flight', 'fly forward', 'fly back', 'fly left', 'fly right', 'rise', 'fall']) {
@@ -68,9 +66,7 @@ test('click-only mode gives every key of the map a button and hides the key hint
   await stopped('moving focus off the button stops it');
   await page.keyboard.up('Enter');
   await expect.poll(async () => (await box(page, '#panel')).y - (await box(page, '#hud')).bottom, { message: 'the review panel stays under the taller HUD' }).toBeGreaterThanOrEqual(0);
-  await openSettings(page);
-  await dialog(page).getByRole('checkbox', { name: 'Click-only mode' }).uncheck();
-  await page.keyboard.press('Escape');
+  await inSettings(page, 'Controls', () => dialog(page).getByRole('checkbox', { name: 'Click-only mode' }).uncheck());
   await expect(page.locator('#click-bar')).toBeHidden();
   await expect.poll(helpInk, { message: 'the help line is back' }).toBeGreaterThan(hidden);
   expect(v.errors).toEqual([]);

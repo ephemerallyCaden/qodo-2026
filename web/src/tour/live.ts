@@ -7,13 +7,16 @@ import { helpParts, Legend } from '../ui/legend.js';
 import { liveTourHost, type LiveTourDeps } from './host.js';
 import { Tour } from './tour.js';
 
-/** `help`: the page's own legend (the demo's, opened from its badge too), else one over the page's help control. */
-/** `notice`: #213's debrief notice, which never covers a tour card or the legend. */
-export function liveTour(host: LiveHost, things: Pick<LiveTourDeps, 'drones' | 'crew' | 'debris'>, help: Legend | undefined,
+/**
+ * `help`: the page's own legend (the demo's), else one over the page's help control. `notice`: #213's debrief notice,
+ * which never covers a tour card or the legend. `things.hideReview`: a card on a drone, the crew or debris closes the
+ * review card (#440).
+ */
+export function liveTour(host: LiveHost, things: Pick<LiveTourDeps, 'drones' | 'crew' | 'debris' | 'hideReview'>, help: Legend | undefined,
   notice: Pick<DebriefNotice, 'offerHeld' | 'holdNotice'>): LiveFeature & { readonly tour: Tour; readonly help: Legend } {
   const release = () => host.release();
   const tour = new Tour(liveTourHost({ view: host.view, client: host.client, announce: (t) => host.announce(t), release, redraw: () => host.redraw(), ...things,
-    home: () => { host.goHome(); host.setFocus(null); }, focus: (i) => host.setFocus(i), deselect: () => host.deselect(), ready: () => host.extras(),
+    home: () => { host.goHome(); host.setFocus(null); }, focus: (i) => host.setFocus(i), focusShip: () => host.focusShip(), deselect: () => host.deselect(), ready: () => host.extras(),
     still: () => host.stillAtHome(),
     hudBottom: () => host.hudBottom(), frame: () => host.frame(), pose: () => host.pose(), focused: () => host.focus(),
     ended: () => notice.offerHeld(), started: () => notice.holdNotice() })); // #213: the debrief notice never covers a card

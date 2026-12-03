@@ -7,6 +7,7 @@ import type { OrbitPose } from '../camera/pose.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import { chooseDock, discBoxes, DOCK_INSET, dockBox, dockRoom } from '../drones/dock.js';
 import type { Rect } from '../labels/place.js';
+import type { Piece } from './place.js';
 import { CLASS_LABEL } from '../render/debris-kits.js';
 import { byId } from '../ui/dom.js';
 import type { View } from '../view.js';
@@ -126,6 +127,11 @@ export class Debris {
     this.host.view.debris.selectedName = state.kind === 'ready' ? debrisName(state.detail, 32) : '';
     this.say(state, selected);
     this.host.redraw();
+  }
+
+  /** The piece of debris drawn under a point of the view, without selecting it (hover), or null. */
+  at(cssX: number, cssY: number, pose: OrbitPose, frame: number): Piece | null {
+    return this.host.view.debrisPiece(this.host.view.pickDebrisAt(cssX, cssY, pose, frame));
   }
 
   /** A click on the view: selects the piece of debris under it and opens its panel. False when none is there. */

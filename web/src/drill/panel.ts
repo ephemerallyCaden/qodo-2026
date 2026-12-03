@@ -11,6 +11,7 @@ import type { DirId } from '../../../src/core/snapshot/types.js';
 import { reasonText } from '../agent/reasons.js';
 import { ViewError, type DrillClient } from '../data/client.js';
 import { SHOWN_LINE } from '../mission/panel.js';
+import { cardCta, cardGhosts, cardHead } from '../ui/card.js';
 
 export interface DrillHost {
   drill: DrillClient | undefined;
@@ -251,9 +252,9 @@ export class DrillPanel {
     if (v.step === 'planet') {
       const f = this.host.focused();
       out.push(el('p', 'Fly to the planet you think it\'s on: click it in the map, or use the bracket keys. Free flight means the root files (the star).', 'note dim'));
-      out.push(this.button('here', f.home === null ? 'it\'s in the root files (the star)' : `it's on ${f.name}`, () => {
+      out.push(cardCta(this.button('here', f.home === null ? 'it\'s in the root files (the star)' : `it's on ${f.name}`, () => {
         void this.send({ drillId: v.drillId, step: 'planet', home: this.host.focused().home ?? 'star' });
-      }));
+      })));
     } else if (v.step === 'file') {
       const list = el('div', undefined, 'choices');
       list.setAttribute('role', 'group');
@@ -262,9 +263,7 @@ export class DrillPanel {
       if (this.files.length === 0) list.append(el('p', 'No files are drawn on this planet.', 'note'));
       out.push(list);
     } else out.push(this.fileView(v));
-    const actions = el('div', undefined, 'actions');
-    actions.append(this.button('hint', `hint for ${STEP_TEXT[v.step]}`, () => void this.hint()), this.button('reveal', 'show me the bug', () => void this.send({ drillId: v.drillId, step: 'reveal' }), 'Give up and show the bug: nothing is cleared'));
-    out.push(actions);
+    out.push(cardGhosts(this.button('hint', `hint for ${STEP_TEXT[v.step]}`, () => void this.hint()), this.button('reveal', 'show me the bug', () => void this.send({ drillId: v.drillId, step: 'reveal' }), 'Give up and show the bug: nothing is cleared')));
     return out;
   }
 
@@ -336,29 +335,26 @@ export class DrillPanel {
     });
     d.lines.slice(s - 1 + before.length).forEach((l, i) => pre.append(row(s + before.length + i, ' ', l, 'ctx')));
     out.push(pre);
-    const actions = el('div', undefined, 'actions');
-    actions.append(this.button('again', 'another drill', () => void this.start()), this.button('done', 'close', () => this.close()));
-    out.push(actions);
+    out.push(cardCta(this.button('done', 'close', () => this.close())), cardGhosts(this.button('again', 'another drill', () => void this.start())));
     return out;
   }
 
   /** Rebuilds the panel; `takeFocus` moves keyboard focus to the screen's first control (never on a redraw for the map's focus, so flying keeps it). */
   private render(takeFocus = true): void {
-    const top = el('div', undefined, 'top');
-    top.append(el('h2', 'Incident drill'));
-    if (this.view?.recorded) top.append(el('span', 'recorded', 'tag'));
-    top.append(this.button('close', 'end drill', () => this.close(), 'End the drill and close it'));
-    const parts: HTMLElement[] = [top];
+    // The card's head: "Incident drill" as the kicker, what to find as the title.
+    const kicker = el('div');
+    kicker.append(el('h2', 'Incident drill'));
+    if (this.view?.recorded) kicker.append(el('span', 'recorded', 'tag'));
     const s = this.screen;
+    const title = s.kind === 'done' ? (s.done.found ? 'Bug found' : 'The bug') : s.kind === 'step' && this.view ? `Find the ${STEP_TEXT[this.view.step]}` : 'Find a planted bug';
+    const parts: HTMLElement[] = cardHead({ kicker, title: el('p', title), close: this.button('close', '×', () => this.close(), 'End the drill and close it') });
     let focus = 'close';
     if (s.kind === 'loading') parts.push(el('p', 'Your agent is planting a bug in a copy of one file (never in your repository). This takes about 30 seconds.', 'note'));
     else if (s.kind === 'problem') {
       parts.push(el('p', s.text, 'note'));
       if (s.next) parts.push(el('p', s.next, 'note dim'));
-      const actions = el('div', undefined, 'actions');
-      if (s.retry) actions.append(this.button('retry', 'try again', () => void this.start()));
-      actions.append(this.button('done', 'close', () => this.close()));
-      parts.push(actions);
+      if (s.retry) parts.push(cardCta(this.button('retry', 'try again', () => void this.start())), cardGhosts(this.button('done', 'close', () => this.close())));
+      else parts.push(cardCta(this.button('done', 'close', () => this.close())));
       focus = s.retry ? 'retry' : 'done';
     } else if (s.kind === 'step' && this.view) {
       parts.push(...this.stepNodes(this.view, s));

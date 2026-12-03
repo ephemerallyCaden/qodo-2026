@@ -8,6 +8,7 @@
 import { DEPTH_RANGE } from '../model/depth.js';
 import { CORONA } from '../model/star.js';
 import { FOG_HAZE, FOG_MOON, FOG_SKY, FOG_SURFACE } from './fog-glsl.js';
+import { HIGHLIGHT, HIGHLIGHT_SKY } from './highlight-glsl.js';
 
 /**
  * Lava fissures and ice crevasses, and their open plates (lava pools, ice water), from the asset
@@ -429,15 +430,18 @@ const SURFACE = /* glsl */ `
 `;
 
 // The surface, with the fog's planet-clear pulse over it (fog-glsl.ts, #74). A pulse pixel isn't molten
-// glow, so it fades at full strength.
+// glow, so it fades at full strength. A lit file's area is drawn over both (highlight-glsl.ts).
 export const PLANET_FRAG = /* glsl */ `${SURFACE}
   ${FOG_SURFACE}
+  ${HIGHLIGHT}
   void main() {
     vec3 p = normalize(vLocal);
     setScreenScale(p);
     if (uBiome == ${LOOK_ID.lava}) gLavaV = lavaFlow(p);
     int b = band(normalize(vNormalW));
-    vec3 c = surface(p, b);
+    int hm = hiMark(p);
+    vec3 c = surface(p, hiBand(hm, b));
+    if (hm >= 2) { gl_FragColor = hiFile(hm); return; }
     bool glow = gGlow;
     vec3 f = fog(p, b, c);
     gl_FragColor = vec4(depthFade(f, vPosW, glow && f == c ? 0.5 : 1.0), 1.0);
@@ -481,6 +485,7 @@ export const SHADOW_VERT = /* glsl */ `
 export const SHADOW_FRAG = /* glsl */ `${SURFACE}
   ${FOG_SURFACE}
   ${FOG_SKY}
+  ${HIGHLIGHT}
   uniform float uShadowReach; // SHADOW_REACH
   in vec3 vHitW;
   in float vReach;
@@ -490,7 +495,10 @@ export const SHADOW_FRAG = /* glsl */ `${SURFACE}
     setScreenScale(p);
     int b = band(normalize(vHitW));
     if (b == 0) discard;
-    gl_FragColor = vec4(depthFade(fog(p, b, surface(p, b - 1)), vPosW, 1.0), 1.0);
+    int hm = hiMark(p);
+    vec3 c = surface(p, hiBand(hm, b - 1));
+    if (hm >= 2) { gl_FragColor = hiFile(hm); return; } // a lit file's area shows under the shadow too
+    gl_FragColor = vec4(depthFade(fog(p, b, c), vPosW, 1.0), 1.0);
   }
 `;
 
@@ -518,6 +526,8 @@ export const CLOUD_FRAG = /* glsl */ `
   ${DEPTH}
   ${FOG_HAZE}
   ${FOG_SKY}
+  ${HIGHLIGHT}
+  ${HIGHLIGHT_SKY}
   uniform float uSmoke; // 1: lava smoke, which rises from the fissures and so hints at the ground's health (#74)
   uniform vec3 uRamp[4];
   uniform vec3 uCenter;
@@ -541,6 +551,8 @@ export const CLOUD_FRAG = /* glsl */ `
     if (rg < 0.0) r -= rg * g;
     if (mg < 0.0) m -= mg * g;
     vec3 n = mix((g * 0.55 + r * 0.8) / 1.35, (g * 0.1 + r * 0.3 + m * 1.1) / 1.5, vMass);
+    int hb = hiBehind(vPosW);
+    if (hb >= 2) { gl_FragColor = hiFile(hb); return; } // the x-ray: a lit file's area shows through its cloud
     gl_FragColor = vec4(depthFade(uRamp[band(n)], vPosW, 1.0), 1.0);
   }
 `;
@@ -552,6 +564,8 @@ export const CLOUD_FRAG = /* glsl */ `
 export const HAZE_FRAG = /* glsl */ `
   ${DEPTH}
   ${FOG_HAZE}
+  ${HIGHLIGHT}
+  ${HIGHLIGHT_SKY}
   uniform vec3 uHaze;
   uniform vec3 uLight;
   in vec3 vNormalW;
@@ -561,6 +575,8 @@ export const HAZE_FRAG = /* glsl */ `
     float rim = 1.0 - abs(dot(n, normalize(uEye - vPosW)));
     if (rim < 0.72 || dot(n, uLight) < 0.3) discard;
     if (fogHidesHaze(vPosW)) discard;
+    int hb = hiBehind(vPosW);
+    if (hb >= 2) { gl_FragColor = hiFile(hb); return; } // the x-ray, as for the clouds
     gl_FragColor = vec4(depthFade(uHaze, vPosW, 1.0), 1.0);
   }
 `;

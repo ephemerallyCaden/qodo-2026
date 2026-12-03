@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PINNED_BINARIES } from '../../../.claude/skills/visual-proof/scripts/privacy.js';
 import { UI_COLOURS } from '../../../web/src/ui/colours.js';
 import { onFontChange, readingFont, uiText } from '../../../web/src/ui/font-pref.js';
-import { DEFAULT_PREFS, FONTS, getPref, PREFS_KEY, PREFS_VERSION, readPrefs, setPref, startPrefs, subscribe, writePrefs } from '../../../web/src/ui/prefs.js';
+import { DEFAULT_PREFS, defaultPref, FONTS, getPref, PREFS_KEY, PREFS_VERSION, readPrefs, setPref, startPrefs, subscribe, writePrefs } from '../../../web/src/ui/prefs.js';
 
 const FONTS_DIR = join(import.meta.dirname, '../../../web/src/fonts');
 const record = (o: Record<string, unknown>) => JSON.stringify(o);
@@ -87,6 +87,29 @@ describe('the prefs record (readable-fonts R5)', () => {
     } finally {
       delete (globalThis as { localStorage?: unknown }).localStorage;
     }
+  });
+
+  it('takes an entry\'s own defaults (the demo\'s plain font) where the record has no choice, and a stored choice wins', () => {
+    const demo = { font: 'plain' } as const;
+    let root = page(store());
+    expect(startPrefs('', demo)).toEqual({ ...DEFAULT_PREFS, font: 'plain' }); // a first visit
+    expect([root.dataset['font'], readingFont(), defaultPref('font')]).toEqual(['plain', true, 'plain']);
+    root = page(store({ [PREFS_KEY]: record({ v: 1, font: 'pixel' }) }));
+    expect(startPrefs('', demo).font, 'a visitor who picked pixel keeps it').toBe('pixel');
+    expect(root.dataset['font']).toBeUndefined();
+    expect(defaultPref('font'), 'Reset still goes back to the page\'s own default').toBe('plain');
+    page(store({ [PREFS_KEY]: record({ v: 1, textSize: '150' }) }));
+    expect(startPrefs('', demo), 'a record without a font').toMatchObject({ font: 'plain', textSize: '150' });
+    page(store());
+    expect(startPrefs('', { font: 'comic' as never }).font, 'an invalid default is ignored').toBe('pixel');
+    expect(startPrefs('').font, 'the product\'s default').toBe('pixel');
+    expect(defaultPref('font')).toBe('pixel');
+  });
+
+  it('keeps the product\'s defaults in test mode, whatever the entry\'s own (goldens draw pixel)', () => {
+    const root = page(store());
+    expect(startPrefs('?test=1', { font: 'plain' })).toEqual(DEFAULT_PREFS);
+    expect([root.dataset['font'], defaultPref('font')]).toEqual([undefined, 'pixel']);
   });
 
   it('is ignored in test mode (?test=1): nothing is read and the page has the defaults', () => {

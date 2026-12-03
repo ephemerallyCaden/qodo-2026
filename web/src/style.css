@@ -56,6 +56,7 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #crew-panel dd { margin: 0; overflow-wrap: anywhere; }
 #crew-panel button { background: var(--space); color: var(--ink); border: 1px solid var(--rule); padding: 2px 5px; cursor: pointer; font: inherit; }
 #crew-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#crew-panel .lead { margin: 0 0 4px; overflow-wrap: anywhere; white-space: pre-wrap; } /* #207: roughly what they worked on; a path's spaces kept */
 #crew-panel .detail { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 4px; flex-shrink: 1; min-height: 0; overflow-y: auto; }
 #crew-panel h3 { margin: 4px 0 2px; font-size: 12px; font-weight: normal; color: var(--dim); }
 #crew-panel .folder { margin: 2px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -237,7 +238,7 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 :root { --plain-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', 'Helvetica Neue', Arial, sans-serif; }
 html[data-font=dyslexic] { --ui-font: 'OpenDyslexic', var(--plain-font); --ui-leading: 1.5; }
 html[data-font=plain] { --ui-font: var(--plain-font); --ui-leading: 1.35; }
-html[data-font] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input, #tour #tour-text, .agent-consent, #mission, #drill, #chain, #daily, #debrief-notice, .ui-text) { font-family: var(--ui-font); line-height: var(--ui-leading); }
+html[data-font] :is(#counts p, #drone-panel, #crew-panel, #debris-panel, #tree, #connections, #panel .note, #panel .log input, #tour #tour-text, .agent-consent, #mission, #drill, #chain, #daily, #debrief-notice, .ui-text, #mission .file > .note, #drill .file > .note) { font-family: var(--ui-font); line-height: var(--ui-leading); }
 /* the mission's and the drill's file, cited lines, error and diff, and a chain's lines, are code: monospace in every font, so their columns hold (R2) */
 html[data-font] :is(#mission .file, #mission .cite .lines, #drill .file, #drill .cite .lines, #drill .error, #drill .diff, #chain .lines) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.4; }
 html[data-font] :is(.legend dd, .legend .how, .legend .cap, #tour h2.plain) { font-family: var(--ui-font); } /* their own sizes and leading */

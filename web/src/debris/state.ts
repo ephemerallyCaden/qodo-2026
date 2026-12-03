@@ -8,7 +8,7 @@ import { LOOP_FRAMES } from '../model/motion.js';
 import type { SystemModel } from '../model/system.js';
 import type { Occluder } from '../model/vec.js';
 import type { SystemScene } from '../render/scene.js';
-import { FONT_HEIGHT, textWidth } from '../labels/font.js';
+import { textHeight, textWidth } from '../labels/metrics.js';
 import { UI_COLOURS } from '../ui/colours.js';
 import { homeBase } from '../drones/place.js';
 import { debrisBody, pieceOffset, type DebrisPlan, type Drawable, type Piece } from './place.js';
@@ -141,7 +141,7 @@ export class DebrisState {
       const cx = ((p.x + 1) / 2) * W, cy = ((1 - p.y) / 2) * H, text = `+${n} debris`, w = textWidth(text) * px;
       const right = cx + disc + 4 * px, x = right + w <= W - 2 * px ? right : cx - disc - 4 * px - w;
       if ((2 * shell) / px < LABEL_MIN_PX || x < 2 * px || cy < 0 || cy > H) return [];
-      return [{ depth: p.depth, label: { text, x, y: cy - FONT_HEIGHT * px / 2, align: 'left' as const, colour: UI_COLOURS.ink } }];
+      return [{ depth: p.depth, label: { text, x, y: cy - textHeight() * px / 2, align: 'left' as const, colour: UI_COLOURS.ink } }];
     });
     counts.sort((a, b) => a.depth - b.depth);
     out.push(...counts.slice(0, MAX_COUNT_LABELS).map((c) => c.label));

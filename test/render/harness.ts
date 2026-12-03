@@ -251,3 +251,12 @@ export async function renderEnv(browser: Browser): Promise<RenderEnv> {
 
 /** Golden mode from the environment: UPDATE_GOLDEN=1 rewrites, and CI never skips a compare. */
 export const goldenOptions = (env: RenderEnv): GoldenOptions => ({ env, update: process.env['UPDATE_GOLDEN'] === '1', ci: Boolean(process.env['CI']) });
+
+/**
+ * Map chrome C: the review panel starts closed, so nothing covers the star; the corner HUD's count (`#review-open`)
+ * opens it on the body in view, as a reader does. Waits for the HUD first (live mode only).
+ */
+export async function openReview(page: Page): Promise<void> {
+  await page.waitForSelector('#review-open');
+  await page.click('#review-open');
+}

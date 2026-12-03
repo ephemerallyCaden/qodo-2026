@@ -25,7 +25,7 @@ export function bandLine(p: PlanetModel): string {
  */
 export const fogLine = (t: FogTally | null): string => (t
   ? `uncharted: ${t.fogged} of ${plural(t.total, 'file')}; ${t.haze} misted (read), ${t.clear} clear (understood)`
-  : 'uncharted: unknown, so every file is drawn uncharted');
+  : 'uncharted: the fog couldn\'t be read, so every file is drawn uncharted');
 
 /**
  * Mastery (#201 U3, #210 U12): the weight of the planet's cleared files over all its files' weight (a
@@ -34,7 +34,7 @@ export const fogLine = (t: FogTally | null): string => (t
  */
 export const masteryLine = (t: FogTally | null): string => (t
   ? `mastery: ${masteryPercent(t.clearWeight, t.weight)}% understood (by weight; ${t.clear} of ${plural(t.total, 'file')} clear)`
-  : 'mastery: unknown, so every file is drawn uncharted');
+  : 'mastery: the fog couldn\'t be read, so every file is drawn uncharted');
 
 export function planetLines(p: PlanetModel, fog: FogView | null = null): string[] {
   const c = p.counts;

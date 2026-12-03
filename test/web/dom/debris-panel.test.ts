@@ -57,7 +57,7 @@ describe('the debris panel (R13)', () => {
     p.show('merged');
     p.showDetail({ kind: 'loading' }, () => null);
     expect(root.hidden).toBe(false);
-    expect(root.children[0]!.text()).toBe('debris: merged, not deleted close');
+    expect(root.children[0]!.text()).toBe('debris: merged, not deleted ×'); // the card's kicker row
     expect(buttons()[0]!.focused).toBe(1);
     expect(section().text()).toBe('loading…');
   });
@@ -74,7 +74,10 @@ describe('the debris panel (R13)', () => {
     expect(text).toContain(COPY_NOTE);
     const codes = section().all().filter((c) => c.tag === 'code').map((c) => c.textContent);
     expect(codes).toEqual(["git branch -d -- 'feature/<b>done</b>'", "git log --oneline HEAD..'refs/heads/x' --"]);
-    const copy = buttons().filter((b) => b.textContent === 'copy');
+    // the cleanup's copy is the card's one action (COPY CLEANUP COMMAND); inspect's stays a small copy button
+    const copy = buttons().filter((b) => b.textContent === 'copy cleanup command' || b.textContent === 'copy');
+    expect(copy.map((b) => b.textContent)).toEqual(['copy cleanup command', 'copy']);
+    expect(root.children[1]!.textContent).toBe('feature/<b>done</b>'); // the branch is the card's title, as text
     expect(copy.map((b) => b.attrs.get('aria-label'))).toEqual(['copy the clean up command', 'copy the inspect first command']);
     copy[0]!.fire('click');
     await Promise.resolve();

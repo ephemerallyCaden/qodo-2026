@@ -10,9 +10,10 @@ import type { FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import { ViewError, type DataClient } from '../data/client.js';
 import { fogLine } from '../model/describe.js';
-import { UI_COLOURS } from '../ui/colours.js';
+import { CHROME_ICONS, paintIconButton } from '../ui/chrome-icons.js';
 import { byId } from '../ui/dom.js';
-import { onFontChange, uiText } from '../ui/font-pref.js';
+import { bodyPx } from '../ui/hud.js';
+import { onFontChange } from '../ui/font-pref.js';
 import { buildTree, openText, parentPath, rowLabel, rowTag, treeFog, visibleRows, type Place, type Row, type TreeDir, type TreeFile, type TreeFog, type TreeMore, type TreeSource } from './model.js';
 
 export interface TreeHost {
@@ -101,13 +102,12 @@ export class TreePanel {
 
   get isOpen(): boolean { return !this.root.hidden; }
 
-  /** The toggle's bitmap text (or reading font, font-pref.ts) at the label scale (device px per font px), as the HUD's. */
+  /** The toggle's folder icon and its hover label (bitmap or reading font, font-pref.ts), at the HUD's label scale (device px per font px). */
   scale(px: number, dpr: number): void {
     this.px = px;
     this.dpr = dpr;
-    const art = uiText('files', px, dpr, UI_COLOURS.ink);
-    art.classList.add('bitmap');
-    this.toggle.replaceChildren(art, this.toggleName);
+    this.toggle.replaceChildren(this.toggleName);
+    paintIconButton(this.toggle, CHROME_ICONS.files, 'files', bodyPx(px), bodyPx(px), dpr); // map chrome C: an icon, its name on hover or focus
   }
 
   /** The layout drawn. A layout of another scan needs that scan's file list, fetched while the tree is open. */

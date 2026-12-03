@@ -72,9 +72,13 @@ describe('the review panel\'s "start here" list (#210 AC2)', () => {
     p.select('d_00000000000c', 'web');
     await flush();
     expect(names()).toEqual(['Start here, 1 of 1: web/app.ts, fogged, weight 30. Focus it on the map.']);
-    // first under the title, and found by the first-run tour (onboarding O4)
-    expect(root.children[1]!.dataset['tour']).toBe('start-here');
-    expect(root.text()).toContain('fogged · weight 30');
+    // behind the card's one "details" row (the panels redesign), which the first-run tour finds (onboarding O4)
+    const more = root.children.find((c) => c.tag === 'details')!;
+    expect(more.dataset['tour']).toBe('start-here');
+    expect(more.all().filter((e) => (e.dataset['key'] ?? '').startsWith('start:'))).toHaveLength(1);
+    // its level in plain words; the weight is for assistive tech only (no jargon on screen)
+    expect(root.all().filter((e) => e.className.includes('note')).map((e) => e.textContent)).toContain('fogged');
+    expect(root.all().filter((e) => e.className !== 'sr').map((e) => e.textContent).join(' ')).not.toContain('weight');
     // rows, not list items: the unseen list's first `li button` stays where focus falls back to after a chart
     expect(root.all().filter((e) => e.tag === 'li').flatMap((li) => li.all()).some((e) => (e.dataset['key'] ?? '').startsWith('start:'))).toBe(false);
     p.select(null, null); // free flight: the star's files

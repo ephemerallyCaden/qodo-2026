@@ -29,6 +29,7 @@ import { context } from '../../playwright.config.js';
 import { cli } from '../fixtures/cli.js';
 import { realTempDir, removeTempDirs } from '../fixtures/tmp.js';
 import { encodePng } from './png.js';
+import { openReview } from './harness.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
 const servers: CommetServer[] = [];
@@ -196,6 +197,7 @@ test.describe('visual-proof takes', () => {
     const scene: Scene = {
       name: 'spec-fog', summary: 'fog measured', reducedMotion: true,
       async run(s) {
+        await openReview(s.page); // map chrome C: the review panel starts closed; the corner HUD's count opens it
         await s.page.waitForSelector('#panel:not([hidden]) button');
         await s.record(1);
         s.still('measured');

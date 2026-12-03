@@ -178,6 +178,11 @@ export interface RenderInput {
    * Default: nothing, as before.
    */
   focus?: { dirId: DirId; fileId?: FileId } | null;
+  /**
+   * file-highlight: the file whose own area is lit on its planet, over its fog and clouds, while `focus` is that
+   * planet. Display only. Default: none, as before.
+   */
+  highlight?: FileId | null;
   /** #204: a running call chain's bodies in the order reached (a planet's dirId or 'star'): its lines between them. Default: none. */
   chain?: (DirId | 'star')[] | null;
   reducedMotion?: boolean;

@@ -27,8 +27,8 @@ describe('the tour\'s cards', () => {
     expect(steps.map((s) => s.id)).toEqual(['welcome', 'fog', 'drones', 'crew', 'debris', 'clear', 'start']);
     expect(steps.map((s) => s.stop)).toEqual([{ kind: 'home' }, { kind: 'planet', dirId: 'd_b' }, { kind: 'drone' }, { kind: 'crew' }, { kind: 'debris' },
       { kind: 'planet', dirId: 'd_b' }, { kind: 'planet', dirId: 'd_b' }]);
-    expect(steps[0]!.text.join(' ')).toMatch(/star is the repo, each top-level folder is a planet/);
-    expect(steps[0]!.text.join(' ')).toMatch(/Moons are test files, and a bigger planet holds more lines of code/);
+    // map chrome C: one short line; the card's tiles say folder = planet, test = moon, unread = cloud (the card's DOM, below)
+    expect(steps[0]!.text[0]).toBe('Your repo is a star system: the star is the repo, and a bigger planet holds more code.');
     expect(all(steps)).not.toMatch(/skips/);
     expect(steps[1]!.text[1]).toBe('In this repo: 12 of 16 files under cloud, 3 misted, 1 clear.');
     expect(steps[5]!.point).toBe('review');
@@ -48,7 +48,7 @@ describe('the tour\'s cards', () => {
 
   it('never claims a clear sky it can\'t prove: unknown fog is said, and "start here" never says everything is charted (Rule 1)', () => {
     const unknown = tourSteps(facts({ fog: null, planets: [{ dirId: 'd_a', path: 'src/a', fogged: null }] }));
-    expect(unknown[1]!.text[1]).toBe('The fog is unknown right now, so every file is drawn under cloud.');
+    expect(unknown[1]!.text[1]).toBe('The fog couldn\'t be read, so every file is drawn under cloud.');
     expect(unknown.at(-1)!.text[0]).toBe('Start with src/a: open a file in the review panel and read it.');
     expect(all(unknown)).not.toMatch(/nothing here is under cloud|charted/i);
     const starOnly = tourSteps(facts({ planets: [{ dirId: 'd_a', path: 'src/a', fogged: 0 }], fog: { fogged: 2, haze: 0, clear: 3, total: 5 } }));
@@ -484,7 +484,7 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     const view = { model: systemModel(miniLayout), fog: miniFog, selectedDrone: null as string | null, selectedPerson: null as string | null, debris: { selected: null as string | null },
       labels: { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } } };
     const h = liveTourHost({
-      view: view as unknown as View, client: {}, announce: () => {}, release: () => {}, redraw: () => {}, home: () => {}, focus: () => {}, deselect: () => {},
+      view: view as unknown as View, client: {}, announce: () => {}, release: () => {}, redraw: () => {}, home: () => {}, focus: () => {}, focusShip: () => false, deselect: () => {},
       drones: { drawn: 0, selectFirst: () => null }, crew: { aboard: false, selectFirst: () => false }, debris: { drawn: 0, selectFirst: () => null },
       ready: async () => {}, still: () => still, hudBottom: () => 0, frame: () => 0, pose: () => PARKED_POSE, focused: () => null,
     });
@@ -506,6 +506,45 @@ describe('the live host\'s idle check (the real one, not a stub; Qodo b726de6a)'
     const { h, view } = host();
     view.selectedDrone = 's_0123456789abcd';
     expect(h.idle!()).toBe(false);
+  });
+
+  it('closes the review card on a drone, crew or debris step, after focusing, so that step\'s card is the one docked (demo.spec O8)', () => {
+    const calls: string[] = [];
+    const view = { model: systemModel(miniLayout), fog: miniFog, labels: { canvas: { height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } } };
+    const h = liveTourHost({
+      view: view as unknown as View, client: {}, announce: () => {}, release: () => {}, redraw: () => {}, home: () => calls.push('home'), focus: (i) => calls.push(`focus ${i}`),
+      deselect: () => calls.push('deselect'), hideReview: () => calls.push('hide review'), focusShip: () => { calls.push('ship'); return true; },
+      drones: { drawn: 1, selectFirst: () => { calls.push('drone'); return view.model.planets[0]!.dirId; } },
+      crew: { aboard: true, selectFirst: () => { calls.push('crew'); return true; } },
+      debris: { drawn: 1, selectFirst: () => { calls.push('debris'); return 'star'; } },
+      ready: async () => {}, still: () => true, hudBottom: () => 0, frame: () => 0, pose: () => PARKED_POSE, focused: () => null,
+    });
+    h.go({ kind: 'drone' });
+    expect(calls).toEqual(['deselect', 'drone', 'focus 0', 'hide review']);
+    calls.length = 0;
+    h.go({ kind: 'crew' });
+    expect(calls).toEqual(['deselect', 'ship', 'crew', 'hide review']); // the crew card focuses the ship (#207)
+    calls.length = 0;
+    h.go({ kind: 'debris' });
+    expect(calls).toEqual(['deselect', 'debris', 'home', 'hide review']);
+    calls.length = 0;
+    h.go({ kind: 'planet', dirId: view.model.planets[0]!.dirId }); // the fog and "clearing the fog" steps show the review card
+    expect(calls).toEqual(['deselect', 'focus 0']);
+  });
+
+  it('the crew card focuses the ship (#207), and goes home when none is drawn; either way it opens the first seat\'s card', () => {
+    for (const drawn of [true, false]) {
+      const calls: string[] = [];
+      const view = { model: systemModel(miniLayout), fog: miniFog, selectedDrone: null, selectedPerson: null, debris: { selected: null } };
+      const h = liveTourHost({
+        view: view as unknown as View, client: {}, announce: () => {}, release: () => {}, redraw: () => {}, home: () => calls.push('home'), focus: () => calls.push('focus'),
+        focusShip: () => { calls.push('ship'); return drawn; }, deselect: () => calls.push('deselect'),
+        drones: { drawn: 0, selectFirst: () => null }, crew: { aboard: true, selectFirst: () => { calls.push('captain'); return true; } }, debris: { drawn: 0, selectFirst: () => null },
+        ready: async () => {}, still: () => true, hudBottom: () => 0, frame: () => 0, pose: () => PARKED_POSE, focused: () => null,
+      });
+      h.go({ kind: 'crew' });
+      expect(calls).toEqual(drawn ? ['deselect', 'ship', 'captain'] : ['deselect', 'ship', 'home', 'captain']);
+    }
   });
 
   it('keeps the card off the connections panel (#212) as off every other panel', () => {
@@ -650,6 +689,18 @@ describe('the card\'s DOM', () => {
     expect(root.all().some((e) => /commet/i.test(e.dataset['text'] ?? ''))).toBe(false);
   });
 
+  it('teaches the glyphs in three tiles after its one line, and Next is the one filled button (map chrome C)', () => {
+    const { c } = card();
+    c.show(tourSteps(facts())[0]!, 0, 7);
+    const tiles = root.all().find((e) => e.className === 'tiles')!;
+    expect(tiles.parent?.id).toBe('tour-text'); // inside the dialog's description, so it's said
+    expect(tiles.children.map((li) => li.all().find((e) => e.classList.contains('bitmap-host'))?.dataset['text'])).toEqual(['folder = planet', 'test = moon', 'unread = cloud']);
+    expect(tiles.children.map((li) => li.children[0]!.tag)).toEqual(['canvas', 'canvas', 'canvas']); // the legend's own pictures
+    expect(root.all().filter((e) => e.tag === 'button' && e.classList.contains('filled')).map((b) => b.dataset['key'])).toEqual(['next']);
+    expect(keyed('next').dataset['text']).toBe('next >');
+    expect(keyed('next').children[0]!.textContent).toBe('Next step');
+  });
+
   it('traps Tab in its buttons, Escape skips, arrows step, and Back is off on the first card', () => {
     const { c, pressed } = card();
     c.show(tourSteps(facts())[0]!, 0, 7);
@@ -676,7 +727,7 @@ describe('the card\'s DOM', () => {
     const { c } = card();
     c.show(tourSteps(facts()).at(-1)!, 6, 7);
     expect(keyed('next').dataset['text']).toBe('finish');
-    expect(keyed('next').textContent).toBe('Finish the tour');
+    expect(keyed('next').children[0]!.textContent).toBe('Finish the tour'); // its name, beside the filled bitmap (map chrome C)
     let released = 0;
     c.hide(() => { released++; });
     expect(released).toBe(1);

@@ -122,6 +122,8 @@ test('from the review panel\'s open diff: the file\'s connections, and a file of
   // free flight: the review panel lists the star's unseen files (root files): open go.mod's diff, then its connections
   const file = page.locator('#panel li button', { hasText: /^go\.mod, unseen since/ });
   await file.click({ timeout: 15_000 });
+  // behind the review card's one "details" row (the panels redesign)
+  await page.locator('#panel details.card-more > summary').click({ timeout: 10_000 });
   await page.locator('#panel button[data-key="connections"]').click({ timeout: 10_000 });
   await expect.poll(() => box(page, '#connections')).not.toBeNull();
   expect(await colText(page, 'file')).toContain('go.mod');

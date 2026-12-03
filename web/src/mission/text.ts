@@ -44,8 +44,11 @@ const WHY: Record<NotSendableWhy, string> = {
   empty: 'This file is empty (or only blank lines), so there is nothing to ask about.',
 };
 
-/** Why a mission couldn't start, plainly, with the next step. Null for an ok start. */
-export function startProblem(r: QuizStartResult): { text: string; next: string; retry: boolean } | null {
+/** A file a mission can go on to instead: the demo's next file with recorded questions. */
+export interface NextFile { fileId: FileId; path: string }
+
+/** Why a mission couldn't start, plainly, with the next step (and, in the demo, the next file that has questions). Null for an ok start. */
+export function startProblem(r: QuizStartResult, from?: string): { text: string; next: string; retry: boolean; file?: NextFile } | null {
   if (r.ok) return null;
   switch (r.error) {
     case 'unknown-head': return { text: MOVED_START, next: '', retry: true };
@@ -57,7 +60,13 @@ export function startProblem(r: QuizStartResult): { text: string; next: string; 
     case 'not-found': return { text: 'That file or session is no longer in the repository at this head.', next: 'Pick another one.', retry: false };
     case 'no-change': return { text: 'Nothing changed in this file since you last cleared it.', next: '', retry: false };
     case 'no-questions': return { text: 'Every question about this version was flagged as wrong.', next: 'Retry to ask your agent for fresh ones.', retry: true };
-    case 'not-recorded': return { text: `This demo has recorded questions for a few files only: ${r.files.join(', ')}.`, next: 'Open one in the review panel and start a mission on that file.', retry: false };
+    case 'not-recorded': {
+      // One short line and a way on: the first file with questions after this one (by path), else the first.
+      const files = r.fileIds?.map((fileId, i) => ({ fileId, path: r.files[i]! })) ?? [];
+      const file = files.find((f) => from !== undefined && f.path > from) ?? files[0];
+      return file ? { text: 'This demo has questions for a few files only.', next: '', retry: false, file }
+        : { text: `This demo has recorded questions for a few files only: ${r.files.join(', ')}.`, next: 'Open one in the review panel and start a mission on that file.', retry: false };
+    }
   }
 }
 
