@@ -257,7 +257,10 @@ export function evaluateGate(g: GateInput): GateResult {
   // Supporting evidence only: Qodo's own label, applied after its latest review of this head started, so a
   // label left from an older head never counts for this one (Qodo PR #409 3c90b0f8's sibling).
   const approval = g.labels.includes(QODO_APPROVED) ? application(g.events, QODO_APPROVED) : null;
-  const reviewedAt = Math.max(...reviews.map((r) => epoch(r.started_at)).filter(Number.isFinite));
+  // Every completed review of the head must carry a readable start, or none can vouch: an undated newer one
+  // could follow the label (Qodo PR #393 5732d4b7).
+  const starts = reviews.map((r) => epoch(r.started_at));
+  const reviewedAt = starts.length && starts.every(Number.isFinite) ? Math.max(...starts) : NaN;
   const approved = approval?.by === QODO_BOT && Number.isFinite(reviewedAt) && epoch(approval.at) >= reviewedAt;
   if (tier === 'medium' && approved) tier = 'low';
   const skipped = onHead.find((r) => r.status === 'completed' && r.review_effort === 'skip');
