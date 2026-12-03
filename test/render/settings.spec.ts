@@ -229,7 +229,10 @@ test.describe('accessibility settings', () => {
     // the pitch's place on the title's pixel layer (demo/title.ts, title-logo W4), its mark's height
     // one $eval, so a repaint (the still drawn after the dialog opened) can't swap the slot between finding and measuring it
     const pitch = () => page.$eval('#demo-pitch .title-slot', (s) => s.getBoundingClientRect().height);
-    const pitch100 = await pitch();
+    // polled too, as after the change below: a read while the title swaps its slot finds the old one detached, 0 px
+    // high (CI on #440, d88c0b98), and a drawn pitch is never 0 px
+    let pitch100 = 0;
+    await expect.poll(async () => (pitch100 = await pitch()), { message: 'the bitmap pitch at 100%, drawn' }).toBeGreaterThan(0);
     const slot = () => page.$eval('#demo-pitch .title-slot', (s) => (s as HTMLElement).style.height);
     const slot100 = await slot();
     await dialog(page).getByRole('radio', { name: '200%' }).check();
