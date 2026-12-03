@@ -41,6 +41,39 @@ describe('Qodo PR6 #5: one dropped record counts once', () => {
   });
 });
 
+describe('#44: a bashEditDiff that says more changed than it carries is a drop, never a silent skip', () => {
+  /** A Bash result in `dir` whose bashEditDiff is `bed`; the control has none. */
+  const bash = (bed: (dir: string) => object) => controlAndCase((dir, trigger) => {
+    const s = session(SID, dir);
+    return { [IDLE]: idle(dir), [SID]: [s.user('u1', at('09:00:00')), s.call('a2', at('09:30:00'), 'Bash', { command: 'synthetic edit' }),
+      ...(trigger ? [s.result('u3', 'a2', at('09:30:01'), { stdout: '', bashEditDiff: bed(dir) })] : []), s.user('u4', at('10:30:00'))] };
+  });
+  const hunk = { oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: ['+unrelated line'] };
+  const cases: [string, (dir: string) => object][] = [
+    ['moreFiles past the 5 it lists', (dir) => ({ files: [{ filePath: `${dir}/README.md`, hunks: [hunk] }], moreFiles: 3 })],
+    ['unavailable', (dir) => ({ files: [{ filePath: `${dir}/README.md`, hunks: [hunk] }], unavailable: true })],
+    ['a changed file it lists no hunks for', (dir) => ({ files: [{ filePath: `${dir}/${PATH}` }] })],
+    ['a changedFiles path beyond files[]', (dir) => ({ files: [{ filePath: `${dir}/README.md`, hunks: [hunk] }], changedFiles: [`${dir}/README.md`, `${dir}/${PATH}`] })],
+  ];
+  it.each(cases)('%s: the transcript is partial, so the commit it covers is never human', async (_name, bed) => {
+    const { control, withCase } = await bash(bed);
+    expect(control.attr('target')).toMatchObject({ class: 'human' });
+    expect(withCase.logs.dropped).toBe(1);
+    expect(withCase.attr('target')).toMatchObject({ class: 'unknown', tier: 'none' });
+  });
+  it('counts once with an unplaceable listed file too, and never outputs a changedFiles path (privacy canary)', async () => {
+    const canary = 'CANARY-changedFiles-7f3a';
+    const { withCase } = await bash((dir) => ({ files: [{ filePath: `${dir}/src/../x.ts`, hunks: [hunk] }], changedFiles: [`${dir}/src/${canary}.ts`] }));
+    expect(withCase.logs.dropped).toBe(1);
+    expect(JSON.stringify(withCase.snapshot)).not.toContain(canary);
+  });
+  it('a changedFiles path outside the repo, or one files[] carries, changes nothing', async () => {
+    const { withCase } = await bash((dir) => ({ files: [{ filePath: `${dir}/README.md`, hunks: [hunk] }], changedFiles: [`${dir}/README.md`, '/elsewhere/other.ts'] }));
+    expect(withCase.logs.dropped).toBe(0);
+    expect(withCase.attr('target')).toMatchObject({ class: 'human' });
+  });
+});
+
 describe('Qodo PR6 #1: a drop outside the datable records still widens the partial span', () => {
   // The dropped Write result is malformed, so it has no usable timestamp of its own.
   const malformedWrite = (dir: string) => JSON.stringify(session(SID, dir).result('u0', 'a0', at('09:30:01'),

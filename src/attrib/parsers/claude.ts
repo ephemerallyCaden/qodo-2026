@@ -717,6 +717,39 @@ function editsOf(res: Obj): { filePath: string; added: string[]; removed: number
   return out;
 }
 
+/** A count, flag or list that says something is there: true, a positive number, a non-empty string or array. */
+const says = (v: unknown): boolean => v === true || (typeof v === 'number' && v > 0) || ((typeof v === 'string' || Array.isArray(v)) && v.length > 0);
+
+/**
+ * What a bashEditDiff says changed but doesn't carry the lines of (#44): `more` when it says more files
+ * changed than it lists (`moreFiles`, `unavailable`, a file entry with no path), else the paths of listed
+ * files with no hunks and of `changedFiles` beyond `files[]`. The paths are only compared, never kept.
+ */
+function unseenBashEdits(res: Obj): { more: boolean; paths: string[] } {
+  const bed = res['bashEditDiff'];
+  if (!isObj(bed)) return { more: false, paths: [] };
+  let more = says(bed['moreFiles']) || says(bed['unavailable']);
+  const listed = new Set<string>();
+  const paths: string[] = [];
+  for (const f of Array.isArray(bed['files']) ? bed['files'] : []) {
+    const raw = isObj(f) ? str(f['filePath']) : undefined;
+    if (raw === undefined) {
+      more = true;
+      continue;
+    }
+    listed.add(slash(raw));
+    if (!Array.isArray(f['hunks'])) paths.push(slash(raw));
+  }
+  const changed = bed['changedFiles'];
+  if (changed !== undefined && !Array.isArray(changed)) more = true;
+  for (const c of Array.isArray(changed) ? changed : []) {
+    const raw = str(c);
+    if (raw === undefined) more = true;
+    else if (!listed.has(slash(raw))) paths.push(slash(raw));
+  }
+  return { more, paths };
+}
+
 function commitShasOf(res: Obj): string[] {
   const out: string[] = [];
   const op = res['gitOperation'];
@@ -993,9 +1026,13 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       }
       const edits = editsOf(res);
       const shas = commitShasOf(res);
+      // Edits it says happened but doesn't carry can't be matched: the record is a drop (#44, Rule 1).
+      const unseen = unseenBashEdits(res);
+      const unseenDrop = unseen.more || unseen.paths.some((p) => inCwd(onDisk(p)));
+      if (unseenDrop) drop(li);
       if (edits.length === 0 && shas.length === 0 && !gitCall) continue;
       if (!sid || !uuid || Number.isNaN(resultTs)) {
-        drop(li);
+        if (!unseenDrop) drop(li);
         continue;
       }
       const issued = [...callKeys, ...(callId ? [`rec:${callId}`] : [])].map((k) => issuedAt.get(k)).find((v) => v !== undefined);
@@ -1009,7 +1046,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       }
       for (const sha of shas) out.ranCommits.push({ sessionKey: key, sha });
       // A record counts as one drop however many of its paths can't be placed (Qodo PR6 #5).
-      let recordDropped = false;
+      let recordDropped = unseenDrop;
       edits.forEach((e, i) => {
         const eventId = sha256Hex(`${TOOL}:${key}:${uuid}:${i}`).slice(0, 16);
         const abs = onDisk(e.filePath);
