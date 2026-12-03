@@ -178,15 +178,18 @@ export async function publishScan(args: ScanArgs, io: Io): Promise<Published> {
 
 /**
  * Whether `file` would be written at `dir` or in it: both are compared by real path, so a linked folder
- * on the way counts (Rule 10). A folder that can't be resolved isn't there, and the write into it fails on
- * its own.
+ * on the way counts (Rule 10).
  */
 function inside(file: string, dir: string): boolean {
-  let target: string;
-  try {
-    target = join(realpathSync.native(dirname(file)), basename(file));
-  } catch {
-    return false;
+  // The nearest folder on the way that exists, by real path, then the rest as named (Qodo 04e61ff5: a
+  // folder not made yet under .git/commet is still in it).
+  let target: string | null = null;
+  for (let at = dirname(file), rest = basename(file); target === null; rest = join(basename(at), rest), at = dirname(at)) {
+    try {
+      target = join(realpathSync.native(at), rest);
+    } catch {
+      if (dirname(at) === at) return false;
+    }
   }
   let real = dir;
   try {

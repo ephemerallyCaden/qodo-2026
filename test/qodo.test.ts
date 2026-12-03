@@ -528,7 +528,7 @@ describe('#17 AC5: a failed fetch exits 0 with qodo null and an "unavailable (<r
     const before = { cache: readFileSync(CACHE(repo), 'utf8'), snapshot: readFileSync(SNAPSHOT(repo), 'utf8') };
     const link = join(tempDir('commet-qodo-link-'), 'state');
     symlinkSync(join(repo.dir, '.git/commet'), link);
-    for (const out of [CACHE(repo), '.git/commet/qodo-findings.json', '.git/commet/other.json', join(link, 'qodo-findings.json')]) {
+    for (const out of [CACHE(repo), '.git/commet/qodo-findings.json', '.git/commet/other.json', join(link, 'qodo-findings.json'), '.git/commet/sub/x.json']) {
       const r = await onPath(stubs(), () => scanCli(repo, ['--with-qodo', '--out', out]));
       expect(r.code, out).toBe(2);
       expect(r.err, out).toBe("commet: --out can't be in .git/commet, where Commet keeps its own state (the snapshot, chart, key and Qodo cache); pick a file outside it\n");
@@ -695,6 +695,14 @@ describe('#154: a scan with --out writes nothing under .git/commet', () => {
       expect([r.code, r.err], args.join(' ')).toEqual([0, '']);
       expect(tree(state), args.join(' ')).toEqual(before);
     }
+  });
+
+  it('04e61ff5: on a first scan, an --out in a folder under the missing state dir is refused (exit 2), never an internal error', async () => {
+    const repo = buildRepo();
+    const r = await onPath(stubs(), () => scanCli(repo, ['--out', '.git/commet/sub/x.json']));
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--out can't be in .git/commet");
+    expect(existsSync(join(repo.dir, '.git/commet'))).toBe(false);
   });
 
   it('a damaged key is still a state error (exit 5), never replaced by a run-local one', async () => {
