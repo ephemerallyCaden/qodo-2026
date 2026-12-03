@@ -76,7 +76,7 @@ Applies to every coding task, in the PR review loop above and in any local `qodo
 - Where a task PR follows, the gate applies to the PR review (Review Resolver), not a local one. CONSTITUTION gate 4 still governs `main`.
 
 ## Agent runner (`factory/`)
-Dev tooling, not Commet: Rule 2's "no GitHub posts" covers the product, not this. The runner's only GitHub writes, all made with the human's own gh login:
+Dev tooling, not Commet: Rule 2's "no GitHub posts" covers the product, not this or the project skills in `.claude/skills/**` (their GitHub writes are on the lead's own PRs: `@qodo` disputes, and Review Notes are opt-in per PR; the human, 2026-12-03). The runner's only GitHub writes, all made with the human's own gh login:
 - labels on issues the owner opened and last labelled, re-checked just before the claim (`ready-for-agent` → `agent-working` → `agent-done` / `agent-needs-help`);
 - comments on that issue and on the PR the run opened;
 - pushes to `agent/<N>-<slug>` and one PR per run against the session branch;
@@ -133,7 +133,7 @@ Where it differs from the review loop above:
 
 ### Rule 2: Private by construction
 *Read agent logs only through the field allowlist, output no prompts, code or absolute paths, and send nothing off the machine.*
-- **Applies to:** `src/attrib/parsers/**` and any new log reader, all output (snapshot, stdout, stderr, status messages), and the future `src/server/**`. Not `factory/**`: dev tooling, not Commet. See 'Agent runner' below.
+- **Applies to:** `src/attrib/parsers/**` and any new log reader, all output (snapshot, stdout, stderr, status messages), and the future `src/server/**`. Not `factory/**` or `.claude/skills/**`: dev tooling, not Commet. See 'Agent runner' below.
 - **Rule:**
   - Read only named fields. Never read, store, hash or output prompt or message text, `originalFile`, `last-prompt`, `history.jsonl`, `file-history/`, `attachment` or `api-request*`. Bash commands may only be regex-tested, then discarded.
   - Refuse symlinks before reading; re-check the realpath against the deny list.
@@ -332,7 +332,8 @@ Source of truth: `docs/design/art-direction.md`. These rules summarise it and ch
 | Docs / chore | `docs: …` / `chore: …` | session branch |
 
 - Feature, fix and design PRs reach `main` inside that day's Day PR. One type per PR.
-- Put `Closes #<issue>` and the ticket's acceptance criteria in the description so Qodo checks ticket compliance. `Closes` only auto-closes on the default branch, so after a PR merges into a session branch, close the issue by hand with the evidence.
+- Every PR body lists `Fixes #N` for each issue it fixes (the runner's `Closes #N` is the same keyword), with the ticket's acceptance criteria so Qodo checks ticket compliance. A PR that only partly fixes an issue says `Part of #N` and leaves it open.
+- GitHub closes those issues only on a default-branch merge, so when a PR merges into a session branch, whoever merges it closes each listed issue with a comment naming the PR and its merge SHA. Checked by: not automated yet; tracked in #418 (factory).
 - After a Day PR lands on `main`, merge `main` back into the session branch, so agents branching from it see the same rules (AGENTS.md was once missing from `session/week1`).
 - Conventional commits (`feat`, `fix`, `design`, `docs`, `test`, `chore`), small and focused. Stage explicit paths; never `git add -A` (other sessions share this checkout).
 - Never merge into or push `main`; the human merges.
