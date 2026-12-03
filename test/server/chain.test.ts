@@ -13,7 +13,7 @@ import { AGENT_API, type AgentChain, type ChainInput, type ChainResult } from '.
 import type { ChainAnswerResult, ChainStartResult, HopTarget } from '../../src/core/contract/chain.js';
 import { fileIdOf } from '../../src/core/fog/index.js';
 import type { DirId } from '../../src/core/snapshot/types.js';
-import { MAX_SEND_TOTAL, type HeadBlob } from '../../src/agent/send.js';
+import { MAX_SEND_TOTAL, sendLength, type HeadBlob } from '../../src/agent/send.js';
 import { MIN_HOPS } from '../../src/core/agent-check.js';
 import { newToken } from '../../src/server/guard.js';
 import { quizRoutes, type QuizBridge } from '../../src/server/quiz.js';
@@ -154,7 +154,24 @@ describe('#204 the call-chain routes', () => {
     expect(paths[0]).toBe('tools/cli.ts');
     expect(paths).toContain('tools/c.ts'); // a small one after a big one left out still goes
     expect(paths.filter((p) => p === 'tools/a.ts' || p === 'tools/b.ts')).toHaveLength(1);
-    expect(sent[0]!.files.reduce((n, f) => n + f.lines.join('\n').length, 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
+    expect(sent[0]!.files.reduce((n, f) => n + sendLength(f.lines), 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
+  });
+
+  it('counts that budget in UTF-8 bytes, as the bridge does: multibyte neighbours whose characters fit still can\'t both go (#331)', async () => {
+    // ~100 KB a file in bytes, ~34 K characters: by characters both would fit with the start, by bytes one can't
+    const wide = Array.from({ length: 1000 }, () => '\u20ac'.repeat(33));
+    expect(wide.join('\n').length * 2).toBeLessThan(MAX_SEND_TOTAL);
+    const bytes = (lines: readonly string[]) => Buffer.byteLength(lines.join('\n'), 'utf8');
+    expect(bytes(wide) * 2).toBeGreaterThan(MAX_SEND_TOTAL);
+    const read = async (path: string): Promise<HeadBlob> => {
+      const r = await readFile(path);
+      return r.ok && (path === 'tools/a.ts' || path === 'tools/b.ts') ? { ...r, lines: wide } : r;
+    };
+    await routes(read).chainStart({ at: head, fileId: fileIdOf('tools/cli.ts') });
+    const paths = sent[0]!.files.map((f) => f.path);
+    expect(paths.filter((p) => p === 'tools/a.ts' || p === 'tools/b.ts')).toHaveLength(1);
+    expect(paths).toContain('tools/c.ts');
+    expect(sent[0]!.files.reduce((n, f) => n + bytes(f.lines), 0)).toBeLessThanOrEqual(MAX_SEND_TOTAL);
   });
 
   it('answers no-chain with no agent call when the start has fewer sendable neighbours than a chain has hops (Qodo f04bc8b3)', async () => {
