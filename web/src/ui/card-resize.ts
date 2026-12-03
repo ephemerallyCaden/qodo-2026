@@ -113,6 +113,8 @@ export class CardResize {
     }
     const h = this.handle;
     const r = this.card?.getBoundingClientRect();
+    // the side card's drawn width, for what docks beside it (style.css #connections), 0 with none on show
+    document.documentElement.style.setProperty('--side-card-w', `${r ? Math.ceil(r.width) : 0}px`);
     h.hidden = !r;
     if (!r) return;
     h.style.left = `${Math.round(r.left) - 6}px`;

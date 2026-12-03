@@ -97,9 +97,11 @@ canvas.bitmap, #error canvas { display: block; image-rendering: pixelated; }
 #tree .row[aria-selected=true] .name { color: var(--accent); }
 
 /* Connections panel (#212): bottom left over the map, beside the review panel's column on the right, under the
-   HUD however tall it is (--hud-bottom); in / file / out left to right, then the dashed changes-together group.
+   HUD however tall it is (--hud-bottom); in / file / out left to right, then the dashed changes-together group. It
+   leaves the side card's drawn width (--side-card-w, ui/card-resize.ts: the card's own, at any text size or dragged
+   width) and a gap on the right, so the two never overlap.
    An arrow's thickness is its coupling (w1–w3). Nothing transitions, so reduced motion has nothing to stop. */
-#connections { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(96ch, calc(100vw - min(64ch, 42vw) - 32px)); max-height: calc(100vh - var(--hud-bottom, 48px) - 48px);
+#connections { position: fixed; left: 8px; bottom: 40px; box-sizing: border-box; width: min(96ch, calc(100vw - var(--side-card-w, min(64ch, 42vw)) - 32px)); max-height: calc(100vh - var(--hud-bottom, 48px) - 48px);
   display: flex; flex-direction: column; gap: 6px; padding: 6px; overflow: auto; background: var(--space); border: 1px solid var(--rule); color: var(--ink);
   font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 #connections[hidden] { display: none; }
