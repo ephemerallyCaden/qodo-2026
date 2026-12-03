@@ -96,6 +96,14 @@ export const fail = (code = 1, stderr = 'failed'): ExecResult => ({ code, stdout
 const sha = (n: number) => n.toString(16).padStart(40, 'c');
 const QODO_BOT = 'qodo-code-review[bot]';
 
+/** A path as git prints it one a line under the default core.quotePath: C-quoted if it holds a quote, a backslash, a control byte or non-ASCII. */
+export function cQuote(path: string): string {
+  const bytes = Buffer.from(path, 'utf8');
+  if (!bytes.some((b) => b < 0x20 || b >= 0x7f || b === 0x22 || b === 0x5c)) return path;
+  const named: Record<number, string> = { 0x07: '\\a', 0x08: '\\b', 0x09: '\\t', 0x0a: '\\n', 0x0b: '\\v', 0x0c: '\\f', 0x0d: '\\r', 0x22: '\\"', 0x5c: '\\\\' };
+  return `"${[...bytes].map((b) => named[b] ?? (b < 0x20 || b >= 0x7f ? `\\${b.toString(8).padStart(3, '0')}` : String.fromCharCode(b))).join('')}"`;
+}
+
 /** The text of the prompt in a recorded claude call. */
 export const promptOf = (args: readonly string[]) => args[args.indexOf('-p') + 1] ?? '';
 
@@ -283,6 +291,8 @@ export class World {
   originRef: string | null = null;
   /** The files each commit changes; when empty, every diff is `changed`. */
   commitFiles = new Map<string, string[]>();
+  /** Changed paths that are a rename's old path: a diff with rename detection doesn't list them. */
+  renamedFrom = new Set<string>();
 
   /** The check a local config would describe: the tests' runs have a local config with this login unless they pass `credentials: null` (or `localConfig: false`). */
   readonly credentials: CredentialCheck = { cookieJar: join(this.home, '.login/cookies'), ...LOGIN };
@@ -644,11 +654,14 @@ export class World {
       case 'rev-list': return ok(`${this.commitsAfter(rest.find((a) => a.endsWith('..HEAD'))!.slice(0, -'..HEAD'.length)).length}\n`);
       case 'merge-base': return rest[1] === this.base || this.commits.includes(rest[1]!) ? ok() : fail();
       case 'diff': {
-        if (!this.commitFiles.size) return ok(this.changed.join('\n') + '\n');
-        const after = this.commitsAfter(rest.find((a) => a.endsWith('...HEAD'))!.slice(0, -'...HEAD'.length));
-        return ok([...new Set(after.flatMap((c) => this.commitFiles.get(c) ?? []))].join('\n') + '\n');
+        const after = this.commitFiles.size ? this.commitsAfter(rest.find((a) => a.endsWith('...HEAD'))!.slice(0, -'...HEAD'.length)) : [];
+        let paths = this.commitFiles.size ? [...new Set(after.flatMap((c) => this.commitFiles.get(c) ?? []))] : this.changed;
+        // As git does: with rename detection on (its default), a rename lists only its new path.
+        if (!rest.includes('--no-renames')) paths = paths.filter((p) => !this.renamedFrom.has(p));
+        // -z: each path raw, NUL-terminated; otherwise one a line, C-quoted under the default core.quotePath.
+        return ok(rest.includes('-z') ? paths.map((p) => `${p}\0`).join('') : paths.map((p) => `${cQuote(p)}\n`).join(''));
       }
-      case 'status': return ok(this.dirty);
+      case 'status': return ok(rest.includes('-z') ? this.dirty.split('\n').filter(Boolean).map((l) => `${l}\0`).join('') : this.dirty);
       case 'log': return ok('fix(scan): parse numstat positionally on NUL\n');
       case 'push': {
         // The runner pushes the commit it verified, by SHA, from the main checkout.

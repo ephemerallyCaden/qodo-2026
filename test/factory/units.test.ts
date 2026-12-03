@@ -437,7 +437,7 @@ describe('guardrails (R8)', () => {
     // A command run under sandbox-exec is checked too.
     await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'push', 'origin', 'HEAD:refs/heads/main'], { timeoutMs: 1 })).rejects.toThrow(GuardError);
     await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', '/opt/homebrew/bin/gh', 'pr', 'merge', '1'], { timeoutMs: 1 })).rejects.toThrow(GuardError);
-    await exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status', '--porcelain', '--ignore-submodules=all'], { timeoutMs: 1 });
+    await exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status', '--porcelain', '-z', '--ignore-submodules=all'], { timeoutMs: 1 });
     expect(ran).toEqual(['npm', '/usr/bin/sandbox-exec']);
   });
 });

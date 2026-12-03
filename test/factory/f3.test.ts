@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS, sameLogin } from '../../factory/config.js';
 import { qodoState, type QodoOutput } from '../../factory/review.js';
-import { assertGuardrails, finding, fixDone, implementDone, World } from './world.js';
+import { nulList } from '../../factory/runner.js';
+import { assertGuardrails, cQuote, finding, fixDone, implementDone, World } from './world.js';
 
 const MIN = 60_000;
 const worlds: World[] = [];
@@ -158,5 +159,53 @@ describe('#322 sibling: the owner\'s login is matched case-insensitively, as Git
     expect(sameLogin('', '')).toBe(false);
     expect(sameLogin(null, 'owner')).toBe(false);
     expect(sameLogin('ephemerallycaden', 'ephemerallyCaden')).toBe(true);
+  });
+});
+
+describe('#420: changed paths are read NUL-framed, so a quoted protected path is still caught', () => {
+  it('the fake prints paths as git does: C-quoted one a line, raw with -z', () => {
+    expect(cQuote('.github/workflows/é.yml')).toBe('".github/workflows/\\303\\251.yml"');
+    expect(cQuote('.claude/a\tb')).toBe('".claude/a\\tb"');
+    expect(cQuote('src/plain.ts')).toBe('src/plain.ts');
+  });
+
+  it.each([
+    ['é', '.github/workflows/é.yml'],
+    ['a tab', '.github/workflows/a\tb.yml'],
+    ['a quote', '.claude/settings"x.json'],
+    ['a newline', '.github/x\ny.yml'],
+    ['a backslash', '.claude/a\\b.json'],
+  ])('a protected path holding %s stops the run before anything is pushed', async (_, path) => {
+    const w = world();
+    w.addIssue(24);
+    w.changed = ['src/scan/repo.ts', path];
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'needs-help', reason: `the agent changed protected paths: ${path}` });
+    expect(w.gitCalls('push')).toHaveLength(0);
+  });
+
+  it('a rename out of .github is caught: rename detection off, so the old path is listed too', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.changed = ['.github/workflows/ci.yml', 'docs/ci.yml'];
+    w.renamedFrom.add('.github/workflows/ci.yml');
+    w.claude.push(implementDone());
+    expect(await w.tick()).toMatchObject({ state: 'needs-help', reason: 'the agent changed protected paths: .github/workflows/ci.yml' });
+  });
+
+  it('reads the list with -z and --no-renames, and the status with -z', async () => {
+    const w = world();
+    w.addIssue(24);
+    w.claude.push(implementDone());
+    await w.tick();
+    expect(w.gitCalls('diff')[0]!.args).toEqual(['diff', '--name-only', '-z', '--no-renames', `${w.base}...HEAD`]);
+    expect(w.gitCalls('status')[0]!.args).toEqual(['status', '--porcelain', '-z', '--ignore-submodules=all']);
+  });
+
+  it('parses NUL tokens in order and refuses output cut off before its last NUL', () => {
+    expect(nulList('')).toEqual([]);
+    expect(nulList('a\0 b \0.github/x\ny\0')).toEqual(['a', ' b ', '.github/x\ny']);
+    expect(nulList('a\0b')).toBeNull();
+    expect(nulList('a\0\0')).toBeNull();
   });
 });

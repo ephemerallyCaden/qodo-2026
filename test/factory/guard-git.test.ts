@@ -24,7 +24,11 @@ describe('the git guard is an allowlist of the runner\'s own calls (#246)', () =
     ['worktree remove', ['worktree', 'remove', '/r/.sandboxes/agent-24']],
     ['ls-remote --upload-pack', ['ls-remote', '--upload-pack=touch /tmp/pwned', '--heads', 'origin', 'refs/heads/agent/24-x*']],
     ['ls-remote another pattern', ['ls-remote', '--heads', 'origin', 'refs/heads/*']],
-    ['diff --output', ['diff', '--name-only', '--output=/tmp/x', `${sha}...HEAD`]],
+    ['diff --output', ['diff', '--name-only', '-z', '--no-renames', '--output=/tmp/x', `${sha}...HEAD`]],
+    // #420: a path list one a line (C-quoted) or with rename detection is no longer a call the runner makes.
+    ['diff --name-only without -z', ['diff', '--name-only', `${sha}...HEAD`]],
+    ['diff -z with rename detection', ['diff', '--name-only', '-z', `${sha}...HEAD`]],
+    ['status --porcelain without -z', ['status', '--porcelain', '--ignore-submodules=all']],
     ['diff of another range', ['diff', '--name-only', 'main...HEAD']],
     ['log -p', ['log', '--reverse', '--format=%s', '-p', `${sha}..HEAD`]],
     ['rev-parse --git-path', ['rev-parse', '--git-path', 'hooks']],
@@ -55,8 +59,8 @@ describe('the git guard is an allowlist of the runner\'s own calls (#246)', () =
     ['runner verifyAndPush: the push', ['push', 'origin', `${head}:refs/heads/agent/24-scan-windowcommits`]],
     ['runner verify: commits ahead', ['rev-list', '--count', `${sha}..HEAD`]],
     ['runner verify: pushed history kept', ['merge-base', '--is-ancestor', head, 'HEAD']],
-    ['runner verify: changed paths', ['diff', '--name-only', `${sha}...HEAD`]],
-    ['runner verify: uncommitted changes', ['status', '--porcelain', '--ignore-submodules=all']],
+    ['runner verify: changed paths', ['diff', '--name-only', '-z', '--no-renames', `${sha}...HEAD`]],
+    ['runner verify: uncommitted changes', ['status', '--porcelain', '-z', '--ignore-submodules=all']],
     ['runner openPr: commit subjects', ['log', '--reverse', '--format=%s', `${sha}..HEAD`]],
     ['runner revHead', ['rev-parse', 'HEAD']],
     ['wisdom preview: the base head', ['ls-remote', 'origin', 'refs/heads/session/week1']],
@@ -88,6 +92,6 @@ describe('the git guard is an allowlist of the runner\'s own calls (#246)', () =
   it('checks git run under sandbox-exec the same way', async () => {
     const exec = guarded(async () => ({ code: 0, stdout: '', stderr: '', timedOut: false }));
     await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'fetch', '.', 'HEAD:main'], { timeoutMs: 1 })).rejects.toThrow(GuardError);
-    await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status', '--porcelain', '--ignore-submodules=all'], { timeoutMs: 1 })).resolves.toMatchObject({ code: 0 });
+    await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status', '--porcelain', '-z', '--ignore-submodules=all'], { timeoutMs: 1 })).resolves.toMatchObject({ code: 0 });
   });
 });

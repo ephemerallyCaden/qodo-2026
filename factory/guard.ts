@@ -144,8 +144,8 @@ const GIT_CALLS: (string | RegExp)[][] = [
   ['push', 'origin', re(`(?:HEAD|${SHA}):refs\\/heads\\/${AGENT}`)], // runner verifyAndPush: never main or a session branch, no +, no flag
   ['rev-list', '--count', re(`${SHA}\\.\\.HEAD`)], // runner verify
   ['merge-base', '--is-ancestor', re(SHA), 'HEAD'], // runner verify
-  ['diff', '--name-only', re(`${SHA}\\.\\.\\.HEAD`)], // runner verify
-  ['status', '--porcelain', '--ignore-submodules=all'], // runner verify
+  ['diff', '--name-only', '-z', '--no-renames', re(`${SHA}\\.\\.\\.HEAD`)], // runner verify (NUL-framed, #420)
+  ['status', '--porcelain', '-z', '--ignore-submodules=all'], // runner verify (NUL-framed, #420)
   ['log', '--reverse', '--format=%s', re(`${SHA}\\.\\.HEAD`)], // runner openPr
   ['rev-parse', 'HEAD'], // runner revHead
   ['ls-remote', 'origin', re(`refs\\/heads\\/${SESSION}`)], // wisdom preview: the base's head, no fetch

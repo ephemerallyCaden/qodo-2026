@@ -88,6 +88,17 @@ export async function wisdomJudge(cfg: Config, call: JudgeCall, sh: (cmd: string
   }));
 }
 
+/**
+ * git `-z` output as its tokens, in order and untouched: every token ends in NUL, so anything after
+ * the last NUL, or an empty token, means the output was cut off or isn't what was asked for: null.
+ */
+export function nulList(out: string): string[] | null {
+  if (out === '') return [];
+  const tokens = out.split('\0');
+  if (tokens.pop() !== '' || tokens.some((t) => t === '')) return null;
+  return tokens;
+}
+
 /** Every gh and git command a tick runs passes the runtime guardrails (R8). */
 export function runTick(cfg: Config, deps: Deps): Promise<Outcome> {
   return new Tick(cfg, { ...deps, exec: guarded(deps.exec) }).run();
@@ -609,12 +620,16 @@ class Tick {
     if (this.head && (await this.gitTry(this.worktree, ['merge-base', '--is-ancestor', this.head, 'HEAD'])).code !== 0) {
       throw new Stop(`the agent rewrote pushed history (${shortSha(this.head)} is no longer an ancestor of HEAD)`);
     }
-    const changed = (await this.git(this.worktree, ['diff', '--name-only', `${this.baseSha}...HEAD`])).split('\n').filter(Boolean);
+    // NUL-framed (AGENTS.md Rule 7, #420): one a line, git C-quotes a path with é, a tab or a quote
+    // (`".github/workflows/\303\251.yml"`), which no PROTECTED pattern matches. No rename detection,
+    // so a rename out of .github lists its old path too.
+    const changed = nulList(await this.git(this.worktree, ['diff', '--name-only', '-z', '--no-renames', `${this.baseSha}...HEAD`]));
+    if (!changed) throw new Stop('git diff --name-only was cut off, so the changed paths are unknown');
     const touched = changed.filter((f) => PROTECTED.some((re) => re.test(f)));
     if (touched.length) throw new Stop(`the agent changed protected paths: ${touched.join(', ')}`);
     // Never into a nested repo the agent planted: git would run under that repo's config.
-    const dirty = (await this.git(this.worktree, ['status', '--porcelain', '--ignore-submodules=all'])).trim();
-    if (dirty) return [{ check: 'git status', output: `Uncommitted changes:\n${dirty}` }];
+    const dirty = nulList(await this.git(this.worktree, ['status', '--porcelain', '-z', '--ignore-submodules=all']));
+    if (dirty === null || dirty.length) return [{ check: 'git status', output: `Uncommitted changes:\n${(dirty ?? ['(unreadable)']).join('\n')}` }];
     const sha = await this.revHead();
     this.checks = [];
     for (const [name, args, key] of CHECKS) {
