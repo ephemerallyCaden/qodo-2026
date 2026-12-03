@@ -28,3 +28,36 @@ export function cardTop(viewport: number, min: number, controls: number, corner:
   const reaches = corner !== null && viewport - INSET - Math.min(min, viewport - 2 * INSET) < corner.right + INSET;
   return reaches ? Math.max(controls, corner.bottom) : controls;
 }
+
+/** The side card's narrowest width at 100% text (card.css --card-min), CSS px. */
+export const CARD_BASE = 440;
+/**
+ * The connections panel's narrowest readable width at 100% text, CSS px (× the text size): clear of its own content
+ * minimum (about 160 px a step: the three columns each keep a name), so it never has to scroll sideways.
+ */
+export const CONNECTIONS_MIN = 200;
+
+export interface SideCardInput {
+  viewport: number;
+  /** The text size's factor (1, 1.5, 2). */
+  k: number;
+  /** Code is open in the card (a diff, the file to point at, cited lines, a chain's lines): its wider default. */
+  code: boolean;
+  /** The reader's kept width (prefs cardWidth), or null for the default. */
+  kept: number | null;
+  /** The most it may be (--card-max: cardMax). */
+  max: number;
+}
+
+/** The side card's width as card.css draws it: min(clamp(card-min, card-w or its default, card-max), 100vw - 16px). */
+export function sideCardWidth(i: SideCardInput): number {
+  const min = Math.min(CARD_BASE * i.k, i.viewport - 2 * INSET);
+  const want = i.kept ?? (i.code ? Math.max(min, Math.min(640, 0.5 * i.viewport)) : min);
+  return Math.min(Math.max(min, Math.min(want, i.max)), i.viewport - 2 * INSET);
+}
+
+/**
+ * No room beside a side card `card` px wide for a readable connections panel (its left inset, the card's right inset
+ * and a gap: 32 px): while the connections panel is open the card then steps aside (card.css data-side-crowded).
+ */
+export const sideCrowded = (viewport: number, card: number, k: number): boolean => viewport - card - 32 < CONNECTIONS_MIN * k;

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cardMax, cardTop, clampCardWidth } from '../../web/src/ui/card-width.js';
+import { cardMax, cardTop, clampCardWidth, sideCardWidth, sideCrowded } from '../../web/src/ui/card-width.js';
 
 describe('the side card\'s width', () => {
   it('is clamped between the card\'s 440 px and 70% of the window, and never over the corner HUD', () => {
@@ -53,3 +53,32 @@ describe('a docked card\'s top (--hud-bottom, ui/hud.ts)', () => {
     expect(cardTop(1024, 880, 200, corner)).toBe(200); // controls taller than the corner HUD keep their own bottom
   });
 });
+
+describe('room beside the side card for the connections panel (#440 render: fonts.spec at 1024x768)', () => {
+  const w = (viewport: number, k: number, code: boolean, kept: number | null = null) => sideCardWidth({ viewport, k, code, kept, max: Math.floor(0.7 * viewport) });
+  it('measures the card as card.css draws it: 440 px a text step, 640 px or half the window with code open, a kept width clamped', () => {
+    expect(w(1280, 1, false)).toBe(440);
+    expect(w(1280, 1, true)).toBe(640);
+    expect(w(1024, 1, true)).toBe(512);
+    expect(w(1024, 2, true)).toBe(880); // its own minimum wins at 200%
+    expect(w(1280, 1, true, 2000)).toBe(896); // 70% of the window
+  });
+  it('is crowded where a connections panel beside the card would be narrower than it can be read, at that text size', () => {
+    // 1024x768 at 200% with a diff open: 1024 - 880 - 32 = 112 px left, under 2 x 200 (the panel was squeezed to 112 px)
+    expect(sideCrowded(1024, w(1024, 2, true), 2)).toBe(true);
+    expect(sideCrowded(1280, w(1280, 2, true), 2)).toBe(true); // 368 px, under 400
+    // room enough: the panel docks beside the card (connections.spec at 1280x720, 100%)
+    expect(sideCrowded(1280, w(1280, 1, true), 1)).toBe(false); // 608 px
+    expect(sideCrowded(1024, w(1024, 1, true), 1)).toBe(false); // 480 px
+    expect(sideCrowded(1024, w(1024, 1.5, true), 1.5)).toBe(false); // 332 px, over 300
+    expect(sideCrowded(1280, w(1280, 1, true, 896), 1)).toBe(false); // the widest kept width still leaves 352 px
+  });
+});
+
+describe('card.css when crowded', () => {
+  const css = readFileSync(join(import.meta.dirname, '../../web/src/ui/card.css'), 'utf8').replace(/\s+/g, ' ');
+  it('steps every side card aside while the connections panel is open, rather than overlapping or squeezing it', () => {
+    expect(css).toContain('html[data-side-crowded] body:has(> #connections:not([hidden])) :is(#panel, #mission, #drill, #chain) { display: none; }');
+  });
+});
+

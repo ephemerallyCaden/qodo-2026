@@ -161,9 +161,11 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     startMission: (home, file) => void mission.start(home, file), // #203: a quiz on the body's top file, or on the open diff's
     startChain: (f) => chain.start(f), // #204: a call chain from the open diff's file
     startDrill: () => void drill.start(), // #206: where the chain panel sits, one at a time
-    covered: () => mission.open || drill.open || chain.open }); // they stand in its place: nothing opens or reads behind them
+    covered: () => mission.open || drill.open || chain.open || crowdedOut() }); // they stand in its place: nothing opens or reads behind them
   // Follow-up D: the side card's width handle; a new width redraws the map so its labels clear the card again (#198).
-  if (opts.cardWidth) new CardResize({ changed: () => redraw() });
+  const resize = opts.cardWidth ? new CardResize({ changed: () => redraw(), crowdedOut: () => bottomLeft.connections.close(false) }) : null;
+  /** No room for the side card beside the connections panel, which is open: the card has stepped aside (card.css). */
+  const crowdedOut = () => resize?.crowded === true && !byId('connections').hidden;
   /** file-highlight: the open diff's file, whose light closing the diff clears. */
   let reviewed: string | null = null;
   const fileFocus = (id: string | null) => { view.focusFile = id; view.focusSince = shown(); summarise(); redraw(); };
@@ -264,7 +266,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   /** Closes every selection's panel (the drones', the crew's and the debris'). */
   const deselect = () => { for (const f of features) f.deselect?.(); };
   /** The mission, drill and chain cards stand in the review card's place: closed before it opens, so its diff is on screen when read. */
-  const closeCards = () => { mission.close(); drill.close(); chain.close(); };
+  /** Before the review card opens: the cards that stand in its place close, and so does a connections panel crowding it out. */
+  const closeCards = () => { mission.close(); drill.close(); chain.close(); if (crowdedOut()) bottomLeft.connections.close(false); };
   // Map chrome C: "review next file" focuses the next file's body and opens its diff in the review panel (next-file.ts);
   // the count opens the panel on the body in view; a chip opens the first drone's, crew member's or piece's panel.
   chrome?.wire({
