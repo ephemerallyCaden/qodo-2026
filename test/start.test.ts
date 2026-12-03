@@ -225,6 +225,25 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expect(readFileSync(join(dir, SETTINGS), 'utf8')).toBe('{}\n');
   });
 
+  it.skipIf(process.getuid?.() === 0)('a Claude settings file that can\'t be read, with no question asked (no terminal, or a saved no): the line names the git hooks and says the Claude part (#381)', async () => {
+    const { dir } = appRepo();
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(join(dir, SETTINGS), '{}\n');
+    chmodSync(join(dir, SETTINGS), 0o000);
+    const unread = "the Claude Code hook couldn't be checked (EACCES; `COMMET_DEBUG=1 commet hook install` shows why)";
+    const quiet = await start(dir, ['--no-root']);
+    expect([quiet.code, quiet.err, quiet.opened]).toEqual([0, '', true]);
+    expect(quiet.out).toContain(`hooks: the git hooks are not installed (no terminal to ask); add them with \`commet hook install\`; ${unread}\n`);
+    expect((await start(dir, ['--no-root'], scripted(['n']))).out).toContain(`hooks: the git hooks are not installed; add them with \`commet hook install\` any time; ${unread}\n`);
+    const again = scripted([]);
+    const saved = await start(dir, ['--no-root'], again);
+    expect(again.asked).toEqual([AI_QUESTION]);
+    expect(saved.out).toContain(`hooks: the git hooks are not installed (you said no); add them with \`commet hook install\`; ${unread}\n`);
+    expectNoPaths(dir, quiet.out, saved.out);
+    expect(existsSync(join(dir, '.git/hooks/post-commit'))).toBe(false);
+    chmodSync(join(dir, SETTINGS), 0o600);
+  });
+
   it.skipIf(process.getuid?.() === 0)('neither hook part readable: one line, and the map still opens (Qodo 29e7c438)', async () => {
     const { dir } = appRepo();
     mkdirSync(join(dir, '.claude'));

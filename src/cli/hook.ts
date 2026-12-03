@@ -350,9 +350,9 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
   }
 
   // Something to install. Asked once: a saved answer is said, never asked again.
-  const subject = pending.length === usable.length ? '' : `${are(pending)} `;
-  // After the question, the parts that couldn't be read are said again, so "installed" never covers them.
-  const which = unread.length > 0 ? `${are(pending)} ` : '';
+  // With a part that couldn't be read, every line names the parts it covers, so "installed" never covers that one.
+  const subject = pending.length === usable.length && unread.length === 0 ? '' : `${are(pending)} `;
+  const which = unread.length > 0 ? subject : '';
   if (saved !== null || !ask) {
     const why = saved === 'no' ? 'you said no' : saved === 'yes' ? 'changed or removed since you said yes' : 'no terminal to ask';
     say(`${subject}not installed (${why}); ${ADD}${others}`);
