@@ -294,6 +294,8 @@ export interface DebrisItem {
    * last component when no other worktree's is the same (git accepts it in `git worktree remove`), else null.
    */
   worktree: { prunable: boolean; locked: boolean; folder: string | null } | null;
+  /** #363: the other worktrees the branch is checked out in (`git worktree add --force`), in listing order. Absent when none. */
+  moreWorktrees?: { prunable: boolean; locked: boolean; folder: string | null }[];
   /** Not an ancestor of HEAD, but `git cherry HEAD <tip>` marks every commit `-` (its upstream is gone). */
   rebased: boolean;
   /**

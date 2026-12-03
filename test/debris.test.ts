@@ -234,6 +234,24 @@ describe('which refs are debris (one row per input)', () => {
       cleanup: `git push --delete '--force-with-lease=refs/heads/y:${copy('refs/remotes/origin/y')}' -- 'origin' 'refs/heads/y'`, warning: null });
   });
 
+  it('removes every worktree a branch is checked out in before deleting it, or offers nothing (Qodo 309eacb8, #363)', () => {
+    const W = DEBRIS_WARNINGS;
+    const on = (folder: string | null, o: Partial<WorktreeRow> = {}): WorktreeRow =>
+      ({ head: sha('refs/heads/x'), ref: 'refs/heads/x', locked: false, prunable: false, folder, ...o });
+    const commands = (worktrees: WorktreeRow[]) => {
+      const d = run({ refs: [row('refs/heads/x', { age: 40, merged: true })], worktrees });
+      expect(d.items).toHaveLength(1);
+      const { cleanup, warning } = debrisCommands(d.items[0]!);
+      return [cleanup, warning];
+    };
+    expect(commands([on('a'), on('b', { prunable: true })]))
+      .toEqual(["git worktree remove -- 'a' && git worktree remove -- 'b' && git branch -d -- 'x'", null]);
+    // Every one must be removable by its folder name, or no command is shown.
+    expect(commands([on('a'), on('b', { locked: true })])).toEqual([null, W.worktreeLocked]);
+    expect(commands([on('a'), on(null)])).toEqual([null, W.worktreeAmbiguous]);
+    expect(commands([on('a'), on('b\u202e')])).toEqual([null, W.hiddenCharacters]);
+  });
+
   it('shows and counts every prunable detached worktree, two on one commit included, each with its own command (Qodo PR248 3dd56f8d)', () => {
     const det = (folder: string | null): WorktreeRow => ({ head: 'd'.repeat(40), ref: null, locked: false, prunable: true, folder });
     const d = run({ refs: [], worktrees: [det('a'), det('b'), det(null), det(null)] });
@@ -406,6 +424,9 @@ describe('the stored-debris check', () => {
     ['an unpushed count of 0 (#401)', { ...ok, items: [item({ cls: 'merged', unpushed: 0 })] }],
     ['an unpushed count that is not a whole number (#401)', { ...ok, items: [item({ cls: 'merged', unpushed: 1.5 })] }],
     ['a remote copy without its sha', { ...ok, items: [item({ remotes: [{ name: 'origin', ref: 'refs/heads/x' }] as never })] }],
+    ['more worktrees without a first (#363)', { ...ok, items: [item({ moreWorktrees: [{ prunable: false, locked: false, folder: 'a' }] })] }],
+    ['an empty list of more worktrees (#363)', { ...ok, items: [item({ worktree: { prunable: false, locked: false, folder: 'a' }, moreWorktrees: [] })] }],
+    ['a damaged extra worktree (#363)', { ...ok, items: [item({ worktree: { prunable: false, locked: false, folder: 'a' }, moreWorktrees: [{ folder: 'b' }] as never })] }],
   ];
   const sessions = [{ key: 's_0000000000000a', startedAt: '2026-01-01T00:00:00Z', endedAt: '2026-01-02T00:00:00Z' }] as unknown as Session[];
   it.each(bad)('refuses %s', (_n, d) => expect(debrisProblem({ debris: d as Debris, sessions })).not.toBeNull());

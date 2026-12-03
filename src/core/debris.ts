@@ -334,7 +334,11 @@ export function buildDebris(plan: DebrisPlan, reads: ReadonlyMap<string, DebrisR
   for (const w of plan.worktrees) {
     const into = w.ref === null ? undefined : byLocal.get(w.ref);
     if (into) {
-      into.worktree = { prunable: w.prunable, locked: w.locked, folder: w.folder };
+      // A branch can be checked out in several (`git worktree add --force`): each is kept, so its cleanup removes
+      // them all before the branch, never just the last (Qodo 309eacb8, #363).
+      const here = { prunable: w.prunable, locked: w.locked, folder: w.folder };
+      if (into.worktree === null) into.worktree = here;
+      else (into.moreWorktrees ??= []).push(here);
       continue;
     }
     if (!w.prunable || (w.ref !== null && unreadableRefs.has(w.ref))) continue;
@@ -378,16 +382,17 @@ export interface DebrisCommands { cleanup: string | null; inspect: string | null
  * remote-only branch gets no delete at all, since `git push --delete` can't refuse.
  */
 export function debrisCommands(item: DebrisItem): DebrisCommands {
-  const words = [item.ref ?? '', item.worktree?.folder ?? '', ...item.remotes.flatMap((r) => [r.name, r.ref])];
+  const wts = item.worktree ? [item.worktree, ...item.moreWorktrees ?? []] : [];
+  const words = [item.ref ?? '', ...wts.map((w) => w.folder ?? ''), ...item.remotes.flatMap((r) => [r.name, r.ref])];
   if (words.some((w) => HIDDEN.test(w))) return { cleanup: null, inspect: null, warning: DEBRIS_WARNINGS.hiddenCharacters };
   const steps: string[] = [];
   let blocked: DebrisWarning | null = null;
-  const wt = item.worktree;
-  // One worktree by its folder name, live or prunable (git removes a missing one's entry too); never the
+  // Each worktree by its folder name, live or prunable (git removes a missing one's entry too); never the
   // repository-wide `git worktree prune`, which would also drop a detached worktree's commits (Qodo PR248 2d231f91).
-  if (wt?.locked) blocked = DEBRIS_WARNINGS.worktreeLocked;
-  else if (wt && wt.folder === null) blocked = DEBRIS_WARNINGS.worktreeAmbiguous;
-  else if (wt) steps.push(`git worktree remove -- ${shellQuote(wt.folder!)}`);
+  // Every one must be removable, or no command is shown (#363).
+  if (wts.some((w) => w.locked)) blocked = DEBRIS_WARNINGS.worktreeLocked;
+  else if (wts.some((w) => w.folder === null)) blocked = DEBRIS_WARNINGS.worktreeAmbiguous;
+  else for (const w of wts) steps.push(`git worktree remove -- ${shellQuote(w.folder!)}`);
 
   if (item.worktreeOnly) {
     const detachedWork = item.ref === null && item.aheadCount > 0;
@@ -423,6 +428,9 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const CLASSES: ReadonlySet<unknown> = new Set(['branch', 'merged', 'agent']);
 
 const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+/** A stored worktree record: two booleans and a folder name or null. */
+const isWorktree = (w: unknown) => isObject(w) && typeof w['prunable'] === 'boolean' && typeof w['locked'] === 'boolean'
+  && (w['folder'] === null || typeof w['folder'] === 'string');
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const sortedUnique = (xs: readonly string[]) => xs.every((x, i) => i === 0 || byCodepoint(xs[i - 1]!, x) < 0);
 
@@ -430,7 +438,7 @@ const sortedUnique = (xs: readonly string[]) => xs.every((x, i) => i === 0 || by
 function itemProblem(v: unknown): string | null {
   if (!isObject(v)) return 'an item is damaged';
   const { id, cls, ref, remotes, worktreeOnly, tip, lastCommitDate, ageDays, aheadCount, lines, files, filesOutside, subject, creator,
-    sessions, worktree, rebased, seed, unpushed } = v;
+    sessions, worktree, rebased, seed, unpushed, moreWorktrees } = v;
   if (typeof id !== 'string' || !DEBRIS_ID.test(id) || !CLASSES.has(cls) || typeof worktreeOnly !== 'boolean' || typeof rebased !== 'boolean') return 'an item is damaged';
   if (ref === null ? !worktreeOnly : typeof ref !== 'string' || !(ref.startsWith(HEADS) || ref.startsWith(REMOTES))) return 'an item ref is damaged';
   if (!Array.isArray(remotes) || !remotes.every((r) => isObject(r) && typeof r['name'] === 'string' && typeof r['ref'] === 'string'
@@ -441,9 +449,10 @@ function itemProblem(v: unknown): string | null {
   if (!Array.isArray(sessions) || !sessions.every((s) => typeof s === 'string' && SESSION_KEY.test(s)) || !sortedUnique(sessions)) return 'an item session is damaged';
   if (typeof subject !== 'string' || !isObject(creator) || typeof creator['name'] !== 'string' || typeof creator['self'] !== 'boolean'
     || typeof creator['agent'] !== 'boolean') return 'an item creator is damaged';
-  if (worktree !== null && (!isObject(worktree) || typeof worktree['prunable'] !== 'boolean' || typeof worktree['locked'] !== 'boolean'
-    || (worktree['folder'] !== null && typeof worktree['folder'] !== 'string'))) return 'an item worktree is damaged';
+  if (worktree !== null && !isWorktree(worktree)) return 'an item worktree is damaged';
   if (worktreeOnly && worktree === null) return 'an item worktree is damaged';
+  if (moreWorktrees !== undefined && (worktree === null || worktreeOnly || !Array.isArray(moreWorktrees) || moreWorktrees.length === 0
+    || !moreWorktrees.every(isWorktree))) return 'an item worktree is damaged';
   if (unpushed !== undefined && !(count(unpushed) && (unpushed as number) > 0)) return 'an item is damaged';
   return null;
 }
