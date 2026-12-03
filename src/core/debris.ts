@@ -293,6 +293,8 @@ export function buildDebris(plan: DebrisPlan, reads: ReadonlyMap<string, DebrisR
     return { name: c.name, self: ctx.selfEmails.has(c.email), agent: isAgentAuthor(c.name, c.email) };
   };
 
+  // Every remote-tracking ref a merged group holds, whose remote branch that group's cleanup may delete.
+  const deletable = new Set(plan.groups.filter((g) => g.merged).flatMap((g) => g.members.filter((m) => m.ref.startsWith(REMOTES)).map((m) => m.ref)));
   for (const group of plan.groups) {
     const read = reads.get(group.key);
     if (!read || read.commits.length === 0 || group.members.some((m) => m.badDate)) {
@@ -313,10 +315,11 @@ export function buildDebris(plan: DebrisPlan, reads: ReadonlyMap<string, DebrisR
     const tip = read.commits[0]!;
     const id = debrisId(group.key);
     // #401: HEAD has merged it, but HEAD may not be pushed. A merged remote copy is one a cleanup deletes only while
-    // another branch on its own remote, outside this group, holds its commits; else it is kept, and said so.
-    const own = new Set(group.members.map((m) => m.ref));
+    // another branch on its own remote holds its commits, one no cleanup here may delete (not this group's, nor any
+    // merged group's remote copy: two merged branches at one commit would each vouch for the other, Qodo ae03dc64);
+    // else it is kept, and said so.
     const held = (c: DebrisGroup['remotes'][number]) => (read.holders?.[c.sha] ?? [])
-      .some((h) => !own.has(h) && h.startsWith(REMOTES) && splitRemote(h, plan.remotes).remote?.name === c.name);
+      .some((h) => !deletable.has(h) && h.startsWith(REMOTES) && splitRemote(h, plan.remotes).remote?.name === c.name);
     const remotes = group.merged ? group.remotes.filter(held) : group.remotes;
     const unpushed = group.remotes.length - remotes.length;
     const item: DebrisItem = {

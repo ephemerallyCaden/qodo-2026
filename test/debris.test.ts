@@ -209,6 +209,21 @@ describe('which refs are debris (one row per input)', () => {
     expect(debrisCommands(alone.items[0]!).cleanup).toContain("-- 'origin' 'refs/heads/shared'");
   });
 
+  it("never takes a remote copy another merged item's cleanup may delete as the proof (Qodo ae03dc64)", () => {
+    const X = 'f'.repeat(40);
+    const refs = [row('refs/remotes/origin/feature', { age: 10, merged: true, sha: X }), row('refs/remotes/origin/feature-backup', { age: 10, merged: true, sha: X }),
+      row('refs/heads/local', { age: 10, merged: true, sha: X, upstream: 'refs/remotes/origin/local' }), row('refs/remotes/origin/local', { age: 10, merged: true, sha: X })];
+    const shown = (holders: string[]) => Object.fromEntries(run({ refs, holders: { [X]: holders } }).items
+      .map((i) => [i.ref, [i.remotes.length, i.unpushed ?? 0, debrisCommands(i).cleanup?.includes('push --delete') ?? false]]));
+    // All merged only into an unpushed HEAD: each copy is held only by the others, all up for deletion too.
+    const vouching = ['refs/remotes/origin/feature', 'refs/remotes/origin/feature-backup', 'refs/remotes/origin/local'];
+    expect(shown(vouching)).toEqual({ 'refs/remotes/origin/feature': [0, 1, false], 'refs/remotes/origin/feature-backup': [0, 1, false],
+      'refs/heads/local': [0, 1, false] });
+    // A branch on the remote that no cleanup deletes (here its default branch) holds them: each delete is offered.
+    expect(shown([...vouching, 'refs/remotes/origin/main'])).toEqual({ 'refs/remotes/origin/feature': [1, 0, true],
+      'refs/remotes/origin/feature-backup': [1, 0, true], 'refs/heads/local': [1, 0, true] });
+  });
+
   it('deletes a merged remote copy only while another branch on its remote holds its commits (Qodo 53155acc, #401)', () => {
     const W = DEBRIS_WARNINGS;
     const local = [row('refs/heads/x', { age: 10, merged: true, upstream: 'refs/remotes/origin/x' }), row('refs/remotes/origin/x', { age: 10, merged: true })];
