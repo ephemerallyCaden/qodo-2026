@@ -57,6 +57,8 @@ const NONE: readonly never[] = [];
 const starBlockers = (s: SystemScene, frame: number): Occluder[] => starOccluders(s.model.star.radius, frame);
 /** The crew's ship hides the planets and drones behind it from picking (#207, Qodo PR #227). */
 const hullBlockers = (s: SystemScene, frame: number): Occluder[] => hullOccluders(s.model, s.crew.spec, frame);
+/** The debris drawn at rest, at its pieces' real size, hides the drones and portholes behind it from picking (#370). */
+const debrisBlockers = (s: SystemScene, frame: number): Sphere[] => s.debris.spheres(s.model, frame).filter((p): p is Sphere => p !== null);
 
 /** Whether a label box overlaps any of the open panels' boxes (#169), label canvas device px. */
 const underAny = (b: Rect, covers: readonly Rect[]): boolean => covers.some((c) => b.x < c.x + c.w && c.x < b.x + b.w && b.y < c.y + c.h && c.y < b.y + b.h);
@@ -667,7 +669,7 @@ export class View {
   /**
    * The person id of the crew member whose porthole is under a point of the view canvas, or null. A porthole
    * turned away from the eye can't be clicked (the hull hides it), and everything drawn in front hides it
-   * (planets, moons, moonlets, the star and its corona), as for drones.
+   * (planets, moons, moonlets, the star and its corona, and debris, #370), as for drones.
    */
   pickCrewAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
     const s = this.system, spec = s?.crew.spec;
@@ -681,7 +683,7 @@ export class View {
       return h !== undefined && dot(h.normal, sub(eye, h.centre)) > 0;
     });
     const spheres = riders.map((r) => ({ centre: holes[r.seat]!.centre, radius: holes[r.seat]!.radius }));
-    const hit = pick(pose, ndc, spheres, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame)], CREW_MIN_NDC);
+    const hit = pick(pose, ndc, spheres, [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...debrisBlockers(s, frame)], CREW_MIN_NDC);
     return hit === null ? null : riders[hit]!.rider.person;
   }
 
@@ -696,7 +698,7 @@ export class View {
 
   /**
    * The session key of the drone under a point of the view canvas, or null. Everything drawn in front hides it
-   * (planets, moons, moonlets, the star and its corona, at their real size), and a drone is only as clickable as its own
+   * (planets, moons, moonlets, the star and its corona, the crew's ship and debris, #370, at their real size), and a drone is only as clickable as its own
    * pick sphere plus a small screen minimum: the planets' bigger floor would let a click beside it select it.
    */
   pickDroneAt(cssX: number, cssY: number, pose: OrbitPose, frame: number): string | null {
@@ -706,7 +708,7 @@ export class View {
     const ndc = { x: (cssX / c.width) * 2 - 1, y: 1 - (cssY / c.height) * 2 };
     const at = s.fleet.spheres(s.model, frame);
     const drawn = at.flatMap((d, i) => (d ? [i] : []));
-    const hit = pick(pose, ndc, drawn.map((i) => at[i]!), [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame)], DRONE_MIN_NDC);
+    const hit = pick(pose, ndc, drawn.map((i) => at[i]!), [...starBlockers(s, frame), ...s.spheres(frame), ...s.smallBodies(frame), ...hullBlockers(s, frame), ...debrisBlockers(s, frame)], DRONE_MIN_NDC);
     return hit === null ? null : s.fleet.entries[drawn[hit]!]!.key;
   }
 
