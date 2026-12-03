@@ -2,6 +2,9 @@
 // probe asks `hover`) and a click opens its file (`pick`, through `open`: the review card on its diff and its
 // light, as the drones' "review its files" does). Paths come from the snapshot's file list (GET /api/snapshot,
 // the directory view's), fetched once per head when a planet is first focused; until then a tooltip says "a file".
+// While a mission, drill or call-chain card is open (`busy`), the planet's surface neither previews nor opens a
+// territory: a click falls through to the planet pick, which a drill's planet step or a chain's hop answers, and
+// the card stays (bar-raiser #440: a second click on the drill's planet closed the drill).
 import type { OrbitPose } from '../camera/pose.js';
 import type { LiveFeature, LiveHost } from '../features.js';
 import { levelBy } from '../model/fog.js';
@@ -12,7 +15,7 @@ export interface TerritoryHover {
   hover(i: number, x: number, y: number, pose: OrbitPose, frame: number): { fileId: string; lines: string[] } | null;
 }
 
-export function liveTerritory(host: LiveHost, open: (fileId: string, path: string | null) => void): LiveFeature & { readonly territory: TerritoryHover } {
+export function liveTerritory(host: LiveHost, open: (fileId: string, path: string | null) => void, busy: () => boolean = () => false): LiveFeature & { readonly territory: TerritoryHover } {
   const { view } = host;
   /** The drawn head's paths by file id, and the head they were asked for (a reload of another head asks again). */
   let paths: { head: string; byId: ReadonlyMap<string, string> | null } | null = null;
@@ -34,12 +37,13 @@ export function liveTerritory(host: LiveHost, open: (fileId: string, path: strin
   return {
     territory: {
       hover: (i, x, y, pose, frame) => {
-        const id = i === host.focus() ? view.territoryAt(i, x, y, pose, frame) : null;
+        const id = i === host.focus() && !busy() ? view.territoryAt(i, x, y, pose, frame) : null;
         return id ? { fileId: id, lines: territoryTip(pathOf(id), levelBy(view.fog)(id)) } : null;
       },
     },
     focusChanged: () => { if (host.focus() !== null) load(); },
     pick: (x, y, pose, frame) => {
+      if (busy()) return false;
       const id = under(x, y, pose, frame);
       if (id === null) return false;
       open(id, pathOf(id));
