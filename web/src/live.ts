@@ -218,6 +218,16 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // the bodies drawing debris changed (a first piece came, a last one was swept): a camera still at Home follows
   view.onHomeMoved = () => { if (stillAtHome()) { goHome(); redraw(); } };
 
+  /** runLive's own start is done (the first load tried, the event stream followed). */
+  let up = false;
+  let started = false;
+  /** The features' `started` (the first-run tour), once: when the first map is drawn and runLive's start is done (#369). */
+  const startOnce = () => {
+    if (started || !up || !loaded) return;
+    started = true;
+    for (const f of features) f.started?.(); // O4, O5: the tour, the first time this repo's view opens
+  };
+
   const fetchFog = (): Promise<Fetched> => client.fog().then((fog) => ({ fog }), (error: unknown) => ({ error }));
   const loadOnce = async () => {
     try {
@@ -256,6 +266,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       for (const f of features) f.refreshed?.();
       for (const f of features) f.loaded?.(head);
       redraw();
+      startOnce(); // #369: a session whose first load failed starts on its first map
     } catch (e) {
       const err = describeError(e);
       hud.error(err.title, err.detail);
@@ -414,5 +425,6 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     hud.announce(status);
   });
   view.pass.canvas.focus({ preventScroll: true });
-  for (const f of features) f.started?.(); // O4, O5: the tour, the first time this repo's view opens
+  up = true;
+  startOnce(); // after a first load that drew its map; else after the first later one that does
 }

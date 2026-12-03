@@ -89,6 +89,6 @@ export interface LiveFeature {
   deselect?(): void;
   /** Each drawn frame, before the view draws: dock a panel, move a card. */
   dock?(frame: number, pose: OrbitPose, focus: number | null): void;
-  /** Live mode is running: the first layout loaded and the event stream followed. */
+  /** Once, when live mode is running and its first map is drawn: after the first layout load that worked, and the event stream followed. */
   started?(): void;
 }

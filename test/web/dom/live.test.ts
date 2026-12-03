@@ -40,10 +40,13 @@ vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {}
 // The connections panel (#212) has its own DOM test: a no-op here.
 vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
 // The first-run tour's card and the help legend (onboarding O4–O6) need a DOM: tested in tour-card.test.ts and the render suite.
-// Each stand-in records itself, so the debrief notice's tests (#213) can open and close them.
+// Each stand-in records itself, so the debrief notice's tests (#213) can open and close them; the card stub also
+// records each card it is told to show (#367, #369).
 const onboarding = vi.hoisted(() => ({ cards: [] as { skip(): void }[], legends: [] as { isOpen: boolean; release(): void; opened(): void; replay: (() => void) | null }[],
   missions: [] as { panel: { open: boolean }; host: { opened(): void; closed(): void } }[], started: [] as unknown[], chainCloses: 0 }));
-vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); } show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+const cardsShown = vi.hoisted(() => [] as { id: string; index: number; count: number }[]);
+vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; constructor(on: { skip(): void }) { onboarding.cards.push(on); }
+  show(step: { id: string }, index: number, count: number) { this.open = true; cardsShown.push({ id: step.id, index, count }); } hide() { this.open = false; } size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
 vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { isOpen = false; release = () => {}; opened = () => {}; replay = null; constructor() { onboarding.legends.push(this); } scale() {} rescale() {} } }));
 
 const HEAD = miniLayout.source.head;
@@ -71,8 +74,9 @@ beforeEach(() => {
   vi.stubGlobal('addEventListener', () => {});
   els.clear();
   detailShown.length = 0;
+  cardsShown.length = 0;
   activeElement = null;
-  vi.stubGlobal('document', { get activeElement() { return activeElement; }, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: (n) => n === PANEL_BUTTON }); return els.get(id); } }); // the drone HUD line and panel host
+  vi.stubGlobal('document', { get activeElement() { return activeElement; }, querySelector: () => null, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: (n) => n === PANEL_BUTTON }); return els.get(id); } }); // the drone HUD line and panel host
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
   vi.stubGlobal('ResizeObserver', class { observe() {} }); // the open panels' size redraws the labels (#169)
@@ -86,10 +90,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/** runLive against fakes: `layouts` and `fogs` answer each request in turn (a function may wait or throw). */
-async function live(first: { layout: LayoutV1; fog: FogView | Error; client?: Partial<DataClient> }) {
-  let head: string = first.layout.source.head;
-  const layouts: (() => Promise<LayoutV1>)[] = [async () => first.layout];
+/**
+ * runLive against fakes: `layouts` and `fogs` answer each request in turn (a function may wait or throw); a first
+ * layout that is an Error fails the first load. `tour`: the server has the first-run tour's routes, not seen yet.
+ */
+async function live(first: { layout: LayoutV1 | Error; fog: FogView | Error; client?: Partial<DataClient>; tour?: boolean }) {
+  const firstLayout = first.layout;
+  let head: string = firstLayout instanceof Error ? HEAD : firstLayout.source.head;
+  const layouts: (() => Promise<LayoutV1>)[] = [async () => { if (firstLayout instanceof Error) throw firstLayout; return firstLayout; }];
   /** Answers for the drone view, in turn; with none queued, an empty one of the layout's head. */
   const droneAnswers: (() => Promise<DroneView>)[] = [];
   let droneCalls = 0;
@@ -123,11 +131,12 @@ async function live(first: { layout: LayoutV1; fog: FogView | Error; client?: Pa
     files: async () => ({ head, dirs: [], files: [] }),
     imports: async () => ({ schemaVersion: 'imports.1', head, needsRescan: false, links: [], external: [], read: 0, unread: [], files: [] }), // #212
     ...first.client,
+    ...(first.tour ? { tour: async () => ({ schemaVersion: 'tour.1' as const, seen: false }), tourSeen: async () => ({ schemaVersion: 'tour.1' as const, seen: true }) } : {}),
   };
   let model: SystemModel | null = null;
   const view = {
     pass: { canvas: Object.assign(new EventTarget(), { focused: 0, focus() { this.focused++; }, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) }) },
-    labels: { px: 2 },
+    labels: { px: 2, canvas: { width: 0, height: 0, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }) } },
     fog: null as FogView | null,
     get model() { return model; },
     onFog: null as ((f: FogView | null) => void) | null,
@@ -312,6 +321,34 @@ describe('live mode applies a fog only over its own scan\'s layout (#64)', () =>
     const l = await live({ layout: miniLayout, fog: new ViewError('/api/fog answered 500.', ['state error: run `commet scan`']) });
     expect(l.view.fog).toBeNull();
     expect(l.last()).toMatch(/^fog view unavailable: \/api\/fog answered 500\.[\s\S]*run `commet scan`/);
+  });
+});
+
+describe('the first-run tour in live mode (onboarding O4, O5)', () => {
+  beforeEach(() => { vi.stubGlobal('HTMLElement', class {}); }); // nothing on this fake page is a laid-out element
+
+  it('starts on the first map drawn, when the session\'s first layout load failed (#369)', async () => {
+    const l = await live({ layout: new ViewError('/api/layout answered 500.', ['state error']), fog: fogAt(HEAD), tour: true });
+    await settle();
+    expect(l.status).toContain('error: /api/layout answered 500.');
+    expect(cardsShown, 'no map yet: no card').toEqual([]);
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD }); // the next load works
+    await vi.waitFor(() => expect(cardsShown.map((c) => c.id)).toEqual(['welcome']));
+  });
+
+  it('starts once: a later reload of the same map never starts another over the card on show (#369)', async () => {
+    const l = await live({ layout: new ViewError('/api/layout answered 500.', []), fog: fogAt(HEAD), tour: true });
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD });
+    await vi.waitFor(() => expect(cardsShown.length).toBe(1));
+    l.layouts.push(async () => miniLayout);
+    l.fogs.push(async () => fogAt(HEAD));
+    await l.emit({ type: 'layout', head: HEAD }); // a reload of the same map
+    await settle();
+    expect(cardsShown.map((c) => c.id), 'the card on show stays; no tour starts over it').toEqual(['welcome']);
   });
 });
 
