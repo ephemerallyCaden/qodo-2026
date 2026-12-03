@@ -143,16 +143,9 @@ Open findings and follow-ups are tracked as issues, including Qodo findings defe
 
 Commet is built by a factory of Claude Code agents, project rules, CI and Qodo review. A team lead session plans tasks and gives each one to an agent in its own git worktree; every task becomes a PR that Qodo reviews; the lead merges into the session branch once the gates pass; only the human merges `main`.
 
-```mermaid
-flowchart LR
-  T["Issue labelled<br/>ready-for-agent"] --> R["Agent runner<br/>(every 15 min)"]
-  R --> A["Claude Code<br/>in a sandbox"]
-  A --> C["build, typecheck,<br/>lint, tests"]
-  C --> P["PR to the<br/>session branch"]
-  P --> Q["Qodo review<br/>+ fix rounds"]
-  Q --> M["Merge to the session<br/>branch after the gates"]
-  M --> H["Daily PR to main,<br/>merged by the human"]
-```
+![Commet's software factory: a ticket rides a conveyor through Claim, Wisdom (Qodo), Build, Checks (Qodo), Review (Qodo), qodo-gate (Qodo), Merge and Ship (human), with a learning loop that turns repeated Qodo findings into house rules a human adopts. Full description in docs/design/factory.md.](docs/design/factory.png)
+
+Purple stations are Qodo, gold ones are human gates. The diagram shows the factory once tonight's factory PRs land, so some stations are **planned, not live yet**: the Wisdom pre-build step and check timeouts ([#395](https://github.com/ephemerallyCaden/qodo-2026/pull/395)), the qodo-gate commit status ([#393](https://github.com/ephemerallyCaden/qodo-2026/pull/393)), review notes and `@qodo` replies (#395, [#404](https://github.com/ephemerallyCaden/qodo-2026/pull/404)) and capped rule proposals ([#391](https://github.com/ephemerallyCaden/qodo-2026/pull/391)). Qodo Auto fix, REVIEW.md and Merge Risk labels are configured but take effect only once `main` updates. The [full table](docs/design/factory.md#4-whats-live-tonight-and-whats-planned) says which piece is which.
 
 | Piece | What it does | Where |
 |---|---|---|
