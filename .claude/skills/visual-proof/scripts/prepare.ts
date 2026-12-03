@@ -255,6 +255,20 @@ export function scanClone(cli: string, clone: string, roots: readonly string[], 
   return [`CLAUDE_CONFIG_DIR=${claudeDir} sandbox-exec node ${args.join(' ')}`, ...`${r.stdout}`.trimEnd().split('\n').map((l) => `  ${l}`)];
 }
 
+/**
+ * The state folder every take starts from: a copy of `state`, which the revision's scan and CLI steps wrote.
+ * Folders are made again and each file is read as readRegular reads it under `root` (the scratch dir), so a
+ * link or other special file there stops the run before anything is read through it (#241's sibling).
+ */
+export function copyState(state: string, dest: string, root: string): void {
+  mkdirSync(dest, { mode: 0o700 });
+  for (const e of readdirSync(state).sort(byCodepoint)) {
+    const from = join(state, e), to = join(dest, e);
+    if (lstatSync(from).isDirectory()) copyState(from, to, root);
+    else writeFileSync(to, readRegular(root, from, 'the state file'), { mode: 0o600 });
+  }
+}
+
 /** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). Read as readRegular reads it, under `root` (#241). */
 export function snapshotSessions(state: string, root = state): number {
   const s = JSON.parse(readRegular(root, join(state, 'snapshot.json'), "the data clone's snapshot").toString('utf8')) as { sessions?: unknown[] };

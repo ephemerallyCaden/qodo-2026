@@ -7,14 +7,14 @@
 // Exit: 0 done, 2 usage, 3 stopped (STOP <code>: the user decides), 1 internal error.
 // Nothing leaves the machine (R6): no push, no PR or issue edit, no upload; the images stay local.
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { chromium } from '@playwright/test';
 import { SCENES } from '../scenes/index.js';
 import { checkTakes, settleScratch, type TakeFailed } from './checks.js';
-import { compose, GITHUB_IMAGE_LIMIT } from './compose.js';
-import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
+import { compose, copyStills, GITHUB_IMAGE_LIMIT } from './compose.js';
+import { addNodeModules, buildTree, bundleOf, changedFiles, contained, copyState, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
 import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
 import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, readRegular, Stop, takeFailure, takeLogOf } from './rules.js';
@@ -203,7 +203,7 @@ async function run(a: RunArgs): Promise<number> {
       },
     }));
     const sessions = snapshotSessions(state, scratch);
-    cpSync(state, stateStart, { recursive: true });
+    copyState(state, stateStart, scratch); // each file as readRegular reads it: never through a link (#241)
     const files = git(clone, 'ls-files', '-z').split('\0').filter(Boolean);
     const filesJson = join(scratch, 'files.json');
     writeFileSync(filesJson, JSON.stringify(files));
@@ -371,10 +371,11 @@ function viewAndMotion(scene: Scene, parts: readonly ScenePart[]): { viewport: s
 /** A try's result: each still's frame, boxes and probes, and the take's notes, for whoever is writing the scene. */
 function tryResult(t: { dir: string; log: TakeLog }, id: string, out: string, main: string, record: RunRecord, scratch: string, keep: boolean, say: (l: string) => void, where: (l: string) => void): number {
   const lines: string[] = [], stills: string[] = [];
+  // each still's frame as readRegular reads it, all before any is written: never through a link (#241, bar-raiser on PR #423)
+  const copied = copyStills(t.dir, t.log.stills, id, out, scratch);
   t.log.stills.forEach((s, i) => {
     const file = `${id}-still${i + 1}.png`;
-    cpSync(join(t.dir, 'raw', `${String(s.k).padStart(4, '0')}.png`), join(out, file));
-    stills.push(join(out, file));
+    stills.push(copied[i]!);
     const f = t.log.frames[s.k]!;
     const box = (b: { x: number; y: number; w: number; h: number }) => `${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)}`;
     lines.push(`still ${i + 1}, ${s.name} (take frame ${s.k}, view frame ${f.frame}): ${relative(main, join(out, file))}`,

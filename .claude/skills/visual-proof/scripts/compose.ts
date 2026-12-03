@@ -11,6 +11,20 @@ import { Stop, takeFrameOf } from './rules.js';
 import { shotLines, type Shot } from './summary.js';
 import { REGIONS, type TakeLog } from './scene.js';
 
+/**
+ * A try's stills: each still's frame of take `take`, written into `out` as `<id>-still<n>.png`; returns the paths.
+ * Every frame is read as readRegular reads it under `root` (the scratch dir) before any is written, so a frame the
+ * take's server swapped for a link stops the try with nothing copied (bar-raiser on PR #423, #241's claim).
+ */
+export function copyStills(take: string, stills: readonly { k: number }[], id: string, out: string, root: string): string[] {
+  const frames = stills.map((s) => takeFrameOf(take, frameName(s.k), root));
+  return frames.map((bytes, i) => {
+    const file = join(out, `${id}-still${i + 1}.png`);
+    writeFileSync(file, bytes);
+    return file;
+  });
+}
+
 /** GitHub's limit for an image attached to a PR or comment. */
 export const GITHUB_IMAGE_LIMIT = 10 * 1024 * 1024;
 const CAPTION_SCALE = 3;

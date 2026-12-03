@@ -83,6 +83,8 @@ export function readRegular(root: string, path: string, what: string): Buffer {
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw refuse('is not a regular file');
+    // a second name could be a hard link to a file the sandbox denies the revision (bar-raiser on PR #423)
+    if (st.nlink !== 1) throw refuse('has another name (a hard link)');
     folders();
     const now = lstatSync(path);
     if (now.dev !== st.dev || now.ino !== st.ino) throw refuse('changed while it was opened');

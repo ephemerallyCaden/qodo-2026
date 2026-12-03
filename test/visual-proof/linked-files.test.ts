@@ -5,12 +5,12 @@
 // Now each such read refuses anything but a regular file reached through real folders, checked on the fd it
 // reads from, and the run stops as privacy before a byte is read through the link.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { encodePng } from '../render/png.js';
-import { compose } from '../../.claude/skills/visual-proof/scripts/compose.js';
-import { snapshotSessions, stateDigest } from '../../.claude/skills/visual-proof/scripts/prepare.js';
+import { compose, copyStills } from '../../.claude/skills/visual-proof/scripts/compose.js';
+import { copyState, snapshotSessions, stateDigest } from '../../.claude/skills/visual-proof/scripts/prepare.js';
 import { compareTakes, readRegular, Stop } from '../../.claude/skills/visual-proof/scripts/rules.js';
 import type { TakeLog } from '../../.claude/skills/visual-proof/scripts/scene.js';
 import { realTempDir } from '../fixtures/tmp.js';
@@ -96,5 +96,43 @@ describe("what the run reads from a take's folder (#241)", () => {
     const stop = await stopOf(() => compose('id', { take: before, log: log(2), caption: 'before' }, { take: after, log: log(2), caption: 'after' }, undefined, out));
     expect(stop.message).toMatch(/^take after's frame \(raw\/0001\.png\) is a symlink: /);
     expect(readdirSync(out)).toEqual([]);
+  });
+  it("copies a try's stills only as regular files: a still's frame that is a link stops the try, with nothing copied (bar-raiser, PR #423)", async () => {
+    const root = realTempDir('commet-vp-try-');
+    const t = take(join(root, 'takes', 'after-1'), 3);
+    rmSync(join(t, 'raw', '0002.png'));
+    symlinkSync(outside(png(200)), join(t, 'raw', '0002.png'));
+    const out = join(root, 'out');
+    mkdirSync(out);
+    const stop = await stopOf(() => copyStills(t, [{ k: 0 }, { k: 2 }], 'id', out, root));
+    expect(stop.message).toMatch(/^take after-1's frame \(takes\/after-1\/raw\/0002\.png\) is a symlink: /);
+    expect(readdirSync(out)).toEqual([]);
+    // a regular still is copied byte for byte
+    expect(copyStills(take(join(root, 'takes', 'after-2'), 1), [{ k: 0 }], 'id', out, root)).toEqual([join(out, 'id-still1.png')]);
+    expect(readFileSync(join(out, 'id-still1.png'))).toEqual(png(10));
+  });
+});
+
+describe("copying the data clone's state for the takes (bar-raiser, PR #423: #241's sibling)", () => {
+  it("copies only regular files and folders: a link in the state stops the run before anything is read through it", async () => {
+    const root = realTempDir('commet-vp-copy-');
+    const state = join(root, 'repo', '.git', 'commet');
+    mkdirSync(join(state, 'agent-cache'), { recursive: true });
+    writeFileSync(join(state, 'layout.json'), '{}');
+    writeFileSync(join(state, 'agent-cache', 'x.json'), '{"a":1}');
+    copyState(state, join(root, 'state-start'), root);
+    expect(readFileSync(join(root, 'state-start', 'agent-cache', 'x.json'), 'utf8')).toBe('{"a":1}');
+    symlinkSync(outside('secret'), join(state, 'agent-cache', 'y.json'));
+    const stop = await stopOf(() => copyState(state, join(root, 'state-start-2'), root));
+    expect(stop.message).toMatch(/^the state file \(repo\/\.git\/commet\/agent-cache\/y\.json\) is a symlink: /);
+  });
+});
+
+describe('readRegular and hard links (bar-raiser, PR #423)', () => {
+  it('refuses a file with another name, which could be a link to a file the sandbox denies', async () => {
+    const root = realTempDir('commet-vp-read-');
+    writeFileSync(join(root, 'a.png'), 'x');
+    linkSync(join(root, 'a.png'), join(root, 'b.png'));
+    expect((await stopOf(() => readRegular(root, join(root, 'b.png'), 'the thing'))).message).toMatch(/^the thing \(b\.png\) has another name \(a hard link\): /);
   });
 });
