@@ -17,7 +17,7 @@ import { compose, GITHUB_IMAGE_LIMIT } from './compose.js';
 import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
 import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
-import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
+import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, readRegular, Stop, takeFailure, takeLogOf } from './rules.js';
 import { partsOf, type Scene, type ScenePart, type Served, type TakeLog } from './scene.js';
 import { preflightDrones, readersOf, readServed } from './served.js';
 import { summaryText, type RunSummary } from './summary.js';
@@ -182,7 +182,8 @@ async function run(a: RunArgs): Promise<number> {
     const repoAt = resolveRev(clone, 'HEAD');
     const dataCmds = [...made, ...scanClone(cli, clone, scene.roots ?? ['src'], claudeDir, profile)];
     const state = join(clone, '.git', 'commet');
-    const layout = JSON.parse(readFileSync(join(state, 'layout.json'), 'utf8')) as import('../../../../src/core/contract/layout.js').LayoutV1;
+    // What the revision's scan wrote, read only as regular files under the scratch dir (#241)
+    const layout = JSON.parse(readRegular(scratch, join(state, 'layout.json'), "the data clone's layout").toString('utf8')) as import('../../../../src/core/contract/layout.js').LayoutV1;
     const setupCmds: string[] = [];
     const sceneStep = <T>(what: string, f: () => T): T => {
       try { return f(); } catch (e) { if (e instanceof Stop) throw e; throw new Stop('scene-unreachable', `scene ${scene.name} ${what}: ${e instanceof Error ? e.message : String(e)}`); }
@@ -197,7 +198,7 @@ async function run(a: RunArgs): Promise<number> {
         return r.stdout;
       },
     }));
-    const sessions = snapshotSessions(state);
+    const sessions = snapshotSessions(state, scratch);
     cpSync(state, stateStart, { recursive: true });
     const files = git(clone, 'ls-files', '-z').split('\0').filter(Boolean);
     const filesJson = join(scratch, 'files.json');
@@ -233,7 +234,8 @@ async function run(a: RunArgs): Promise<number> {
         const ms = Date.now() - t0;
         let log: TakeLog | null = null;
         if (r.status === 0) {
-          try { log = JSON.parse(readFileSync(join(dir, 'log.json'), 'utf8')) as TakeLog; } catch { log = null; }
+          // a log swapped for a link stops the run (#241); one that isn't JSON is a take that wrote no readable log
+          try { log = takeLogOf<TakeLog>(dir, scratch); } catch (e) { if (e instanceof Stop) throw e; log = null; }
         }
         if (!log) {
           // its output goes into the record only if the privacy scan passes it (PR #199 10bde0e3); its dir goes in step 7
@@ -261,7 +263,7 @@ async function run(a: RunArgs): Promise<number> {
     for (const dir of [stateStart, state]) {
       for (const f of STATE_FILES) {
         if (!existsSync(join(dir, f))) continue;
-        const text = readFileSync(join(dir, f), 'utf8');
+        const text = readRegular(scratch, join(dir, f), `the ${dir === state ? 'state after the takes' : 'start state'}'s ${f}`).toString('utf8');
         items.push(...servedTexts({ path: `${dir === state ? 'state after the takes' : 'start state'}: ${f}`, body: text }).map((x) => ({ ...x, where: x.where.replace(/^GET /, '') })));
         stateFiles++;
       }
@@ -270,7 +272,7 @@ async function run(a: RunArgs): Promise<number> {
       done, ...(failed ? { failed } : {}), items,
       pairs: trying || failed ? [] : SIDES.map((side) => [side, `${side}-1`, `${side}-2`] as const),
       ctx: { literals: [...machinePaths, { name: 'the data clone path', value: clone }] },
-      tokenHits: done.reduce((n, t) => n + (t.log.tokenHits ?? 0), 0),
+      tokenHits: done.reduce((n, t) => n + (t.log.tokenHits ?? 0), 0), root: scratch,
     });
     const texts = done.reduce((n, t) => n + t.log.texts.length, 0), responses = done.reduce((n, t) => n + t.log.served.length, 0), assets = done.reduce((n, t) => n + t.log.assets.length, 0);
     record.step('Privacy (R5)', [`scanned ${texts} page texts, ${responses} API responses, ${done.length} event streams and ${stateFiles} state files of ${done.length} finished take(s), and checked ${assets} static files served against the bundle scan: ${checked.hits.length} hits`,
@@ -292,7 +294,7 @@ async function run(a: RunArgs): Promise<number> {
     // 9. Before → after: shots, images, GIF
     const caption = (side: 'before' | 'after', rev: Rev) => `${side.toUpperCase()} ${rev.short} ${rev.subject}`.slice(0, 96);
     const c = compose(id, { take: takes['before-1']!.dir, log: takes['before-1']!.log, caption: caption('before', base) }, { take: takes['after-1']!.dir, log: takes['after-1']!.log, caption: caption('after', head) },
-      scene.report, out, scene.gifScale ?? 1, (i) => parts[i]?.gif !== false);
+      scene.report, out, scene.gifScale ?? 1, (i) => parts[i]?.gif !== false, scratch);
     record.step('Before → after (R3, R4)', [
       ...c.shots.flatMap((s, i) => [`shot ${i + 1}, ${s.name} (frame ${s.k}): ${s.px} px changed${s.box ? `, box x ${s.box.x0}-${s.box.x1}, y ${s.box.y0}-${s.box.y1}` : ''}; ${s.where.map((w) => `${w.name} ${w.px}`).join(', ')}`,
         ...s.probes.map((p) => `  ${p.name}: ${p.before} before, ${p.after} after`)]),

@@ -75,7 +75,13 @@ on the terminal only; the record and summary write `$MAIN`). The record exists f
    `tool-missing`; so is a shell that is sandboxed itself, where sandbox-exec can't nest). Each build,
    the data scan, the scene's CLI steps and every take run the revisions' own code, so all of them run
    under sandbox-exec: no credential store read, nothing written outside the scratch and temp dirs,
-   nothing reached but localhost, and an allowlisted environment (no tokens).
+   nothing reached but localhost, and an allowlisted environment (no tokens). The sandbox is the
+   boundary. Reads of what a revision's code wrote happen under it (each build's `dist/web`, what it
+   serves, every take) or, in the run's own process, only as regular files reached through real
+   folders, checked on the fd that is read (the data clone's layout, snapshot and state files, each
+   take's `log.json` and raw frames): a symlink or other file there stops the run as `privacy`,
+   before a byte is read through it (#241). The page-text, response and asset scans guard against
+   accidents (a path or a token that slipped into the view), not against a revision written to hide one.
 2. **The change**: the paths base → head (privacy-scanned with the commit subjects, before the record
    is even created); any under `src/scan/`, `src/attrib/`, `src/core/layout/`,
    `src/core/snapshot/`, `src/core/contract/`, or what serves the data to each side (`src/state/`,

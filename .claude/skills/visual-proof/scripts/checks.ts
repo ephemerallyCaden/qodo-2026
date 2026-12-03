@@ -24,7 +24,7 @@ export interface Checked {
  * is removed. A hit is a privacy stop whatever else happened; then the failed take's own stop; then the
  * first pair of takes that differ.
  */
-export async function checkTakes(o: { done: readonly TakeDone[]; failed?: TakeFailed; pairs: readonly (readonly [string, string, string])[]; items: readonly Scanned[]; ctx: Pick<PrivacyContext, 'literals'>; tokenHits?: number }): Promise<Checked> {
+export async function checkTakes(o: { done: readonly TakeDone[]; failed?: TakeFailed; pairs: readonly (readonly [string, string, string])[]; items: readonly Scanned[]; ctx: Pick<PrivacyContext, 'literals'>; tokenHits?: number; root?: string }): Promise<Checked> {
   const removed: string[] = [];
   if (o.failed) {
     rmSync(o.failed.dir, { recursive: true, force: true });
@@ -40,7 +40,7 @@ export async function checkTakes(o: { done: readonly TakeDone[]; failed?: TakeFa
   if (o.failed) return { hits, compared, stop: o.failed.error, removed };
   const dir = (name: string) => o.done.find((t) => t.name === name)!.dir;
   for (const [side, a, b] of o.pairs) {
-    const c = await compareTakes(dir(a), dir(b));
+    const c = await compareTakes(dir(a), dir(b), o.root);
     compared.push({ side, c });
     const stop = takesStop(side, c);
     if (stop) return { hits, compared, stop, removed };

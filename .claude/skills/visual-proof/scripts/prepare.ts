@@ -9,7 +9,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { dirname, join, relative } from 'node:path';
 import { deniedReads, type Denied } from '../../../../factory/sandbox.js';
 import { tokenRuns } from './privacy.js';
-import { ended, LIMITS, Stop, type Bundle, type StopCode } from './rules.js';
+import { ended, LIMITS, readRegular, Stop, type Bundle, type StopCode } from './rules.js';
 import type { FixtureCommit } from './scene.js';
 
 const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -240,16 +240,19 @@ export function scanClone(cli: string, clone: string, roots: readonly string[], 
   return [`CLAUDE_CONFIG_DIR=${claudeDir} sandbox-exec node ${args.join(' ')}`, ...`${r.stdout}`.trimEnd().split('\n').map((l) => `  ${l}`)];
 }
 
-/** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). */
-export function snapshotSessions(state: string): number {
-  const s = JSON.parse(readFileSync(join(state, 'snapshot.json'), 'utf8')) as { sessions?: unknown[] };
+/** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). Read as readRegular reads it, under `root` (#241). */
+export function snapshotSessions(state: string, root = state): number {
+  const s = JSON.parse(readRegular(root, join(state, 'snapshot.json'), "the data clone's snapshot").toString('utf8')) as { sessions?: unknown[] };
   return s.sessions?.length ?? 0;
 }
 
-/** sha256 of each file in a state dir, for the record (which state every take started from). */
+/**
+ * sha256 of each file in a state dir, for the record (which state every take started from). Folders are left
+ * out; anything else that isn't a regular file (a link the revision's scan or CLI left) stops the run (#241).
+ */
 export function stateDigest(state: string): string[] {
-  return readdirSync(state).filter((f) => lstatSync(join(state, f)).isFile()).sort(byCodepoint)
-    .map((f) => `${createHash('sha256').update(readFileSync(join(state, f))).digest('hex').slice(0, 16)}  ${f}`);
+  return readdirSync(state).filter((f) => !lstatSync(join(state, f)).isDirectory()).sort(byCodepoint)
+    .map((f) => `${createHash('sha256').update(readRegular(state, join(state, f), 'the state file')).digest('hex').slice(0, 16)}  ${f}`);
 }
 
 /** The run's scratch dir, readable by this user only (0700): its raw takes hold page text and API bodies (PR #199 868113ad). */
