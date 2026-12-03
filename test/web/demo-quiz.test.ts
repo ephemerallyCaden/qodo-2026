@@ -1,12 +1,14 @@
 // #203: the demo's recorded missions. The showcase dataset bakes its recorded pools (each checked: usable on
 // its own lines, of the file its key names, its lines that file's blob); the demo client runs the same
 // engine in the page, says "recorded", and a pass clears the file in the client's fog for this visit only.
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AGENT_API } from '../../src/core/contract/agent.js';
 import type { LiveEvent } from '../../src/core/contract/api.js';
-import type { DemoDrill } from '../../src/core/contract/drill.js';
+import type { DemoChain } from '../../src/core/contract/chain.js';
+import { DRILL_API, type DemoDrill } from '../../src/core/contract/drill.js';
 import type { DemoQuiz, QuestionView } from '../../src/core/contract/quiz.js';
 import { dataFile, dataset, datasetProblems } from '../../web/demo/site.js';
 import { demoClient } from '../../web/src/demo/client.js';
@@ -40,6 +42,31 @@ describe('the showcase\'s recorded quizzes', () => {
     // Four choices, two the same: the page's shape check passes it, the server's rule (at build time) doesn't.
     expect(problemsWith({ ...rec, questions: rec.questions.map((q) => (q.kind === 'choice' ? { ...q, choices: ['a', 'a', 'b', 'c'] } : q)) })).toMatch(/doesn't hold/);
     expect(checkDemoQuiz({ ...rec, schemaVersion: 'demo-quiz.2' }).ok).toBe(false);
+  });
+
+  it('builds a recording of a SHA-256 repo, as the page\'s isSha check takes it, when its ids are its lines\' SHA-256 blob ids (#431 Qodo c1eb5f4c)', () => {
+    const sha256Blob = (lines: readonly string[]) => {
+      const body = Buffer.from(lines.map((l) => `${l}\n`).join(''), 'utf8');
+      return createHash('sha256').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex');
+    };
+    const dir = tempDir('commet-demo-sha256-');
+    const problemsAt = (route: string, v: unknown) => {
+      writeFileSync(join(dir, 'x.json'), JSON.stringify(v));
+      return datasetProblems({ ...d, extra: { ...d.extra, 'x.json': join(dir, 'x.json') }, manifest: { ...d.manifest, routes: { ...d.manifest.routes, [route]: 'x.json' } } }).join(' ');
+    };
+    const routeOf = (prefix: string) => Object.keys(d.manifest.routes).find((r) => r.startsWith(`${prefix}?`))!;
+    const read = <T>(route: string) => JSON.parse(dataFile(d, d.manifest.routes[route]!)) as T;
+    const quiz = read<DemoQuiz>(quizRoutes[0]!), drill = read<DemoDrill>(routeOf(DRILL_API.start)), chain = read<DemoChain>(routeOf(AGENT_API.chainStart));
+    const cases: [string, string, unknown, unknown][] = [
+      ['quiz', quizRoutes[0]!, { ...quiz, blobSha: sha256Blob(quiz.lines) }, { ...quiz, blobSha: 'c'.repeat(64) }],
+      ['drill', routeOf(DRILL_API.start), { ...drill, blobSha: sha256Blob(drill.lines) }, { ...drill, blobSha: 'c'.repeat(64) }],
+      ['chain', routeOf(AGENT_API.chainStart), { ...chain, files: chain.files.map((f) => ({ ...f, blobSha: sha256Blob(f.lines) })) },
+        { ...chain, files: chain.files.map((f) => ({ ...f, blobSha: 'c'.repeat(64) })) }],
+    ];
+    for (const [kind, route, good, wrong] of cases) {
+      expect(problemsAt(route, good), `${kind}: the page takes it, so the build does`).toBe('');
+      expect(problemsAt(route, wrong), `${kind}: a 64-hex id that isn't its lines' blob`).toMatch(/not the blob/);
+    }
   });
 
   it('runs a mission in the page: recorded, graded by the engine, and a pass clears the file for this visit', async () => {

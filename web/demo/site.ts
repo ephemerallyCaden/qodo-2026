@@ -65,10 +65,15 @@ function withQuizzes(d: Dataset, dir: string, chainDir?: string): Dataset {
   return { ...d, manifest: checkManifest({ schemaVersion: MANIFEST_SCHEMA, routes }), extra };
 }
 
-/** git's id for a blob holding `lines` (each ended by a newline), as `git hash-object` gives it. */
-const blobId = (lines: readonly string[]) => {
+/**
+ * Whether `id` is git's id for a blob holding `lines` (each ended by a newline), as `git hash-object` gives it, in
+ * the object format the id's own length names: a SHA-256 repo's 64 hex digits, else SHA-1's 40. These are the two
+ * isSha (src/core/sha.ts) takes, and the page's recorded-mission checks take them through it, so the build and the
+ * page accept the same ids (#431 Qodo c1eb5f4c, Rule 9).
+ */
+const isBlobOf = (lines: readonly string[], id: string): boolean => {
   const body = Buffer.from(lines.map((l) => `${l}\n`).join(''), 'utf8');
-  return createHash('sha1').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex');
+  return createHash(id.length === 64 ? 'sha256' : 'sha1').update(Buffer.concat([Buffer.from(`blob ${body.length}\0`), body])).digest('hex') === id;
 };
 
 /** The contract's `mini` fixture: the dataset when the showcase fixture isn't in the tree. */
@@ -193,7 +198,7 @@ export function datasetProblems(d: Dataset): string[] {
       const v = read(route, (t) => parseChecked(t, 'recorded quiz', SOURCE, checkDemoQuiz));
       const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
       if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId)) problems.push(`${route}: the recorded quiz is of ${v.path}, not this file`);
-      if (v && blobId(v.lines) !== v.blobSha) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
+      if (v && !isBlobOf(v.lines, v.blobSha)) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
       // Every question holds on the recorded lines by the server's own rule (§5), and together they can make a quiz that passes.
       v?.questions.forEach((q, i) => { if (questionProblem(q, [{ path: v.path, lines: v.lines }], { change: false })) problems.push(`${route}: question ${i + 1} doesn't hold on the recorded lines`); });
       if (v && startQuiz(v.questions).done) problems.push(`${route}: the questions can't make a quiz that passes (a hard one and a point one, at least 3)`);
@@ -202,14 +207,14 @@ export function datasetProblems(d: Dataset): string[] {
       const v = read(route, (t) => parseChecked(t, 'recorded drill', SOURCE, checkDemoDrill));
       const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
       if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId)) problems.push(`${route}: the recorded drill is of ${v.path}, not this file`);
-      if (v && blobId(v.lines) !== v.blobSha) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
+      if (v && !isBlobOf(v.lines, v.blobSha)) problems.push(`${route}: its lines are not the blob ${v.blobSha}`);
       if (v && checkDrill(v.drill, { lines: v.lines }, hasSecret) === null) problems.push(`${route}: its planted bug doesn't hold on the recorded lines`);
     } else if (path === AGENT_API.chainStart) {
       // #204: a recorded chain must be of the file its key names, its files' lines their blobs, and hold on them by the server's own rule.
       const v = read(route, (t) => parseChecked(t, 'recorded chain', SOURCE, checkDemoChain));
       const id = new URLSearchParams(route.split('?', 2)[1]).get('fileId');
       if (v && (v.fileId !== id || fileIdOf(v.path) !== v.fileId || v.files[0]?.fileId !== v.fileId)) problems.push(`${route}: the recorded chain is of ${v.path}, not this file`);
-      v?.files.forEach((f) => { if (blobId(f.lines) !== f.blobSha || fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`); });
+      v?.files.forEach((f) => { if (!isBlobOf(f.lines, f.blobSha) || fileIdOf(f.path) !== f.fileId) problems.push(`${route}: ${f.path}'s lines are not the blob ${f.blobSha}`); });
       const why = v && chainProblem(v.chain, v.files);
       if (why) problems.push(`${route}: the chain doesn't hold on its recorded files (${why})`);
     } else if (path === API.debrisDetail) {
