@@ -59,7 +59,8 @@ function findingRows(fs: ProposalFinding[]): string[] {
   return [
     '| # | Seen in | Finding | Title | Category | File |',
     '|---|---|---|---|---|---|',
-    ...fs.map((f, i) => `| ${i + 1} | ${f.where} | \`${f.id.slice(0, 8)}\` | ${cell(line(f.title))} | ${cell(f.category || '?')} | ${f.file ? `\`${cell(f.file)}\`` : '—'} |`),
+    // `where` is markdown the sweep builds (links, a sanitised file name); it still gets the table cell's escaping and no mentions (#386).
+    ...fs.map((f, i) => `| ${i + 1} | ${cell(noMentions(oneLine(f.where)))} | \`${f.id.slice(0, 8)}\` | ${cell(line(f.title))} | ${cell(line(f.category) || '?')} | ${f.file ? `\`${cell(f.file)}\`` : '—'} |`),
     '',
     'What Qodo said:',
     ...fs.map((f) => `- \`${f.id.slice(0, 8)}\`: ${line(f.description) || '_no description_'}`),

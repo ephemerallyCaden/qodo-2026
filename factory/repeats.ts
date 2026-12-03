@@ -165,6 +165,9 @@ const after = (t: string | null) => {
 /** The proposal open now that follows up closed proposal `n`, if any: one follow-up per closed proposal (AC2). */
 const followUpOf = (list: readonly ProposalIssue[], n: number) => list.find((i) => i.state === 'OPEN' && i.body.includes(followsMarker(n))) ?? null;
 
+/** A local export's file name as a post shows it: letters, digits, `.`, `_` and `-` only, the rest as `_`, at most 80. */
+export const safeName = (name: string) => name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || '_';
+
 /** The mistake a proposal body names, for the match prompt. */
 const bodyMistake = (body: string) => oneLine(/^\*\*The shared mistake:\*\* (.*)$/m.exec(body)?.[1] ?? '').slice(0, 300);
 
@@ -691,7 +694,8 @@ class Sweep {
     } else {
       const label = src.label(src.of(f));
       const of = label.ticket !== null ? ` of [#${label.ticket}](${gh}/issues/${label.ticket})` : label.pr !== null ? ` of [PR #${label.pr}](${gh}/pull/${label.pr})` : '';
-      where = `local review${of} (\`${basename(f.origins[0]!.replace(/^file:/, ''))}\`)`;
+      // A file name can hold backticks, pipes, newlines and @mentions: only a safe spelling of it is posted (#386).
+      where = `local review${of} (\`${safeName(basename(f.origins[0]!.replace(/^file:/, '')))}\`)`;
     }
     return { ...findingText(f), where };
   }
