@@ -65,8 +65,10 @@ jobs:
           safe='^src/(core|scan|attrib)/[A-Za-z0-9._/-]+$'
           files=()
           # A concrete file's tests are the test files that import it directly: its own unit tests, which
-          # must catch its mutants on their own (Stryker's --testFiles). Without any, every test file whose
-          # imports reach it runs (vitest --related), which for most of this code is ~40 files.
+          # must catch its mutants on their own (Stryker's --testFiles). --testFiles applies to the whole run,
+          # so if any file has none, every test file whose imports reach the files runs instead (vitest
+          # --related, ~40 files for most of this code): narrowing then would leave that file's mutants with
+          # no test at all (Qodo e8788b3e).
           git ls-files -z -- 'test/*.test.ts' > "$RUNNER_TEMP/tests"
           direct_tests() {
             local m t
@@ -121,11 +123,18 @@ jobs:
             *) mutate=$all; why="the weekly run: all of src/core, src/scan and src/attrib" ;;
           esac
           tests=
-          if [ ${#files[@]} -gt 0 ]; then tests=$(direct_tests "${files[@]}"); fi
+          untested=
+          found=()
+          for f in ${files[@]+"${files[@]}"}; do
+            t=$(direct_tests "$f")
+            if [ -n "$t" ]; then found+=("$t"); else untested="$untested${untested:+, }$f"; fi
+          done
+          if [ ${#found[@]} -gt 0 ] && [ -z "$untested" ]; then tests=$(IFS=,; echo "${found[*]}" | tr , '\n' | sort -u | paste -sd, -); fi
           echo "mutate=$mutate" >> "$GITHUB_OUTPUT"
           echo "why=$why" >> "$GITHUB_OUTPUT"
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
-          echo "Mutating $mutate ($why), tests: ${tests:-every related test file}"
+          echo "untested=$untested" >> "$GITHUB_OUTPUT"
+          echo "Mutating $mutate ($why), tests: ${tests:-every related test file}${untested:+ (no test file imports $untested directly)}"
 
       - name: Run Stryker
         id: stryker
@@ -153,14 +162,16 @@ jobs:
           MUTATE: ${{ steps.pick.outputs.mutate }}
           WHY: ${{ steps.pick.outputs.why }}
           TESTS: ${{ steps.pick.outputs.tests }}
+          UNTESTED: ${{ steps.pick.outputs.untested }}
           STRYKER: ${{ steps.stryker.outcome }}
         run: |
           node - <<'EOF'
           const fs = require('node:fs');
-          const { MUTATE, WHY, TESTS, STRYKER, GITHUB_STEP_SUMMARY } = process.env;
+          const { MUTATE, WHY, TESTS, UNTESTED, STRYKER, GITHUB_STEP_SUMMARY } = process.env;
           const list = (s) => s.split(',').map((f) => `\`${f}\``).join(', ');
           const out = ['### Mutation testing (report-only)', '', `Mutated ${list(MUTATE)} (${WHY}).`, '',
-            TESTS ? `Tests: ${list(TESTS)}, the test files that import them directly.` : 'Tests: every test file whose imports reach them (vitest --related): no test file imports them directly.', ''];
+            TESTS ? `Tests: ${list(TESTS)}, the test files that import them directly.`
+              : `Tests: every test file whose imports reach them (vitest --related)${UNTESTED ? `: no test file imports ${list(UNTESTED.replaceAll(', ', ','))} directly` : ''}.`, ''];
           const done = (code) => { fs.appendFileSync(GITHUB_STEP_SUMMARY, `${out.join('\n')}\n`); process.exit(code); };
           let report;
           try {

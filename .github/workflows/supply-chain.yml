@@ -67,6 +67,7 @@ jobs:
           git cat-file -e "$HEAD^{commit}" 2>/dev/null || git fetch --no-tags --quiet origin "$HEAD"
           git ls-tree -r -z --name-only "$HEAD" > "$RUNNER_TEMP/tree"
           projects=()
+          manifests=()
           : > "$RUNNER_TEMP/npmrc"
           while IFS= read -r -d '' p; do
             # A path can hold a newline, which echoed as is could start a workflow command line.
@@ -74,12 +75,29 @@ jobs:
             case "$p" in
               node_modules/*|*/node_modules/*) ;;
               .npmrc|*/.npmrc) printf '%s\n' "$shown" >> "$RUNNER_TEMP/npmrc" ;;
+              package.json|*/package.json) manifests+=("$p") ;;
               package-lock.json) projects+=(.) ;;
               */package-lock.json)
                 if [[ ! "$p" =~ ^[A-Za-z0-9._/-]+$ ]]; then echo "::error::not a project path this check reads: $shown"; exit 1; fi
                 projects+=("${p%/package-lock.json}") ;;
             esac
           done < "$RUNNER_TEMP/tree"
+          # A package.json that declares dependencies needs its package-lock.json: without one, nothing pins
+          # what npm installs and no check here would see it (Qodo 027fa72d). Unreadable counts as declaring.
+          missing=0
+          for m in ${manifests[@]+"${manifests[@]}"}; do
+            if git cat-file -e "$HEAD:./$(dirname "$m")/package-lock.json" 2>/dev/null; then continue; fi
+            if git show "$HEAD:./$m" | node -e '
+              let j; try { j = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(1); }
+              const kinds = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "bundleDependencies", "bundledDependencies"];
+              process.exit(j && typeof j === "object" && kinds.every((k) => j[k] == null || Object.keys(j[k]).length === 0) ? 0 : 1);'; then
+              continue
+            fi
+            echo "::error::${m//[$'\n\r']/?} declares dependencies but has no package-lock.json beside it"
+            missing=1
+          done
+          if [ ${#projects[@]} -eq 0 ]; then echo "::error::no package-lock.json at the PR head: nothing pins the dependencies"; exit 1; fi
+          if [ "$missing" -ne 0 ]; then exit 1; fi
           for d in "${projects[@]}"; do
             mkdir -p "$RUNNER_TEMP/pr/$d"
             git show "$HEAD:./$d/package.json" > "$RUNNER_TEMP/pr/$d/package.json"
