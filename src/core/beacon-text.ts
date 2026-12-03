@@ -8,7 +8,7 @@ import { BEACON_TEXT_MAX } from './contract/beacons.js';
  * paragraph separators, bidi controls (which can make a note read differently from what it holds)
  * and lone surrogates (not text at all).
  */
-const FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+export const FORBIDDEN = /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
 
 /** A note as the user typed it, ready to send: only the surrounding whitespace goes. */
 export const cleanBeaconText = (raw: string): string => raw.trim();

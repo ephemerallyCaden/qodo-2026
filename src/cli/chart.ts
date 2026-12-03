@@ -2,6 +2,7 @@
 // file here stands in for opening its diff until the view (#30) exists.
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, parse as parsePath, posix, relative, sep } from 'node:path';
+import { FORBIDDEN } from '../core/beacon-text.js';
 import { beaconTextProblem, cleanBeaconText } from '../core/beacons.js';
 import { byCodepoint } from '../core/canonical-json.js';
 import type { FogView } from '../core/contract/fog.js';
@@ -45,8 +46,14 @@ function parse(args: string[]): Job | string {
 export const short = (sha: string) => sha.slice(0, 7);
 /** A scan replaced the snapshot with one that doesn't know the head the command read: nothing was written. */
 const unknownHead = (head: string) => new CommetError(`the snapshot changed while charting (now at ${short(head)}); nothing was written, run the command again`, EXIT.state);
-/** Paths are shown as git has them; one holding control characters is quoted so it can't drive the terminal. */
-export const label = (path: string) => (/\p{Cc}/u.test(path) ? JSON.stringify(path) : path);
+const SHOWN_ESCAPED = new RegExp(FORBIDDEN.source, 'gu');
+/**
+ * Paths are shown as git has them. One holding a character a note can't (beacon-text's FORBIDDEN: controls,
+ * line separators, bidi controls, lone surrogates) is quoted with each of those escaped, so it can't drive
+ * the terminal or read as another path (#351).
+ */
+export const label = (path: string) => (FORBIDDEN.test(path)
+  ? JSON.stringify(path).replace(SHOWN_ESCAPED, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`) : path);
 
 /** A row's files by level, and (#210) their weight and the clear files' weight. */
 interface Row { name: string; files: number; fogged: number; haze: number; clear: number; weight: number; clearWeight: number }

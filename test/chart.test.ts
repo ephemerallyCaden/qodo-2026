@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fileIdOf } from '../src/core/fog/index.js';
-import { relativeRepoPath } from '../src/cli/chart.js';
+import { label, relativeRepoPath } from '../src/cli/chart.js';
 import { applyChart, openFogSource, readFog, writeChart } from '../src/state/chart.js';
 import { SELF, TEAMMATE } from './fixtures/build/basic.js';
 import { cli } from './fixtures/cli.js';
@@ -386,5 +386,25 @@ describe('relativeRepoPath', () => {
     expect(relativeRepoPath('src/', '..\\README.md', '\\')).toBe('README.md');
     // A backslash is an ordinary filename byte elsewhere.
     expect(relativeRepoPath('', 'odd\\name.ts', '/')).toBe('odd\\name.ts');
+  });
+});
+
+describe('label: a path as chart and beacon output show it (#351, Qodo 3e31d22d)', () => {
+  it('shows a plain path as it is, an emoji one too', () => {
+    for (const p of ['src/a.ts', 'docs/über café.md', 'src/\u{1f680}.ts']) expect(label(p)).toBe(p);
+  });
+  it('quotes a path holding a bidi control, a line separator, a control or a lone surrogate, with each escaped, so it reads as what it holds', () => {
+    const cases: [string, string][] = [
+      ['src/\u202Egnp.ts', '"src/\\u202egnp.ts"'],
+      ['a\u2066b\u2069.ts', '"a\\u2066b\\u2069.ts"'],
+      ['a\u200Fb\u061C.ts', '"a\\u200fb\\u061c.ts"'],
+      ['a\u2028b\u2029.ts', '"a\\u2028b\\u2029.ts"'],
+      ['a\nb\x1b.ts', '"a\\nb\\u001b.ts"'],
+      ['a\ud800.ts', '"a\\ud800.ts"'],
+    ];
+    for (const [path, shown] of cases) {
+      expect(label(path), JSON.stringify(path)).toBe(shown);
+      expect(/[\p{Cc}\p{Zl}\p{Zp}\p{Cs}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(label(path)), JSON.stringify(path)).toBe(false);
+    }
   });
 });
