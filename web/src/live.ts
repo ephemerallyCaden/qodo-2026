@@ -2,18 +2,18 @@
 // planet focus, the HUD and live updates. Reduced motion freezes the frame, draws only on input and
 // cuts instead of gliding (AC7).
 import type { FogView } from '../../src/core/contract/fog.js';
-import { Beacons } from './beacons/controller.js';
-import { CoChange } from './cochange/controller.js';
+import { liveBeacons } from './beacons/live.js';
+import { liveChain } from './chain/live.js';
+import { liveCoChange } from './cochange/live.js';
 import { PARKED_POSE, type OrbitPose } from './camera/pose.js';
-import type { ConnFile } from './connections/model.js';
-import { ConnectionsPanel } from './connections/panel.js';
+import { liveConnections } from './connections/live.js';
 import { FreeFlightRig, GLIDE_MS } from './camera/rig.js';
 import { followCameraSpeed } from './settings/camera.js';
 import { ViewError, type DataClient } from './data/client.js';
-import { ensureAgentConsent } from './agent/consent.js';
-import { Crew } from './crew/controller.js';
-import { Debris } from './debris/controller.js';
-import { Drones } from './drones/controller.js';
+import { liveCrew } from './crew/live.js';
+import { liveDebris } from './debris/live.js';
+import { liveDrones } from './drones/live.js';
+import type { LiveFeature, LiveHost } from './features.js';
 import { coveredBy } from './labels/overlay.js';
 import { mapText, onMapText } from './settings/reader.js';
 import { startLoop } from './loop.js';
@@ -22,23 +22,18 @@ import { FPS } from './model/motion.js';
 import { PIXEL_HEIGHT } from './model/pixels.js';
 import { surfaceDirection } from './model/system.js';
 import { noFlashes, pauseAnimation, reduceMotion, textPx, textSize } from './settings/a11y.js';
-import { liveTourHost } from './tour/host.js';
-import { Tour } from './tour/tour.js';
+import { liveTour } from './tour/live.js';
 import { startPlace, startText, type Place } from './tree/model.js';
-import { TreePanel } from './tree/panel.js';
 import { byId } from './ui/dom.js';
 import type { Hud } from './ui/hud.js';
 import { Input } from './ui/input.js';
-import { helpParts, Legend } from './ui/legend.js';
+import type { Legend } from './ui/legend.js';
 import { clickOnly } from './settings/click-bar.js';
 import { Panel } from './ui/panel.js';
-import { DrillPanel } from './drill/panel.js';
-import { DailyChip, refreshOnWake } from './mission/daily.js';
-import { MissionPanel } from './mission/panel.js';
-import { ChainPanel } from './chain/panel.js';
-import { missionFile } from './mission/target.js';
+import { liveDrill } from './drill/live.js';
+import { liveMission } from './mission/live.js';
 import type { View } from './view.js';
-import type { DirId, FileId } from '../../src/core/snapshot/types.js';
+import type { DirId } from '../../src/core/snapshot/types.js';
 
 const REDUCE = '(prefers-reduced-motion: reduce)';
 /** A focus glide in loop frames: a settlement is turned to where it will be when the glide ends (#209). */
@@ -108,84 +103,44 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     atHome = p;
     rig.reset(p);
   };
+  /** Whether the camera is still where Home put it: not moved, focused or moving since. */
+  const stillAtHome = () => atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving();
+  const release = () => view.pass.canvas.focus({ preventScroll: true });
+  /** The last layout load's drones, crew and debris (each feature's `refresh`), settled: what the first-run tour waits for. */
+  let extras: Promise<unknown> = Promise.resolve();
+  // What each feature's view wiring may use (features.ts). Every method reads this function's state when it's called.
+  const host: LiveHost = {
+    view, client, hud,
+    announce: (t) => hud.announce(t),
+    release,
+    redraw: () => redraw(),
+    head: () => drawnHead,
+    update: (kind) => update(kind),
+    frame: () => shown(),
+    pose: () => rig.pose(),
+    focus: () => focus,
+    setFocus: (i) => setFocus(i),
+    goHome: () => goHome(),
+    stillAtHome,
+    deselect: () => deselect(),
+    extras: () => extras,
+    hudBottom: () => hud.bottom(),
+    others: () => [byId('panel'), byId('tree'), byId('connections')],
+    openPlace: (place, said) => openPlace(place, said),
+    fileFocus: (id) => fileFocus(id),
+    summarise: () => summarise(),
+  };
   // #75: review and chart the focused planet's unseen files (the star's in free flight).
   const panel = new Panel({ client, fogTicket: () => view.fogTicket(), applyFog: (f, t) => view.applyFog(f, t),
     announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    beaconTicket: () => beacons.ticket(), applyBeacons: (b, t) => beacons.apply(b, drawnHead, t), // #79: a note left with a chart
-    focusFile: (id) => { reviewFile = id; fileFocus(id ?? connections.current?.fileId ?? null); }, // #211: the open diff's constellation
+    beaconTicket: () => beacons.beacons.ticket(), applyBeacons: (b, t) => beacons.beacons.apply(b, drawnHead, t), // #79: a note left with a chart
+    focusFile: (id) => bottomLeft.reviewing(id), // #211: the open diff's constellation
     openStart: (f, home) => { const place = startPlace(view.model, f.fileId, home); openPlace(place, startText(f, place, view.model)); }, // #210
-    connections: (f) => openConnections({ fileId: f.fileId, path: f.path, home: null }, false), // #212
-    startMission: (home, file) => void startMission(home, file), // #203: a quiz on the body's top file, or on the open diff's
-    startChain: (f) => startChain(f), // #204: a call chain from the open diff's file
-    startDrill: () => { chainPanel.close(); void drill.start(); } }); // #206: where the chain panel sits, one at a time
-  // #209: the directory view, which hands a file or folder to the map (openPlace).
-  const tree = new TreePanel({ client, open: (place, said) => openPlace(place, said), announce: (t) => hud.announce(t),
-    release: () => view.pass.canvas.focus({ preventScroll: true }),
-    connections: (f) => openConnections({ fileId: f.id, path: f.path, home: null }, true), // #212
-    pick: (f) => { if (!chainPanel.awaiting) return false; void chainPanel.answer({ fileId: f.id }); return true; } }); // #204: a hop's file
-  // #212: the connections panel (in / file / out, and what changes together). Following a row focuses that file on
-  // the map and draws its constellation; the review panel's open diff and the panel's file take turns, the latest wins.
-  let reviewFile: string | null = null;
-  /** Opened from the directory view, which it then stands in for: closing it brings the tree back. */
-  let connectionsFromTree = false;
+    connections: (f) => bottomLeft.open({ fileId: f.fileId, path: f.path, home: null }, false), // #212
+    startMission: (home, file) => void mission.start(home, file), // #203: a quiz on the body's top file, or on the open diff's
+    startChain: (f) => chain.start(f), // #204: a call chain from the open diff's file
+    startDrill: () => void drill.start() }); // #206: where the chain panel sits, one at a time
   const fileFocus = (id: string | null) => { view.focusFile = id; view.focusSince = shown(); summarise(); redraw(); };
-  const connections = new ConnectionsPanel({ client, cochange: () => view.coChange,
-    homeName: (h) => (h === 'star' ? 'the star' : view.model?.planets.find((p) => p.dirId === h)?.path ?? 'a planet not drawn now'),
-    homeLook: (h) => view.model?.planets.find((p) => p.dirId === h)?.look ?? null,
-    focus: (f, place, said) => { openPlace(place, said); fileFocus(f.fileId); },
-    announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }) });
-  connections.onClose = () => {
-    fileFocus(reviewFile);
-    if (connectionsFromTree) { connectionsFromTree = false; tree.open(); }
-  };
-  // The two share the bottom left, so opening either closes the other, however it was opened (Qodo e2bfd70b).
-  tree.onOpen = () => {
-    connectionsFromTree = false; // the tree is back: closing the connections later doesn't reopen it
-    connections.close(false);
-  };
-  const openConnections = (f: ConnFile, fromTree: boolean) => {
-    connectionsFromTree = fromTree;
-    tree.close(false);
-    connections.open(f);
-    fileFocus(f.fileId);
-    hud.announce(`connections of ${f.path}`);
-  };
-
-  // #203: missions. A pass refetches the fog, so its front clears the file on the map.
-  const mission = new MissionPanel({ quiz: client.quiz, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
-    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }) });
-  // #205: today's mission, a HUD chip that starts the file quiz; refetched with every layout load and fog event.
-  const daily = new DailyChip((m) => { chainPanel.close(); void mission.start({ mode: 'file', fileId: m.fileId, path: m.path }); });
-  let dailyGen = 0;
-  const refreshDaily = async () => {
-    if (!client.daily) return;
-    const gen = ++dailyGen;
-    const v = await client.daily().catch(() => null); // a chip that can't be read just isn't shown
-    if (gen === dailyGen) daily.set(v && v.head === drawnHead ? v : null);
-  };
-  // A new day while the page sits open: asked again on waking and every few minutes (Qodo 598579be).
-  if (client.daily) refreshOnWake(() => void refreshDaily(), { doc: document, win: window, every: (fn, ms) => setInterval(fn, ms), stop: (h) => clearInterval(h as ReturnType<typeof setInterval>) });
-  // #206: incident drills. The map stays live for the planet step; a find refetches the fog so its front clears the file.
-  const drill = new DrillPanel({ drill: client.drill, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
-    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    focused: () => {
-      const p = focus === null ? undefined : view.model?.planets[focus];
-      return p ? { home: p.dirId as DirId, name: p.path } : { home: null, name: 'the star' };
-    } });
-  /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
-  // #204: call-chain missions, where the mission panel sits (one at a time). A hop is answered by clicking its planet,
-  // opening its file in the directory view, or the panel's star button; the chain so far is drawn on the map.
-  const chainPanel = new ChainPanel({ chain: client.chain, head: () => drawnHead, ensureConsent: () => ensureAgentConsent(),
-    refreshFog: () => update('fog'), announce: (t) => hud.announce(t), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    draw: (bodies) => { view.setChain(bodies); redraw(); },
-    bodyName: (h) => (h === 'star' ? 'the star' : view.model?.planets.find((p) => p.dirId === h)?.path ?? 'a planet') });
-  const startChain = (f: { fileId: FileId; path: string }) => { mission.close(); drill.close(); void chainPanel.start(f); };
-  const startMission = (home: DirId | null, file: { fileId: FileId; path: string } | null) => {
-    chainPanel.close();
-    const f = file ?? missionFile(view.fog, home);
-    if (!f) { hud.announce('no mission here: nothing left to understand on it, or the fog view isn\'t loaded'); return; }
-    return mission.start({ mode: 'file', ...f });
-  };
 
   /** Something changed that needs a redraw: mark it and wake the loop. */
   const redraw = () => { dirty = true; loop.wake(); };
@@ -195,10 +150,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     const ui = textPx(view.labels.px); // S5: the UI's bitmap text at the reader's text size, in whole device px
     hud.scale(ui, dpr);
     panel.scale(ui, dpr);
-    tree.scale(ui, dpr);
-    help.scale(ui, dpr); // onboarding O6, O7
-    help.rescale();
-    tour.scale(ui, dpr);
+    for (const f of features) f.scale?.(ui, dpr); // the directory view, the help legend and the tour (O6, O7)
     redraw();
   };
 
@@ -228,9 +180,25 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     rig.focus(i === null ? null : view.focusTarget(i, shown()), reduced, facing);
     panel.select(focusId as DirId | null, i === null ? null : view.model?.planets[i]?.path ?? null);
     say();
-    drill.focusChanged(); // #206: the planet step answers with the body in focus
+    for (const f of features) f.focusChanged?.(); // #206: the drill's planet step answers with the body in focus
     dirty = true;
   };
+
+  // Each feature's view wiring, in the order its hooks run (features.ts). The ones others use are named first.
+  const drones = liveDrones(host); // #80
+  const crew = liveCrew(host); // #207
+  const debris = liveDebris(host); // R13
+  const beacons = liveBeacons(host); // #79
+  const bottomLeft = liveConnections(host, (f) => chain.pickFile(f.id)); // #209, #212: the directory view and the connections panel
+  const cochange = liveCoChange(host, () => bottomLeft.connections.refresh(false)); // #211
+  const tour = liveTour(host, { drones: drones.drones, crew: crew.crew, debris: debris.debris }, opts.help); // O4–O7
+  // The mission, drill and call-chain panels sit in one place: a chain closes the other two, and either closes a chain.
+  const mission = liveMission(host, () => chain.close()); // #203, #205
+  const drill = liveDrill(host, () => chain.close()); // #206
+  const chain = liveChain(host, () => { mission.close(); drill.close(); }); // #204
+  const features: readonly LiveFeature[] = [drones, crew, debris, beacons, cochange, bottomLeft, tour, mission, drill, chain];
+  /** Closes every selection's panel (the drones', the crew's and the debris'). */
+  const deselect = () => { for (const f of features) f.deselect?.(); };
 
   /** What the last applied fog changed, in words; a reload says it again after its own status text overwrites it. */
   let fogChanged = '';
@@ -238,7 +206,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // What changed is announced, since a front can be on the far side, or not drawn under reduced motion.
   view.onFog = (f) => {
     panel.setFog(f); // the review panel follows every applied fog (#75)
-    tree.setFog(f); // so does the directory view (#209)
+    for (const x of features) x.fogApplied?.(f); // so does the directory view (#209)
     const { cleared, refogged } = view.fogChange;
     const notice = view.fogNotice;
     if (cleared || refogged) hud.announce(fogChanged = [cleared ? `charted ${files(cleared)}` : '', refogged ? `${files(refogged)} refogged` : ''].filter(Boolean).join(', '));
@@ -246,42 +214,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     summarise();
     redraw();
   };
-  // #79: the captain's log beacons, refetched with every layout load, snapshot and beacons event.
-  const beacons = new Beacons({ view, client, announce: (t) => hud.announce(t), changed: () => {
-    summarise();
-    redraw();
-  } });
-  // #211: co-change links and the missing-pair flags, refetched with every layout load, snapshot and fog event.
-  const cochange = new CoChange({ view, client, announce: (t) => hud.announce(t), changed: () => { summarise(); redraw(); connections.refresh(false); } });
-  // #80: the agent drones, refetched with every layout load and snapshot event.
-  const drones = new Drones({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree'), byId('connections')], hudBottom: () => hud.bottom() });
-  // #207: the crew aboard the ship, refetched with every layout load and snapshot event. One selection at a
-  // time: picking a crew member closes a drone's panel, and the other way round.
-  const crew = new Crew({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree'), byId('connections')], hudBottom: () => hud.bottom(),
-    // the ship changed: a camera still where Home put it frames the new ship (#207)
-    reframe: () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } },
-    // #208: the one-time agent opt-in (#202's card) before a teammate's first summary
-    ensureConsent: () => ensureAgentConsent() });
-  // R13: the stale work drifting round its planets, refetched with every layout load and snapshot event; one
-  // selection at a time with the drones and the crew.
-  const debris = new Debris({ view, client, announce: (t) => hud.announce(t), redraw: () => redraw(), release: () => view.pass.canvas.focus({ preventScroll: true }),
-    others: () => [byId('panel'), byId('tree'), byId('connections')], hudBottom: () => hud.bottom() });
   // the bodies drawing debris changed (a first piece came, a last one was swept): a camera still at Home follows
-  view.onHomeMoved = () => { if (atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving()) { goHome(); redraw(); } };
-  const deselect = () => { drones.deselect(); crew.deselect(); debris.deselect(); };
-  // Onboarding O4–O6: the first-run tour, after the first map's drones, crew and debris are in (`extras`), and
-  // the help control's legend, which replays it.
-  let extras: Promise<unknown> = Promise.resolve();
-  const release = () => view.pass.canvas.focus({ preventScroll: true });
-  const tour = new Tour(liveTourHost({ view, client, announce: (t) => hud.announce(t), release, redraw: () => redraw(), drones, crew, debris,
-    home: () => { goHome(); setFocus(null); }, focus: (i) => setFocus(i), deselect, ready: () => extras,
-    still: () => atHome !== null && rig.pose() === atHome && !rig.focused() && !rig.moving(),
-    hudBottom: () => hud.bottom(), frame: () => shown(), pose: () => rig.pose(), focused: () => focus }));
-  const help = opts.help ?? new Legend(helpParts());
-  help.release = release;
-  help.replay = () => tour.start();
+  view.onHomeMoved = () => { if (stillAtHome()) { goHome(); redraw(); } };
 
   const fetchFog = (): Promise<Fetched> => client.fog().then((fog) => ({ fog }), (error: unknown) => ({ error }));
   const loadOnce = async () => {
@@ -311,17 +245,15 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
         const t = view.focusTarget(kept, shown());
         if (t) rig.track(t);
       } else if (focus !== null) setFocus(null);
-      tree.setLayout(layout);
-      connections.setLayout(layout); // #212
+      for (const f of features) f.layout?.(layout); // #209, #212
       say();
       if (fogChanged) hud.announce(fogChanged); // what the reload's fog changed (a rescan's refogs), not overwritten by say()
       if (paired.notice) hud.announce(paired.notice); // after say(), so the status line keeps it
       if (rescanFailed) hud.announce(rescanFailed); // still true after a reload (#95): the drawn scan is the last good one
-      extras = Promise.allSettled([drones.refresh(drawnHead), crew.refresh(drawnHead), debris.refresh(drawnHead)]);
-      void tour.rescan(); // a tour on show is rebuilt for the new map once its things are in (Qodo 77686829)
-      void beacons.refresh(drawnHead);
-      void cochange.refresh(drawnHead);
-      void refreshDaily(); // #205
+      const head = layout.source.head;
+      extras = Promise.allSettled(features.flatMap((f) => (f.refresh ? [f.refresh(head)] : [])));
+      for (const f of features) f.refreshed?.();
+      for (const f of features) f.loaded?.(head);
       redraw();
     } catch (e) {
       const err = describeError(e);
@@ -364,12 +296,14 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       // #211: an edge arrow focuses the partner it points at (the star's: free flight, where the panel lists the star's files)
       const to = view.arrowAt(x, y);
       if (to !== null) { deselect(); setFocus(to < 0 ? null : to); return; }
-      if (drones.pick(x, y, rig.pose(), shown())) { crew.deselect(); debris.deselect(); return; }
-      if (crew.pick(x, y, rig.pose(), shown())) { drones.deselect(); debris.deselect(); return; }
-      if (debris.pick(x, y, rig.pose(), shown())) { drones.deselect(); crew.deselect(); return; }
+      // a drone, a crew member or a piece of debris: one selection at a time
+      for (const f of features) {
+        if (!f.pick?.(x, y, rig.pose(), shown())) continue;
+        for (const g of features) if (g !== f) g.deselect?.();
+        return;
+      }
       const i = view.pickAt(x, y, rig.pose(), shown());
-      // #204: while a call chain waits for its next hop, a planet clicked is the answer (the map still focuses it)
-      if (i !== null && chainPanel.awaiting) void chainPanel.answer({ dirId: view.model!.planets[i]!.dirId as DirId });
+      if (i !== null) for (const f of features) f.planetPicked?.(i); // #204: a call chain's hop
       if (i !== null) { deselect(); setFocus(i); }
     },
     cycle: (dir) => {
@@ -408,16 +342,13 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     if (!loaded) return;
     const now = shown();
     let changed = rig.step(input.take(), dtMs);
-    if (focus !== null && !rig.focused()) { focus = focusId = null; panel.select(null, null); say(); drill.focusChanged(); } // flying away left the focus
+    if (focus !== null && !rig.focused()) { focus = focusId = null; panel.select(null, null); say(); for (const x of features) x.focusChanged?.(); } // flying away left the focus
     if (focus !== null) {
       const t = view.focusTarget(focus, now);
       if (t) changed = rig.track(t) || changed;
     }
     if (!changed && !dirty && now === lastFrame) return;
-    drones.dock(now, rig.pose(), focus); // #189: before the labels, which move out from under the panel where it docks (#169)
-    crew.dock(now, rig.pose(), focus); // #207: the crew panel docks the same way
-    debris.dock(now, rig.pose(), focus); // R13: and the debris panel
-    tour.relayout(); // O7: the tour's card moves off a panel that docked over it
+    for (const f of features) f.dock?.(now, rig.pose(), focus); // the docked panels, before the labels (#169, #189); then the tour's card (O7)
     view.draw(now, rig.pose(), focus);
     lastFrame = now;
     dirty = false;
@@ -446,8 +377,7 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   // #169: the review and drone panels are DOM laid over the label canvas, so the note and drone labels
   // move out from under the open ones. A panel that opens, closes or grows (a list that loaded) redraws,
   // which reduced motion's still frame would otherwise not.
-  const panels = [byId('panel'), byId('drone-panel'), byId('crew-panel'), byId('debris-panel'), byId('tree'), byId('connections'), byId('tour'), byId('help-panel')];
-  panels.push(mission.element, drill.element, chainPanel.element); // #203, #206, #204
+  const panels = [byId('panel'), ...features.flatMap((f) => f.panels ?? [])];
   view.covered = () => coveredBy(view.labels.canvas, panels);
   const watch = new ResizeObserver(redraw);
   for (const p of panels) watch.observe(p);
@@ -462,9 +392,10 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       hud.announce(rescanFailed ?? 'automatic rescan works again');
     } else if (ev.type === 'layout' || ev.type === 'fog') {
       void update(ev.type);
-      if (ev.type === 'fog') { void cochange.refresh(drawnHead); void refreshDaily(); } // #211: a chart may have dismissed a flag; #205: a pass may have done today's mission
-    } else if (ev.type === 'snapshot' && ev.head === drawnHead) { void drones.refresh(drawnHead); void crew.refresh(drawnHead); void debris.refresh(drawnHead); void beacons.refresh(drawnHead); void cochange.refresh(drawnHead); connections.refresh(true); } // a new head's layout event refetches for itself
-    else if (ev.type === 'beacons') void beacons.refresh(drawnHead); // #79: a note left here or by `commet beacon`
+      if (ev.type === 'fog') for (const f of features) f.fogEvent?.(drawnHead); // #211: a chart may have dismissed a flag; #205: a pass may have done today's mission
+    } else if (ev.type === 'snapshot') {
+      if (ev.head === drawnHead) for (const f of features) f.snapshot?.(ev.head); // a new head's layout event refetches for itself
+    } else for (const f of features) f.event?.(ev, drawnHead); // #79: a note left here or by `commet beacon`
   }, (status) => {
     // The server keeps no backlog, so a change made while the stream was down (or before it first
     // connected) would be lost: every (re)connect reloads. A resumed stream is announced once.
@@ -481,5 +412,5 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
     hud.announce(status);
   });
   view.pass.canvas.focus({ preventScroll: true });
-  void tour.autoStart(); // O4, O5: the first time this repo's view opens
+  for (const f of features) f.started?.(); // O4, O5: the tour, the first time this repo's view opens
 }
