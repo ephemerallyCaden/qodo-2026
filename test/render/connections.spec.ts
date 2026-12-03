@@ -18,6 +18,7 @@ import { cli } from '../fixtures/cli.js';
 import { buildImportsRepo } from '../fixtures/build/imports.js';
 import { removeTempDirs } from '../fixtures/tmp.js';
 import { coverage } from './frame.js';
+import { openReview } from './harness.js';
 import { decodeScreenshot } from './png.js';
 
 const WEB = join(import.meta.dirname, '../..', WEB_DIST);
@@ -119,7 +120,9 @@ test('from the review panel\'s open diff: the file\'s connections, and a file of
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(server.url);
-  // free flight: the review panel lists the star's unseen files (root files): open go.mod's diff, then its connections
+  // free flight: the review panel lists the star's unseen files (root files): open go.mod's diff, then its connections.
+  // Map chrome C: the panel starts closed, so it's opened from the corner HUD's count first, as a reader does.
+  await openReview(page);
   const file = page.locator('#panel li button', { hasText: /^go\.mod, unseen since/ });
   await file.click({ timeout: 15_000 });
   // behind the review card's one "details" row (the panels redesign)

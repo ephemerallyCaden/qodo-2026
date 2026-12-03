@@ -10,6 +10,7 @@ import type { LayoutV1 } from '../../src/core/contract/layout.js';
 import type { FogView } from '../../src/core/contract/fog.js';
 import { DEFAULT_BASE, DEMO_DIST, ROOT } from '../../web/demo/site.js';
 import { seedPixelFont } from './demo-font.js';
+import { openReview } from './harness.js';
 
 const ORIGIN = 'http://demo.commet.test';
 const SITE = join(ROOT, DEMO_DIST);
@@ -115,6 +116,7 @@ test.describe('#206 the demo\'s recorded incident drill', () => {
     const layout = baked<LayoutV1>('/api/layout');
     const index = layout.planets.findIndex((p) => rec.path.startsWith(`${p.path}/`));
     const v = await visit(page);
+    await openReview(page); // map chrome C: the review card starts closed; the corner HUD's count opens it on the star
     if (!(await page.$('#panel details.card-more[open]'))) await page.click('#panel details.card-more > summary'); // behind the card's details row
     await page.click('#panel button[data-key="drill"]');
     await page.waitForSelector('#drill .prompt');
