@@ -28,6 +28,11 @@ export interface LedgerFinding {
   judgeAttempts: number;
   /** Set aside after MAX_ATTEMPTS garbled answers; every sweep's summary counts these. */
   unjudgeable: boolean;
+  /**
+   * A compact read showed it dismissed, with no reason (#244): it may be a false positive, so it
+   * stays out of groups and judging until an extended read says why.
+   */
+  dismissalUnknown?: boolean;
 }
 
 export interface LedgerPr {
@@ -127,7 +132,8 @@ export function parseLedger(text: string): Ledger | null {
   const findings = Object.entries(o['findings'] as Record<string, unknown>);
   const origins = (f: Record<string, unknown>) => Array.isArray(f['origins']) && f['origins'].length > 0 && f['origins'].every((o) => typeof o === 'string');
   const groups = o['groups'] as Record<string, unknown>;
-  const group = (f: Record<string, unknown>) => f['group'] == null || (typeof f['group'] === 'string' && f['group'] in groups);
+  // Own keys only: an id like `constructor` must not find Object's (#439).
+  const group = (f: Record<string, unknown>) => f['group'] == null || (typeof f['group'] === 'string' && Object.hasOwn(groups, f['group']));
   // The fields groupStates, the judge and a post read (sibling of #357).
   const fields = (f: Record<string, unknown>) => str(f['title']) && str(f['description']) && str(f['category']) && strOrNull(f['file']) && strOrNull(f['reviewedAt'])
     && bool(f['seed']) && bool(f['falsePositive']) && count(f['judgeAttempts']) && bool(f['unjudgeable']);
@@ -325,20 +331,27 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * reviewed at or before the seed cutoff is history (R9); one first seen with no time takes the
  * first time a later read gives it.
  */
-export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null, o: { compact?: boolean } = {}): string[] {
+export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null, o: { compact?: boolean; held?: string[] } = {}): string[] {
   const added: string[] = [];
   for (const f of findings) {
     const falsePositive = f.dismiss_reason === 'false_positive';
-    const known = l.findings[f.id];
-    // A compact read gives no dismissal reasons (#244): it never changes a known one, and a new
-    // dismissed finding waits for a read that says why, rather than count a possible false positive.
-    if (o.compact && !known && (f.attribution_status === 'dismissed' || f.dismiss_reason != null)) continue;
+    // Own keys only: a valid id like `constructor` or `toString` must not find Object's (#439).
+    const known = Object.hasOwn(l.findings, f.id) ? l.findings[f.id] : undefined;
+    // A compact read gives no dismissal reasons (#244). A new dismissed finding waits for a read
+    // that says why; a known one it shows dismissed leaves groups until then. Either way it is
+    // held back and counted in `held`, never dropped silently, nor counted as a possible false positive.
+    const dismissed = f.attribution_status === 'dismissed' || f.dismiss_reason != null;
+    if (o.compact && dismissed) o.held?.push(f.id);
+    if (o.compact && !known && dismissed) continue;
     if (known && o.compact) {
       if (!known.origins.includes(origin)) known.origins.push(origin);
+      if (dismissed && !known.falsePositive) known.dismissalUnknown = true;
       continue;
     }
     if (known) {
       if (!known.origins.includes(origin)) known.origins.push(origin);
+      // A read with reasons settles what a compact read left open.
+      if (origin.startsWith('pr:')) delete known.dismissalUnknown;
       // Dismissals live on the PR; a local export never carries one, so it can't undo it (PR #99 30ccac80).
       known.falsePositive = origin.startsWith('pr:') ? falsePositive : known.falsePositive || falsePositive;
       // First seen undated, it was history for want of a time; a read that dates it decides (#329). A known time stays.
@@ -506,7 +519,7 @@ function push<K, V>(m: Map<K, V[]>, k: K, v: V): void {
 /** Each group's counted findings (not false positives), oldest review first. */
 export function membersByGroup(l: Ledger): Map<string, LedgerFinding[]> {
   const m = new Map<string, LedgerFinding[]>();
-  for (const f of Object.values(l.findings).sort(byReview)) if (f.group && !f.falsePositive && !f.unjudgeable) push(m, f.group, f);
+  for (const f of Object.values(l.findings).sort(byReview)) if (f.group && !f.falsePositive && !f.dismissalUnknown && !f.unjudgeable) push(m, f.group, f);
   return m;
 }
 
@@ -527,15 +540,15 @@ export function groupStates(l: Ledger, src: Sources = sources(l)): GroupState[] 
 export const byReview = (a: LedgerFinding, b: LedgerFinding) => cmp(a.reviewedAt ?? '', b.reviewedAt ?? '') || cmp(a.id, b.id);
 
 /** Findings still waiting for the judge, in the order it should see them. */
-export const unjudged = (l: Ledger) => Object.values(l.findings).filter((f) => !f.group && !f.falsePositive && !f.unjudgeable).sort(byReview);
+export const unjudged = (l: Ledger) => Object.values(l.findings).filter((f) => !f.group && !f.falsePositive && !f.dismissalUnknown && !f.unjudgeable).sort(byReview);
 
 /** A new group's id: `g-` and its founding finding's id prefix, so a rebuilt ledger finds its old issue again. */
 export function groupId(l: Ledger, founder: string): string {
   for (const n of [8, 13, founder.length]) {
     const id = `g-${founder.slice(0, n)}`;
-    if (!l.groups[id]) return id;
+    if (!Object.hasOwn(l.groups, id)) return id;
   }
   let k = 2;
-  while (l.groups[`g-${founder}-${k}`]) k++;
+  while (Object.hasOwn(l.groups, `g-${founder}-${k}`)) k++;
   return `g-${founder}-${k}`;
 }

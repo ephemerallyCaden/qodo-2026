@@ -74,6 +74,8 @@ export interface SweepSummary {
   commented: number[];
   /** Groups the judge matched to an open proposal, so they commented there instead (AC2). */
   matched: { group: string; issue: number }[];
+  /** Findings compact reads showed dismissed with no reason, held back from groups (#244, #439). */
+  heldBack: number;
   /** PRs read in part or not at all for STUCK_AFTER sweeps running, with why (#244). */
   stuck: { pr: number; why: string }[];
   /** Groups held in the ledger: the proposal cap is reached (AC1), or they match a closed proposal with too few findings since (AC2). */
@@ -87,7 +89,7 @@ export const sweepsLog = (cfg: Config) => join(findingsDir(cfg), 'sweeps.jsonl')
 
 const emptySummary = (): SweepSummary => ({
   state: 'ok', reason: null, seeding: false, prsRead: 0, prsFailed: [], exports: 0, exportsPartial: [], newFindings: 0,
-  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, garbled: 0, meeting: [], proposed: [], commented: [], matched: [], stuck: [], queued: [], would: [],
+  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, garbled: 0, heldBack: 0, meeting: [], proposed: [], commented: [], matched: [], stuck: [], queued: [], would: [],
 });
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -297,7 +299,9 @@ class Sweep {
         this.log.event('findings-read-failed', { pr: pr.number, why: read.why, retry: 'next sweep' });
         continue;
       }
-      const added = ingest(this.ledger, `pr:${pr.number}`, read.findings, prReviewedAt(read.runs, rec.lastReadAt), { compact: !!read.compact });
+      const held: string[] = [];
+      const added = ingest(this.ledger, `pr:${pr.number}`, read.findings, prReviewedAt(read.runs, rec.lastReadAt), { compact: !!read.compact, held });
+      this.s.heldBack += held.length;
       rec.lastReadAt = iso(this.deps.clock.now());
       this.s.prsRead++;
       this.s.newFindings += added.length;
@@ -307,7 +311,11 @@ class Sweep {
       const waiting = unsettled(read, rec.settleKey, this.deps.clock.now(), cfg.settleMs);
       rec.settleKey = read.settleKey;
       if (!waiting) rec.readAt = pr.updatedAt;
-      this.log.event('findings-read', { pr: pr.number, findings: read.findings.length, new: added.length, ...(waiting ? { unfinished: waiting, retry: 'next sweep' } : {}) });
+      this.log.event('findings-read', {
+        pr: pr.number, findings: read.findings.length, new: added.length,
+        ...(held.length ? { heldBack: held.length, why: 'dismissed with no reason in a compact read: left out of groups until an extended read says why' } : {}),
+        ...(waiting ? { unfinished: waiting, retry: 'next sweep' } : {}),
+      });
     }
   }
 
@@ -341,7 +349,16 @@ class Sweep {
         this.s.exportsPartial.push(rel);
         continue;
       }
-      const added = ingest(this.ledger, `file:${rel}`, exp.findings, () => exp.reviewedAt);
+      let added: string[];
+      try {
+        added = ingest(this.ledger, `file:${rel}`, exp.findings, () => exp.reviewedAt);
+      } catch (e) {
+        // One export that can't be taken is that export's problem, partial with its reason, not the sweep's (#439).
+        this.ledger.files[rel] = { size, mtimeMs, done: false };
+        this.s.exportsPartial.push(rel);
+        this.log.event('findings-export-failed', { file: rel, why: message(e), retry: 'next sweep' });
+        continue;
+      }
       // Done only once it is ingested: if that throws, the saved ledger still reads it again next sweep (#321).
       this.ledger.files[rel] = { size, mtimeMs, done: true };
       this.s.exports++;
@@ -990,6 +1007,7 @@ export function summaryLines(s: SweepSummary): string[] {
       `${s.prsFailed.length ? `; failed (retried next sweep): PR ${s.prsFailed.map((n) => `#${n}`).join(', ')}` : ''}` +
       `${s.exportsPartial.length ? `; ${s.exportsPartial.length} partial export(s) not counted` : ''}`,
     ...s.stuck.map((x) => `  PR #${x.pr} has been read in part or not at all for ${STUCK_AFTER}+ sweeps: ${x.why}`),
+    ...(s.heldBack ? [`  ${s.heldBack} finding(s) dismissed with no reason in a compact read, held back from groups until an extended read says why`] : []),
     `  judged ${s.judged} in ${s.calls} LLM call(s), $${s.costUsd.toFixed(2)}; ${s.waiting} waiting${s.capped ? ' (call cap reached)' : ''}, ${s.unjudgeable} set aside`,
     `  ${s.meeting.length} group(s) at the threshold (${THRESHOLD.findings} findings from ${THRESHOLD.sources} tickets):`,
     ...s.meeting.map((m) => `  - ${m.group}: ${m.findings} findings from ${m.sources.join(', ')}${m.issue ? ` → #${m.issue}` : ''}. ${m.mistake}`),

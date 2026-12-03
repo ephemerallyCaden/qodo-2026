@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSyn
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { findingsDir, LABELS, sameLogin } from '../../factory/config.js';
-import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
+import { emptyLedger, ingest, membersByGroup, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
 import { ledgerFile, listProposals, PROPOSAL_LIST_LIMIT, STUCK_AFTER, summaryLines, sweepsLog } from '../../factory/repeats.js';
 import { assertGuardrails, fail, finding, judgeOut, kinded, kindJudge, ok, SLUG, World, type FakeIssue } from './world.js';
 
@@ -44,13 +44,13 @@ describe('posts (#386)', () => {
 });
 
 describe('local exports (#321)', () => {
-  it('an export whose ingest fails is not marked done, so the unchanged file is read again next sweep', async () => {
+  // The ingest-throws case is test/factory/ledger-ingest-throws.test.ts: since #324 no parsed input makes ingest throw.
+  it('a partial export is recorded as not done, and read again', async () => {
     const w = world();
     w.startLedger();
-    // A title that is no string: ingest can't take it.
     w.writeExport('t16-local-r1.json', [kinded('t1', 'framing', { title: { text: 'x' } as unknown as string })]);
     await w.sweep();
-    expect(ledger(w).files['t16-local-r1.json']?.done).not.toBe(true);
+    expect(ledger(w).files['t16-local-r1.json']).toMatchObject({ done: false });
   });
 });
 
@@ -335,5 +335,65 @@ describe('the sweep\'s records are private (sibling of #335)', () => {
     const files = [ledgerFile(w.config()), ...['posts', 'garbled'].flatMap((d) => readdirSync(join(dir, d)).map((f) => join(dir, d, f)))];
     expect(files.length).toBeGreaterThanOrEqual(3);
     for (const f of files) expect(mode(f), f).toBe(0o600);
+  });
+});
+
+describe('prototype keys (#439)', () => {
+  it('a finding id like `constructor` or `toString` is a finding of its own, from an export or a PR read', async () => {
+    const w = world();
+    w.startLedger();
+    w.writeExport('t16-local-r1.json', [kinded('constructor', 'framing')]);
+    w.addOwnerPr(3, [kinded('toString', 'framing'), kinded('valueOf', 'framing')]);
+    const s = await w.sweep();
+    expect(s).toMatchObject({ state: 'ok', exportsPartial: [], newFindings: 3 });
+    const l = ledger(w);
+    expect(l.files['t16-local-r1.json']).toMatchObject({ done: true });
+    expect(Object.keys(l.findings).sort()).toEqual(['constructor', 'toString', 'valueOf']);
+    expect(l.findings['constructor']!.origins).toEqual(['file:t16-local-r1.json']);
+  });
+
+  it('a finding in a group the ledger lacks is damage, though the group is named like an Object key', () => {
+    const l = emptyLedger('2000-01-01T00:00:00.000Z');
+    ingest(l, 'pr:3', [finding('a1')], () => null);
+    l.findings['a1']!.group = 'toString';
+    expect(parseLedger(JSON.stringify(l))).toBeNull();
+  });
+});
+
+describe('compact-read dismissals are held back, counted, never dropped silently (#439)', () => {
+  const TRUNC = ok('{"qar_operation_result_truncated":true,"byte_size":617161,"max_bytes":262144}\n');
+  const compact = (findings: object[]) => ok(JSON.stringify({ findings, review_session: { status: 'completed', commit_sha: 'c'.repeat(40), started_at: '2026-11-27T11:15:01Z' } }));
+
+  it('new dismissed findings are counted in the read log and the summary', async () => {
+    const w = world();
+    w.startLedger();
+    w.addOwnerPr(93, [], { ticket: 90, over: { review: (args: string[]) => (args.includes('--extended') ? TRUNC : compact([
+      { ...kinded('g1', 'guard'), attribution_status: 'pending' }, { ...kinded('g2', 'guard'), attribution_status: 'dismissed' }, { ...kinded('g3', 'guard'), attribution_status: 'dismissed' },
+    ])) } });
+    const s = await w.sweep();
+    expect(s).toMatchObject({ newFindings: 1, heldBack: 2 });
+    expect(w.readLog(sweepsLog(w.config())).find((e) => e['event'] === 'findings-read')).toMatchObject({ pr: 93, new: 1, heldBack: 2 });
+    expect(summaryLines(s).join('\n')).toContain('2 finding(s) dismissed with no reason in a compact read, held back from groups until an extended read says why');
+  });
+
+  it('a known finding a compact read shows dismissed leaves its group until an extended read gives the reason', async () => {
+    const w = world();
+    w.startLedger();
+    const pr = w.addOwnerPr(93, [kinded('g1', 'guard')], { ticket: 90 });
+    w.addOwnerPr(94, [kinded('g2', 'guard'), kinded('g3', 'guard')], { ticket: 91 });
+    await w.sweep();
+    expect(ledger(w).findings['g1']!.group).toBe('g-g1');
+    pr.review = (args: string[]) => (args.includes('--extended') ? TRUNC : compact([{ ...kinded('g1', 'guard'), attribution_status: 'dismissed' }]));
+    pr.updatedAt = '2026-11-30T00:00:00Z';
+    const s = await w.sweep();
+    expect(s.heldBack).toBe(1);
+    expect(ledger(w).findings['g1']).toMatchObject({ dismissalUnknown: true, falsePositive: false });
+    expect(membersByGroup(ledger(w)).get('g-g1')!.map((f) => f.id)).toEqual(['g2', 'g3']);
+    // An extended read says why: an intentional dismissal counts again.
+    pr.review = { runs: [{ run_id: 1, commit_sha: pr.headOid, started_at: '2026-11-08T00:00:00Z', status: 'completed', review_effort: 'standard' }],
+      findings: [{ ...kinded('g1', 'guard'), git_sha: pr.headOid, dismiss_reason: 'intentional' }] };
+    pr.updatedAt = '2026-12-01T00:00:00Z';
+    await w.sweep();
+    expect(ledger(w).findings['g1']!.dismissalUnknown).toBeUndefined();
   });
 });
