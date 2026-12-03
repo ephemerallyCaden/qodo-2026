@@ -34,21 +34,55 @@ const webDeterminism = {
   ],
 };
 
-// NUL-framed git output (AGENTS.md Rule 7, #24): a path can hold any byte but NUL, so the scanner
-// and attribution code never frame git output with U+0001. Bans a string or template holding it
-// (`'\x01'`, `'\u0001'` or the raw byte) or a `%x01` git format, and a regex matching it.
-// esquery compiles each `/…/` below: in a value, U+0001 or `%x01`; in a regex's source, U+0001
-// itself or an escape for it.
+// NUL-framed git output (AGENTS.md Rule 7, #24, #142): a path can hold any byte but NUL, so code that
+// parses git output never frames it with U+0001. Bans a string or template holding it (`'\x01'`,
+// `'\u0001'` or the raw byte) or a `%x01` git format, and a regex matching it. esquery compiles each
+// `/…/` below: in a value, U+0001 or `%x01`; in a regex's source, U+0001 itself or an escape for it.
 const CTRL_A = String.raw`\u0001|%x01`;
 const CTRL_A_IN_REGEX = String.raw`\u0001|\\x01|\\u0001|\\u\{0*1\}|\\c[Aa]`;
 const ctrlA = 'U+0001 can be part of a path: parse git output with -z on NUL, by position (AGENTS.md Rule 7).';
-const nulFraming = {
-  'no-restricted-syntax': ['error', ...determinism['no-restricted-syntax'].slice(1),
-    { selector: `Literal[value=/${CTRL_A}/]`, message: ctrlA },
-    { selector: `TemplateElement[value.cooked=/${CTRL_A}/]`, message: ctrlA },
-    { selector: `Literal[regex.pattern=/${CTRL_A_IN_REGEX}/]`, message: ctrlA },
-  ],
+const ctrlASyntax = [
+  { selector: `Literal[value=/${CTRL_A}/]`, message: ctrlA },
+  { selector: `TemplateElement[value.cooked=/${CTRL_A}/]`, message: ctrlA },
+  { selector: `Literal[regex.pattern=/${CTRL_A_IN_REGEX}/]`, message: ctrlA },
+];
+// And a git argv array literal that asks for a path listing (Rule 7's list) without `-z` in the same
+// array. An array that gets its `-z` from a spread constant isn't seen, so put `-z` in the literal.
+// One starting with `read` is a Qodo CLI read (`qodo read codebase grep`, factory/wisdom.ts), not git's:
+// git has no `read` command.
+const PATH_LISTING = String.raw`^(--name-only|--name-status|--numstat|--raw|ls-tree|ls-files|grep)$`;
+const noZ = {
+  selector: `ArrayExpression:has(> Literal[value=/${PATH_LISTING}/]):not(:has(> Literal[value=/^(-z|--null)$/])):not(:has(> Literal:first-child[value="read"]))`,
+  message: 'git output that lists paths is read with -z and parsed on NUL; put -z in this argv (AGENTS.md Rule 7).',
 };
+const gitOutputSyntax = [...ctrlASyntax, noZ];
+
+// State files go through src/state (AGENTS.md Rule 10, #126): outside src/state/**, src/** never
+// writes, renames, removes, links, creates or chmods a file itself. Bans importing an fs call that
+// does (any namespace or default fs import too, which could reach one), an open() or openSync() with
+// a write flag (a 'w', 'a' or '+' string or an O_WRONLY, O_RDWR, O_CREAT, O_APPEND, O_TRUNC or
+// O_EXCL constant, anywhere), and fs reached by import() or require(). Reads aren't banned here.
+const FS_WRITES = [
+  'writeFile', 'appendFile', 'rename', 'unlink', 'mkdir', 'mkdtemp', 'rm', 'rmdir', 'cp', 'copyFile', 'symlink', 'link',
+  'truncate', 'ftruncate', 'chmod', 'lchmod', 'fchmod', 'chown', 'lchown', 'fchown', 'utimes', 'lutimes', 'futimes', 'write', 'writev',
+].flatMap((name) => [name, `${name}Sync`]);
+const stateIo = 'State files go through the guarded helpers in src/state (AGENTS.md Rule 10).';
+const stateIoImports = {
+  'no-restricted-imports': ['error', { paths: ['fs', 'node:fs', 'fs/promises', 'node:fs/promises'].map((name) =>
+    ({ name, importNames: [...FS_WRITES, 'createWriteStream', 'promises', 'default'], message: stateIo })) }],
+};
+const OPEN = String.raw`/^open(Sync)?$/`;
+const WRITE_FLAG = String.raw`/^O_(WRONLY|RDWR|CREAT|APPEND|TRUNC|EXCL)$/`;
+const FS_MODULE = String.raw`/^(node:)?fs(\/promises)?$/`;
+const stateIoSyntax = [
+  { selector: `CallExpression:matches([callee.name=${OPEN}], [callee.property.name=${OPEN}])[arguments.1.value=/[wa+]/]`, message: stateIo },
+  { selector: `Identifier[name=${WRITE_FLAG}]`, message: stateIo },
+  { selector: `ImportExpression[source.value=${FS_MODULE}]`, message: stateIo },
+  { selector: `CallExpression[callee.name="require"][arguments.0.value=${FS_MODULE}]`, message: stateIo },
+];
+
+/** One no-restricted-syntax setting from several lists: a later setting replaces an earlier one, so each must hold all of a file's bans. */
+const syntax = (...lists) => ({ 'no-restricted-syntax': ['error', ...lists.flat()] });
 
 export default tseslint.config(
   // .sandboxes/ holds agent and feature worktrees: each is its own checkout, linted there.
@@ -57,8 +91,13 @@ export default tseslint.config(
   ...tseslint.configs.recommended,
   // The render stand-in (#31) is render code: a frame must be a pure function of (input, frame).
   { files: ['src/core/**', 'src/scan/**', 'src/attrib/**', 'test/render/standin/**'], rules: determinism },
+  // Rule 7 covers every module that parses git output: all of src/** and the agent runner (factory/**).
+  // Rule 10 covers src/** outside the src/state helpers; factory/** keeps its own (AGENTS.md Rule 10).
+  { files: ['src/**'], ignores: ['src/state/**'], rules: syntax(gitOutputSyntax, stateIoSyntax) },
+  { files: ['src/state/**', 'factory/**'], rules: syntax(gitOutputSyntax) },
   // Keeps the determinism selectors: a later no-restricted-syntax replaces the earlier one.
-  { files: ['src/scan/**', 'src/attrib/**'], rules: nulFraming },
+  { files: ['src/core/**', 'src/scan/**', 'src/attrib/**'], rules: syntax(determinism['no-restricted-syntax'].slice(1), gitOutputSyntax, stateIoSyntax) },
+  { files: ['src/**'], ignores: ['src/state/**', 'src/core/**'], rules: stateIoImports },
   { files: ['web/src/**'], rules: webDeterminism },
   {
     // loop.ts is the one clock read: it may call requestAnimationFrame, and nothing else changes.
