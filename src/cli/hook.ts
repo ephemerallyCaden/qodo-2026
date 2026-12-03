@@ -263,10 +263,10 @@ export function errorCode(e: unknown): string {
  * part stands, and, only when there is something to install, the question has never been answered
  * and there is someone to ask, the plan and one question. Hooks that point at a commet that moved
  * (an npx copy, then a checkout) are offered the update whenever there is someone to ask. A part
- * refused here (a `core.hooksPath` outside the repo, a committed settings file) is said and the other
- * part is still offered. Returns the answer to save; null when nothing was answered. It never fails
- * the start: a refusal, a plan that changed under the question, or a file that can't be read or
- * written is a line, and the map opens all the same.
+ * refused here (a `core.hooksPath` outside the repo, a committed settings file), or one that can't be
+ * read (#381), is said and the other part is still offered. Returns the answer to save; null when
+ * nothing was answered. It never fails the start: a refusal, a plan that changed under the question,
+ * or a file that can't be read or written is a line, and the map opens all the same.
  */
 export async function offerHooks(io: Io, ask: Ask | undefined, saved: HookAnswer | null, paths: HookPaths = defaultPaths()): Promise<HookAnswer | null> {
   const say = (line: string) => io.stdout(`hooks: ${line}\n`);
@@ -285,21 +285,34 @@ export async function offerHooks(io: Io, ask: Ask | undefined, saved: HookAnswer
 
 async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, paths: HookPaths, say: (line: string) => void): Promise<HookAnswer | null> {
   const repo = await openRepo(io.cwd);
-  const [git, claude] = await Promise.all([
-    planInstallAll(repo, { git: true, claude: false, yes: false }, paths), planInstallAll(repo, { git: false, claude: true, yes: false }, paths)]);
-  const parts = [hookPart('the git hooks', 'are', git), hookPart('the Claude Code hook', 'is', claude)];
+  // Each part is planned alone: one that can't be read (an unreadable settings file) is said, never hides the other (#381).
+  const tryPlan = async (parts: Parts): Promise<{ plan: InstallPlan } | { error: unknown }> => {
+    try {
+      return { plan: await planInstallAll(repo, parts, paths) };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const [git, claude] = await Promise.all([tryPlan({ git: true, claude: false, yes: false }), tryPlan({ git: false, claude: true, yes: false })]);
+  const named = [['the git hooks', 'are', git], ['the Claude Code hook', 'is', claude]] as const;
+  // Neither read: offerHooks says it in one line.
+  if ('error' in git && 'error' in claude) throw git.error;
+  const parts = named.flatMap(([name, are, r]) => 'plan' in r ? [hookPart(name, are, r.plan)] : []);
+  const unread = named.flatMap(([name, , r]) => 'error' in r ? [unreadLine(name, r.error, io)] : []);
+  const unreadNote = unread.map((u) => `; ${u}`).join('');
   const by = (...states: HookPart['state'][]) => parts.filter((p) => states.includes(p.state));
   const refusals = by('refused').flatMap((p) => p.plan.refusals);
   const usable = by('installed', 'missing', 'moved');
-  const notHere = refusals.length > 0 ? `; not here: ${refusals.join('; ')}` : '';
+  const notHere = `${refusals.length > 0 ? `; not here: ${refusals.join('; ')}` : ''}${unreadNote}`;
   if (usable.length === 0) {
-    say(`can't be installed here (${refusals.join('; ')}); the map still follows every commit while it's open`);
+    say(`can't be installed here (${refusals.join('; ')})${unreadNote}; the map still follows every commit while it's open`);
     return null;
   }
-  const flags: Parts = { git: git.refusals.length === 0, claude: claude.refusals.length === 0, yes: false };
+  const ok = (r: typeof git) => 'plan' in r && r.plan.refusals.length === 0;
+  const flags: Parts = { git: ok(git), claude: ok(claude), yes: false };
   const pending = by('missing', 'moved');
   if (pending.length === 0) {
-    say(refusals.length === 0 ? `installed; ${UNDO}` : `${are(usable)} installed (${UNDO})${notHere}`);
+    say(notHere === '' ? `installed; ${UNDO}` : `${are(usable)} installed (${UNDO})${notHere}`);
     return null;
   }
   const shown = await planInstallAll(repo, flags, paths);
@@ -332,12 +345,14 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
       return null;
     }
     if (!(await write())) return null;
-    say(`updated to this commet; ${UNDO}`);
+    say(`updated to this commet; ${UNDO}${unreadNote}`);
     return 'yes';
   }
 
   // Something to install. Asked once: a saved answer is said, never asked again.
   const subject = pending.length === usable.length ? '' : `${are(pending)} `;
+  // After the question, the parts that couldn't be read are said again, so "installed" never covers them.
+  const which = unread.length > 0 ? `${are(pending)} ` : '';
   if (saved !== null || !ask) {
     const why = saved === 'no' ? 'you said no' : saved === 'yes' ? 'changed or removed since you said yes' : 'no terminal to ask';
     say(`${subject}not installed (${why}); ${ADD}${others}`);
@@ -348,14 +363,22 @@ async function hookStep(io: Io, ask: Ask | undefined, saved: HookAnswer | null, 
   plan();
   if (installed.length > 0) io.stdout(`  already installed: ${names(installed)}\n`);
   if (refusals.length > 0) io.stdout(refusals.map((r) => `  not here: ${r}\n`).join(''));
+  io.stdout(unread.map((u) => `  ${u}\n`).join(''));
   const yes = await question('Install the agent hooks? [y/N/show] ');
   if (yes !== true) {
-    say(yes === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`);
+    say(`${which}${yes === null ? `not installed (no answer); ${ADD}` : `not installed; ${ADD} any time`}${unreadNote}`);
     return yes === null ? null : 'no';
   }
   if (!(await write())) return null;
-  say(`installed; ${UNDO}`);
+  say(`${which}installed; ${UNDO}${unreadNote}`);
   return 'yes';
+}
+
+/** A hook part whose plan couldn't be read, in one line: a CommetError's own text, else only its code (Rule 2). */
+function unreadLine(name: string, e: unknown, io: Io): string {
+  if (e instanceof CommetError) return `${name} couldn't be checked: ${e.message}`;
+  if (io.env['COMMET_DEBUG']) io.stderr(`${e instanceof Error ? e.stack ?? e.message : 'a non-Error value was thrown'}\n`);
+  return `${name} couldn't be checked (${errorCode(e)}; \`COMMET_DEBUG=1 commet hook install\` shows why)`;
 }
 
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

@@ -192,15 +192,53 @@ describe('O1/O2: the guided start', { timeout: 90_000 }, () => {
     expectNoPaths(dir, quiet.out, r.out, r.err);
   });
 
-  it.skipIf(process.getuid?.() === 0)('a hooks file that can\'t be read is one line, and the map still opens (Qodo 29e7c438)', async () => {
+  it.skipIf(process.getuid?.() === 0)('a Claude settings file that can\'t be read is said, the git hooks are still offered, and the map opens (#381, Qodo 3dec4c71, 29e7c438)', async () => {
     const { dir } = appRepo();
     mkdirSync(join(dir, '.claude'));
     writeFileSync(join(dir, SETTINGS), '{}\n');
     chmodSync(join(dir, SETTINGS), 0o000);
-    const r = await start(dir, ['--no-root'], scripted([]));
+    const unread = "the Claude Code hook couldn't be checked (EACCES; `COMMET_DEBUG=1 commet hook install` shows why)";
+    // End of input: the git hooks' plan and the question, the Claude part said; nothing written.
+    const eof = scripted([]);
+    const r = await start(dir, ['--no-root'], eof);
+    expect([r.code, r.err, r.opened]).toEqual([0, '', true]);
+    expect(eof.asked).toEqual(['Install the agent hooks? [y/N/show] ', AI_QUESTION]);
+    expect(r.out).toContain('<git-common-dir>/hooks/post-commit: new hook');
+    expect(r.out).toContain(`  ${unread}\n`);
+    expect(r.out).toContain(`hooks: the git hooks are not installed (no answer); add them with \`commet hook install\`; ${unread}\n`);
+    expect(r.out).toContain('AI features (quizzes, summaries): off for now');
+    expect(existsSync(join(dir, '.git/hooks/post-commit'))).toBe(false);
+    expect(existsSync(state(dir, 'start.json'))).toBe(false);
+    // Yes installs the git hooks only and says the Claude part again.
+    const r2 = await start(dir, ['--no-root'], scripted(['y']));
+    expect([r2.code, r2.err, r2.opened]).toEqual([0, '', true]);
+    expect(r2.out).toContain(`hooks: the git hooks are installed; undo with \`commet hook remove\`; ${unread}\n`);
+    expect(readFileSync(join(dir, '.git/hooks/post-commit'), 'utf8')).toContain(PATHS.cli);
+    expect(JSON.parse(read(dir, 'start.json'))).toEqual({ hooks: 'yes', start: 1 });
+    // Next time: never asked again, and never "installed" for the part that couldn't be read.
+    const again = scripted([]);
+    const r3 = await start(dir, ['--no-root'], again);
+    expect(again.asked).toEqual([AI_QUESTION]);
+    expect(r3.out).toContain(`hooks: the git hooks are installed (undo with \`commet hook remove\`); ${unread}\n`);
+    expectNoPaths(dir, r.out, r2.out, r3.out);
+    chmodSync(join(dir, SETTINGS), 0o600);
+    expect(readFileSync(join(dir, SETTINGS), 'utf8')).toBe('{}\n');
+  });
+
+  it.skipIf(process.getuid?.() === 0)('neither hook part readable: one line, and the map still opens (Qodo 29e7c438)', async () => {
+    const { dir } = appRepo();
+    mkdirSync(join(dir, '.claude'));
+    writeFileSync(join(dir, SETTINGS), '{}\n');
+    chmodSync(join(dir, SETTINGS), 0o000);
+    chmodSync(join(dir, '.git', 'hooks'), 0o000);
+    let r;
+    try {
+      r = await start(dir, ['--no-root'], scripted([]));
+    } finally {
+      chmodSync(join(dir, '.git', 'hooks'), 0o755);
+    }
     expect([r.code, r.err, r.opened]).toEqual([0, '', true]);
     expect(r.out).toContain("hooks: couldn't be checked or set up (EACCES); the map opens without them. `COMMET_DEBUG=1 commet hook install` shows why\n");
-    expect(r.out).toContain('AI features (quizzes, summaries): off for now');
     expectNoPaths(dir, r.out);
     expect(existsSync(state(dir, 'start.json'))).toBe(false);
   });
