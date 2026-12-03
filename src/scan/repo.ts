@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { WorktreeRow } from '../core/debris.js';
 import { CommetError, EXIT } from '../core/errors.js';
 import { sha256Hex } from '../core/hash.js';
-import { commitSeconds, MAX_DATE_S } from '../core/time.js';
+import { commitSeconds } from '../core/time.js';
 import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 
 /** The empty tree's id in each object format. */
@@ -306,8 +306,11 @@ export async function windowCommits(git: Git, head: string, sinceIso: string, pa
   const out: RawCommit[] = [];
   for (let i = 0; i + 7 <= meta.length; i += 7) {
     const [sha, ct, at, name, email, parents, subject] = meta.slice(i, i + 7) as [string, string, string, string, string, string, string];
-    // A date past what a snapshot writes is written as its last second, as in the lineage (#349).
-    out.push({ sha, dateMs: Math.min(Number(ct), MAX_DATE_S) * 1000, authorMs: Math.min(Number(at), MAX_DATE_S) * 1000, name, email: email.toLowerCase(),
+    // Every git timestamp goes through commitSeconds (#113): a malformed one refuses the scan, and one past what a
+    // snapshot writes is written as its last second, as in the lineage (#349).
+    const [ctS, atS] = [commitSeconds(ct), commitSeconds(at)];
+    if (ctS === null || atS === null) throw new Error('log holds a malformed commit timestamp');
+    out.push({ sha, dateMs: ctS * 1000, authorMs: atS * 1000, name, email: email.toLowerCase(),
       subject, isMerge: parents.trim().includes(' '), files: stats.get(sha) ?? new Map(), unread: unread.has(sha) });
   }
   return out.reverse();

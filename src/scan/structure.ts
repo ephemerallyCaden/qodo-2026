@@ -10,13 +10,13 @@ import { DIFF_OPTS, LOG_OPTS, tryGit, type Git } from './git.js';
 /**
  * Full first-parent history, oldest first, with renames (design §5.1.3). Never windowed, so it is
  * streamed rather than buffered (PR #20 Qodo r1 #4) and parsed token by token as it arrives: a
- * commit starts with an empty token (`\0<sha>\0<ct>`) where a status would be, and each status
+ * commit starts with an empty token (`\0<ct>\0<sha>`) where a status would be, and each status
  * consumes its one or two paths, so no byte inside a path can split or start a record (Qodo local
  * r2 #2). A git that lists a merge once per parent repeats its header; only the first
  * (first-parent) diff is kept (Qodo local r3 #1).
  */
 export function lineageLog(git: Git, head: string, exactRenames = false): Promise<LineageCommit[]> {
-  return logChanges(git, ['log', ...LOG_OPTS, ...exact(exactRenames), '--reverse', '--name-status', '-z', '--format=%x00%H%x00%ct', head]);
+  return logChanges(git, ['log', ...LOG_OPTS, ...exact(exactRenames), '--reverse', '--name-status', '-z', HEADER, head]);
 }
 
 /**
@@ -25,7 +25,15 @@ export function lineageLog(git: Git, head: string, exactRenames = false): Promis
  */
 const exact = (on: boolean) => (on ? ['-M100%'] : []);
 
-/** Runs a `log --name-status -z --format=%x00%H%x00%ct` and parses it as lineageLog describes. */
+/**
+ * A lineage commit's header: its time, then its id. The id is last because only a header's last field may end the
+ * output without its closing NUL (an empty HEAD commit), and a fixed-length 40 or 64 hex id can't be cut and still
+ * look whole, as a timestamp cut to its first digits could (#113).
+ */
+const HEADER = '--format=%x00%ct%x00%H';
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** Runs a `log --name-status -z` with HEADER and parses it as lineageLog describes. */
 async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   const commits: LineageCommit[] = [];
   let cur: LineageCommit | undefined;
@@ -36,11 +44,12 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   let want = 'status' as Want;
   let status: Change['status'] | null = null;
   let [sha, from] = ['', ''];
+  let dateMs = 0;
   const token = (t: string) => {
     switch (want) {
       case 'status': {
         if (t === '') {
-          want = 'sha';
+          want = 'ct';
           return;
         }
         // The format line ends with one newline before the commit's first status.
@@ -51,12 +60,13 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
         want = status === 'R' || status === 'C' ? 'from' : 'path';
         return;
       }
-      case 'sha':
-        sha = t;
-        want = 'ct';
+      case 'ct':
+        dateMs = commitMs(t);
+        want = 'sha';
         return;
-      case 'ct': {
-        const dateMs = commitMs(t);
+      case 'sha': {
+        if (!SHA.test(t)) throw new Error('lineage log holds a malformed commit id');
+        sha = t;
         if (cur?.sha === sha) into = [];
         else {
           cur = { sha, dateMs, changes: [] };
@@ -88,11 +98,11 @@ async function logChanges(git: Git, args: string[]): Promise<LineageCommit[]> {
   };
   if (git.stream) await git.stream(args, feed);
   else feed(await git(args));
-  // A last header's timestamp may end the output without a closing NUL (an empty HEAD commit), and
-  // is then checked like any other; anything else left over is a cut-off record, refused rather
-  // than half-read (PR #20 Qodo r2 #1, PR #93 Qodo 6d5aa4b1).
-  if (pending !== '' && want === 'ct') token(pending);
-  else if (pending !== '' || (want !== 'status' && want !== 'sha')) throw new Error('lineage log ended inside an incomplete record');
+  // A last header's id may end the output without a closing NUL (an empty HEAD commit), and is then
+  // checked like any other; anything else left over, a record's opening NUL alone included, is a cut-off
+  // record, refused rather than half-read (PR #20 Qodo r2 #1, PR #93 Qodo 6d5aa4b1, #113).
+  if (pending !== '' && want === 'sha') token(pending);
+  else if (pending !== '' || want !== 'status') throw new Error('lineage log ended inside an incomplete record');
   return commits;
 }
 
@@ -127,7 +137,7 @@ export async function mergeSides(git: Git, commits: LineageCommit[], lineage: Li
   for (let i = 0; i < merges.length; i += BRANCH_READS) {
     const batch = merges.slice(i, i + BRANCH_READS);
     const logs = await Promise.all(batch.map((m) => logChanges(git,
-      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, ...exact(exactRenames), '--name-status', '-z', '--format=%x00%H%x00%ct', `${m}^1..${m}`])));
+      ['log', '--no-merges', '--topo-order', '--reverse', ...DIFF_OPTS, ...exact(exactRenames), '--name-status', '-z', HEADER, `${m}^1..${m}`])));
     batch.forEach((m, j) => {
       const seq = seqOf.get(m)!;
       const topsAt = lineage.topsAt.get(seq);
@@ -263,7 +273,9 @@ export async function unmergedBranches(git: Git, head: string, headRef: string):
   }
 
   const read = async ([ref, , sha, ct]: (typeof rows)[number]): Promise<Tip | null> => {
-    // #349: a tip dated past what a snapshot writes (git accepts any date) is unreadable, never a RangeError.
+    // A malformed tip time refuses the scan (#113); one past what a snapshot writes (git accepts any date) is
+    // unreadable, never a RangeError (#349).
+    if (commitSeconds(ct) === null) throw new Error('for-each-ref holds a malformed commit timestamp');
     const tipS = gitSeconds(ct);
     if (tipS === null) return null;
     const range = `${head}..${sha}`;
