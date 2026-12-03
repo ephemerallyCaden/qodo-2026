@@ -686,17 +686,33 @@ function nearestCheckout(dir: string): string | null {
 /** Inside a checkout's own `.git` dir: never part of a commit, so dropping it loses nothing. */
 const inGitDir = (abs: string, root: string) => under(abs, `${root}/.git`);
 
-/** Repo-relative POSIX path, preferring the root under which the path is known to git. */
+/**
+ * Repo-relative POSIX path, preferring the root under which the path is known to git. Null when it can't be
+ * placed: inside a checkout's `.git`, with a `..` segment, or unknown under every root while some root's
+ * leading folders of it are gone and the rest is a known path, as in a worktree removed since (#110): its
+ * key could never match the commit that landed the file. An unknown path with no known rest stays its key.
+ */
 function relativise(abs: string, roots: string[], known: Set<string>): string | null {
   let fallback: string | null = null;
+  let lost = false;
   for (const root of roots) {
     if (abs.length === root.length || !under(abs, root)) continue;
     const rel = abs.slice(root.length + 1);
     if (inGitDir(abs, root) || rel.split('/').includes('..')) return null;
     if (known.has(rel)) return rel;
+    lost ||= removedCheckout(root, rel, known);
     fallback ??= rel;
   }
-  return fallback;
+  return lost ? null : fallback;
+}
+
+/** `rel` under `root` has leading folders that no longer exist and a known path after them (#110). */
+function removedCheckout(root: string, rel: string, known: Set<string>): boolean {
+  const segs = rel.split('/');
+  for (let i = 1; i < segs.length; i++) {
+    if (known.has(segs.slice(i).join('/')) && !existsSync(`${root}/${segs.slice(0, i).join('/')}`)) return true;
+  }
+  return false;
 }
 
 /** Added lines and removed count from structuredPatch-shaped hunks. Strings are not retained. */
@@ -995,6 +1011,18 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
     // be placed is a drop. Paths outside them all (another repo, a home dotfile) are ignored.
     const ours = [...aliases.flat(), ...roots];
     const inCwd = (p: string) => !isAbs(p) || (ours.some((c) => under(p, c)) && !roots.some((r) => inGitDir(p, r)));
+    // A record's cwd in a worktree of this clone removed since (missing and under a live root, place()'s trust
+    // test) is a root from that record on, so a session that cd'd into it keys its edits as repo paths (#110).
+    // It lies under a live root, so `ours` already holds it.
+    const cwdsSeen = new Set<string>();
+    const addRoot = (raw: string | undefined) => {
+      const c = raw === undefined ? undefined : slash(raw);
+      if (c === undefined || cwdsSeen.has(c)) return;
+      cwdsSeen.add(c);
+      if (roots.includes(c) || !isAbs(c) || existsSync(c) || !d.liveRoots.some((l) => under(c, l))) return;
+      roots.push(c);
+      roots.sort((a, b) => b.length - a.length);
+    };
     for (const [li, line] of lines.entries()) {
       const isResult = line.includes('"toolUseResult"') && RESULT_KEYS.test(line);
       const editish = isResult || EDIT_CALL.test(line);
@@ -1011,6 +1039,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
         if (answers) editCalls.clear();
         continue;
       }
+      addRoot(str(r['cwd']));
       const uuid = str(r['uuid']);
       const resultTs = Date.parse(str(r['timestamp']) ?? '');
       if (r['type'] === 'assistant') {

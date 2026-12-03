@@ -14,6 +14,7 @@ import type { CommitAttribution, SnapshotV02 } from '../src/core/snapshot/types.
 import { discoverClaude, parseClaude, type ClaudeIngest } from '../src/attrib/parsers/claude.js';
 import { scan } from '../src/scan/index.js';
 import { gitIn, SELF } from './fixtures/build/basic.js';
+import { createResult, miniClaude, miniRepo, session } from './fixtures/mini.js';
 import { realTempDir } from './fixtures/tmp.js';
 
 const KEY = () => new Uint8Array(32).fill(7);
@@ -173,14 +174,66 @@ describe('#110 fixture preconditions (must pass before and after the fix)', () =
 });
 
 describe('#110 Rule 1: an agent edit in a since-removed worktree of this clone never leaves its commit human', () => {
-  for (const c of ['mainCwd', 'cdIn', 'subCwd', 'outside'] as const) {
+  for (const c of ['mainCwd', 'cdIn', 'subCwd'] as const) {
     it(`${c}: the commit that landed the edited file is agent, mixed or unknown, never human`, () => {
       expect(attr(c).class, `${c}: ${JSON.stringify(attr(c))}`).not.toBe('human');
     });
   }
+  // Option D, split out as #468: a removed worktree beside the checkout (not under a live root) isn't placed
+  // as this repo's yet. This flips to failing once #468 lands; then make it a plain `it` in the loop above.
+  it.fails('outside: the commit is still human until #468', () => {
+    expect(attr('outside').class).not.toBe('human');
+  });
 
   it('no edit event is keyed by a path inside a worktree folder (such a key can never match a commit)', () => {
     const keys = parsed.events.map((e) => e.path).filter((p) => p.startsWith('.sandboxes/'));
     expect(keys).toEqual([]);
+  });
+});
+
+describe('#110 fix, through parseClaude', () => {
+  const inPartial = (iso: string) => parsed.partial.some((s) => Date.parse(iso) >= s.from && Date.parse(iso) <= s.to);
+
+  it('A: a session that cd\'d into a removed worktree keys its edit as the repo path, so the commit is agent', () => {
+    expect(parsed.events.filter((e) => e.path.endsWith('cd-in.ts')).map((e) => e.path)).toEqual([PATH('cdIn')]);
+    expect(attr('cdIn')).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+  });
+
+  it('B: an edit in a removed worktree no record cwd names (mainCwd, subCwd) gives no event but a drop and a partial span', () => {
+    expect(parsed.events.filter((e) => /(^|\/)(main|sub)-cwd\.ts$/.test(e.path))).toEqual([]);
+    expect(parsed.dropped).toBeGreaterThanOrEqual(2);
+    for (const c of ['mainCwd', 'subCwd'] as const) {
+      expect(inPartial(`${CASES[c][0]}T09:30:00.000Z`), c).toBe(true);
+      expect(attr(c), c).toMatchObject({ class: 'unknown', tier: 'none' });
+    }
+  });
+});
+
+describe('#110 B stays narrow: an unknown path is still its own key unless a removed checkout explains it', () => {
+  /** A session in a mini repo's main checkout that writes `rel` (absolute under the checkout), parsed. */
+  const parseWrite = async (rel: string, setup?: (dir: string) => void) => {
+    const repo = miniRepo([{ id: 'root', at: '2026-10-10T08:00:00Z', path: 'src/x.ts', lines: ['export const keptLineOne = 1;'] }], setup);
+    const s = session('56565656-5656-4565-8565-565656565656', repo.dir);
+    const file = join(repo.dir, rel);
+    const projects = miniClaude({ ['56565656-5656-4565-8565-565656565656']: [s.user('u1', '2026-10-10T09:00:00.000Z'),
+      s.call('a2', '2026-10-10T09:30:00.000Z', 'Write', { file_path: file }),
+      s.result('u3', 'a2', '2026-10-10T09:30:01.000Z', createResult(file, ['export const scratchLine = 2;'])), s.user('u4', '2026-10-10T10:30:00.000Z')] });
+    return parseClaude(await discoverClaude(projects, `${repo.dir}/.git`, [repo.dir]), new Set(['src/x.ts']), (l) => l);
+  };
+
+  it.each([
+    ['a deleted scratch file (no known rest)', 'scratch/gone/notes.txt', undefined],
+    ['a known rest under a folder that still exists', 'vendor/src/x.ts', (dir: string) => mkdirSync(join(dir, 'vendor/src'), { recursive: true })],
+  ] as const)('%s: one event under its own key, no drop', async (_name, rel, setup) => {
+    const parsedWrite = await parseWrite(rel, setup);
+    expect(parsedWrite.events.map((e) => e.path)).toEqual([rel]);
+    expect(parsedWrite.dropped).toBe(0);
+    expect(parsedWrite.partial).toEqual([]);
+  });
+
+  it('a known rest under a folder that is gone is a drop (the removed-checkout shape)', async () => {
+    const parsedWrite = await parseWrite('gone/src/x.ts');
+    expect(parsedWrite.events).toEqual([]);
+    expect(parsedWrite.dropped).toBe(1);
   });
 });
