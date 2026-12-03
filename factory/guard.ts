@@ -17,7 +17,7 @@ const GH_EDIT_FLAGS = new Set(['--add-label', '--remove-label', '--repo']);
 export function assertGhAllowed(args: readonly string[]): void {
   const [a = '', b = ''] = args;
   const sub = a === 'api' ? 'api' : `${a} ${b}`;
-  if (!GH_ALLOWED.has(sub)) throw new GuardError(`gh ${sub} is not allowed`);
+  if (!GH_ALLOWED.has(sub)) throw new GuardError('gh: not a subcommand the runner uses');
   if (a === 'api') (b === '--method' ? assertApiReply : assertApiRead)(args.slice(1));
   if (sub === 'issue edit') assertRelabel(args.slice(2));
   if (sub === 'issue create') assertProposalCreate(args.slice(2));
@@ -112,33 +112,52 @@ function assertProposalCreate(rest: readonly string[]): void {
   const seen = new Map<string, string>();
   for (let i = 0; i < rest.length; i += 2) {
     const [flag = '', value] = [rest[i], rest[i + 1]];
-    if (!CREATE_FLAGS.has(flag) || seen.has(flag) || value === undefined) throw new GuardError(`gh issue create may only open a ${LABELS.proposal} issue (${flag})`);
+    if (!CREATE_FLAGS.has(flag) || seen.has(flag) || value === undefined) throw new GuardError(`gh issue create may only open a ${LABELS.proposal} issue (argument ${i + 3})`);
     seen.set(flag, value);
   }
   if (seen.size !== CREATE_FLAGS.size) throw new GuardError(`gh issue create needs ${[...CREATE_FLAGS].join(', ')}`);
   if (seen.get('--label') !== LABELS.proposal) throw new GuardError(`gh issue create may only add the ${LABELS.proposal} label`);
 }
 
-// No leading options such as `-c`: config the runner needs goes in GIT_CONFIG_* env instead.
-const GIT_ALLOWED = new Set(['fetch', 'worktree', 'rev-parse', 'ls-remote', 'rev-list', 'status', 'diff', 'push', 'merge-base', 'remote', 'log']);
-const AGENT_BRANCH = /^agent\/\d+-[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-export function assertGitAllowed(args: readonly string[]): void {
-  const [sub = '', ...rest] = args;
-  if (!GIT_ALLOWED.has(sub)) throw new GuardError(`git ${sub} is not allowed`);
-  if (sub === 'worktree' && rest[0] !== 'add') throw new GuardError('git worktree may only add');
-  if (sub === 'remote' && rest[0] !== 'get-url') throw new GuardError('git remote may only get-url');
-  if (sub === 'push') assertSafePush(rest);
-}
+/** config.ts's session branch rule (`--base`), and the branch and ref names built from it. */
+const SESSION = String.raw`session\/(?!\.)(?!.*\.\.)(?!.*\.$)(?!.*\.lock$)[A-Za-z0-9._-]+`;
+const AGENT = String.raw`agent\/\d+-[a-z0-9]+(?:-[a-z0-9]+)*`;
+const SHA = String.raw`[0-9a-f]{40}`;
+const re = (body: string) => new RegExp(`^${body}$`);
 
 /**
- * Exactly `push origin <HEAD or a full SHA>:refs/heads/agent/<N>-<slug>`: no flags, no `+`, no
- * deletes. The `agent/` prefix rules out main and every session branch.
+ * Every git call factory/ makes, as its call site spells it (#246), one argument per position: no
+ * leading options such as `-c` (config the runner needs goes in GIT_CONFIG_* env), no extra flag,
+ * remote, refspec or range. A denylist of subcommands let `fetch . HEAD:main`, `fetch --refmap=…`
+ * and `worktree add -B main` through. A new call needs its shape here.
  */
-function assertSafePush(rest: readonly string[]): void {
-  if (rest.length !== 2 || rest[0] !== 'origin') throw new GuardError(`push must be "origin <refspec>", got ${JSON.stringify(rest)}`);
-  const m = /^(?:HEAD|[0-9a-f]{40}):refs\/heads\/(.+)$/.exec(rest[1]!);
-  if (!m || !AGENT_BRANCH.test(m[1]!)) throw new GuardError(`push to ${rest[1]} is not allowed`);
+const GIT_CALLS: (string | RegExp)[][] = [
+  ['rev-parse', '--path-format=absolute', '--git-common-dir'], // cli: the git common dir
+  ['remote', 'get-url', 'origin'], // cli: the GitHub slug
+  ['fetch', 'origin', re(SESSION)], // runner work: the base, nothing else, into nothing local
+  ['rev-parse', re(`origin\\/${SESSION}\\^\\{commit\\}`)], // runner work: the fetched base
+  // runner work: the run's worktree, on a new agent branch, under .sandboxes, at the base by SHA.
+  ['worktree', 'add', '--no-track', '-b', re(AGENT), /^\/[^\0\n]*\/\.sandboxes\/agent-[1-9][0-9]*(?:-[2-9])?$/, re(SHA)],
+  ['rev-parse', '--absolute-git-dir'], // runner work: the worktree's git dir
+  ['ls-remote', '--heads', 'origin', re(`refs\\/heads\\/${AGENT}\\*`)], // runner chooseBranch
+  ['rev-parse', '--verify', '--quiet', re(`refs\\/heads\\/${AGENT}`)], // runner chooseBranch
+  ['push', 'origin', re(`(?:HEAD|${SHA}):refs\\/heads\\/${AGENT}`)], // runner verifyAndPush: never main or a session branch, no +, no flag
+  ['rev-list', '--count', re(`${SHA}\\.\\.HEAD`)], // runner verify
+  ['merge-base', '--is-ancestor', re(SHA), 'HEAD'], // runner verify
+  ['diff', '--name-only', re(`${SHA}\\.\\.\\.HEAD`)], // runner verify
+  ['status', '--porcelain', '--ignore-submodules=all'], // runner verify
+  ['log', '--reverse', '--format=%s', re(`${SHA}\\.\\.HEAD`)], // runner openPr
+  ['rev-parse', 'HEAD'], // runner revHead
+  ['ls-remote', 'origin', re(`refs\\/heads\\/${SESSION}`)], // wisdom preview: the base's head, no fetch
+];
+
+const fits = (shape: (string | RegExp)[], args: readonly string[]) =>
+  shape.length === args.length && shape.every((s, i) => (typeof s === 'string' ? s === args[i] : s.test(args[i]!)));
+
+/** Refusals name the reason, never an argument, which could hold a token or a planted path. */
+export function assertGitAllowed(args: readonly string[]): void {
+  if (GIT_CALLS.some((shape) => fits(shape, args))) return;
+  throw new GuardError(`git: not one of the runner's own ${args[0] === 'push' ? 'pushes (origin <HEAD or SHA>:refs/heads/agent/<N>-<slug>)' : 'calls'}, argument for argument`);
 }
 
 /** A JSON file the runner wrote: absolute, any characters but NUL and newlines. */
@@ -162,7 +181,7 @@ export function assertQodoAllowed(args: readonly string[]): void {
   if (args[0] === 'read') return;
   const sub = args.slice(0, 2).join(' ');
   const flags = QODO_WRITES[sub];
-  if (!flags) throw new GuardError(`qodo ${sub} is not allowed: the runner only reads, and writes a run's review notes`);
+  if (!flags) throw new GuardError("qodo: not allowed; the runner only reads (qodo read), and writes a run's review notes");
   const rest = args.slice(2);
   if (rest.at(-1) !== '--json') throw new GuardError(`qodo ${sub} must end with --json`);
   const seen = new Set<string>();

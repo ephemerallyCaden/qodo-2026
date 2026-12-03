@@ -421,7 +421,8 @@ describe('guardrails (R8)', () => {
     expect(() => assertGitAllowed(['push', 'origin', `${'a'.repeat(40)}:refs/heads/agent/24-scan-x`])).not.toThrow();
     expect(() => assertGitAllowed(['push', 'origin', `${'a'.repeat(40)}:refs/heads/session/week1`])).toThrow(GuardError);
     expect(() => assertGitAllowed(['push', 'origin', 'abc123:refs/heads/agent/24-scan-x'])).toThrow(GuardError);
-    expect(() => assertGitAllowed(['merge-base', '--is-ancestor', 'a', 'HEAD'])).not.toThrow();
+    // The call site's shape: the pushed head by SHA (#246: an allowlist of exact shapes).
+    expect(() => assertGitAllowed(['merge-base', '--is-ancestor', 'a'.repeat(40), 'HEAD'])).not.toThrow();
   });
 
   it('checks every gh and git command a wrapped exec runs, before it runs', async () => {
@@ -436,7 +437,7 @@ describe('guardrails (R8)', () => {
     // A command run under sandbox-exec is checked too.
     await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'push', 'origin', 'HEAD:refs/heads/main'], { timeoutMs: 1 })).rejects.toThrow(GuardError);
     await expect(exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', '/opt/homebrew/bin/gh', 'pr', 'merge', '1'], { timeoutMs: 1 })).rejects.toThrow(GuardError);
-    await exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status'], { timeoutMs: 1 });
+    await exec('/usr/bin/sandbox-exec', ['-p', '(version 1)', 'git', 'status', '--porcelain', '--ignore-submodules=all'], { timeoutMs: 1 });
     expect(ran).toEqual(['npm', '/usr/bin/sandbox-exec']);
   });
 });
