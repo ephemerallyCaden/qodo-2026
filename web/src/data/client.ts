@@ -207,17 +207,18 @@ export function serverClient(token: string): DataClient {
   };
   /**
    * O5: one tour request, time-boxed: its status and its whole body, read whatever the status (an unread body
-   * keeps the request open, and visual-proof waits for network quiet), or null when nothing came back within
-   * TOUR_TIMEOUT_MS (the request is aborted). The tour is optional: no answer means no tour.
+   * keeps the request open, and visual-proof waits for network quiet). Nothing back within TOUR_TIMEOUT_MS aborts
+   * it and is a failure, said as one (Qodo 44d7cd16, #313): never the "no flag kept" of a 501 (Rule 8), so a read
+   * that timed out is said in the status line and a write isn't taken as done.
    */
-  const tourRequest = async (path: string, extra: RequestInit = {}): Promise<{ status: number; text: string } | null> => {
+  const tourRequest = async (path: string, extra: RequestInit = {}): Promise<{ status: number; text: string }> => {
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), TOUR_TIMEOUT_MS);
     try {
       const res = await send(path, path, { ...extra, signal: abort.signal });
       return { status: res.status, text: await res.text() };
     } catch (e) {
-      if (abort.signal.aborted) return null;
+      if (abort.signal.aborted) throw new ViewError(`${path} didn't answer within ${TOUR_TIMEOUT_MS / 1000} s.`, ['the server is busy or stopped; this can be tried again']);
       throw e;
     } finally {
       clearTimeout(timer);
@@ -244,13 +245,13 @@ export function serverClient(token: string): DataClient {
     // O5: a server without the flag (501, as the render tests' and visual proofs' own) has nothing to say: null
     tour: async () => {
       const got = await tourRequest(API.tour);
-      if (!got || got.status === 501) return null;
+      if (got.status === 501) return null;
       if (got.status !== 200) throw httpError(API.tour, got.status, got.text);
       return parseTour(got.text, API.tour);
     },
     tourSeen: async () => {
       const got = await tourRequest(API.tourSeen, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ seen: true }) });
-      if (!got || got.status === 501) return null;
+      if (got.status === 501) return null;
       if (got.status !== 200 && got.status !== 400) throw httpError(API.tourSeen, got.status, got.text);
       const r = parseChecked(got.text, 'tour answer', API.tourSeen, checkTourResult);
       if (!r.ok) throw new ViewError(`${API.tourSeen} refused the write.`, [r.error]);
@@ -259,13 +260,13 @@ export function serverClient(token: string): DataClient {
     // #213 AC 2: the debrief notice's switch, time-boxed like the tour's flag; a server without it (501) answers null
     notices: async () => {
       const got = await tourRequest(API.notices);
-      if (!got || got.status === 501) return null;
+      if (got.status === 501) return null;
       if (got.status !== 200) throw httpError(API.notices, got.status, got.text);
       return parseChecked(got.text, 'notice settings', API.notices, checkNotices);
     },
     setNotices: async (debrief) => {
       const got = await tourRequest(API.noticesSet, { method: 'POST', headers: { ...init.headers, 'content-type': 'application/json' }, body: JSON.stringify({ debrief }) });
-      if (!got || got.status === 501) return null;
+      if (got.status === 501) return null;
       if (got.status !== 200 && got.status !== 400) throw httpError(API.noticesSet, got.status, got.text);
       const r = parseChecked(got.text, 'notice settings answer', API.noticesSet, checkNoticesResult);
       if (!r.ok) throw new ViewError(`${API.noticesSet} refused the write.`, [r.error]);

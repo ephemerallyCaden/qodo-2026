@@ -71,7 +71,7 @@ describe('serverClient: the first-run tour\'s flag (onboarding O5)', () => {
     expect(answers.map((r) => r.bodyUsed)).toEqual([true, true]);
   });
 
-  it('answers null, not forever, when the server says nothing: the request is aborted after TOUR_TIMEOUT_MS', async () => {
+  it('fails, not forever and not as "no flag", when the server says nothing: the request is aborted after TOUR_TIMEOUT_MS and said (Qodo 44d7cd16, #313)', async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
     vi.stubGlobal('fetch', (_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
@@ -81,9 +81,15 @@ describe('serverClient: the first-run tour\'s flag (onboarding O5)', () => {
     const c = serverClient(TOKEN);
     const read = c.tour!();
     const write = c.tourSeen!();
+    const settled = Promise.allSettled([read, write]);
     await vi.advanceTimersByTimeAsync(TOUR_TIMEOUT_MS);
-    expect(await read).toBeNull();
-    expect(await write).toBeNull();
+    const [r, w] = await settled;
+    // a 501 is "no flag kept" (null); a timeout is a failure the tour says, its write not taken as done (Rule 8)
+    for (const [got, path] of [[r, API.tour], [w, API.tourSeen]] as const) {
+      expect(got.status, path).toBe('rejected');
+      expect((got as PromiseRejectedResult).reason).toBeInstanceOf(ViewError);
+      expect(((got as PromiseRejectedResult).reason as ViewError).title).toBe(`${path} didn't answer within ${TOUR_TIMEOUT_MS / 1000} s.`);
+    }
     expect(signals.map((s) => s.aborted)).toEqual([true, true]);
   });
 
