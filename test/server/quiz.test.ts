@@ -694,6 +694,12 @@ describe('#288 follow-up: a debrief on a file renamed since its session (Qodo 47
     const st = await quiz.start({ mode: 'debrief', at: snap.repo.head, session: sessionKey('claude-code', SID) });
     if (!st.ok) throw new Error(JSON.stringify(st));
     expect(bridge.debrief[0]!.files.map((f) => [f.path, f.lines])).toEqual([['src/a.ts', lines]]);
+    // the file to point at, by the id the quiz names it with, is read at the debrief's commit under the path it had
+    // there, not HEAD's (Qodo 5f64753c, #304)
+    const moved = fileIdOf('src/moved.ts');
+    expect(st.files).toEqual([{ fileId: moved, path: 'src/a.ts' }]);
+    expect(await quiz.file({ fileId: moved, at: st.at })).toEqual({ ok: true, fileId: moved, path: 'src/a.ts', lines });
+    expect(await quiz.file({ fileId: moved, at: snap.repo.head })).toEqual({ ok: true, fileId: moved, path: 'src/moved.ts', lines }); // at HEAD, HEAD's
     const pool = poolFor('src/a.ts', lines, [[1, 3]]);
     let q: QuestionView | undefined = st.question;
     let last: QuizAnswerResult | null = null;

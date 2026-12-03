@@ -83,6 +83,15 @@ const isWhy = (v: unknown): v is NotSendableWhy => typeof v === 'string' && WHYS
 const sorted = <T>(xs: Iterable<T>, by: (x: T) => string) => [...xs].sort((a, b) => byCodepoint(by(a), by(b)));
 
 /**
+ * The path file `i` (its index in the scan's files) had at commit `seq` of the window, or undefined when it had
+ * none there: a file renamed since is read and cited under the name it had then (Qodo 47750bb7, 5f64753c).
+ */
+function pathAt(src: FogSource, i: number, seq: number): string | undefined {
+  for (const list of src.base.names.values()) for (const n of list) if (n.file === i && n.from <= seq && seq <= n.to) return n.path;
+  return undefined;
+}
+
+/**
  * Records a passed quiz, a found drill (#206) or a whole chain (#204): each pass a file id at the head it
  * was asked at. The one place a quiz pass is written (AGENTS.md Rule 6). All or nothing (Qodo 3f60a407):
  * one write for every file, and when a head (or a file) left the window meanwhile, `unknown-head` with the
@@ -204,11 +213,10 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     // Each file as it was at the session's newest commit: renamed since, it is diffed, read and cited under the
     // path it had then, and its pass recorded under the id it had then (Qodo 47750bb7). Gone by then: left out.
     const newestSeq = Math.max(...seqs);
-    const names = [...src.base.names.values()].flat();
     const entries = s.files.flatMap((id) => {
       const i = index.get(id);
-      const then = i === undefined ? undefined : names.find((n) => n.file === i && n.from <= newestSeq && newestSeq <= n.to);
-      return then ? [{ id, path: then.path, atId: fileIdOf(then.path) }] : [];
+      const then = i === undefined ? undefined : pathAt(src, i, newestSeq);
+      return then ? [{ id, path: then, atId: fileIdOf(then) }] : [];
     }).slice(0, MAX_DEBRIEF_FILES);
     if (entries.length === 0) return { ok: false, error: 'no-change' };
     const diff = await fileDiff(git(), base, newest, entries.map((f) => f.path));
@@ -400,11 +408,14 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       const head = src.base.snapshot.repo.head;
       // HEAD, or the commit a debrief is on (its start's `at`): any commit of the window (Qodo e85f8d07).
       if (!src.base.seqOf.has(q.at)) return { ok: false, error: 'unknown-head', head };
-      const entry = src.base.files.find((f) => f.id === q.fileId);
-      if (!entry) return { ok: false, error: 'not-found' };
-      const sent = await deps.readFile(entry.path, q.at);
+      const i = src.base.files.findIndex((f) => f.id === q.fileId);
+      if (i < 0) return { ok: false, error: 'not-found' };
+      // By the id the quiz names it with (HEAD's), read at `at` under the path it had there: a debrief's file renamed
+      // since its session is the version that debrief asked about (Qodo 5f64753c). At HEAD, HEAD's own path.
+      const path = pathAt(src, i, src.base.seqOf.get(q.at)!) ?? src.base.files[i]!.path;
+      const sent = await deps.readFile(path, q.at);
       if (!sent.ok) return sent;
-      return { ok: true, fileId: q.fileId, path: entry.path, lines: sent.lines };
+      return { ok: true, fileId: q.fileId, path, lines: sent.lines };
     },
   };
 }
