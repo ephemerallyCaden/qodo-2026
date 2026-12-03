@@ -17,7 +17,7 @@ import { gitRunner, tryGit, type Git } from '../scan/git.js';
 import { repoIdOf, worktreePaths } from '../scan/repo.js';
 import { appendEvents, dropRecord } from '../state/events.js';
 import { tryLock } from '../state/lock.js';
-import { readChecked, stateDir, writeAtomic } from '../state/io.js';
+import { readChecked, stateDir, statId, writeAtomic } from '../state/io.js';
 import type { HookAnswer } from '../state/start.js';
 import { loadOrCreateKey } from '../state/key.js';
 import type { Io } from './main.js';
@@ -65,7 +65,8 @@ async function openRepo(cwd: string): Promise<Repo> {
 }
 
 /** The settings file as it stands: its text (null when absent), or why Commet won't touch it. */
-interface SettingsFile { file: string; dir: string; text: string | null; mode: number; ignored: boolean }
+/** `id`: the file's identity as read (`statId`; null when absent), checked again before every write or delete. */
+interface SettingsFile { file: string; dir: string; text: string | null; mode: number; ignored: boolean; id: string | null }
 
 async function readSettings(repo: Repo): Promise<SettingsFile | { refused: string }> {
   if (repo.top === null) return { refused: 'this repository has no work tree, so there is no .claude/settings.local.json' };
@@ -83,7 +84,7 @@ async function readSettings(repo: Repo): Promise<SettingsFile | { refused: strin
     return { refused: `${SETTINGS} is committed to this repository; Commet only writes it while it stays local` };
   }
   const ignored = (await tryGit(git, ['check-ignore', '-q', '--', SETTINGS])) !== null;
-  return { file, dir, text: read ? read.bytes.toString('utf8') : null, mode: read ? read.mode : 0o600, ignored };
+  return { file, dir, text: read ? read.bytes.toString('utf8') : null, mode: read ? read.mode : 0o600, ignored, id: read ? read.id : null };
 }
 
 /**
@@ -94,7 +95,20 @@ async function readSettings(repo: Repo): Promise<SettingsFile | { refused: strin
 function writeSettings(settings: SettingsFile, text: string): void {
   mkdirSync(settings.dir, { recursive: true, mode: 0o755 });
   checkSettingsDir(settings);
+  checkSettingsUnchanged(settings);
   writeAtomic(settings.file, text, settings.mode);
+}
+
+/**
+ * The file must still be the one the plan read (AGENTS.md Rule 10, Qodo d868dbbe): its text was taken before
+ * the plan's git checks, so an edit made since (or a file put in its place, or one made where there was
+ * none) would be lost by a write or delete computed from that text. Checked right before each.
+ */
+function checkSettingsUnchanged(settings: SettingsFile): void {
+  const st = lstatSync(settings.file, { bigint: true, throwIfNoEntry: false });
+  if ((st ? statId(st) : null) !== settings.id) {
+    throw new CommetError(`state error: ${SETTINGS} changed while Commet was planning; nothing was written to it. Run the command again`, EXIT.state);
+  }
 }
 
 /** .claude must still be the real folder planned, so nothing is written or deleted through a link swapped in since. */
@@ -424,6 +438,7 @@ async function planRemoveAll(repo: Repo, parts: Parts): Promise<RemovePlan> {
         plan.apply.push(() => {
           if (before.text !== null) return writeSettings(settings, before.text);
           checkSettingsDir(settings);
+          checkSettingsUnchanged(settings);
           rmSync(settings.file);
           try {
             rmdirSync(settings.dir);

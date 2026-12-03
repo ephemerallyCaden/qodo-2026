@@ -83,13 +83,21 @@ const notFile = (name: string) => new CommetError(`state error: .git/commet/${na
 const tooBig = (name: string) => new CommetError(`state error: .git/commet/${name} is larger than ${MAX_STATE_BYTES >> 20} MiB`, EXIT.state);
 
 /**
+ * A file's identity as one stat says it (device, inode, size, and its content and metadata times to the
+ * nanosecond): compared again right before a write, so a file edited or replaced since it was read is told
+ * apart (Rule 10, Qodo d868dbbe). `readChecked` gives it from the handle it read through.
+ */
+export const statId = (st: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }): string =>
+  `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+
+/**
  * The one checked read of a file (AGENTS.md Rule 10, #358): `file` must be its own real path, it is opened
  * without following a link (O_NOFOLLOW, and O_NONBLOCK so a planted FIFO can't hang the open), and the checks
  * are made by fstat of that same handle, so a file swapped after any check is never the one read. Absent is
  * null; a dangling link (realpath says ENOENT for it too, so lstat tells them apart: Qodo #32 local r1) is a link; a link, anything but a regular file, or one over `max` bytes says which,
  * unread. Callers word their own refusal; `readStateBytes` makes each a state error.
  */
-export async function readChecked(file: string, max: number): Promise<{ bytes: Buffer; mode: number } | null | 'link' | 'not-file' | 'too-big'> {
+export async function readChecked(file: string, max: number): Promise<{ bytes: Buffer; mode: number; id: string } | null | 'link' | 'not-file' | 'too-big'> {
   let handle: FileHandle;
   try {
     if ((await realpath(file)) !== file) return 'link';
@@ -102,10 +110,10 @@ export async function readChecked(file: string, max: number): Promise<{ bytes: B
     throw e;
   }
   try {
-    const st = await handle.stat();
+    const st = await handle.stat({ bigint: true });
     if (!st.isFile()) return 'not-file';
-    if (st.size > max) return 'too-big';
-    return { bytes: await handle.readFile(), mode: st.mode & 0o777 };
+    if (st.size > BigInt(max)) return 'too-big';
+    return { bytes: await handle.readFile(), mode: Number(st.mode) & 0o777, id: statId(st) };
   } finally {
     await handle.close();
   }
