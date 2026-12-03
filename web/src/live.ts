@@ -267,13 +267,10 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const deselect = () => { for (const f of features) f.deselect?.(); };
   /**
    * Before the review card opens on the reader's ask: the mission, drill and chain cards that stand in its place close,
-   * so its diff is on screen when read, and so does a connections panel it would crowd out once open (its opening on a
-   * focus change closes nothing: CardResize's ASKED_FOR). It may still be closed now, so this asks wouldCrowd, not crowded.
+   * so its diff is on screen when read, and so does a connections panel it would crowd out once open (CardResize's
+   * closeCrowding; its opening on a focus change closes nothing: ASKED_FOR).
    */
-  const closeCards = () => {
-    mission.close(); drill.close(); chain.close();
-    if (resize?.wouldCrowd('panel') && !byId('connections').hidden) bottomLeft.connections.close(false);
-  };
+  const closeCards = () => { mission.close(); drill.close(); chain.close(); resize?.closeCrowding(); };
   // Map chrome C: "review next file" focuses the next file's body and opens its diff in the review panel (next-file.ts);
   // the count opens the panel on the body in view; a chip opens the first drone's, crew member's or piece's panel.
   chrome?.wire({
@@ -416,7 +413,12 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       const i = view.pickAt(x, y, rig.pose(), shown());
       if (i !== null) for (const f of features) f.planetPicked?.(i); // #204: a call chain's hop
       if (i !== null) { deselect(); setFocus(i); }
-      else if (view.pickStarAt(x, y, rig.pose(), shown())) openPlace({ kind: 'star' }, 'the star: its review card, root files and unmatched tests'); // its own card, as the directory view's star rows open it
+      else if (view.pickStarAt(x, y, rig.pose(), shown())) {
+        // its own card, as the directory view's star rows open it: asked for, so a connections panel it would crowd out
+        // closes first (the latest asked for wins); an open mission, drill or chain card stays (#440 review)
+        resize?.closeCrowding();
+        openPlace({ kind: 'star' }, 'the star: its review card, root files and unmatched tests');
+      }
     },
     cycle: (dir) => {
       deselect();

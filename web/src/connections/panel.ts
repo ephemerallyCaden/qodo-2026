@@ -183,6 +183,7 @@ export class ConnectionsPanel {
     this.reset();
     this.render(true);
     this.host.focus(file, placeOf(this.layout, file), `connections of ${row.path}`);
+    this.keepKeys();
   }
 
   /** Back along the breadcrumb, to crumb `to` (default: the one before the current). */
@@ -193,6 +194,17 @@ export class ConnectionsPanel {
     this.reset();
     this.render(true);
     this.host.focus(file, placeOf(this.layout, file), `back to the connections of ${file.path}`);
+    this.keepKeys();
+  }
+
+  /**
+   * After following or going back, the keyboard stays here while the panel is open, whatever the map's focus change did
+   * with it (#440 review): a file on the star opens the star's review card, whose list takes the keyboard as it renders
+   * (live.ts openPlace → Panel.show), and where that card steps aside for this panel (data-side-crowded) it would be left
+   * on a hidden element, out of reach of the arrows, Backspace and Escape.
+   */
+  private keepKeys(): void {
+    if (this.isOpen && !this.root.contains(document.activeElement)) this.place(true);
   }
 
   private chip(home: Home | null): HTMLElement {

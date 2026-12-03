@@ -30,6 +30,10 @@ vi.mock('../../../web/src/debris/panel.js', () => ({ DebrisPanel: class { onClos
 vi.mock('../../../web/src/tree/panel.js', () => ({ TreePanel: class { scale() {} setLayout() {} setFog() {} } }));
 vi.mock('../../../web/src/connections/panel.js', () => ({ ConnectionsPanel: class { onClose = () => {}; current = null; open() {} setLayout() {} refresh() {} } }));
 vi.mock('../../../web/src/tour/card.js', () => ({ TourCard: class { open = false; at = null; show() {} hide() {} size() { return { w: 0, h: 0 }; } moveTo() {} scale() {} } }));
+// The side card's width handle has its own tests (card-resize.test.ts, connections-crowded.test.ts): here, when live.ts
+// asks it to close a connections panel the review card would crowd out, as how many cards it was told to show by then.
+const crowding = vi.hoisted(() => [] as number[]);
+vi.mock('../../../web/src/ui/card-resize.js', () => ({ CardResize: class { crowded = false; closeCrowding() { crowding.push(shown.length); } } }));
 vi.mock('../../../web/src/ui/legend.js', () => ({ helpParts: () => ({}), Legend: class { release = () => {}; replay = null; scale() {} rescale() {} } }));
 
 
@@ -38,6 +42,8 @@ const SRC = miniLayout.planets[0]!;
 const LIT = SRC.surface.settlements[1]!.fileId;
 
 const els = new Map<string, { textContent: string; hidden: boolean; contains: () => boolean }>();
+/** What a click hits: a planet's index (src by default), else the star when `star`. */
+const under = { planet: 0 as number | null, star: false };
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {} })); // reduced motion: the loop sleeps, a focus cuts
   vi.stubGlobal('devicePixelRatio', 1);
@@ -48,6 +54,9 @@ beforeEach(() => {
   shown.length = 0;
   cards.open = { mission: false, drill: false, chain: false };
   cards.closed = { mission: 0, drill: 0, chain: 0 };
+  crowding.length = 0;
+  under.planet = 0;
+  under.star = false;
   vi.stubGlobal('document', { activeElement: null, getElementById: (id: string) => { if (!els.has(id)) els.set(id, { textContent: '', hidden: true, contains: () => false }); return els.get(id); } });
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
@@ -82,16 +91,16 @@ async function live() {
     fogChange: { cleared: 0, refogged: 0 }, fogTicket: () => 1, applyFog(f: unknown) { view.fog = f; view.onFog?.(f); return true; },
     async load() { view.model = model; view.applyFog(miniFog); },
     selectedDrone: null, setDrones: async () => true, selectedPerson: null as string | null, selectedName: '',
-    setCrew: async () => true, crewSpec: null, crewSeat: () => null, pickCrewAt: () => null, pickShipAt: () => false, pickStarAt: () => false,
+    setCrew: async () => true, crewSpec: null, crewSeat: () => null, pickCrewAt: () => null, pickShipAt: () => false, pickStarAt: () => under.star,
     shipTarget: () => null, homePose: (frame = 0) => startPoseAt(model, frame),
     setBeacons: () => true, setCoChange: () => true, coChangeLines: () => [] as string[], focusFile: null, focusSince: 0, highlight: null as string | null,
     arrowAt: () => null, pickDroneAt: () => null, debris: new DebrisState(), setDebris: () => true, pickDebrisAt: () => null, debrisPiece: () => null,
-    pickAt: () => 0, territoryAt: (i: number) => (i === 0 ? LIT : null),
+    pickAt: () => under.planet, territoryAt: (i: number) => (i === 0 ? LIT : null),
     resize: () => {}, draw: () => ({}), focusTarget: (i: number) => (model.planets[i] ? { centre: [0, 0, 0] as [number, number, number], radius: 1 } : null),
   };
   const status: string[] = [];
   const hud = { announce: (t: string) => status.push(t), summary: () => {}, scale: () => {}, clearError: () => {}, error: (t: string) => status.push(`error: ${t}`), setReducedMotion: () => {} };
-  await runLive(view as unknown as View, hud as unknown as Hud, client as unknown as DataClient);
+  await runLive(view as unknown as View, hud as unknown as Hud, client as unknown as DataClient, { cardWidth: true });
   await settle();
   const ev = (type: string, init: object) => Object.assign(new Event(type), init);
   const click = async () => {
@@ -135,6 +144,31 @@ describe('a focused planet\'s territories open their files (fu-territory)', () =
       expect(shown).toEqual([[LIT, 'src/core/territory.ts']]);
     });
   }
+});
+
+// #440 review L1, L2: where the review card, once open, would leave no room for an open connections panel, asking for it
+// closes that panel first (CardResize.closeCrowding, its own tests): a territory click (one of closeCards' openers) and a
+// star click do; a planet click is a focus move and closes nothing, and a star click leaves a mission, drill or chain open
+describe('asking for the review card closes a connections panel it would crowd out (#440 review)', () => {
+  it('a territory click asks before its card is told to show; the planet click that focused it does not ask', async () => {
+    const l = await live();
+    await l.click(); // focus src
+    expect(crowding, 'a focus move').toEqual([]);
+    await l.click(); // its territory: the review card on that file's diff
+    expect(shown).toEqual([[LIT, 'src/core/territory.ts']]);
+    expect(crowding, 'once, before the card was told to show').toEqual([0]);
+  });
+
+  it('a star click asks before the star\'s card is told to show, and closes no mission, drill or chain card', async () => {
+    const l = await live();
+    under.planet = null;
+    under.star = true;
+    await l.click();
+    expect(l.last()).toBe('the star: its review card, root files and unmatched tests');
+    expect(shown, 'the star\'s card').toEqual([[null, null]]);
+    expect(crowding, 'once, before the card was told to show').toEqual([0]);
+    expect(cards.closed, 'not the whole closeCards').toEqual({ mission: 0, drill: 0, chain: 0 });
+  });
 });
 
 describe('a territory\'s hover while a card is open (bar-raiser #440)', () => {
