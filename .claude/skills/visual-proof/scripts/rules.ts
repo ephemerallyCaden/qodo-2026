@@ -116,6 +116,15 @@ export function keepsScratch(code: StopCode | null, keep: boolean): boolean {
   return true;
 }
 
+/** The longest each kind of child process may run (ms): past it, it is stopped and the run says so (Qodo 593417e0, #340). */
+export const LIMITS = { take: 20 * 60_000, build: 15 * 60_000, scan: 10 * 60_000, step: 5 * 60_000 } as const;
+
+/** How a child process ended, for a stop's words: past its limit (spawnSync's timeout), or its exit status or signal. */
+export function ended(r: { status: number | null; signal: NodeJS.Signals | null; error?: Error }, limitMs: number): string {
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return `ran over its ${limitMs / 60_000} min limit and was stopped`;
+  return `exit ${r.status ?? r.signal}`;
+}
+
 /** A take process that failed: its own STOP, or, with none, a crash in the skill, Playwright or the build (exit 1, not the scene's: PR #199 c0e3cb31). */
 export function takeFailure(name: string, status: number | null, stdout: string): Stop | Error {
   const m = /^STOP ([a-z-]+): (.*)$/m.exec(stdout);

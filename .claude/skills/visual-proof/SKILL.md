@@ -177,7 +177,10 @@ code, its message and detail lines, and ask the user what to do:
 - `bad-input`: a ref that isn't a commit, an unknown scene, no folder for the record (`--out`).
 
 Exit 1 is a bug in the skill (or a take that crashed without a STOP: Playwright, or the build's server):
-report the record's `Internal error` step and the take's output above it.
+report the record's `Internal error` step and the take's output above it. No child process is waited on
+for ever: a take that runs over 20 minutes, a build over 15, the scan over 10 or any other step over 5 is
+stopped, and its stop or error says it "ran over its limit". A take closes its server whatever happens,
+also when its page couldn't be opened.
 
 ## Where things go
 

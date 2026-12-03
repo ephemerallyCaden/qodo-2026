@@ -17,7 +17,7 @@ import { compose, GITHUB_IMAGE_LIMIT } from './compose.js';
 import { addNodeModules, buildTree, bundleOf, changedFiles, contained, exportTree, git, libraryRuns, makeClone, makeFixtureRepo, makeScratch, NESTED_SANDBOX, probeSandbox, resolveRev, revisionEnv, SANDBOX_EXEC, sandboxedBundle, sandboxProfile, scanClone, snapshotSessions, stateDigest, worktreeRev, type BuiltBundle, type Rev } from './prepare.js';
 import { bundleHits, dataTexts, privacyHits, runTexts, screen, servedTexts, type Hit, type Scanned } from './privacy.js';
 import { commandLine, RunRecord, redact, uniqueName, type Literal } from './record.js';
-import { DATA_PATHS, dataPathsTouched, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
+import { DATA_PATHS, dataPathsTouched, ended, LIMITS, missingTools, noViewChange, privacyStop, Stop, takeFailure } from './rules.js';
 import { partsOf, type Scene, type ScenePart, type Served, type TakeLog } from './scene.js';
 import { preflightDrones, readersOf, readServed } from './served.js';
 import { summaryText, type RunSummary } from './summary.js';
@@ -53,9 +53,9 @@ const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /** What one build serves that moves Home, read by its own readers under the sandbox (`main.js served`), as its takes read it. */
 function sandboxedServed(self: string, build: string, clone: string, side: string, profile: string, claudeDir: string): Served {
   const c = contained(process.execPath, [self, 'served', build, clone], profile);
-  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.step, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
   if (r.status === 0) return JSON.parse(r.stdout) as Served;
-  throw new Stop('build-failed', `the ${side} build's crew and debris readers couldn't run under the sandbox (exit ${r.status ?? r.signal})`, `${r.stderr ?? ''}`.trimEnd().split('\n').slice(-5));
+  throw new Stop('build-failed', `the ${side} build's crew and debris readers couldn't run under the sandbox (${ended(r, LIMITS.step)})`, `${r.stderr ?? ''}`.trimEnd().split('\n').slice(-5));
 }
 
 /** Counts only: never a name (the crew view holds the authors' names). */
@@ -192,8 +192,8 @@ async function run(a: RunArgs): Promise<number> {
       cli: (...args) => {
         setupCmds.push(`node ${cli} ${args.join(' ')}`);
         const c = contained(process.execPath, [cli, ...args], profile);
-        const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
-        if (r.status !== 0) throw new Stop('scene-unreachable', `scene setup: commet ${args[0]} exited ${r.status}`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-5));
+        const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', timeout: LIMITS.step, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+        if (r.status !== 0) throw new Stop('scene-unreachable', `scene setup: commet ${args[0]} ${r.status === null ? ended(r, LIMITS.step) : `exited ${r.status}`}`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-5));
         return r.stdout;
       },
     }));
@@ -228,7 +228,8 @@ async function run(a: RunArgs): Promise<number> {
         writeFileSync(join(dir, 'take.json'), JSON.stringify(cfg, null, 1));
         const t0 = Date.now();
         const c = contained(process.execPath, [self, 'take', join(dir, 'take.json')], profile);
-        const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+        // A take that never exits (a server left listening) is stopped at its limit, not waited on (Qodo 593417e0, #340)
+        const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.take, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
         const ms = Date.now() - t0;
         let log: TakeLog | null = null;
         if (r.status === 0) {
@@ -237,9 +238,9 @@ async function run(a: RunArgs): Promise<number> {
         if (!log) {
           // its output goes into the record only if the privacy scan passes it (PR #199 10bde0e3); its dir goes in step 7
           const tail = `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-12);
-          record.step(`Take ${name}`, [`sandbox-exec node <tools>/main.js take $SCRATCH/takes/${name}/take.json: exit ${r.status} after ${secs(ms)}${r.status === 0 ? ', no readable log' : ''}`,
+          record.step(`Take ${name}`, [`sandbox-exec node <tools>/main.js take $SCRATCH/takes/${name}/take.json: ${ended(r, LIMITS.take)} after ${secs(ms)}${r.status === 0 ? ', no readable log' : ''}`,
             ...block(screened(tail, `take ${name}`))]);
-          failed = { name, dir, error: r.status === 0 ? new Error(`take ${name} wrote no readable log`) : takeFailure(name, r.status, r.stdout ?? '') };
+          failed = { name, dir, error: r.status === 0 ? new Error(`take ${name} wrote no readable log`) : r.status === null && r.error ? new Error(`take ${name} ${ended(r, LIMITS.take)}`) : takeFailure(name, r.status, r.stdout ?? '') };
           break takes;
         }
         takes[name] = { side, dir, log, ms };

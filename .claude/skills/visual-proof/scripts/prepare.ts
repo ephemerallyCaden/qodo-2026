@@ -9,7 +9,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readF
 import { dirname, join, relative } from 'node:path';
 import { deniedReads, type Denied } from '../../../../factory/sandbox.js';
 import { tokenRuns } from './privacy.js';
-import { Stop, type Bundle, type StopCode } from './rules.js';
+import { ended, LIMITS, Stop, type Bundle, type StopCode } from './rules.js';
 import type { FixtureCommit } from './scene.js';
 
 const byCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
@@ -109,11 +109,11 @@ export function addNodeModules(top: string, dest: string): string[] {
 export function buildTree(dest: string, log: string, side: string, profile: string): { ms: number } {
   const t0 = Date.now();
   const c = contained('npm', ['run', 'build'], profile);
-  const r = spawnSync(c.cmd, c.args, { cwd: dest, encoding: 'utf8', maxBuffer: 1 << 26, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
+  const r = spawnSync(c.cmd, c.args, { cwd: dest, encoding: 'utf8', maxBuffer: 1 << 26, timeout: LIMITS.build, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
   writeFileSync(log, `${r.stdout ?? ''}${r.stderr ?? ''}`);
   if (r.status !== 0) {
     const tail = `${r.stdout ?? ''}${r.stderr ?? ''}`.trimEnd().split('\n').slice(-15);
-    throw new Stop('build-failed', `the ${side} build failed (npm run build, exit ${r.status ?? r.signal})`, tail);
+    throw new Stop('build-failed', `the ${side} build failed (npm run build, ${ended(r, LIMITS.build)})`, tail);
   }
   return { ms: Date.now() - t0 };
 }
@@ -164,11 +164,11 @@ export function bundleOf(dest: string): BuiltBundle {
  */
 export function sandboxedBundle(self: string, dest: string, side: string, profile: string): BuiltBundle {
   const c = contained(process.execPath, [self, 'bundle', dest], profile);
-  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 30, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
+  const r = spawnSync(c.cmd, c.args, { encoding: 'utf8', maxBuffer: 1 << 30, timeout: LIMITS.step, env: revisionEnv(process.env, { NO_COLOR: '1' }) });
   if (r.status === 0) return JSON.parse(r.stdout) as BuiltBundle;
   const stop = /^STOP ([a-z-]+): (.*)$/m.exec(r.stdout ?? '');
   if (stop) throw new Stop(stop[1] as StopCode, stop[2]!);
-  throw new Stop('build-failed', `the ${side} build's dist/web couldn't be read under the sandbox (exit ${r.status ?? r.signal}): a file in it is one the sandbox denies, or it changed while it was read`);
+  throw new Stop('build-failed', `the ${side} build's dist/web couldn't be read under the sandbox (${ended(r, LIMITS.step)}): a file in it is one the sandbox denies, or it changed while it was read`);
 }
 
 /**
@@ -235,8 +235,8 @@ export function makeFixtureRepo(files: Readonly<Record<string, string>>, at: str
 export function scanClone(cli: string, clone: string, roots: readonly string[], claudeDir: string, profile: string): string[] {
   const args = [cli, 'scan', '--no-ingest', ...(roots.length ? roots.flatMap((r) => ['--root', r]) : ['--no-root'])];
   const c = contained(process.execPath, args, profile);
-  const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
-  if (r.status !== 0) throw new Stop('build-failed', `commet scan in the data clone failed (exit ${r.status ?? r.signal})`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-10));
+  const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', timeout: LIMITS.scan, env: revisionEnv(process.env, { CLAUDE_CONFIG_DIR: claudeDir }) });
+  if (r.status !== 0) throw new Stop('build-failed', `commet scan in the data clone failed (${ended(r, LIMITS.scan)})`, `${r.stdout}${r.stderr}`.trimEnd().split('\n').slice(-10));
   return [`CLAUDE_CONFIG_DIR=${claudeDir} sandbox-exec node ${args.join(' ')}`, ...`${r.stdout}`.trimEnd().split('\n').map((l) => `  ${l}`)];
 }
 

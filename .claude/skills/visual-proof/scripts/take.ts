@@ -18,6 +18,7 @@ import { Stop } from './rules.js';
 import { diffByRegion, diffPixels } from './frames.js';
 import { readPng } from './png.js';
 import { DRONE_MARK, FOG_ON, NOTHING_SERVED, partsOf, REGIONS, TICK_MS, type Boxes, type Scene, type ScenePart, type SceneContext, type Served, type TakeLog } from './scene.js';
+import { opened } from './lifetime.js';
 import { partDrones, readersOf, readServed } from './served.js';
 
 /** dt is clamped like this in web/src/loop.ts (MAX_TICK_MS). */
@@ -447,7 +448,9 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
       const token = guard.newToken();
       tokens.push(token);
       const serverErrors: string[] = [];
-      const server = await srv.startServer({
+      const viewport = part.viewport ?? scene.viewport;
+      // The server is closed whatever happens, also when its page's context can't be made (Qodo 593417e0, #340)
+      log = await opened(() => srv.startServer({
         stateDir: state, webRoot: join(cfg.build, 'dist', 'web'), port: 0, token, pollMs: 100,
         fog: () => chart.readFog(repo), chart: (a) => chart.applyChart(repo, a),
         // R12: drones only from the scene's script; without one, the real reader over a --no-ingest snapshot (none)
@@ -460,18 +463,13 @@ export async function takeMain(cfg: TakeConfig, scenes: Readonly<Record<string, 
         ...(debris ? { debris: () => debris.readDebrisView(repo), debrisDetail: (q) => debris.readDebrisDetail(repo, q) } : {}),
         // A 500's route and message, never the request (open.ts's COMMET_DEBUG); into the take's errors
         onError: (e, route) => { serverErrors.push(`server: ${route} failed: ${e instanceof Error ? e.message : String(e)}`); },
-      });
-      const viewport = part.viewport ?? scene.viewport;
-      const context = await browser.newContext({ ...renderContext, ...(viewport ? { viewport } : {}), reducedMotion: (part.reducedMotion ?? scene.reducedMotion) ? 'reduce' : 'no-preference' });
-      try {
+      }), () => browser.newContext({ ...renderContext, ...(viewport ? { viewport } : {}), reducedMotion: (part.reducedMotion ?? scene.reducedMotion) ? 'reduce' : 'no-preference' }),
+      async (server, context) => {
         const page = await context.newPage();
         await instrumentPage(page);
         const got = await runTake(page, server.url, { scene, run: part, layout, files, out: cfg.out, cli, serverErrors, firstK: log?.frames.length ?? 0, part: { index, name: part.name }, served });
-        log = log ? merge(log, got) : got;
-      } finally {
-        await context.close();
-        await server.close();
-      }
+        return log ? merge(log, got) : got;
+      });
     }
     // R5: a token is in its URL's hash only; if one showed up in anything a page saw, count it and never write it
     let text = JSON.stringify(log, null, 1), hits = 0;
