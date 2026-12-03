@@ -1,0 +1,186 @@
+// #110 (P0, AGENTS.md Rule 1): an agent's edits inside a linked worktree of this clone that was removed
+// before the scan must count as evidence for the commit that landed the same file, or make it `unknown`;
+// they must never leave it `human`. Invented fixture only: a temp repo, linked worktrees under
+// `.sandboxes/<name>/` (as the team's agents use) removed before the scan, and synthetic transcripts.
+// No real transcript is read.
+//
+// Each case is one day: a session edits `<worktree>/src/<case>.ts`, then the human commits the same lines
+// at `src/<case>.ts` from the main checkout. The controls must pass before and after a fix, so a broken
+// fixture can never make the Rule 1 cases pass vacuously.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { CommitAttribution, SnapshotV02 } from '../src/core/snapshot/types.js';
+import { discoverClaude, parseClaude, type ClaudeIngest } from '../src/attrib/parsers/claude.js';
+import { scan } from '../src/scan/index.js';
+import { gitIn, SELF } from './fixtures/build/basic.js';
+import { realTempDir } from './fixtures/tmp.js';
+
+const KEY = () => new Uint8Array(32).fill(7);
+
+/**
+ * Case → [day, worktree (relative to the main checkout, or `@outside/` for one beside it), the session's
+ * cwd (relative to that worktree; `@main` is the main checkout), whether the worktree is removed before the scan].
+ */
+const CASES = {
+  // Control: the session's own cwd is the removed worktree root. parseClaude adds a missing cwd as a root.
+  ownCwd: ['2026-10-02', '.sandboxes/own', '.', true],
+  // A session started in the main checkout edits a worktree by absolute path (a lead, or a teammate whose
+  // transcript was opened in the main checkout).
+  mainCwd: ['2026-10-03', '.sandboxes/lead', '@main', true],
+  // A session whose first records carry the main checkout's cwd and whose later records carry the
+  // worktree's (it `cd`s in): discovery keeps the first cwd only.
+  cdIn: ['2026-10-04', '.sandboxes/mate', '@main→.', true],
+  // The session's cwd is a subfolder of the removed worktree; it edits the worktree above that folder.
+  subCwd: ['2026-10-05', '.sandboxes/sub', 'web', true],
+  // A worktree beside the main checkout rather than inside it, removed; the session's cwd is its root.
+  outside: ['2026-10-06', '@outside/wt', '.', true],
+  // Control: the mainCwd shape while the worktree is still registered.
+  liveMainCwd: ['2026-10-07', '.sandboxes/live', '@main', false],
+} as const;
+type Case = keyof typeof CASES;
+const IDS = Object.keys(CASES) as Case[];
+const PATH = (c: Case) => `src/${c.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}.ts`;
+const LINES = (c: Case) => [`export const ${c}WrittenOne = ${IDS.indexOf(c) + 101};`, `export const ${c}WrittenTwo = ${c}WrittenOne + 1;`];
+/** Positive control: an idle session in the main checkout while the human types a file → human. */
+const CONTROL = { day: '2026-10-08', path: 'docs/control.md', lines: ['# Control', 'Typed by the human while an idle agent session was open.'] };
+
+const sid = (n: number) => `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`;
+
+let root: string;
+let repo: string;
+let projects: string;
+let commonDir: string;
+const shas: Record<string, string> = {};
+const wtDir: Record<string, string> = {};
+let snapshot: SnapshotV02;
+let parsed: ClaudeIngest;
+
+beforeAll(async () => {
+  root = realTempDir('commet-110-');
+  repo = join(root, 'repo');
+  mkdirSync(repo);
+  const git = gitIn(repo);
+  await git(['init', '-q', '-b', 'main']);
+  for (const [k, v] of [['user.name', SELF.name], ['user.email', SELF.email], ['commit.gpgsign', 'false'], ['core.autocrlf', 'false']]) {
+    await git(['config', k!, v!]);
+  }
+  // As in this repo: agent worktrees live under .sandboxes/, kept out of git by info/exclude.
+  writeFileSync(join(repo, '.git/info/exclude'), '.sandboxes/\n');
+  const write = (dir: string, path: string, lines: string[]) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), lines.join('\n') + '\n');
+  };
+  const commit = async (day: string, path: string, lines: string[], subject: string) => {
+    write(repo, path, lines);
+    await git(['add', path]);
+    const date = `${day}T10:00:00Z`;
+    await git(['commit', '-q', '-m', subject], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+    return git(['rev-parse', 'HEAD']);
+  };
+  shas['base'] = await commit('2026-10-01', 'README.md', ['# Fixture repo for issue 110'], 'chore: base');
+
+  // The linked worktrees the agents worked in, each on its own branch.
+  for (const c of IDS) {
+    const [, wt] = CASES[c];
+    wtDir[c] = wt.startsWith('@outside/') ? join(root, wt.slice('@outside/'.length)) : join(repo, wt);
+    await git(['worktree', 'add', '-q', '-b', `agent/${c}`, wtDir[c]!, 'main']);
+  }
+
+  // One synthetic transcript per case: opened 09:00, the Write at 09:30, closed 10:30, around the human's
+  // 10:00 commit of the same lines from the main checkout.
+  projects = join(realTempDir('commet-110-claude-'), 'projects');
+  const transcript = (n: number, rows: object[]) => {
+    const dir = join(projects, `-fixture-${n}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sid(n)}.jsonl`), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  };
+  for (const [n, c] of IDS.entries()) {
+    const [day, , cwdSpec] = CASES[c];
+    const wt = wtDir[c]!;
+    const headCwd = cwdSpec.startsWith('@main') ? repo : join(wt, cwdSpec);
+    const editCwd = cwdSpec === '@main→.' ? wt : headCwd;
+    const base = (cwd: string) => ({ sessionId: sid(n + 1), cwd, gitBranch: `agent/${c}`, version: '2.1.31', userType: 'external', isSidechain: false });
+    const filePath = join(wt, PATH(c));
+    const at = (hhmmss: string) => `${day}T${hhmmss}.000Z`;
+    transcript(n + 1, [
+      { ...base(headCwd), type: 'user', uuid: 'u1', timestamp: at('09:00:00'), message: { role: 'user', content: 'synthetic prompt' } },
+      { ...base(editCwd), type: 'assistant', uuid: 'a2', timestamp: at('09:30:00'),
+        message: { role: 'assistant', model: 'claude-opus-4-1', content: [{ type: 'tool_use', id: 't-a2', name: 'Write', input: { file_path: filePath } }] } },
+      { ...base(editCwd), type: 'user', uuid: 'u3', parentUuid: 'a2', sourceToolAssistantUUID: 'a2', timestamp: at('09:30:01'),
+        toolUseResult: { type: 'create', filePath, content: LINES(c).join('\n') + '\n', structuredPatch: [], originalFile: null },
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't-a2', content: 'ok' }] } },
+      { ...base(editCwd), type: 'user', uuid: 'u4', timestamp: at('10:30:00'), message: { role: 'user', content: 'synthetic prompt' } },
+    ]);
+    // The agent's file really was written in its worktree; the human lands the same lines from the main checkout.
+    write(wt, PATH(c), LINES(c));
+    shas[c] = await commit(day, PATH(c), LINES(c), `feat: ${c}`);
+  }
+  const idle = { sessionId: sid(9), cwd: repo, gitBranch: 'main', version: '2.1.31', userType: 'external', isSidechain: false };
+  transcript(9, [
+    { ...idle, type: 'user', uuid: 'i1', timestamp: `${CONTROL.day}T09:00:00.000Z`, message: { role: 'user', content: 'synthetic prompt' } },
+    { ...idle, type: 'user', uuid: 'i2', timestamp: `${CONTROL.day}T10:30:00.000Z`, message: { role: 'user', content: 'synthetic prompt' } },
+  ]);
+  shas['control'] = await commit(CONTROL.day, CONTROL.path, CONTROL.lines, 'docs: control');
+  // An idle session in the main checkout covers the outside case's day too: a transcript discovery sets
+  // aside as another repo's gives no coverage, which would make that commit unknown for the wrong reason.
+  const cover = { ...idle, sessionId: sid(8) };
+  transcript(8, [
+    { ...cover, type: 'user', uuid: 'c1', timestamp: `${CASES.outside[0]}T09:00:00.000Z`, message: { role: 'user', content: 'synthetic prompt' } },
+    { ...cover, type: 'user', uuid: 'c2', timestamp: `${CASES.outside[0]}T10:30:00.000Z`, message: { role: 'user', content: 'synthetic prompt' } },
+  ]);
+
+  // The worktrees are removed before the scan (the live control's stays registered).
+  for (const c of IDS) if (CASES[c][3]) await git(['worktree', 'remove', '--force', wtDir[c]!]);
+  commonDir = await git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+
+  ({ snapshot } = await scan({ repoDir: repo, windowMonths: 24, ingest: true, claudeProjectsDir: projects, keyFor: KEY }));
+  const live = (await git(['worktree', 'list', '--porcelain'])).split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+  const known = new Set([...IDS.map(PATH), CONTROL.path, 'README.md']);
+  parsed = await parseClaude(await discoverClaude(projects, commonDir, live), known, (l) => l);
+}, 120_000);
+
+const attr = (id: string): CommitAttribution => {
+  const c = snapshot.commits.find((x) => x.sha === shas[id]);
+  if (!c) throw new Error(`fixture commit ${id} missing from snapshot`);
+  return c.attribution;
+};
+
+describe('#110 fixture preconditions (must pass before and after the fix)', () => {
+  it('every case commit is self-authored, inside log coverage, and adds its lines at src/<case>.ts', () => {
+    const self = new Set(snapshot.repo.selfPersonIds);
+    const covered = (iso: string) => snapshot.coverage.some((s) => iso >= s.from && iso <= s.to);
+    for (const id of [...IDS, 'control']) {
+      const c = snapshot.commits.find((x) => x.sha === shas[id]);
+      expect(c, id).toBeDefined();
+      expect(self.has(c!.author), `${id} author is self`).toBe(true);
+      expect(covered(c!.date), `${id} inside coverage`).toBe(true);
+      expect(c!.files.some((f) => f[1] > 0), `${id} adds lines`).toBe(true);
+    }
+  });
+
+  it('positive control: an idle session while the human commits gives human, so the setup can produce human at all', () => {
+    expect(attr('control').class).toBe('human');
+  });
+
+  it('control: a session whose own cwd is the removed worktree matches the commit (a missing cwd is a root)', () => {
+    expect(attr('ownCwd')).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+  });
+
+  it('control: a session in the main checkout editing a still-registered worktree matches the commit', () => {
+    expect(attr('liveMainCwd')).toMatchObject({ class: 'agent', agentLineShareMilli: 1000 });
+  });
+});
+
+describe('#110 Rule 1: an agent edit in a since-removed worktree of this clone never leaves its commit human', () => {
+  for (const c of ['mainCwd', 'cdIn', 'subCwd', 'outside'] as const) {
+    it(`${c}: the commit that landed the edited file is agent, mixed or unknown, never human`, () => {
+      expect(attr(c).class, `${c}: ${JSON.stringify(attr(c))}`).not.toBe('human');
+    });
+  }
+
+  it('no edit event is keyed by a path inside a worktree folder (such a key can never match a commit)', () => {
+    const keys = parsed.events.map((e) => e.path).filter((p) => p.startsWith('.sandboxes/'));
+    expect(keys).toEqual([]);
+  });
+});
