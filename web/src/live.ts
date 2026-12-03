@@ -265,9 +265,15 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   const features: readonly LiveFeature[] = [drones, crew, debris, beacons, cochange, bottomLeft, tour, mission, drill, chain, territory];
   /** Closes every selection's panel (the drones', the crew's and the debris'). */
   const deselect = () => { for (const f of features) f.deselect?.(); };
-  /** The mission, drill and chain cards stand in the review card's place: closed before it opens, so its diff is on screen when read. */
-  /** Before the review card opens: the cards that stand in its place close, and so does a connections panel crowding it out. */
-  const closeCards = () => { mission.close(); drill.close(); chain.close(); if (crowdedOut()) bottomLeft.connections.close(false); };
+  /**
+   * Before the review card opens on the reader's ask: the mission, drill and chain cards that stand in its place close,
+   * so its diff is on screen when read, and so does a connections panel it would crowd out once open (its opening on a
+   * focus change closes nothing: CardResize's ASKED_FOR). It may still be closed now, so this asks wouldCrowd, not crowded.
+   */
+  const closeCards = () => {
+    mission.close(); drill.close(); chain.close();
+    if (resize?.wouldCrowd('panel') && !byId('connections').hidden) bottomLeft.connections.close(false);
+  };
   // Map chrome C: "review next file" focuses the next file's body and opens its diff in the review panel (next-file.ts);
   // the count opens the panel on the body in view; a chip opens the first drone's, crew member's or piece's panel.
   chrome?.wire({
