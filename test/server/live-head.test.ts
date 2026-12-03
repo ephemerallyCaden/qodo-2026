@@ -148,10 +148,17 @@ describe('`commet open` on a real repo whose scan pair is damaged to a 50-hex he
       // The same scan pair, with its head damaged to 50 hex in both files (so #64's pair check matches).
       writeAtomic(join(state, 'snapshot.json'), snap.replaceAll(head, bad));
       writeAtomic(join(state, 'layout.json'), layout.replaceAll(head, bad));
-      // Sentinel: chart.json is checked after both, and with the fog unreadable its change is announced
-      // at the last snapshot head the server took, so this event comes after any for the damaged pair.
-      writeAtomic(join(state, 'chart.json'), JSON.stringify({ schemaVersion: 'chart.2', charts: [], clears: [], baselines: [] }));
-      await waitFor(() => events().some((e) => (e as { type: string }).type === 'fog'), 10_000, 'the chart sentinel');
+      // Sentinels: with the fog unreadable, a chart.json change is announced at the last snapshot head the
+      // server took. The watcher reads its files one at a time, so the check that sees the first chart may
+      // have read snapshot.json before the damage (#185's flake: the damaged snapshot is never seen, and
+      // its repair is no change). Checks run one at a time, so the one that sees the second chart, written
+      // after the first one's event, began after that check ended: it reads the damaged pair.
+      const chart = { schemaVersion: 'chart.2', charts: [], clears: [], baselines: [] };
+      const fogs = () => events().filter((e) => (e as { type: string }).type === 'fog').length;
+      writeAtomic(join(state, 'chart.json'), JSON.stringify(chart));
+      await waitFor(() => fogs() >= 1, 10_000, 'the first chart sentinel');
+      writeAtomic(join(state, 'chart.json'), JSON.stringify(chart, null, 1));
+      await waitFor(() => fogs() >= 2, 10_000, 'the second chart sentinel');
       // What the view would fetch next: the raw layout is served, everything derived refuses it.
       expect((JSON.parse((await get(API.layout)).body) as { source: { head: string } }).source.head).toBe(bad);
       const fog = await get(API.fog);
@@ -161,11 +168,14 @@ describe('`commet open` on a real repo whose scan pair is damaged to a 50-hex he
       expect((await get(`${API.unseen}?home=star&at=${bad}`)).status).toBe(400);
       expect((await get(`${API.droneDetail}?key=s_0123456789abcd&at=${bad}`)).status).toBe(400);
 
-      // Then the scan is repaired: only the good head is ever announced.
+      // Then the scan is repaired: only the good head is ever announced. One file at a time, for the same
+      // reason: a check can read snapshot.json before its repair and layout.json after it.
+      const announced = (e: unknown) => () => events().some((x) => JSON.stringify(x) === JSON.stringify(e));
       writeAtomic(join(state, 'snapshot.json'), snap);
+      await waitFor(announced({ type: 'snapshot', head }), 10_000, 'the repaired snapshot');
       writeAtomic(join(state, 'layout.json'), layout);
-      await waitFor(() => events().some((e) => JSON.stringify(e) === JSON.stringify({ type: 'layout', head })), 10_000, 'the repaired layout');
-      expect(events()).toEqual([{ type: 'fog', head }, { type: 'snapshot', head }, { type: 'fog', head }, { type: 'layout', head }]);
+      await waitFor(announced({ type: 'layout', head }), 10_000, 'the repaired layout');
+      expect(events()).toEqual([{ type: 'fog', head }, { type: 'fog', head }, { type: 'snapshot', head }, { type: 'fog', head }, { type: 'layout', head }]);
     } finally {
       stream.close();
       ac.abort();
