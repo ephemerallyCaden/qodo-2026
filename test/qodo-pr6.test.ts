@@ -1,6 +1,6 @@
 // Qodo PR #6 findings on the Issue #5 fix. Each case scans a tiny repo twice: a control without
 // the triggering record (must be human or agent as stated) and the case itself.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { copyFileSync, existsSync, lutimesSync, mkdirSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { discoverClaude, parseClaude, runsGitCommit } from '../src/attrib/parsers/claude.js';
@@ -76,11 +76,12 @@ describe('#44: a bashEditDiff that says more changed than it carries is a drop, 
 
 describe('#45: an edit result with no toolUseResult is a drop, never a silent skip', () => {
   /** An Edit (or Write) call in `dir` and its result as `result` builds it; the control logs neither. */
-  const edit = (name: string, result: (s: ReturnType<typeof session>) => object, subagent = false) => {
+  const edit = (name: string, result: (s: ReturnType<typeof session>) => object, subagent = false, target?: string | null) => {
     const [a, b] = [repoWith(), repoWith()];
     const rows = (dir: string, trigger: boolean): Row[] => {
       const s = session(SID, dir);
-      return [s.user('u1', at('09:00:00')), ...(trigger ? [s.call('a2', at('09:30:00'), name, { file_path: join(dir, PATH) }), result(s)] : []),
+      const input = target === null ? {} : { file_path: target ?? join(dir, PATH) };
+      return [s.user('u1', at('09:00:00')), ...(trigger ? [s.call('a2', at('09:30:00'), name, input), result(s)] : []),
         s.user('u4', at('10:30:00'))];
     };
     const projects = (dir: string, trigger: boolean) => {
@@ -107,6 +108,72 @@ describe('#45: an edit result with no toolUseResult is a drop, never a silent sk
       expect(withCase.logs.dropped).toBe(1);
       expect(withCase.attr('target')).toMatchObject({ class: 'unknown', tier: 'none' });
     });
+  /** One assistant record with an Edit and a Write in parallel, and one user record answering both (#433 r1). */
+  const parallel = (entries: (dir: string) => object[], toolUseResult?: (dir: string) => object) => controlAndCase((dir, trigger) => {
+    const s = session(SID, dir);
+    const answer = { ...s.resultFor('u3', 'e1', { source: 'a2' }, at('09:30:01'), {}), message: { role: 'user', content: entries(dir) } } as Record<string, unknown>;
+    if (toolUseResult) answer['toolUseResult'] = toolUseResult(dir);
+    else delete answer['toolUseResult'];
+    return { [IDLE]: idle(dir), [SID]: [s.user('u1', at('09:00:00')), ...(trigger ? [s.calls('a2', at('09:30:00'), [
+      { id: 'e1', name: 'Edit', input: { file_path: join(dir, 'README.md') } }, { id: 'e2', name: 'Write', input: { file_path: join(dir, PATH) } }]), answer] : []),
+    s.user('u4', at('10:30:00'))] };
+  });
+  const entry = (id: string, isError?: boolean) => ({ type: 'tool_result', tool_use_id: id, content: 'ok', ...(isError === undefined ? {} : { is_error: isError }) });
+
+  it('9046c178: one readable toolUseResult in a record answering two edits never masks the other: a drop', async () => {
+    const readme = (dir: string) => ({ filePath: join(dir, 'README.md'), structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-# Mini fixture', '+# Mini'] }] });
+    const { control, withCase } = await parallel(() => [entry('e1'), entry('e2')], readme);
+    expect(control.attr('target')).toMatchObject({ class: 'human' });
+    expect(withCase.logs.dropped).toBe(1);
+    expect(withCase.attr('target')).toMatchObject({ class: 'unknown', tier: 'none' });
+  });
+
+  it('9046c178: a sibling with is_error never masks a successful edit that has no result: a drop; both failed: none', async () => {
+    const one = await parallel(() => [entry('e1', true), entry('e2')]);
+    expect(one.withCase.logs.dropped).toBe(1);
+    expect(one.withCase.attr('target')).toMatchObject({ class: 'unknown', tier: 'none' });
+    const both = await parallel(() => [entry('e1', true), entry('e2', true)]);
+    expect(both.withCase.logs.dropped).toBe(0);
+    expect(both.withCase.attr('target')).toMatchObject({ class: 'human' });
+  });
+
+  it('72276a1e: an edit outside the repo with no toolUseResult never widens this repo\'s span; one with no path still does', async () => {
+    const outside = await edit('Edit', bare(), false, '/elsewhere/CANARY-file-path-91c2.ts');
+    expect(outside.withCase.logs.dropped).toBe(0);
+    expect(outside.withCase.attr('target')).toMatchObject({ class: 'human' });
+    expect(JSON.stringify(outside.withCase.snapshot)).not.toContain('CANARY-file-path-91c2');
+    const nowhere = await edit('Edit', bare(), false, null);
+    expect(nowhere.withCase.logs.dropped).toBe(1);
+  });
+
+  it('4d25ff03: is_error is read as a boolean only: a canary beside it never reaches the snapshot or the logs', async () => {
+    const canary = 'CANARY-is-error-5e7d';
+    const result = (s: ReturnType<typeof session>) => {
+      const r = bare()(s) as Record<string, unknown>;
+      r['message'] = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't-a2', content: canary, is_error: true, error: canary }] };
+      return r;
+    };
+    const { withCase } = await edit('Edit', result);
+    expect(withCase.logs.dropped).toBe(0);
+    expect(JSON.stringify(withCase.snapshot)).not.toContain(canary);
+    expect(JSON.stringify(withCase.logs)).not.toContain(canary);
+  });
+
+  it('29cd28b7: once its Edit is answered, later tool results are no longer parsed', async () => {
+    const repo = repoWith();
+    const s = session(SID, repo.dir);
+    const reads = Array.from({ length: 40 }, (_, i) => s.resultFor(`r${i}`, `read-${i}`, { source: `a${i}` }, at('09:40:00'), { type: 'text', file: { content: 'x' } }));
+    const found = await discoverClaude(miniClaude({ [SID]: [s.user('u1', at('09:00:00')), s.call('a2', at('09:30:00'), 'Write', { file_path: join(repo.dir, PATH) }),
+      s.result('u3', 'a2', at('09:30:01'), createResult(join(repo.dir, PATH), LINES)), ...reads, s.user('u4', at('10:30:00'))] }), `${repo.dir}/.git`, [repo.dir]);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      await parseClaude(found, new Set([PATH]), (l) => l);
+      expect(parse.mock.calls.length).toBeLessThan(20);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it('a failed edit (is_error) or one whose result is a plain error string changed nothing: no drop', async () => {
     for (const result of [bare(true), (s: ReturnType<typeof session>) => ({ ...s.result('u3', 'a2', at('09:30:01'), {}), toolUseResult: 'Error: String to replace not found' })]) {
       const { withCase } = await edit('Edit', result);

@@ -420,10 +420,23 @@ function toolResultIds(r: Obj): string[] {
   return content.flatMap((c) => (isObj(c) && c['type'] === 'tool_result' && typeof c['tool_use_id'] === 'string' ? [c['tool_use_id']] : []));
 }
 
-/** Whether a result record's tool_result says its call failed (`is_error`): a failed edit changed nothing. */
-function reportsError(r: Obj): boolean {
+/**
+ * A user record's tool_results, each with the use it answers and whether it says that call failed
+ * (`is_error`, read as a boolean and never kept: a failed edit changed nothing).
+ */
+function toolResults(r: Obj): { id: string | undefined; failed: boolean }[] {
   const content = isObj(r['message']) ? r['message']['content'] : undefined;
-  return Array.isArray(content) && content.some((c) => isObj(c) && c['type'] === 'tool_result' && c['is_error'] === true);
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((c) => (isObj(c) && c['type'] === 'tool_result'
+    ? [{ id: typeof c['tool_use_id'] === 'string' ? c['tool_use_id'] : undefined, failed: c['is_error'] === true }] : []));
+}
+
+/** An edit call's target as its input names it (`file_path`, or a notebook's `notebook_path`): tested, never kept. */
+function editTarget(use: Obj): string | undefined {
+  const input = use['input'];
+  if (!isObj(input)) return undefined;
+  const raw = str(input['file_path']) ?? str(input['notebook_path']);
+  return raw === undefined ? undefined : slash(raw);
 }
 
 /** A Bash call whose command may create a commit. `input.command` is only tested, never kept (design §6). */
@@ -935,9 +948,10 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
     const issuedAt = new Map<string, number>();
     // Calls whose git command may commit, until their own result arrives (Qodo PR6 #2, #7).
     const gitCalls = new Map<string, { at: number; sid: string; agentId: string | undefined; r: Obj }>();
-    // Edit and Write calls not yet answered, by use and record key: a result for one that carries no
-    // toolUseResult (as many subagent results are logged) is an edit we can't read (#45).
-    const editCalls = new Set<string>();
+    // Edit and Write calls not yet answered, one key a call (its use, else its record), each with whether
+    // its target could be this repo's: a result for one that carries no toolUseResult (as many subagent
+    // results are logged) is an edit we can't read (#45). Deleted once answered, so the set stays small.
+    const editCalls = new Map<string, boolean>();
     const touch = (sid: string, agentId: string | undefined, ts: number, r: Obj): SessionMeta => {
       const key = sessionKey(TOOL, sid, agentId);
       fileKeys.add(key);
@@ -1006,7 +1020,12 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
         for (const u of uses) {
           const id = str(u['id']);
           if (id) issuedAt.set(`use:${id}`, resultTs);
-          if (FILE_EDIT_TOOLS.has(str(u['name']) ?? '')) for (const k of [...(id ? [`use:${id}`] : []), `rec:${uuid}`]) editCalls.add(k);
+          if (FILE_EDIT_TOOLS.has(str(u['name']) ?? '')) {
+            // No target, or one inside the repo, could be ours; one plainly elsewhere never is (Qodo 72276a1e).
+            const target = editTarget(u);
+            const key = id ? `use:${id}` : `rec:${uuid}`;
+            editCalls.set(key, (editCalls.get(key) ?? false) || target === undefined || inCwd(onDisk(target)));
+          }
           // `git commit -q`, or discarded output, names no SHA, so the call's window marks the
           // commits instead (Qodo PR6 #2). The command is tested, never kept.
           if (!isGitCommitCall(u)) continue;
@@ -1026,11 +1045,24 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       const callKeys = useIds.length > 0 ? useIds.map((id) => `use:${id}`) : callId ? [`rec:${callId}`] : [];
       const gitKey = callKeys.find((k) => gitCalls.has(k));
       const gitCall = gitKey === undefined ? undefined : gitCalls.get(gitKey);
-      if (callKeys.some((k) => editCalls.has(k))) {
-        for (const k of callKeys) editCalls.delete(k);
-        // No toolUseResult at all, and not a failure the call reports: an edit that happened unread (#45, Rule 1).
-        if (res === undefined && !reportsError(r)) drop(li);
+      // The pending edits this record answers, each by its own tool_result (Qodo 9046c178): one toolUseResult
+      // describes at most one call, so a successful edit of ours it can't be is unread (#45, Rule 1).
+      const answered: { ours: boolean; failed: boolean }[] = [];
+      const results = toolResults(r);
+      if (useIds.length > 0) {
+        for (const e of results) {
+          const ours = e.id === undefined ? undefined : editCalls.get(`use:${e.id}`);
+          if (ours === undefined) continue;
+          editCalls.delete(`use:${e.id}`);
+          answered.push({ ours, failed: e.failed });
+        }
+      } else if (callId !== undefined && editCalls.has(`rec:${callId}`)) {
+        answered.push({ ours: editCalls.get(`rec:${callId}`)!, failed: results.length > 0 && results.every((e) => e.failed) });
+        editCalls.delete(`rec:${callId}`);
       }
+      const succeeded = answered.filter((a) => !a.failed);
+      const unreadDrop = succeeded.some((a) => a.ours) && (res === undefined || succeeded.length > 1);
+      if (unreadDrop) drop(li);
       if (!isObj(res)) {
         // A failed or refused call logs its result as a plain string (or none): it still ends the
         // call's window. Nothing is read from the string.
@@ -1045,11 +1077,11 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       const shas = commitShasOf(res);
       // Edits it says happened but doesn't carry can't be matched: the record is a drop (#44, Rule 1).
       const unseen = unseenBashEdits(res);
-      const unseenDrop = unseen.more || unseen.paths.some((p) => inCwd(onDisk(p)));
+      const unseenDrop = !unreadDrop && (unseen.more || unseen.paths.some((p) => inCwd(onDisk(p))));
       if (unseenDrop) drop(li);
       if (edits.length === 0 && shas.length === 0 && !gitCall) continue;
       if (!sid || !uuid || Number.isNaN(resultTs)) {
-        if (!unseenDrop) drop(li);
+        if (!unseenDrop && !unreadDrop) drop(li);
         continue;
       }
       const issued = [...callKeys, ...(callId ? [`rec:${callId}`] : [])].map((k) => issuedAt.get(k)).find((v) => v !== undefined);
@@ -1063,7 +1095,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       }
       for (const sha of shas) out.ranCommits.push({ sessionKey: key, sha });
       // A record counts as one drop however many of its paths can't be placed (Qodo PR6 #5).
-      let recordDropped = unseenDrop;
+      let recordDropped = unseenDrop || unreadDrop;
       edits.forEach((e, i) => {
         const eventId = sha256Hex(`${TOOL}:${key}:${uuid}:${i}`).slice(0, 16);
         const abs = onDisk(e.filePath);
