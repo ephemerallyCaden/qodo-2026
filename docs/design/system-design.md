@@ -513,7 +513,7 @@ These live as `test/server/security.test.ts`, and the PR description lists the r
 - **Qodo per PR:**
   1. The feature agent runs `qodo review --base <session-head> --json` locally and fixes every `action_required` finding. Agents never populate the `decisions` field; the gate rejects any non-empty `decisions` field.
   2. The PR is opened, with `ignore_bot_pr=false` set.
-  3. Triage uses `qodo read pr-review-session findings --pr-url … --json`. The result is accepted only if `status == completed`, `commit_sha == head` and `meta.coverage.complete`. A missing review means escalate.
+  3. Triage uses `qodo read pr-review-session findings --pr-url … --extended --json`. The result is accepted only if a `review_runs[]` entry has `commit_sha == head`, `status == completed` and `review_effort` other than `skip`, the output isn't truncated, and Qodo's PR comment marker names the head (the runner's `qodoState` in `factory/review.ts`; AGENTS.md "Working with Qodo"). A PR read has no `meta.coverage`: `meta.coverage.complete` is a field of a local `qodo review --json` export, which the findings sweep requires (`parseLocalExport` in `factory/ledger.ts`). Commet's own Qodo counts (#17, `src/scan/qodo.ts`, `src/core/qodo.ts`) read `review_session` from the same command without `--extended`, and count a PR as reviewed only when its `status` is `completed`, `review_complete` is true and `commit_sha` is the head. A missing or skipped review means escalate.
   4. Each finding is fixed, or waived by the human with the waiver recorded in JOURNAL.
 
 ## 11. Performance budgets
