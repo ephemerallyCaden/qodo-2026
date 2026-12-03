@@ -91,7 +91,7 @@ export interface OwnerPr {
   /** The PR's head commit; by default the commit its one review ran on. */
   headOid: string;
   /** Qodo's answer to `read pr-review-session findings` for this PR. */
-  review: { runs: ReviewRun[]; findings: Finding[] } | (() => ExecResult);
+  review: { runs: ReviewRun[]; findings: Finding[] } | ((args: string[]) => ExecResult);
 }
 
 export const ok = (stdout = ''): ExecResult => ({ code: 0, stdout, stderr: '', timedOut: false });
@@ -633,7 +633,7 @@ export class World {
     const url = args[args.indexOf('--pr-url') + 1];
     const owned = this.ownerPrs.find((p) => url === `https://github.com/${SLUG}/pull/${p.number}`);
     if (owned) {
-      if (typeof owned.review === 'function') return owned.review();
+      if (typeof owned.review === 'function') return owned.review(args);
       const { runs, findings } = owned.review;
       return ok(`${JSON.stringify({ pr_url: url, finding_count: findings.length, findings, review_runs: runs })}\ntrace 123\n`);
     }

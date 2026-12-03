@@ -17,7 +17,7 @@ import {
   type CatalogueGroup, type JudgeCall, type JudgeResult, type ProposalCandidate,
 } from './judge.js';
 import {
-  classifyPrRead, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, oneLine, parseLedger, parseLocalExport,
+  classifyCompactRead, classifyPrRead, COMPACT_UNFINISHED, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, oneLine, parseLedger, parseLocalExport,
   prReviewedAt, prTickets, sources, THRESHOLD, unjudged, unsettled, type Group, type GroupState, type Ledger, type LedgerFinding, type LedgerPr, type Sources,
 } from './ledger.js';
 import { iso, redact, RunLog, stamp, type Clock } from './log.js';
@@ -74,6 +74,8 @@ export interface SweepSummary {
   commented: number[];
   /** Groups the judge matched to an open proposal, so they commented there instead (AC2). */
   matched: { group: string; issue: number }[];
+  /** PRs read in part or not at all for STUCK_AFTER sweeps running, with why (#244). */
+  stuck: { pr: number; why: string }[];
   /** Groups held in the ledger: the proposal cap is reached (AC1), or they match a closed proposal with too few findings since (AC2). */
   queued: { group: string; why: 'capped' | 'closed' }[];
   /** Dry run: the issues and comments it would post. */
@@ -85,7 +87,7 @@ export const sweepsLog = (cfg: Config) => join(findingsDir(cfg), 'sweeps.jsonl')
 
 const emptySummary = (): SweepSummary => ({
   state: 'ok', reason: null, seeding: false, prsRead: 0, prsFailed: [], exports: 0, exportsPartial: [], newFindings: 0,
-  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, garbled: 0, meeting: [], proposed: [], commented: [], matched: [], queued: [], would: [],
+  judged: 0, calls: 0, costUsd: 0, capped: false, waiting: 0, unjudgeable: 0, garbled: 0, meeting: [], proposed: [], commented: [], matched: [], stuck: [], queued: [], would: [],
 });
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -121,6 +123,9 @@ interface OwnerPr {
 }
 
 const MAX_EXPORT_BYTES = 5 * 1024 * 1024;
+
+/** Sweeps running a PR read must fail, or be read only in part, before it is reported as stuck (#244). */
+export const STUCK_AFTER = 3;
 
 /** An owner `rule-proposal` issue as the sweep reads it, open or closed. */
 interface ProposalIssue {
@@ -277,16 +282,22 @@ class Sweep {
       const recent = !!known?.lastReadAt && this.deps.clock.now() - Date.parse(known.lastReadAt) < cfg.prRereadMs;
       if (known && known.readAt === pr.updatedAt && pr.state !== 'OPEN' && recent) continue;
       if (this.late('PR reads')) return;
-      const read = classifyPrRead(await this.shell.qodo(['read', 'pr-review-session', 'findings', '--pr-url', pr.url, '--extended', '--json']), pr.headRefOid);
+      let read = classifyPrRead(await this.shell.qodo(['read', 'pr-review-session', 'findings', '--pr-url', pr.url, '--extended', '--json']), pr.headRefOid);
+      // #244: too big for one extended call, its findings still come in through the compact read, which never settles it.
+      if (read.kind === 'failed' && read.truncated) {
+        const compact = classifyCompactRead(await this.shell.qodo(['read', 'pr-review-session', 'findings', '--pr-url', pr.url, '--json']));
+        read = compact.kind === 'complete' ? compact : { kind: 'failed', why: `${read.why}; ${compact.why}` };
+      }
       const rec: LedgerPr = { readAt: null, lastReviewAt: null, ...known, number: pr.number, head: pr.headRefName, tickets: prTickets(pr) };
       this.ledger.prs[pr.number] = rec;
+      this.stuck(rec, read.kind === 'failed' ? read.why : read.compact ? `findings read truncated: ${COMPACT_UNFINISHED}` : null);
       if (read.kind === 'failed') {
         // R4: nothing from this read is kept, and the PR stays unread until a later sweep reads it whole.
         this.s.prsFailed.push(pr.number);
         this.log.event('findings-read-failed', { pr: pr.number, why: read.why, retry: 'next sweep' });
         continue;
       }
-      const added = ingest(this.ledger, `pr:${pr.number}`, read.findings, prReviewedAt(read.runs, rec.lastReadAt));
+      const added = ingest(this.ledger, `pr:${pr.number}`, read.findings, prReviewedAt(read.runs, rec.lastReadAt), { compact: !!read.compact });
       rec.lastReadAt = iso(this.deps.clock.now());
       this.s.prsRead++;
       this.s.newFindings += added.length;
@@ -298,6 +309,20 @@ class Sweep {
       if (!waiting) rec.readAt = pr.updatedAt;
       this.log.event('findings-read', { pr: pr.number, findings: read.findings.length, new: added.length, ...(waiting ? { unfinished: waiting, retry: 'next sweep' } : {}) });
     }
+  }
+
+  /**
+   * A PR read that failed or was read only in part (`why`), or whole (null), this sweep (#244).
+   * Logged once when the same reason has held for STUCK_AFTER sweeps running, and in every
+   * summary after, rather than only counted among the failed reads.
+   */
+  private stuck(rec: LedgerPr, why: string | null): void {
+    if (why === null) {
+      if (rec.stuck) rec.stuck = null;
+      return;
+    }
+    rec.stuck = rec.stuck?.why === why ? { ...rec.stuck, sweeps: rec.stuck.sweeps + 1 } : { why, since: iso(this.deps.clock.now()), sweeps: 1 };
+    if (rec.stuck.sweeps === STUCK_AFTER) this.log.event('findings-read-stuck', { pr: rec.number, why, since: rec.stuck.since, sweeps: rec.stuck.sweeps });
   }
 
   /** Local `qodo review --json` exports under the evidence folder (R1), skipping unchanged complete ones. */
@@ -837,6 +862,7 @@ class Sweep {
 
   private end(): SweepSummary {
     this.s.waiting = unjudged(this.ledger).length;
+    this.s.stuck = Object.values(this.ledger.prs).filter((p) => (p.stuck?.sweeps ?? 0) >= STUCK_AFTER).map((p) => ({ pr: p.number, why: p.stuck!.why }));
     this.s.unjudgeable = Object.values(this.ledger.findings).filter((f) => f.unjudgeable).length;
     const src = sources(this.ledger);
     this.s.meeting = groupStates(this.ledger, src).filter((st) => st.meets).map((st) => ({
@@ -953,6 +979,7 @@ export function summaryLines(s: SweepSummary): string[] {
     `  read ${s.prsRead} PR(s) and ${s.exports} local export(s); ${s.newFindings} new finding(s)` +
       `${s.prsFailed.length ? `; failed (retried next sweep): PR ${s.prsFailed.map((n) => `#${n}`).join(', ')}` : ''}` +
       `${s.exportsPartial.length ? `; ${s.exportsPartial.length} partial export(s) not counted` : ''}`,
+    ...s.stuck.map((x) => `  PR #${x.pr} has been read in part or not at all for ${STUCK_AFTER}+ sweeps: ${x.why}`),
     `  judged ${s.judged} in ${s.calls} LLM call(s), $${s.costUsd.toFixed(2)}; ${s.waiting} waiting${s.capped ? ' (call cap reached)' : ''}, ${s.unjudgeable} set aside`,
     `  ${s.meeting.length} group(s) at the threshold (${THRESHOLD.findings} findings from ${THRESHOLD.sources} tickets):`,
     ...s.meeting.map((m) => `  - ${m.group}: ${m.findings} findings from ${m.sources.join(', ')}${m.issue ? ` → #${m.issue}` : ''}. ${m.mistake}`),

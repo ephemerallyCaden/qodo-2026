@@ -4,8 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LABELS, sameLogin } from '../../factory/config.js';
 import { emptyLedger, ingest, parseLedger, parseLocalExport, type Ledger } from '../../factory/ledger.js';
-import { ledgerFile, listProposals, PROPOSAL_LIST_LIMIT, sweepsLog } from '../../factory/repeats.js';
-import { assertGuardrails, finding, kinded, World, type FakeIssue } from './world.js';
+import { ledgerFile, listProposals, PROPOSAL_LIST_LIMIT, STUCK_AFTER, summaryLines, sweepsLog } from '../../factory/repeats.js';
+import { assertGuardrails, fail, finding, kinded, ok, SLUG, World, type FakeIssue } from './world.js';
 
 const worlds: World[] = [];
 const world = () => {
@@ -217,5 +217,68 @@ describe('a full proposal list (#332)', () => {
     fill(w, PROPOSAL_LIST_LIMIT, true);
     const r = await listProposals(w.config(), { exec: w.exec, clock: w.clock, env: {}, print: () => {} });
     expect(r).toEqual({ ok: false, reason: 'the open rule proposals reached the list\'s 1000 limit, so a ranking would leave some out' });
+  });
+});
+
+describe('a PR too big for one extended read (#244)', () => {
+  const TRUNCATED = ok('{"qar_operation_result_truncated":true,"byte_size":617161,"max_bytes":262144}\ntrace 1\n');
+  /** PR #93 as Qodo serves it: the extended read truncated, the compact one whole (no review history, no dismissal reasons). */
+  const big = (w: World, compact: () => ReturnType<typeof ok> = () => ok(JSON.stringify({
+    pr_url: `https://github.com/${SLUG}/pull/93`, finding_count: 3,
+    findings: [
+      { ...kinded('g1', 'guard'), attribution_status: 'pending' }, { ...kinded('g2', 'guard'), attribution_status: 'implemented' },
+      { ...kinded('g3', 'guard'), attribution_status: 'dismissed' },
+    ],
+    review_session: { run_id: 9, status: 'completed', commit_sha: 'c'.repeat(40), started_at: '2026-11-27T11:15:01.736295Z', review_complete: true },
+  }))) => w.addOwnerPr(93, [], { ticket: 90, over: { review: (args: string[]) => (args.includes('--extended') ? TRUNCATED : compact()) } });
+  const events = (w: World, name: string) => w.readLog(sweepsLog(w.config())).filter((e) => e['event'] === name);
+
+  it('still gets its findings into the ledger through the compact read, and never counts that read as whole', async () => {
+    const w = world();
+    w.startLedger();
+    big(w);
+    const s = await w.sweep();
+    expect(s).toMatchObject({ prsFailed: [], prsRead: 1, newFindings: 2 });
+    const l = ledger(w);
+    expect(Object.keys(l.findings).sort()).toEqual(['g1', 'g2']);
+    // A dismissal of unknown reason waits for a read that says why: never counted as a possible false positive.
+    expect(l.findings['g3']).toBeUndefined();
+    expect(l.prs['93']).toMatchObject({ readAt: null, stuck: { why: expect.stringContaining('findings read truncated'), sweeps: 1 } });
+    // The extended read first, then the compact one.
+    expect(w.callsTo('qodo').map((c) => c.args.includes('--extended'))).toEqual([true, false]);
+  });
+
+  it('a compact read never resets a known false positive', async () => {
+    const w = world();
+    w.startLedger();
+    const pr = w.addOwnerPr(93, [kinded('g1', 'guard', { dismiss_reason: 'false_positive' })], { ticket: 90 });
+    await w.sweep();
+    expect(ledger(w).findings['g1']!.falsePositive).toBe(true);
+    pr.review = (args: string[]) => (args.includes('--extended') ? TRUNCATED : ok(JSON.stringify({ findings: [{ ...kinded('g1', 'guard'), attribution_status: 'dismissed' }], review_session: null })));
+    pr.updatedAt = '2026-11-30T00:00:00Z';
+    await w.sweep();
+    expect(ledger(w).findings['g1']!.falsePositive).toBe(true);
+  });
+
+  it('read in part every sweep, it is logged once with its reason and named in each summary after', async () => {
+    const w = world();
+    w.startLedger();
+    big(w);
+    const sums = [];
+    for (let i = 0; i < STUCK_AFTER + 1; i++) sums.push(await w.sweep());
+    expect(events(w, 'findings-read-stuck')).toEqual([expect.objectContaining({ pr: 93, sweeps: STUCK_AFTER, why: expect.stringContaining('findings read truncated') })]);
+    expect(sums.map((x) => x.stuck.length)).toEqual([0, 0, 1, 1]);
+    expect(summaryLines(sums[3]!).join('\n')).toContain('PR #93 has been read in part or not at all for 3+ sweeps: findings read truncated');
+  });
+
+  it('when the compact read fails too it is a failed read, reported as stuck all the same, and a whole read clears it', async () => {
+    const w = world();
+    w.startLedger();
+    const pr = big(w, () => fail());
+    for (let i = 0; i < STUCK_AFTER; i++) expect((await w.sweep()).prsFailed).toEqual([93]);
+    expect(events(w, 'findings-read-stuck')).toEqual([expect.objectContaining({ pr: 93, why: 'qodo output truncated; qodo exit 1 (compact read)' })]);
+    pr.review = { runs: [{ run_id: 1, commit_sha: pr.headOid, started_at: '2026-11-08T00:00:00Z', status: 'completed', review_effort: 'standard' }], findings: [] };
+    expect((await w.sweep()).stuck).toEqual([]);
+    expect(ledger(w).prs['93']!.stuck).toBeNull();
   });
 });

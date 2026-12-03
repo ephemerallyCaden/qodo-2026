@@ -332,7 +332,7 @@ describe('fail closed (R4)', () => {
     ['truncated output', () => ok(JSON.stringify({ review_runs: [], findings: [finding('t1')], qar_operation_result_truncated: true }))],
     ['a run still in progress', () => ok(JSON.stringify({ review_runs: [{ commit_sha: 'c'.repeat(40), status: 'in_progress' }], findings: [finding('t1')] }))],
   ];
-  it.each(failures)('%s leaves the PR unprocessed, and a later sweep reads it again', async (_, read) => {
+  it.each(failures)('%s leaves the PR unprocessed, and a later sweep reads it again', async (name, read) => {
     const w = world();
     w.startLedger();
     const pr = w.addOwnerPr(3, [finding('t1')]);
@@ -345,7 +345,8 @@ describe('fail closed (R4)', () => {
     expect(sweepEvents(w).find((e) => e['event'] === 'findings-read-failed')).toMatchObject({ pr: 3, retry: 'next sweep' });
     pr.review = good;
     expect(await w.sweep()).toMatchObject({ prsFailed: [], newFindings: 1 });
-    expect(qodoReads(w, 3)).toHaveLength(2);
+    // A truncated read also tries the compact one (#244), truncated here too, so still failed closed.
+    expect(qodoReads(w, 3)).toHaveLength(name === 'truncated output' ? 3 : 2);
     // Done only once a second read finds the same ids (PR #99 6fcd135e).
     await w.sweep();
     expect(ledger(w).prs['3']!.readAt).toBe(pr.updatedAt);

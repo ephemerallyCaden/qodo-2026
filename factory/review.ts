@@ -44,7 +44,7 @@ export function firstJson(text: string): unknown {
   }
 }
 
-function hasTruncation(v: unknown, depth = 0): boolean {
+export function hasTruncation(v: unknown, depth = 0): boolean {
   if (!v || typeof v !== 'object' || depth > 4) return false;
   for (const [k, x] of Object.entries(v)) {
     if (k === 'qar_operation_result_truncated' && x) return true;

@@ -3,7 +3,7 @@
 // repeats.ts reads the inputs and writes the file.
 import type { ExecResult } from './exec.js';
 import { iso } from './log.js';
-import { FINDING_ID, firstJson, parseQodo, type Finding, type ReviewRun } from './review.js';
+import { FINDING_ID, firstJson, hasTruncation, parseQodo, type Finding, type ReviewRun } from './review.js';
 
 /** A group becomes a rule proposal at this many findings from this many sources (R5). */
 export const THRESHOLD = { findings: 3, sources: 2 } as const;
@@ -43,6 +43,11 @@ export interface LedgerPr {
   lastReadAt?: string | null;
   /** The start of its latest real (not skipped) review, for `--seed-through`. */
   lastReviewAt: string | null;
+  /**
+   * A read that failed, or was read only in part, sweep after sweep (#244): why, since when, and
+   * for how many sweeps running. Cleared by a whole read.
+   */
+  stuck?: { why: string; since: string; sweeps: number } | null;
 }
 
 export interface LedgerFile {
@@ -170,8 +175,11 @@ export type PrRead =
     kind: 'complete'; findings: Finding[]; runs: ReviewRun[]; unfinished: string | null; lastReviewAt: string | null;
     /** When the latest real review of the head started, and that review plus the sorted finding ids: for the settle check. */
     headReviewAt: string | null; settleKey: string;
+    /** Read without `--extended` (#244): no review history and no dismissal reasons. Never settles. */
+    compact?: boolean;
   }
-  | { kind: 'failed'; why: string };
+  /** `truncated`: the read was too big for one call, so the compact read may still get the findings (#244). */
+  | { kind: 'failed'; why: string; truncated?: boolean };
 
 /**
  * Classifies one `qodo read pr-review-session findings --extended --json` result for a PR whose
@@ -182,9 +190,10 @@ export type PrRead =
 export function classifyPrRead(res: ExecResult, head: string): PrRead {
   if (res.timedOut) return { kind: 'failed', why: 'qodo timed out' };
   if (res.code !== 0) return { kind: 'failed', why: `qodo exit ${res.code}` };
+  // Too big for one call, Qodo answers with only the truncation flag and the sizes (PR #93: 617 KB of 262 KB).
+  if (hasTruncation(firstJson(res.stdout))) return { kind: 'failed', why: 'qodo output truncated', truncated: true };
   const parsed = parseQodo(res.stdout);
   if (!parsed) return { kind: 'failed', why: 'qodo output unreadable' };
-  if (parsed.truncated) return { kind: 'failed', why: 'qodo output truncated' };
   const open = parsed.runs.find((r) => !TERMINAL.has(r.status));
   if (open) return { kind: 'failed', why: `a review run is ${open.status}` };
   const at = (r: ReviewRun) => isoTime(r.started_at) ?? '';
@@ -197,6 +206,33 @@ export function classifyPrRead(res: ExecResult, head: string): PrRead {
     kind: 'complete', findings: parsed.findings, runs: parsed.runs, unfinished, lastReviewAt: isoTime(real.at(-1)?.started_at),
     headReviewAt, settleKey: `${headReviewAt}|${parsed.findings.map((f) => f.id).sort().join(',')}`,
   };
+}
+
+/** Why a compact read never settles a PR: what it lacks. */
+export const COMPACT_UNFINISHED = 'its extended read is too big, so it was read without review history or dismissal reasons';
+
+/**
+ * The compact read (`qodo read pr-review-session findings --json`, no `--extended`) of a PR whose
+ * extended read is too big (#244). It has the findings, but only the latest run (`review_session`,
+ * without its effort) and no dismissal reasons, so it is ingested but never settles the PR: a
+ * partial read is never taken as a whole one. Fails closed like the extended read.
+ */
+export function classifyCompactRead(res: ExecResult): PrRead {
+  if (res.timedOut) return { kind: 'failed', why: 'qodo timed out (compact read)' };
+  if (res.code !== 0) return { kind: 'failed', why: `qodo exit ${res.code} (compact read)` };
+  const o = firstJson(res.stdout);
+  if (hasTruncation(o)) return { kind: 'failed', why: 'qodo output truncated, compact read too' };
+  const findings = isRecord(o) ? o['findings'] : null;
+  if (!Array.isArray(findings) || !findings.every((f) => isRecord(f) && typeof f['id'] === 'string' && FINDING_ID.test(f['id']))) {
+    return { kind: 'failed', why: 'qodo output unreadable (compact read)' };
+  }
+  const s = isRecord(o) && isRecord(o['review_session']) ? o['review_session'] : null;
+  const runs: ReviewRun[] = s && typeof s['commit_sha'] === 'string' && typeof s['status'] === 'string'
+    ? [{ commit_sha: s['commit_sha'], status: s['status'], ...(typeof s['started_at'] === 'string' ? { started_at: s['started_at'] } : {}) }]
+    : [];
+  const open = runs.find((r) => !TERMINAL.has(r.status));
+  if (open) return { kind: 'failed', why: `a review run is ${open.status}` };
+  return { kind: 'complete', findings: findings as Finding[], runs, unfinished: COMPACT_UNFINISHED, lastReviewAt: null, headReviewAt: null, settleKey: '', compact: true };
 }
 
 /**
@@ -289,11 +325,18 @@ const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1
  * reviewed at or before the seed cutoff is history (R9); one first seen with no time takes the
  * first time a later read gives it.
  */
-export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null): string[] {
+export function ingest(l: Ledger, origin: string, findings: Finding[], reviewedAt: (f: Finding) => string | null, o: { compact?: boolean } = {}): string[] {
   const added: string[] = [];
   for (const f of findings) {
     const falsePositive = f.dismiss_reason === 'false_positive';
     const known = l.findings[f.id];
+    // A compact read gives no dismissal reasons (#244): it never changes a known one, and a new
+    // dismissed finding waits for a read that says why, rather than count a possible false positive.
+    if (o.compact && !known && (f.attribution_status === 'dismissed' || f.dismiss_reason != null)) continue;
+    if (known && o.compact) {
+      if (!known.origins.includes(origin)) known.origins.push(origin);
+      continue;
+    }
     if (known) {
       if (!known.origins.includes(origin)) known.origins.push(origin);
       // Dismissals live on the PR; a local export never carries one, so it can't undo it (PR #99 30ccac80).
