@@ -253,6 +253,46 @@ describe('one proposal per mistake (AC2)', () => {
     expect(s.matched).toEqual([{ group: expect.stringMatching(/^g-(a1|o1)$/), issue: followUp }]);
   });
 
+  it('when the other group opens the follow-up first, the closed proposal\'s own group still posts every finding there (Qodo PR #391 54460034)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    // A stronger group the judge also matches to #200: it ranks first and opens the follow-up.
+    for (let i = 0; i < 6; i++) w.addOwnerPr(40 + i, [kinded(`o${i}a`, 'other'), kinded(`o${i}b`, 'other')], { ticket: 60 + i, startedAt: '2026-11-09T06:00:00Z' });
+    w.judge = matching(200);
+    const s = await w.sweep();
+    expect(s.proposed).toEqual([201]);
+    expect(ledger(w).groups['g-o0a']!.issue).toBe(201);
+    expect(s.matched).toEqual([{ group: 'g-a1', issue: 201 }]);
+    const comment = w.issues.get(201)!.comments.at(-1)!;
+    for (const id of ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']) expect(comment).toContain(`\`${id}\``);
+    expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 201, reported: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'] });
+  });
+
+  it('adopting a follow-up a lost write left behind keeps as reported only what that issue lists (sibling of Qodo PR #391 54460034)', async () => {
+    const w = world();
+    w.startLedger();
+    framing(w);
+    await w.sweep();
+    Object.assign(w.issues.get(200)!, { state: 'CLOSED', closedAt: '2026-11-08T12:00:00Z', stateReason: 'NOT_PLANNED' });
+    w.addOwnerPr(30, [kinded('a4', 'framing'), kinded('a5', 'framing'), kinded('a6', 'framing'), kinded('a7', 'framing')], { ticket: 25, startedAt: '2026-11-09T00:00:00Z' });
+    await w.sweep();
+    // The follow-up #201 was opened listing a1-a6, and its ledger write lost: the group still points at
+    // closed #200 with a7 recorded there too, its follow-up due.
+    const body = w.issues.get(201)!.body.replace(/<!-- commet-rule-proposal-findings [^>]* -->/, '<!-- commet-rule-proposal-findings a1 a2 a3 a4 a5 a6 -->');
+    w.issues.get(201)!.body = body;
+    const l = ledger(w);
+    Object.assign(l.groups['g-a1']!, { issue: 200, reported: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'], queued: { why: 'follow-up', at: '2026-11-09T12:00:00.000Z' } });
+    writeFileSync(ledgerFile(w.config()), JSON.stringify(l));
+    const s = await w.sweep();
+    expect(s.proposed).toEqual([]);
+    expect(ledger(w).groups['g-a1']).toMatchObject({ issue: 201, reported: ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7'] });
+    expect(w.issues.get(201)!.comments.at(-1)).toContain('`a7`');
+  });
+
   it('a follow-up ranks with new proposals: a higher-scored new mistake takes the slot first (Qodo PR #391 88be7751)', async () => {
     const w = world();
     w.startLedger();

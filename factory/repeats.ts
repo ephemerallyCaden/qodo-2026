@@ -464,8 +464,9 @@ class Sweep {
       // An earlier sweep opened it and lost the ledger write: adopt it rather than open a second.
       // Only what its body lists counts as reported; anything newer goes out as a comment (PR #99 87b8de13).
       const listed = postedIds([existing.body]);
-      g.queued = null;
-      this.posted(g, existing.number, st.members.filter((f) => listed.has(f.id)));
+      this.moveTo(g, existing.number, st.members.filter((f) => listed.has(f.id)));
+      // Its body was posted from this group's draft, so a follow-up of it drafts afresh.
+      g.draftPosted = existing.number;
       this.log.event('findings-adopted', { group: g.id, issue: existing.number, listed: [...listed] });
       return;
     }
@@ -539,11 +540,9 @@ class Sweep {
     }
     // Counted at once, so the cap holds within this sweep too, and a sibling finds this follow-up.
     list.push({ number: Number(n), title, body, state: 'OPEN', stateReason: '', closedAt: null });
-    g.queued = null;
     g.match = null;
     g.draftPosted = Number(n);
-    g.reported = [];
-    this.posted(g, Number(n), st.members);
+    this.moveTo(g, Number(n), st.members);
     this.s.proposed.push(g.issue!);
     this.log.event('findings-proposed', { group: g.id, issue: g.issue, findings: g.reported, sources: st.sources.length, score: score.score, ...(follows ? { follows: follows.issue } : {}) });
   }
@@ -551,13 +550,24 @@ class Sweep {
   /** The group joins open proposal `issue` (AC2): its findings go there as a comment, not a new issue. */
   private async matched(st: GroupState, src: Sources, issue: number): Promise<void> {
     const g = st.group as GateGroup;
-    g.issue = issue;
-    g.queued = null;
-    this.save();
+    // None of its findings is on this issue yet, whatever it reported on its own (now closed) one
+    // (Qodo PR #391 54460034); a comment an earlier sweep posted here is found by its marker.
+    this.moveTo(g, issue, []);
     this.s.matched.push({ group: g.id, issue });
     this.log.event('findings-proposal', { proposal: 'matched', group: g.id, issue });
-    const reported = new Set(g.reported);
-    await this.comment(st, st.members.filter((f) => !reported.has(f.id)), src, g.mistake);
+    await this.comment(st, st.members, src, g.mistake);
+  }
+
+  /**
+   * The group's findings now go to `issue`, which already lists `there`. `reported` is what the
+   * group's current issue lists, so a move starts it afresh: ids reported on another issue are not
+   * on this one. Every move (a new issue, an adopted one, a match) goes through here.
+   */
+  private moveTo(g: GateGroup, issue: number, there: LedgerFinding[]): void {
+    g.issue = issue;
+    g.reported = there.map((f) => f.id);
+    g.queued = null;
+    this.save();
   }
 
   /**
@@ -641,7 +651,7 @@ class Sweep {
     const res = await this.post(`comment on #${issue} (${g.id}): ${fresh.length} more finding(s)${matched ? ' (matched)' : ''}`, `comment-${issue}.md`, body,
       (file) => ['issue', 'comment', String(issue), '--repo', this.cfg.slug, '--body-file', file]);
     if (!res) return null;
-    this.posted(g, issue, fresh);
+    this.posted(g, fresh);
     if (!this.s.commented.includes(issue)) this.s.commented.push(issue);
     this.log.event('findings-commented', { group: g.id, issue, findings: fresh.map((f) => f.id) });
     return null;
@@ -664,9 +674,8 @@ class Sweep {
     return null;
   }
 
-  /** The issue now lists these findings; saved at once, so a crash can't post them twice. */
-  private posted(g: GroupState['group'], issue: number, fs: LedgerFinding[]): void {
-    g.issue = issue;
+  /** The group's issue now lists these findings too; saved at once, so a crash can't post them twice. */
+  private posted(g: GroupState['group'], fs: LedgerFinding[]): void {
     g.reported.push(...fs.map((f) => f.id).filter((id) => !g.reported.includes(id)));
     this.save();
   }
