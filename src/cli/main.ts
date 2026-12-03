@@ -1,4 +1,4 @@
-import { readFileSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { realpathSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { CommetError, EXIT } from '../core/errors.js';
@@ -11,7 +11,7 @@ import { AGENT_USAGE, agentCommand } from './agent.js';
 import { BEACON_USAGE, beaconCommand } from './beacon.js';
 import { CHART_USAGE, chartCommand } from './chart.js';
 import { loadOrCreateKey, runKey } from '../state/key.js';
-import { stateDir, writeAtomic } from '../state/io.js';
+import { readBackSync, stateDir, writeAtomic } from '../state/io.js';
 import { withLock } from '../state/lock.js';
 import { HOOK_USAGE, hookCommand } from './hook.js';
 import { runOpen } from './open.js';
@@ -93,14 +93,8 @@ export function saveQodoCache(commonDir: string, text: string): boolean {
  */
 function writePair(files: [file: string, text: string][]): void {
   const staged = (file: string) => `${file}.next-${process.pid}`;
-  // null: absent; undefined: there, but its contents couldn't be read to put back.
-  const last = files.map(([file]): Buffer | null | undefined => {
-    try {
-      return readFileSync(file);
-    } catch (e) {
-      return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
-    }
-  });
+  // null: absent; undefined: there, but not read to put back (unreadable, a link, a FIFO, oversized: #91).
+  const last = files.map(([file]) => readBackSync(file));
   let replaced = 0;
   try {
     for (const [file, text] of files) writeAtomic(staged(file), text);

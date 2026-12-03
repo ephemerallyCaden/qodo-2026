@@ -1,7 +1,7 @@
 // Issue #18 through the scan: `commet scan` writes layout.json, the golden on the structure fixture
 // (test/fixtures/build/structure.ts), and AC3, AC8 and AC9 on real git history.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { canonicalJson } from '../src/core/canonical-json.js';
@@ -188,6 +188,20 @@ describe('Qodo PR51 r1', () => {
     } finally {
       chmodSync(join(state, 'layout.json'), 0o600);
     }
+  });
+
+  it('bda41168 (#91): a FIFO or a link at a target is never read for the rollback, so the scan never waits on it; it is replaced', async () => {
+    const { dir } = await twoCommits();
+    const outDir = realTempDir('commet-pair-fifo-');
+    execFileSync('mkfifo', [join(outDir, 'pipe')]);
+    // A FIFO at the snapshot's --out path, and a link to it at the layout's.
+    execFileSync('mkfifo', [join(outDir, 'snap.json')]);
+    symlinkSync(join(outDir, 'pipe'), join(outDir, 'snap.layout.json'));
+    const r = await cli(['scan', '--no-ingest', '--out', join(outDir, 'snap.json')], dir, { CLAUDE_CONFIG_DIR: NO_LOGS });
+    expect([r.code, r.err]).toEqual([0, '']);
+    expect(lstatSync(join(outDir, 'snap.json')).isFile()).toBe(true);
+    expect(lstatSync(join(outDir, 'snap.layout.json')).isFile()).toBe(true);
+    expect(lstatSync(join(outDir, 'pipe')).isFIFO()).toBe(true);
   });
 });
 

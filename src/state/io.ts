@@ -162,6 +162,28 @@ export function readCheckedSync(file: string, max: number): Awaited<ReturnType<t
   }
 }
 
+/**
+ * A file's bytes as they are now, to put back if replacing it fails (the scan's writePair): null when
+ * nothing is there, undefined when something is that isn't read: a link, a FIFO or device, or a file over
+ * MAX_STATE_BYTES (#91). Opened as the state reader opens, so it never follows a link or waits on a FIFO.
+ */
+export function readBackSync(file: string): Buffer | null | undefined {
+  let fd: number;
+  try {
+    fd = openSync(file, openFlags());
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? null : undefined;
+  }
+  try {
+    const st = fstatSync(fd);
+    return st.isFile() && st.size <= MAX_STATE_BYTES ? readFileSync(fd) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** readStateBytes for a synchronous caller (the scan's key and Qodo cache reads): the same checks, the same outcomes. */
 export function readStateBytesSync(dir: string, name: string, maxBytes = MAX_STATE_BYTES): Buffer | null {
   return checkedBytes(name, readCheckedSync(join(dir, name), maxBytes), maxBytes);
