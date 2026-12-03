@@ -5,7 +5,7 @@ import type { FogView } from '../../src/core/contract/fog.js';
 import { FONT_HEIGHT, MISSING, glyph, hasGlyph, rasterText } from '../../web/src/labels/font.js';
 import { EventStreamParser, parseLiveEvent } from '../../web/src/data/sse.js';
 import { tokenFromHash } from '../../web/src/data/token.js';
-import { MAX_GRID_CELLS, checkFog, checkLayout } from '../../web/src/model/validate.js';
+import { MAX_GRID_CELLS, checkFog, checkLayout, checkTreeSource, checkUnseen } from '../../web/src/model/validate.js';
 import { cellHash, crackMask, crackShare, poolField, snoise, voronoiCells } from '../../web/src/render/noise.js';
 import { miniFog, miniLayout } from '../fixtures/contract/mini.js';
 
@@ -89,7 +89,7 @@ describe('checkLayout', () => {
 
 describe('checkFog', () => {
   it('refuses a fog view with its required fields missing', () => {
-    const c = checkFog({ schemaVersion: 'fog.2', head: 'x', files: [], planets: [{}], star: {} });
+    const c = checkFog({ schemaVersion: 'fog.2', head: '1'.repeat(40), files: [], planets: [{}], star: {} });
     expect(c.ok ? [] : c.errors).toEqual([
       'fog.baseline must be a non-empty string',
       'fog.charted must be a boolean',
@@ -201,20 +201,21 @@ describe('tokenFromHash', () => {
 });
 
 describe('EventStreamParser', () => {
-  const ev = (type: string) => `data: {"type":"${type}","head":"abc"}`;
+  const H = 'abc'.padEnd(40, '0');
+  const ev = (type: string) => `data: {"type":"${type}","head":"${H}"}`;
   it('parses events split across chunks and CRLF boundaries', () => {
     const p = new EventStreamParser();
     const text = `: commet live updates\r\n\r\n${ev('layout')}\r\n\r\n${ev('fog')}\n\n`;
     const out = [];
     for (let i = 0; i < text.length; i += 3) out.push(...p.push(text.slice(i, i + 3)));
-    expect(out).toEqual([{ type: 'layout', head: 'abc' }, { type: 'fog', head: 'abc' }]);
+    expect(out).toEqual([{ type: 'layout', head: H }, { type: 'fog', head: H }]);
     expect(p.rejected).toBe(0);
   });
 
   it('splits a CR from its LF across chunks without a phantom event', () => {
     const p = new EventStreamParser();
     expect(p.push(`${ev('snapshot')}\r`)).toEqual([]);
-    expect(p.push('\n\r')).toEqual([{ type: 'snapshot', head: 'abc' }]);
+    expect(p.push('\n\r')).toEqual([{ type: 'snapshot', head: H }]);
     expect(p.push('\n')).toEqual([]);
   });
 
@@ -232,6 +233,40 @@ describe('EventStreamParser', () => {
       '{"type":"rescan","ok":false,"exitCode":-1}', '{"type":"rescan","ok":false,"exitCode":256}', '{"type":"rescan","ok":false,"exitCode":"5"}']) {
       expect(parseLiveEvent(bad), bad).toBeNull();
     }
+  });
+});
+
+describe('#270: the view refuses a head that isn\'t a full commit id (src/core/sha.ts isSha)', () => {
+  const BAD = ['abc', 'x', 'HEAD~1', '--output=x', 'A'.repeat(40), 'a'.repeat(39), 'a'.repeat(41), `${'a'.repeat(40)}\n`, 'g'.repeat(40), 7];
+  const SHA256 = 'b'.repeat(64);
+  const sayHead = (errors: string[], at: string) => errors.some((e) => e.startsWith(`${at} must be a full commit id`));
+  const errs = (c: { ok: boolean; errors?: string[] }) => (c.ok ? [] : c.errors!);
+
+  it('in the layout (layout.source.head), which GET /api/layout still serves from a damaged layout', () => {
+    for (const head of BAD) expect(sayHead(errs(checkLayout({ ...structuredClone(miniLayout), source: { ...miniLayout.source, head } })), 'layout.source.head'), String(head)).toBe(true);
+    expect(checkLayout({ ...structuredClone(miniLayout), source: { ...miniLayout.source, head: SHA256 } }).ok, 'a SHA-256 repo').toBe(true);
+  });
+
+  it('in the fog view (fog.head)', () => {
+    for (const head of BAD) expect(sayHead(errs(checkFog({ ...structuredClone(miniFog), head })), 'fog.head'), String(head)).toBe(true);
+    expect(checkFog({ ...structuredClone(miniFog), head: SHA256 }).ok).toBe(true);
+  });
+
+  it('in an unknown-head refusal\'s head, and the snapshot\'s (snapshot.repo.head)', () => {
+    for (const head of BAD) {
+      expect(sayHead(errs(checkUnseen({ ok: false, error: 'unknown-head', head })), 'unseen.head'), String(head)).toBe(true);
+      expect(sayHead(errs(checkTreeSource({ schemaVersion: '0.2', repo: { head }, dirs: [], files: [] })), 'snapshot.repo.head'), String(head)).toBe(true);
+    }
+    expect(checkUnseen({ ok: false, error: 'unknown-head', head: SHA256 }).ok).toBe(true);
+    expect(checkTreeSource({ schemaVersion: '0.2', repo: { head: SHA256 }, dirs: [], files: [] }).ok).toBe(true);
+  });
+
+  it('in a live event, which is refused and counted like any other bad one', () => {
+    for (const head of BAD) expect(parseLiveEvent(JSON.stringify({ type: 'fog', head })), String(head)).toBeNull();
+    expect(parseLiveEvent(JSON.stringify({ type: 'fog', head: SHA256 }))).toEqual({ type: 'fog', head: SHA256 });
+    const p = new EventStreamParser();
+    expect(p.push('data: {"type":"layout","head":"abc"}\n\n')).toEqual([]);
+    expect(p.rejected).toBe(1);
   });
 });
 

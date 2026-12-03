@@ -48,12 +48,13 @@ describe('serverClient', () => {
   });
 
   it('follows events and reports malformed ones instead of dropping them silently', async () => {
+    const HEAD_ABC = 'abc'.padEnd(40, '0'); // a full commit id: a live event's head is one (#270)
     vi.useFakeTimers();
-    const calls = fakeFetch(() => stream(': hi\n\ndata: {"type":"layout","head":"abc"}\n\ndata: garbage\n\n'));
+    const calls = fakeFetch(() => stream(`: hi\n\ndata: {"type":"layout","head":"${HEAD_ABC}"}\n\ndata: garbage\n\n`));
     const events: unknown[] = [], status: string[] = [];
     const stop = serverClient(TOKEN).follow((e) => events.push(e), (s) => status.push(s));
     await vi.waitFor(() => expect(status).toContain('ignored 1 malformed live update'));
-    expect(events).toEqual([{ type: 'layout', head: 'abc' }]);
+    expect(events).toEqual([{ type: 'layout', head: HEAD_ABC }]);
     expect(calls[0]!.url).toBe(API.events);
     expect(calls[0]!.init.headers).toEqual({ [TOKEN_HEADER]: TOKEN });
     stop();

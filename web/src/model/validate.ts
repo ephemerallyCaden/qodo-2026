@@ -5,6 +5,7 @@ import type { ChartResult, DiffResult, UnseenResult } from '../../../src/core/co
 import { FOG_LEVELS, type FogView } from '../../../src/core/contract/fog.js';
 import type { LayoutV1 } from '../../../src/core/contract/layout.js';
 import { MASTERY } from '../../../src/core/mastery.js';
+import { isSha } from '../../../src/core/sha.js';
 import type { TreeSource } from '../tree/model.js';
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; errors: string[] };
@@ -52,6 +53,10 @@ class Checker {
   }
   nullableStr(v: unknown, at: string): void {
     if (v !== null) this.str(v, at);
+  }
+  /** #270: a full commit id, by the one check the server and the state readers use (src/core/sha.ts). */
+  sha(v: unknown, at: string): void {
+    if (!isSha(v)) this.fail(at, 'must be a full commit id (40 or 64 lowercase hex digits)');
   }
   /** FogCounts: total and a count per level (#201), the levels adding up to total. */
   counts(o: Obj, at: string): void {
@@ -145,7 +150,7 @@ export function checkLayout(v: unknown): Checked<LayoutV1> {
   const source = c.obj(l['source'], 'layout.source');
   if (source) {
     c.str(source['repoId'], 'layout.source.repoId');
-    c.str(source['head'], 'layout.source.head');
+    c.sha(source['head'], 'layout.source.head');
     // Content roots (#71): accepted and checked, not drawn differently yet.
     c.arr(source['roots'], 'layout.source.roots').forEach((r, i) => c.str(r, `layout.source.roots[${i}]`));
   }
@@ -185,7 +190,7 @@ export function checkFog(v: unknown): Checked<FogView> {
     c.fail('fog.schemaVersion', `must be "fog.2" (got ${JSON.stringify(f['schemaVersion'])})`);
     return c.result(v);
   }
-  c.str(f['head'], 'fog.head');
+  c.sha(f['head'], 'fog.head');
   c.nullableStr(f['baseline'], 'fog.baseline');
   if (typeof f['charted'] !== 'boolean') c.fail('fog.charted', 'must be a boolean');
   c.arr(f['files'], 'fog.files').forEach((x, i) => {
@@ -289,7 +294,7 @@ const LINE_MARKS = [' ', '+', '-', '\\'];
 /** A refusal the view acts on: `unknown-head` (409, with the current head) or a fixed error (400/404). */
 function refusal(c: Checker, o: Obj, at: string): void {
   c.str(o['error'], `${at}.error`);
-  if (o['head'] !== undefined) c.str(o['head'], `${at}.head`);
+  if (o['head'] !== undefined) c.sha(o['head'], `${at}.head`);
 }
 
 export function checkUnseen(v: unknown): Checked<UnseenResult> {
@@ -375,7 +380,7 @@ export function checkTreeSource(v: unknown): Checked<TreeSource> {
     return c.result(v);
   }
   const repo = c.obj(s['repo'], 'snapshot.repo');
-  c.str(repo?.['head'], 'snapshot.repo.head');
+  c.sha(repo?.['head'], 'snapshot.repo.head');
   const entries = <P extends string>(key: 'dirs' | 'files', prefix: P): { id: `${P}${string}`; path: string }[] => {
     const ids = new Set<unknown>(), paths = new Set<unknown>();
     return c.arr(s[key], `snapshot.${key}`).flatMap((x, i) => {
