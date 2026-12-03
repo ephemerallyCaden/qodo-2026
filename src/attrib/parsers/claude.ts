@@ -1031,6 +1031,7 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
             // No target, or one inside the repo, could be ours; one plainly elsewhere never is (Qodo 72276a1e).
             const target = editTarget(u);
             const key = id ? `use:${id}` : `rec:${uuid}`;
+            // A use id logged twice counts twice, so its one answer leaves it pending: a drop at the end, erring safe.
             const prev = editCalls.get(key);
             editCalls.set(key, { ours: (prev?.ours ?? false) || target === undefined || inCwd(onDisk(target)), n: (prev?.n ?? 0) + 1, rec: uuid });
           }
@@ -1054,25 +1055,29 @@ export async function parseClaude(d: Discovery, knownPaths: Set<string>, hash: (
       const gitKey = callKeys.find((k) => gitCalls.has(k));
       const gitCall = gitKey === undefined ? undefined : gitCalls.get(gitKey);
       const edits = isObj(res) ? editsOf(res) : [];
-      // The pending edits this record answers, each tool_result by the use it names, else (no id, or one no
-      // call we parsed issued) by every edit pending from the record it links to. One toolUseResult describes
-      // one call, so a successful edit of ours is read only from a record answering that call alone with an
-      // edit inside the repo (Qodo 9046c178, 1edb0735); is_error true is the only proof it changed nothing.
+      // The pending edits this record answers: each tool_result answers the use it names, and one with no id every
+      // edit pending from the record it links to. An id naming no pending edit answers nothing, since the pre-filter
+      // skips most non-edit calls and their results link by parentUuid to a sibling's record (br-444 P1): the edit
+      // stays pending, a drop at the end if nothing answers it. is_error true is the only proof a call changed
+      // nothing, and only for the one call its result can answer (P2). One toolUseResult describes one call, so a
+      // successful edit of ours is read only from a record answering that call alone with an edit inside the repo
+      // (Qodo 9046c178, 1edb0735).
       const results = toolResults(r);
       const entries = results.length > 0 ? results : [{ id: undefined, failed: false }];
       let units = 0;
       let changed = 0;
       for (const e of entries) {
-        const keys = e.id !== undefined && editCalls.has(`use:${e.id}`) ? [`use:${e.id}`]
-          : (e.id === undefined || !issuedAt.has(`use:${e.id}`)) && callId !== undefined
-            ? [...editCalls].filter(([, c]) => c.rec === callId).map(([k]) => k) : [];
+        const keys = e.id !== undefined ? (editCalls.has(`use:${e.id}`) ? [`use:${e.id}`] : [])
+          : callId !== undefined ? [...editCalls].filter(([, c]) => c.rec === callId).map(([k]) => k) : [];
+        const failed = e.failed && keys.length === 1;
         for (const k of keys) {
           const c = editCalls.get(k)!;
           if (--c.n === 0) editCalls.delete(k);
           units++;
-          if (c.ours && !e.failed) changed++;
+          if (c.ours && !failed) changed++;
         }
       }
+      // A Write that left its file unchanged logs `structuredPatch: []` and reads as unread: a drop, erring safe.
       const read = entries.length === 1 && units === 1 && edits.some((e) => inCwd(onDisk(e.filePath)));
       const unreadDrop = changed > 0 && !read;
       if (unreadDrop) drop(li);

@@ -203,7 +203,12 @@ describe('Qodo 1edb0735, 5d04f163: an edit call is never human unless its own to
   /** An assistant record whose tool uses carry no `id`. */
   const idless = (s: S, uuid: string, uses: { name: string; input: object }[]) => ({ ...s.calls(uuid, at('09:30:00'), []),
     message: { role: 'assistant', model: 'claude-opus-4-1', content: uses.map((u) => ({ type: 'tool_use', ...u })) } });
-  const editCall = (s: S, dir: string, name = 'Edit', input: object = target(dir)) => s.call('a2', at('09:30:00'), name, input);
+  const editCall = (s: S, dir: string, name = 'Edit', input: object = target(dir), uuid = 'a2') => s.call(uuid, at('09:30:00'), name, input);
+  /** An Edit of README.md (its readable result can't match the commit), and a Read, each in its own record. */
+  const readmeCall = (s: S, dir: string, uuid: string) => editCall(s, dir, 'Edit', { file_path: join(dir, 'README.md') }, uuid);
+  const readCall = (s: S, dir: string) => s.call('aR', at('09:30:00'), 'Read', { file_path: join(dir, 'README.md') });
+  /** Links a result to its call by parentUuid alone, as older logs do. */
+  const PARENT_ONLY = { sourceToolAssistantUUID: undefined };
   const pair = (s: S, dir: string) => s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'r1', name: 'Read', input: { file_path: join(dir, 'README.md') } }]);
 
   // Every way a tool_result can answer an edit call. `unknown`: the edit wasn't positively read, so the
@@ -265,6 +270,28 @@ describe('Qodo 1edb0735, 5d04f163: an edit call is never human unless its own to
       (s, dir) => [editCall(s, dir, 'MultiEdit', { file_path: join(dir, 'README.md') }), answer(s, 'u3', 'a2', [entry('t-a2')], { ...readmeEdit(dir), edits: [] })]],
     ['a Write whose own result carries the commit\'s lines', 'agent', (s, dir) => [editCall(s, dir, 'Write'), answer(s, 'u3', 'a2', [entry('t-a2')], createResult(join(dir, PATH), LINES))]],
     ['an Edit outside the repo with no toolUseResult', 'human', (s, dir) => [editCall(s, dir, 'Edit', { file_path: '/elsewhere/x.ts' }), answer(s, 'u3', 'a2', [entry('t-a2')])]],
+    // Claude Code's own parallel shape: each call in its own record, so a non-edit call's id is never seen
+    // (the pre-filter skips its record), and older logs link results by parentUuid only (br-444 on #444 r2).
+    ['an Edit and a Read in their own records, each answered by its own result carrying it', 'human', (s, dir) => [
+      readmeCall(s, dir, 'aE'), readCall(s, dir), answer(s, 'uE', 'aE', [entry('t-aE')], readmeEdit(dir)), answer(s, 'uR', 'aR', [entry('t-aR')], readResult(dir))]],
+    ['an Edit and a Read in their own records, the Edit\'s result with no toolUseResult', 'unknown', (s, dir) => [
+      editCall(s, dir, 'Edit', target(dir), 'aE'), readCall(s, dir), answer(s, 'uE', 'aE', [entry('t-aE')]), answer(s, 'uR', 'aR', [entry('t-aR')], readResult(dir))]],
+    ['P1: the Read\'s is_error result links by parentUuid to the Edit\'s record, the Edit\'s result has no toolUseResult', 'unknown', (s, dir) => [
+      editCall(s, dir, 'Edit', target(dir), 'aE'), readCall(s, dir), answer(s, 'uR', 'aE', [entry('t-aR', { is_error: true })], undefined, PARENT_ONLY),
+      answer(s, 'uE', 'aE', [entry('t-aE')])]],
+    ['P1: the Read\'s is_error result links by parentUuid to the Edit\'s record, the Edit never answered', 'unknown', (s, dir) => [
+      editCall(s, dir, 'Edit', target(dir), 'aE'), readCall(s, dir), answer(s, 'uR', 'aE', [entry('t-aR', { is_error: true })], undefined, PARENT_ONLY)]],
+    ['a Read\'s result linked by parentUuid to the Edit\'s record never answers the Edit (no needless drop)', 'human', (s, dir) => [
+      readmeCall(s, dir, 'aE'), readCall(s, dir), answer(s, 'uR', 'aE', [entry('t-aR')], readResult(dir), PARENT_ONLY), answer(s, 'uE', 'aE', [entry('t-aE')], readmeEdit(dir), PARENT_ONLY)]],
+    ['an Edit answered by parentUuid only, its result carrying it', 'human',
+      (s, dir) => [readmeCall(s, dir, 'a2'), answer(s, 'u3', 'a2', [entry('t-a2')], readmeEdit(dir), PARENT_ONLY)]],
+    ['an Edit answered by parentUuid only, with no toolUseResult', 'unknown', (s, dir) => [editCall(s, dir), answer(s, 'u3', 'a2', [entry('t-a2')], undefined, PARENT_ONLY)]],
+    // An error result with no id proves a failure only when it can answer just one call.
+    ['P2: an is_error result with no id, linked to a record with two pending Edits, then one answered with no toolUseResult', 'unknown', (s, dir) => [
+      s.calls('a2', at('09:30:00'), [{ id: 'e1', name: 'Edit', input: target(dir) }, { id: 'e2', name: 'Edit', input: { file_path: join(dir, 'README.md') } }]),
+      answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })]), answer(s, 'u5', 'a2', [entry('e1')])]],
+    ['an is_error result with no id, linked to a record with one pending Edit logged without an id', 'human',
+      (s, dir) => [idless(s, 'a2', [{ name: 'Edit', input: target(dir) }]), answer(s, 'u3', 'a2', [entry(undefined, { is_error: true })])]],
   ];
   it.each(cases)('%s: %s', async (_name, expected, rows) => {
     const { control, withCase } = await controlAndCase((dir, trigger) => {
