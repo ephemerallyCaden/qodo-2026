@@ -185,6 +185,12 @@ const clipped = (page: Page, root: string) => page.evaluate((sel) => {
     t.selectNodeContents(e);
     const tb = t.getBoundingClientRect();
     if (e.closest('pre.diff')) continue; // the diff scrolls sideways inside itself by design (white-space: pre)
+    // a control's tooltip (ui/chrome-icons.ts .tip, shown on hover or focus) sits outside its control by design: its
+    // text only has to stay in the window
+    if (e.closest('.tip')) {
+      if (tb.left < -0.5 || tb.right > innerWidth + 0.5 || tb.top < -0.5 || tb.bottom > innerHeight + 0.5) out.push(`${name(e)} (a tooltip) leaves the window: ${[tb.left, tb.top, tb.right, tb.bottom].map(Math.round)}`);
+      continue;
+    }
     if (tb.left < rb.left - 0.5 || tb.right > rb.right + 0.5) out.push(`${name(e)} runs past ${sel}: ${Math.round(tb.left)}-${Math.round(tb.right)} outside ${Math.round(rb.left)}-${Math.round(rb.right)}`);
   }
   return out;
