@@ -75,6 +75,8 @@ export interface LiveFeature {
   snapshot?(head: string): void;
   /** A fog event, after the fog refresh is queued. */
   fogEvent?(head: string | null): void;
+  /** A fog event's update ran: its fog is drawn. */
+  fogDrawn?(): void;
   /** Any other event (not a rescan, layout, fog or snapshot). */
   event?(ev: LiveEvent, head: string | null): void;
   /** The focus changed (a planet, or free flight). */

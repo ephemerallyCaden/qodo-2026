@@ -185,15 +185,16 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
   };
 
   // Each feature's view wiring, in the order its hooks run (features.ts). The ones others use are named first.
-  const drones = liveDrones(host); // #80
+  const drones = liveDrones(host, { // #80, #213: the debrief, and what its notice waits out (a mission, the legend, a tour card)
+    debrief: (t) => mission.startTarget(t), missionOpen: () => mission.open, helpOpen: () => tour.help.isOpen, tourOpen: () => tour.tour.running });
   const crew = liveCrew(host); // #207
   const debris = liveDebris(host); // R13
   const beacons = liveBeacons(host); // #79
   const bottomLeft = liveConnections(host, (f) => chain.pickFile(f.id)); // #209, #212: the directory view and the connections panel
   const cochange = liveCoChange(host, () => bottomLeft.connections.refresh(false)); // #211
-  const tour = liveTour(host, { drones: drones.drones, crew: crew.crew, debris: debris.debris }, opts.help); // O4–O7
+  const tour = liveTour(host, { drones: drones.drones, crew: crew.crew, debris: debris.debris }, opts.help, drones.notice); // O4–O7
   // The mission, drill and call-chain panels sit in one place: a chain closes the other two, and either closes a chain.
-  const mission = liveMission(host, () => chain.close()); // #203, #205
+  const mission = liveMission(host, () => chain.close(), drones.notice); // #203, #205, #213
   const drill = liveDrill(host, () => chain.close()); // #206
   const chain = liveChain(host, () => { mission.close(); drill.close(); }); // #204
   const features: readonly LiveFeature[] = [drones, crew, debris, beacons, cochange, bottomLeft, tour, mission, drill, chain];
@@ -391,7 +392,8 @@ export async function runLive(view: View, hud: Hud, client: DataClient, opts: Li
       rescanFailed = ev.ok ? null : `automatic rescan failed (exit ${ev.exitCode}): showing the last scan; the terminal running \`commet open\` says why`;
       hud.announce(rescanFailed ?? 'automatic rescan works again');
     } else if (ev.type === 'layout' || ev.type === 'fog') {
-      void update(ev.type);
+      // #213: once the new fog is drawn, the open drone panel's debriefed mark follows it
+      void update(ev.type).then(() => { if (ev.type === 'fog') for (const f of features) f.fogDrawn?.(); });
       if (ev.type === 'fog') for (const f of features) f.fogEvent?.(drawnHead); // #211: a chart may have dismissed a flag; #205: a pass may have done today's mission
     } else if (ev.type === 'snapshot') {
       if (ev.head === drawnHead) for (const f of features) f.snapshot?.(ev.head); // a new head's layout event refetches for itself

@@ -3,21 +3,28 @@
 import type { DirId, FileId } from '../../../src/core/snapshot/types.js';
 import { ensureAgentConsent } from '../agent/consent.js';
 import type { LiveFeature, LiveHost } from '../features.js';
+import type { DebriefNotice } from '../drones/live.js';
 import { DailyChip, refreshOnWake } from './daily.js';
 import { MissionPanel } from './panel.js';
 import { missionFile } from './target.js';
+import type { MissionTarget } from './text.js';
 
 export interface LiveMission extends LiveFeature {
   /** #203: a mission on the open diff's file, or on the top of the body's "start here" order (#210). */
   start(home: DirId | null, file: { fileId: FileId; path: string } | null): Promise<void> | undefined;
   close(): void;
+  /** #213: a drone's debrief, from its panel or the debrief notice. */
+  startTarget(target: MissionTarget): void;
+  readonly open: boolean;
 }
 
 /** `closeOthers`: what sits where the mission panel does (#204's chain panel), closed before a mission or today's starts. */
-export function liveMission(host: LiveHost, closeOthers: () => void): LiveMission {
+export function liveMission(host: LiveHost, closeOthers: () => void, notice: DebriefNotice): LiveMission {
   const client = host.client;
   const mission = new MissionPanel({ quiz: client.quiz, head: () => host.head(), ensureConsent: () => ensureAgentConsent(),
-    refreshFog: () => host.update('fog'), announce: (t) => host.announce(t), release: () => host.release() });
+    refreshFog: () => host.update('fog'), announce: (t) => host.announce(t), release: () => host.release(),
+    // #213: a passed debrief marks its drone; a held debrief notice shows once the mission closes
+    passed: (t, cleared) => notice.passed(t, cleared), closed: () => notice.offerHeld(), opened: () => notice.holdNotice() });
   const daily = new DailyChip((m) => { closeOthers(); void mission.start({ mode: 'file', fileId: m.fileId, path: m.path }); });
   let dailyGen = 0;
   const refreshDaily = async () => {
@@ -36,6 +43,8 @@ export function liveMission(host: LiveHost, closeOthers: () => void): LiveMissio
       return mission.start({ mode: 'file', ...f });
     },
     close: () => mission.close(),
+    startTarget: (t) => { closeOthers(); void mission.start(t); },
+    get open() { return mission.open; },
     panels: [mission.element],
     loaded: () => void refreshDaily(),
     fogEvent: () => void refreshDaily(), // a pass may have done today's mission
