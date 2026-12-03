@@ -16,7 +16,10 @@ class FakeEl {
   readonly style: Record<string, string> = {};
   readonly attrs: Record<string, string> = {};
   readonly on = new Map<string, Handler[]>();
+  /** Code is open in it (a diff, a file): querySelector finds it. */
+  code = false;
   constructor(readonly tag: string) {}
+  querySelector() { return this.code ? this : null; }
   append(...c: FakeEl[]) { this.children.push(...c); }
   setAttribute(k: string, v: string) { this.attrs[k] = String(v); }
   addEventListener(type: string, fn: Handler) { this.on.set(type, [...(this.on.get(type) ?? []), fn]); }
@@ -127,7 +130,7 @@ describe('the side card\'s width handle (follow-up D)', () => {
     const sizes: { cb: () => void; els: Set<unknown> }[] = [];
     const adds: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class { private readonly els = new Set<unknown>(); constructor(cb: () => void) { sizes.push({ cb, els: this.els }); } observe(e: unknown) { this.els.add(e); } });
-    vi.stubGlobal('MutationObserver', class { constructor(cb: () => void) { adds.push(cb); } observe() {} });
+    vi.stubGlobal('MutationObserver', class { constructor(cb: (records: unknown[]) => void) { adds.push(() => cb([])); } observe() {} });
     const resized = (e: FakeEl) => { for (const s of sizes) if (s.els.has(e)) s.cb(); };
     let mission: FakeEl | null = null;
     (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) => (id === 'panel' ? panel : id === 'mission' ? mission : null);
@@ -153,4 +156,39 @@ describe('the side card\'s width handle (follow-up D)', () => {
     expect(h.style['left']).toBe('826px');
     expect(h.hidden).toBe(false);
   });
+
+  it('marks the side crowded where a connections panel would not fit beside the card, and lets a card opened then close it (#440 render: fonts.spec at 1024x768)', async () => {
+    const shows: ((records: { target: unknown }[]) => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { observe() {} });
+    vi.stubGlobal('MutationObserver', class { private readonly cb: (r: { target: unknown }[]) => void; constructor(cb: (r: { target: unknown }[]) => void) { this.cb = cb; } observe(_: unknown, o?: { attributes?: boolean }) { if (o?.attributes) shows.push(this.cb); } });
+    vi.stubGlobal('innerWidth', 1024);
+    const connections = new FakeEl('aside');
+    let mission: FakeEl | null = null;
+    (document as unknown as { getElementById: (id: string) => FakeEl | null }).getElementById = (id) =>
+      (id === 'panel' ? panel : id === 'connections' ? connections : id === 'mission' ? mission : null);
+    const dataset = (document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement.dataset;
+    const prefs = await import('../../../web/src/ui/prefs.js');
+    prefs.startPrefs('');
+    const { CardResize } = await import('../../../web/src/ui/card-resize.js');
+    let out = 0;
+    const r = new CardResize({ changed: () => {}, crowdedOut: () => { out++; connections.hidden = true; } });
+    expect(dataset['sideCrowded'], '1024 at 100%, the list: 552 px beside the card').toBeUndefined();
+    panel.code = true; // a diff opens: 512 px, 480 beside it
+    r.place();
+    expect(dataset['sideCrowded']).toBeUndefined();
+    prefs.setPref('textSize', '200'); // 880 px: 112 px beside it, too narrow at 200%
+    expect(dataset['sideCrowded'], 'card.css steps the card aside while the connections panel is open').toBe('');
+    expect(out, 'nothing closes the connections panel for a text size').toBe(0);
+    // a mission opens meanwhile (its own card, asked for): it wins, and the connections panel closes
+    mission = new FakeEl('aside');
+    mission.hidden = true;
+    r.place(); // the page gained it: now watched
+    mission.hidden = false;
+    for (const cb of shows) cb([{ target: mission }]);
+    expect(out).toBe(1);
+    expect(connections.hidden).toBe(true);
+    prefs.setPref('textSize', '100');
+    expect(dataset['sideCrowded'], 'room again at 100%').toBeUndefined();
+  });
 });
+

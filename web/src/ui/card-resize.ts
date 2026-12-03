@@ -5,7 +5,7 @@
 // drag. The width is kept in the prefs record (`cardWidth`, prefs.ts; never in test mode) and drawn by card.css as
 // --card-w, clamped there to at least the card's 440 px and at most 70% of the window. This module also publishes
 // --card-max, which keeps the card off the corner HUD (#uncharted) when they share the top band. Palette colours only.
-import { cardMax, clampCardWidth, INSET } from './card-width.js';
+import { cardMax, clampCardWidth, INSET, sideCardWidth, sideCrowded } from './card-width.js';
 import { CARD_WIDTH_MIN, getPref, setPref, subscribe } from './prefs.js';
 
 /** The right-docked cards, the one on top first: a mission, drill or chain card stands in the review card's place. */
@@ -19,7 +19,18 @@ const textK = (): number => Number(getPref('textSize')) / 100;
 export interface CardResizeHost {
   /** The card's width changed: the map redraws so its labels clear it again (#198), and docked panels re-dock. */
   changed(): void;
+  /**
+   * A side card opened while the connections panel stood in its place (no room for both, data-side-crowded): the
+   * connections panel closes, so the card just asked for shows. Absent: nothing closes it.
+   */
+  crowdedOut?(): void;
 }
+
+/** What makes each side card draw its wider code default (card.css's :has rules). */
+const CODE: Readonly<Record<(typeof SIDE_CARDS)[number], string>> = { mission: '.file, .cite', drill: '.file, .diff', chain: '.lines', panel: 'pre.diff' };
+
+/** Whether the connections panel (#212) shows now. */
+const connectionsOpen = (): boolean => { const c = document.getElementById('connections'); return c !== null && !c.hidden; };
 
 export class CardResize {
   readonly handle: HTMLElement;
@@ -28,6 +39,12 @@ export class CardResize {
   private watch: ResizeObserver | null = null;
   /** The side cards already watched: each once, whenever it was made. */
   private readonly watched = new Set<HTMLElement>();
+  /** Opening and closing each side card (its `hidden`): one opened while the connections panel crowds it out wins. */
+  private shows: MutationObserver | null = null;
+  /** No room beside the side card for a readable connections panel (sideCrowded), as of the last place(). */
+  private tight = false;
+  /** No room beside the side card for a readable connections panel: while that is open, the card steps aside (card.css). */
+  get crowded(): boolean { return this.tight; }
   private drag: { pointer: number; right: number } | null = null;
 
   constructor(private readonly host: CardResizeHost) {
@@ -64,7 +81,14 @@ export class CardResize {
     }
     // The mission, drill and chain cards are made on first use, after this: a card added to the page is watched from
     // then on (place() observes it), so the handle follows its edge rather than staying where the review card was.
-    if (typeof MutationObserver === 'function') new MutationObserver(place).observe(document.body, { childList: true });
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(place).observe(document.body, { childList: true });
+      this.shows = new MutationObserver((records) => {
+        this.place();
+        const opened = records.some((m) => !(m.target as HTMLElement).hidden);
+        if (opened && this.tight && connectionsOpen()) this.host.crowdedOut?.();
+      });
+    }
     globalThis.addEventListener?.('resize', place);
     subscribe((key) => { if (key === 'cardWidth' || key === 'textSize') { this.place(); this.host.changed(); } });
     this.place();
@@ -104,8 +128,21 @@ export class CardResize {
     this.card = null;
     for (const id of SIDE_CARDS) {
       const c = document.getElementById(id);
-      if (c && this.watch && !this.watched.has(c)) { this.watched.add(c); this.watch.observe(c); }
+      if (!c || this.watched.has(c)) continue;
+      this.watched.add(c);
+      this.watch?.observe(c);
+      this.shows?.observe(c, { attributes: true, attributeFilter: ['hidden'] });
     }
+    // The card the reader has open (its own `hidden`, whatever card.css shows now) and the width card.css gives it:
+    // with no room beside it for a readable connections panel, the card steps aside while that is open (card.css).
+    const vw = globalThis.innerWidth || 1280;
+    const ids = SIDE_CARDS.filter((id) => { const c = document.getElementById(id); return c !== null && !c.hidden; });
+    const open = ids[0];
+    const width = open === undefined ? 0 : sideCardWidth({ viewport: vw, k: textK(), code: document.getElementById(open)!.querySelector(CODE[open]) !== null,
+      kept: getPref('cardWidth'), max });
+    this.tight = open !== undefined && sideCrowded(vw, width, textK());
+    if (this.tight) document.documentElement.dataset['sideCrowded'] = '';
+    else delete document.documentElement.dataset['sideCrowded'];
     for (const id of SIDE_CARDS) {
       const c = document.getElementById(id);
       const r = c && !c.hidden ? c.getBoundingClientRect() : null;

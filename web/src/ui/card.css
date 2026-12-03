@@ -148,3 +148,9 @@ html[data-contrast=high] #card-resize { border-left-color: var(--ink); }
 /* A debris row's value keeps its spaces (a branch name's are part of it), but a space at the end of a wrapped line
    takes its room instead of hanging past the card's edge, as pre-wrap's would (fonts.spec at 200% in OpenDyslexic). */
 #debris-panel dd { white-space: break-spaces; }
+
+/* No room beside the side card for a readable connections panel (data-side-crowded, ui/card-resize.ts: at a large text
+   size in a narrow window): while the connections panel is open the card steps aside, as the review card does for a
+   mission, and comes back when it closes. A card opened meanwhile closes the connections panel instead (the latest
+   asked for wins), so the two never overlap and neither is squeezed past reading. */
+html[data-side-crowded] body:has(> #connections:not([hidden])) :is(#panel, #mission, #drill, #chain) { display: none; }
