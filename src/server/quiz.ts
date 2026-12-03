@@ -63,6 +63,8 @@ interface Quiz {
   state: QuizState;
   /** The retry key: the next quiz on the same thing is round + 1, avoiding these prompts (§6). */
   key: string;
+  /** A flag's write is out (Qodo a1f02e4f): nothing else moves the quiz until it lands. */
+  holding?: boolean;
 }
 
 export interface QuizRoutes {
@@ -336,7 +338,8 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
       // An ended or unknown quiz, a question that isn't the pending one (answered already), or an answer of
       // the other kind: nothing to grade.
       const c = quiz && current(quiz.state);
-      if (!quiz || !c || String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
+      // Held while a flag is written (Qodo a1f02e4f): an answer then would make the stored flag one the quiz refused.
+      if (!quiz || !c || quiz.holding || String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
       const q = quiz.state.pool[c.q]!;
       const file = quiz.files.find((f) => f.path === q.cite.path)!;
       if ((q.kind === 'choice') !== ('choice' in body)) return { ok: false, error: 'not-found' };
@@ -366,18 +369,23 @@ export function quizRoutes(deps: QuizDeps): QuizRoutes {
     async flag(body) {
       const quiz = quizzes.get(body.quizId);
       const c = quiz && current(quiz.state);
-      if (!quiz || !c) return { ok: false, error: 'not-found' };
+      if (!quiz || !c || quiz.holding) return { ok: false, error: 'not-found' };
       // The question just answered, flagged once its explanation showed: un-counted, the pending one stays (Qodo de48a994).
       const answered = String(c.questionId - 1) === body.questionId;
       if (!answered && String(c.questionId) !== body.questionId) return { ok: false, error: 'not-found' };
       const r = answered ? flagAnswered(quiz.state, c.questionId - 1) : flag(quiz.state);
       if (!r) return { ok: false, error: 'not-found' };
       // The flag is on disk before the quiz moves on (Qodo e336da52): a failed write leaves the question where it was.
-      const before = quiz.state;
+      // The quiz is held until then (Qodo a1f02e4f): no answer or second flag moves it while the write is out, so a
+      // flag that was stored is always the one that counts.
       const file = quiz.files.find((f) => f.path === r.question.cite.path)!;
-      await addQuizFlag(deps.stateDir, file.blobSha, questionHash(r.question));
-      // Settled once: a second flag of the same question while that write was out is refused.
-      if (quiz.state !== before || quizzes.get(body.quizId) !== quiz) return { ok: false, error: 'not-found' };
+      quiz.holding = true;
+      try {
+        await addQuizFlag(deps.stateDir, file.blobSha, questionHash(r.question));
+      } finally {
+        quiz.holding = false;
+      }
+      if (quizzes.get(body.quizId) !== quiz) return { ok: false, error: 'not-found' }; // dropped meanwhile (the oldest of too many)
       quiz.state = r.state;
       // A withdrawn answer can leave the rule out of reach: then the quiz is over (Qodo 49ab5dcf).
       if (r.state.done) {
