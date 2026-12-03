@@ -211,9 +211,11 @@ export class View {
    * already applied wins. `animate: false` (the render hook) snaps any change, so a frame stays a
    * pure function of its input. The scene draws the drones, crew, beacons and debris kept for this
    * scan as they are when it is swapped in, so a setter landing during the compile is drawn too. A
-   * failed load throws and changes nothing: the old scene and everything it draws stay.
+   * failed load throws and changes nothing: the old scene and everything it draws stay. So does one
+   * whose `current` says, once the compile ends, that its caller no longer wants it (the render hook's
+   * overtaken loads, #371): its scene is dropped.
    */
-  async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean } = {}): Promise<void> {
+  async load(layout: LayoutV1, fog: FogView | null = null, opts: { ticket?: number; animate?: boolean; current?: () => boolean } = {}): Promise<void> {
     const ticket = opts.ticket ?? this.fogTicket();
     const animate = opts.animate !== false && this.oneShots;
     const head = layout.source.head;
@@ -231,6 +233,9 @@ export class View {
       this.pass.takeShaderErrors();
       next.scene.traverse((o) => { o.visible = true; });
       await this.pass.renderer.compileAsync(next.scene, next.camera);
+      // #371: a newer load came while it compiled. Dropped before the error check, which reads every program's
+      // errors, so it never takes the newer load's.
+      if (opts.current && !opts.current()) { next.dispose(); return; }
       this.pass.compileOverlay(); // #211: the constellation overlay's one program
       for (const program of this.pass.renderer.info.programs ?? []) program.getUniforms();
       const failed = this.pass.takeShaderErrors();

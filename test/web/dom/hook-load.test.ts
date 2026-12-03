@@ -218,7 +218,7 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     expect(drawn.at(-1), "FIRST's frame: neither the overtaken load nor the failed one").toEqual(before);
   });
 
-  it('a load still waiting for its turn when a newer one comes never starts, and the newest is drawn', async () => {
+  it('a load overtaken before it begins (a burst of loads) never starts, and the newest is drawn', async () => {
     const want = await alone(NEWER);
     const { hook, drawn } = await loaded();
     gl.compiles = 0;
@@ -238,6 +238,28 @@ describe('renderHook.load: overlapping loads (#371, #264)', () => {
     expect(gl.compiles, "the first load's scene, then NEWER's scene and drone probe: the waiting load compiled nothing").toBe(3);
     await hook.renderFrame(7);
     expect(drawn.at(-1)).toEqual(want);
+  });
+
+  // Lead's review of the fix above (Rule 8, #289): running loads one at a time made a compile that never finishes
+  // hold up every later load, so one hung shader compile meant no rescan was ever drawn again.
+  it('a load whose compile never finishes holds up no newer load, and its scene is dropped if it ever does finish', async () => {
+    const want = await alone(NEWER);
+    const { hook, drawn } = await loaded();
+    gl.compiles = 0;
+    gl.holdAt = new Set([1]); // 1 the hung load's scene: never finishes until the test says
+    const hung = hook.load({ ...SECOND, drones: null });
+    hung.catch(() => {});
+    await settle(); // the hung load is at its scene compile
+    let drew = false;
+    const newer = hook.load(NEWER).then(() => { drew = true; });
+    newer.catch(() => {});
+    await vi.waitFor(() => expect(drew, 'NEWER loads while the hung compile is still out').toBe(true), { timeout: 2000 });
+    await hook.renderFrame(7);
+    expect(drawn.at(-1)).toEqual(want);
+    await release(1); // it finishes after all: its scene never replaces NEWER's
+    await expect(hung).rejects.toThrow(/overtaken/);
+    await hook.renderFrame(7);
+    expect(drawn.at(-1), "still NEWER's frame").toEqual(want);
   });
 
   it('a newer load its checks refuse takes no turn: the older failing load still restores the earlier one (control)', async () => {

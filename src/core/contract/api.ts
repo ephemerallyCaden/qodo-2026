@@ -191,6 +191,12 @@ export interface RenderStats { drawCalls: number; triangles: number; width: numb
 export interface RenderHook {
   /** Resolves once the renderer and fonts are ready. */
   ready: Promise<void>;
+  /**
+   * Checks the whole input, then makes it what renderFrame draws; a bad input throws and changes nothing. Loads may
+   * overlap, and the newest wins (#371): an older one still running when a newer one begins rejects as overtaken and
+   * changes nothing from then on, even if its compile finishes later, and never waits for or holds up the newer one.
+   * Only the newest rolls back to the last load that finished when one of its steps fails.
+   */
   load(input: RenderInput): Promise<void>;
   /** Draws exactly frame `n` (frame 0 is the start), then resolves with renderer.info figures. */
   renderFrame(n: number): Promise<RenderStats>;

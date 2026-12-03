@@ -82,23 +82,23 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
   let loaded: { checked: Checked; pose: OrbitPose } | null = null;
   /**
    * #371 (Rule 11): the tickets of loads whose input passed its checks. Only the newest goes on drawing, and only it
-   * rolls back after a failure; one its checks refuse touches nothing, so it takes none.
+   * rolls back after a failure; one its checks refuse touches nothing, so it takes none. A newer load never waits for
+   * an older one: the older is dropped at once, and whatever of it is still compiling changes nothing when it ends
+   * (the view's load and setters take `current`), so a compile that never ends holds nothing up (Rule 8).
    */
   let tickets = 0;
-  /** The load at work on the view, settled or not: the next one waits for it, so two never interleave their steps. */
-  let working: Promise<void> = Promise.resolve();
 
   /**
    * Gives the view everything `c` draws. It can fail after the view took part of it (a drone or crew shader), and it
    * stops after any step at which `current` says a newer load began.
    */
-  async function show(c: Checked, current: () => boolean = () => true): Promise<void> {
+  async function show(c: Checked, current: () => boolean): Promise<void> {
     const head = c.layout.source.head, next = c.input;
-    await view.load(c.layout, next.fog ?? null, { animate: false }); // no fronts: a frame is a pure function of (input, n)
+    await view.load(c.layout, next.fog ?? null, { animate: false, current }); // no fronts: a frame is a pure function of (input, n)
     if (!current()) throw overtaken();
-    await view.setDrones(c.drones, head);
+    await view.setDrones(c.drones, head, current);
     if (!current()) throw overtaken();
-    await view.setCrew(c.seating ? c.seating.seats.map(riderOf) : [], c.seating?.extra ?? 0, head); // this input's crew, never a previous load's
+    await view.setCrew(c.seating ? c.seating.seats.map(riderOf) : [], c.seating?.extra ?? 0, head, current); // this input's crew, never a previous load's
     if (!current()) throw overtaken();
     view.setDebris(c.debris, head, { animate: false }); // R13: this input's debris, never a previous load's; no sweep
     view.setBeacons(next.beacons ?? null, head); // this input's beacons, never a previous load's
@@ -120,25 +120,22 @@ export function renderHook(view: View, viewport: () => { w: number; h: number; d
     async load(next: RenderInput): Promise<void> {
       const c = check(next);
       const ticket = ++tickets, current = () => ticket === tickets;
-      const before = working;
-      const run = (async () => {
-        await before;
-        if (!current()) throw overtaken(); // a newer load came while this one waited: it never starts
-        try {
-          await show(c, current);
-        } catch (e) {
-          // #177 (Qodo 0aa3823f): a step failed after the view took part of this input. The view gets the last load
-          // back, so the next frame is exactly the one before; if that fails too, nothing is drawn until a load succeeds.
-          // #371: only while no newer load began, which draws its own input over this one or rolls back itself.
-          if (current() && loaded) await show(loaded.checked).catch(() => { loaded = null; });
-          throw e;
-        }
-        // No camera: the start pose of frame 0, held for every frame, as the live view's camera stays put
-        // while the planets orbit (#60), so frame n shows how far they have moved.
-        loaded = { checked: c, pose: next.camera ? fromCameraPose(next.camera) : view.homePose(0)! }; // the ship framed too when a crew is drawn (#207)
-      })();
-      working = run.catch(() => {});
-      return run;
+      await Promise.resolve(); // begun on the next microtask: one overtaken before then (a burst of loads) never starts
+      if (!current()) throw overtaken();
+      try {
+        await show(c, current);
+      } catch (e) {
+        // #177 (Qodo 0aa3823f): a step failed after the view took part of this input. The view gets the last load
+        // back, so the next frame is exactly the one before; if that fails too, nothing is drawn until a load succeeds.
+        // #371: only while no newer load began, which draws its own input over this one or rolls back itself; a
+        // newer one that begins during the rollback stops it, and the last load stays the one to roll back to.
+        const last = loaded;
+        if (current() && last) await show(last.checked, current).catch(() => { if (current()) loaded = null; });
+        throw e;
+      }
+      // No camera: the start pose of frame 0, held for every frame, as the live view's camera stays put
+      // while the planets orbit (#60), so frame n shows how far they have moved.
+      loaded = { checked: c, pose: next.camera ? fromCameraPose(next.camera) : view.homePose(0)! }; // the ship framed too when a crew is drawn (#207)
     },
     async renderFrame(n: number): Promise<RenderStats> {
       if (!loaded) throw new Error('renderFrame before load');
