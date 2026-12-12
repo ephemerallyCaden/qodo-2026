@@ -18,6 +18,36 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
 }
 
+/**
+ * Every git call the run makes in a scratch repo (the data clone, a scene's own repo) turns these off, so no
+ * command named in that repo's config or hooks dir runs: core.fsmonitor and core.hooksPath (#447). The calls
+ * that read the repo after the revision's code ran in it also run under the sandbox (readDataRepo).
+ */
+export const SCRATCH_GIT = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'] as const;
+
+/**
+ * Runs `f` with SCRATCH_GIT in the environment too (GIT_CONFIG_COUNT/KEY/VALUE, as `-c` for every git it starts),
+ * for a scene's own repo builder, whose git calls aren't the run's (debris, crew's buildCrewRepo).
+ */
+export async function withScratchGit<T>(f: () => Promise<T>): Promise<T> {
+  const keys = ['GIT_CONFIG_COUNT', ...Array.from({ length: 64 }, (_, i) => [`GIT_CONFIG_KEY_${i}`, `GIT_CONFIG_VALUE_${i}`]).flat()];
+  const was = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  const n = Number(process.env['GIT_CONFIG_COUNT'] ?? 0) || 0;
+  const pairs: [string, string][] = [['core.fsmonitor', 'false'], ['core.hooksPath', '/dev/null']];
+  pairs.forEach(([k, v], i) => { process.env[`GIT_CONFIG_KEY_${n + i}`] = k; process.env[`GIT_CONFIG_VALUE_${n + i}`] = v; });
+  process.env['GIT_CONFIG_COUNT'] = String(n + pairs.length);
+  try {
+    return await f();
+  } finally {
+    for (const k of keys) { if (was[k] === undefined) delete process.env[k]; else process.env[k] = was[k]; }
+  }
+}
+
+/** git in a scratch repo the run makes, before any revision code runs in it: SCRATCH_GIT first. */
+export function scratchGit(cwd: string, ...args: string[]): string {
+  return git(cwd, ...SCRATCH_GIT, ...args);
+}
+
 /** A side of the comparison: a commit, or the working tree on top of HEAD. */
 export interface Rev { sha: string; short: string; subject: string; worktree: boolean; diffHash?: string }
 
@@ -187,9 +217,9 @@ export function libraryRuns(top: string): Set<string> {
 
 /** One clone of the main checkout at `sha` (objects shared read-only, so it takes a second). Its git dir is its own. */
 export function makeClone(main: string, sha: string, dest: string): string[] {
-  execFileSync('git', ['clone', '--quiet', '--shared', '--no-checkout', main, dest]);
-  git(dest, 'checkout', '--quiet', '--detach', sha);
-  const common = realpathSync(join(dest, git(dest, 'rev-parse', '--git-common-dir').trim()));
+  execFileSync('git', [...SCRATCH_GIT, 'clone', '--quiet', '--shared', '--no-checkout', main, dest]);
+  scratchGit(dest, 'checkout', '--quiet', '--detach', sha);
+  const common = realpathSync(join(dest, scratchGit(dest, 'rev-parse', '--git-common-dir').trim()));
   if (common !== realpathSync(join(dest, '.git'))) throw new Error(`the clone's git dir is ${common}, not its own .git`);
   return [`git clone --quiet --shared --no-checkout <main checkout> ${dest}`, `git -C ${dest} checkout --quiet --detach ${sha}`];
 }
@@ -231,16 +261,16 @@ export function makeFixtureRepo(files: Readonly<Record<string, string>>, at: str
   // Every key, of every commit, before anything is written: this runs in the run's own process, unsandboxed (Qodo ae6469e5, #336)
   for (const c of [...earlier, { files }]) for (const path of Object.keys(c.files)) fixturePath(path);
   mkdirSync(dest, { recursive: true });
-  git(dest, 'init', '-q', '-b', 'main');
-  for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']] as const) git(dest, 'config', k, v);
+  scratchGit(dest, 'init', '-q', '-b', 'main');
+  for (const [k, v] of [['user.name', 'Mate'], ['user.email', 'mate@example.com'], ['commit.gpgsign', 'false']] as const) scratchGit(dest, 'config', k, v);
   const commits = [...earlier, { files, at }];
   for (const c of commits) {
     for (const path of Object.keys(c.files).sort(byCodepoint)) {
       mkdirSync(dirname(join(dest, path)), { recursive: true });
       writeFileSync(join(dest, path), c.files[path]!);
     }
-    git(dest, 'add', '-A');
-    execFileSync('git', ['commit', '-q', '-m', c.at], { cwd: dest, env: { ...process.env, GIT_AUTHOR_DATE: c.at, GIT_COMMITTER_DATE: c.at } });
+    scratchGit(dest, 'add', '-A');
+    execFileSync('git', [...SCRATCH_GIT, 'commit', '-q', '-m', c.at], { cwd: dest, env: { ...process.env, GIT_AUTHOR_DATE: c.at, GIT_COMMITTER_DATE: c.at } });
   }
   const each = commits.map((c) => `${Object.keys(c.files).length} files at ${c.at} (${Object.keys(c.files).sort(byCodepoint).join(', ')})`);
   return [`git init in ${dest}; ${commits.length === 1 ? `one commit: ${each[0]}` : `${commits.length} commits, oldest first: ${each.join('; ')}`}; by Mate <mate@example.com>`];
@@ -267,6 +297,32 @@ export function copyState(state: string, dest: string, root: string): void {
     if (lstatSync(from).isDirectory()) copyState(from, to, root);
     else writeFileSync(to, readRegular(root, from, 'the state file'), { mode: 0o600 });
   }
+}
+
+/** sha256 of a scratch repo's .git/config, read as readRegular reads it under `root`. */
+export function configDigest(repo: string, root: string): string {
+  return createHash('sha256').update(readRegular(root, join(repo, '.git', 'config'), "the data clone's git config")).digest('hex');
+}
+
+/**
+ * The data repo's HEAD and its files (#447). The revision's scan and a scene's CLI steps run in it under the
+ * sandbox, which lets them write anywhere in scratch, so its .git/config could name a command (core.fsmonitor,
+ * a hook) that the run's own git would then run with the user's full rights. So the repo is refused when its
+ * config isn't the one the run recorded when it made the repo (`config`, configDigest), and its git runs under
+ * the sandbox with core.fsmonitor and hooks off, so a planted command never runs at all.
+ */
+export function readDataRepo(clone: string, profile: string, config: string, root: string): { repoAt: Rev; files: string[] } {
+  if (configDigest(clone, root) !== config) {
+    throw new Stop('privacy', "the data clone's git config changed after the run made it (the revision's scan or a scene's CLI step could have written it), so no git command runs in it; nothing was composed or kept from this run");
+  }
+  const g = (...args: string[]) => {
+    const c = contained('git', [...SCRATCH_GIT, ...args], profile);
+    const r = spawnSync(c.cmd, c.args, { cwd: clone, encoding: 'utf8', maxBuffer: 1 << 28, timeout: LIMITS.step, env: revisionEnv(process.env) });
+    if (r.status !== 0) throw new Stop('build-failed', `git ${args[0]} in the data clone failed under the sandbox (${ended(r, LIMITS.step)})`, `${r.stderr ?? ''}`.trimEnd().split('\n').slice(-5));
+    return r.stdout;
+  };
+  const sha = g('rev-parse', '--verify', '--quiet', 'HEAD^{commit}').trim();
+  return { repoAt: { sha, short: sha.slice(0, 7), subject: g('log', '-1', '--format=%s', sha).trim(), worktree: false }, files: g('ls-files', '-z').split('\0').filter(Boolean) };
 }
 
 /** The snapshot's session count: 0 after --no-ingest, else agent logs were read (R12). Read as readRegular reads it, under `root` (#241). */
