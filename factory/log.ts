@@ -59,9 +59,62 @@ export function redact(text: string, paths: readonly [string, string][] = []): s
   return out;
 }
 
+/** Links, which name no local file: kept as they are. A file URL is a local path, so it isn't one. */
+const LINK = /\b(?!file:)[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>()|[\]]*/gi;
+const FILE_URL = /\bfile:\/\/[^\s"'`<>()|[\]]*/gi;
+/**
+ * Where a path can start: not inside a word or another path, so `src/a.ts`, `and/or`, `./x`, `~/x`,
+ * `<tmp>/x` or a glob's `*\/` never count. A letter after a backslash is a JSON escape's (the `n` of
+ * `\n/opt/x` in a log line), so a path may start right after it.
+ */
+const START = String.raw`(?<![.~/<>*$})\]]|(?<!\\)[\w\\])`;
+/** A path's characters: it ends at whitespace, a quote, a bracket, `|`, `,`, `;` or `:` (a PATH list is its dirs). */
+const BODY = String.raw`[^\s"'\x60|()<>[\]{},;:\\]*`;
+const ANY_PATH = new RegExp([
+  String.raw`${START}\/(?=[\w.$~-])${BODY}`, // POSIX: /opt/x, /.ssh, /$HOME/x; not a regex literal (/^…/) or a lone /
+  String.raw`(?<![\w~])~[A-Za-z0-9._-]+\/${BODY}`, // a named home: ~alice/x (~/ alone is the home placeholder)
+  String.raw`(?<!(?<!\\)[A-Za-z0-9])[A-Za-z]:[\\/][^\s"'\x60|()<>[\]{},;]*`, // a drive: C:\Users\x, C:/x
+  String.raw`\\\\[\w.$-]+\\[^\s"'\x60|()<>[\]{},;:]*`, // a UNC share: \\host\share
+].join('|'), 'g');
+/** Placeholders `redact` leaves (`<tmp>`, `<path>`): what follows one is the rest of that path, and goes too. */
+const PLACEHOLDER_TAIL = new RegExp(String.raw`(<tmp>|<path>)\/${BODY}`, 'g');
+/**
+ * Paths that name no one and read the same on every machine (#111): devices (`/dev/null`), the app's
+ * own HTTP routes (`/api/chart`), the system tool dirs the runner names (`/bin/sh`, `/usr/bin/lockf`,
+ * `/opt/homebrew/bin/gh`), and the runner's machine-wide full-suite lock and self-test dirs under a
+ * shared temp root (Qodo 53aa8e91).
+ */
+const KEEP = [
+  /^\/dev\/[\w.-]+$/,
+  /^\/api(?:\/[\w.-]+)*\/?(?:\?[\w.=&%-]*)?$/,
+  /^\/(?:usr\/)?s?bin(?:\/[\w.+-]+)?$/,
+  /^\/opt\/homebrew\/bin(?:\/[\w.+-]+)?$/,
+  /^\/(?:private\/)?(?:var\/)?tmp\/(?:commet-fullsuite\.lock|factory-selftest-[A-Za-z0-9]{6}(?:\/[\w.-]+)*)$/,
+];
+
+/**
+ * Every absolute path left after `redact` becomes `<path>` (#111): an agent's, Qodo's or a ticket's
+ * text can quote any path (`/opt/alice/x`, `C:\Users\alice`, `~alice/x`, `file:///x`), not only this
+ * machine's, and posts are public. Kept: links, `KEEP`, and `redact`'s own `.`/`~` forms; a `<tmp>` or
+ * `<path>` keeps only its placeholder. Trailing sentence punctuation stays outside the path, and so
+ * does a backslash escaping the next character, so a JSON log line stays valid. Idempotent.
+ */
+export function scrubPaths(text: string): string {
+  const links: string[] = [];
+  // Links are set aside under private-use markers while the paths go, then put back as they were.
+  let out = text.replace(FILE_URL, '<path>').replace(LINK, (m) => `\uE000${links.push(m) - 1}\uE001`);
+  out = out.replace(ANY_PATH, (tok: string) => {
+    const tail = /(?:[.!?]+|(?<!\\)(?:\\\\)*\\)$/.exec(tok)?.[0] ?? '';
+    const core = tok.slice(0, tok.length - tail.length);
+    return core.startsWith('/') && KEEP.some((re) => re.test(core)) ? tok : `<path>${tail}`;
+  });
+  out = out.replace(PLACEHOLDER_TAIL, (_, ph: string) => ph);
+  return out.replace(/\uE000(\d+)\uE001/g, (_, i: string) => links[Number(i)]!);
+}
+
 /**
  * Timestamped JSONL log (R9, task AC6). `file` is null for dry runs, which only print.
- * Every line goes through `redact`, so a stray token or absolute path never lands on disk.
+ * Every line goes through `redact` and `scrubPaths`, so a stray token or absolute path never lands on disk.
  */
 export class RunLog {
   /** This tick's lines so far, for `to`; a run log doesn't keep them. */
@@ -90,11 +143,12 @@ export class RunLog {
 
   event(name: string, data: Record<string, unknown> = {}): void {
     const ts = iso(this.clock.now());
-    const line = redact(JSON.stringify({ ts, event: name, ...data }), this.paths);
+    const line = scrubPaths(redact(JSON.stringify({ ts, event: name, ...data }), this.paths));
     this.lines?.push(line);
     if (this.file) appendFileSync(this.file, line + '\n', PRIVATE_FILE);
-    // Each value is redacted before it is cut short, so a cut never leaves half a machine path behind (#121).
-    const detail = redact(Object.entries(data).map(([k, v]) => `${k}=${short(redact(text(v), this.paths))}`).join(' '), this.paths);
+    // Each value is redacted and scrubbed before it is cut short, so a cut never leaves half a path behind (#121, #111).
+    const clean = (t: string) => scrubPaths(redact(t, this.paths));
+    const detail = clean(Object.entries(data).map(([k, v]) => `${k}=${short(clean(text(v)))}`).join(' '));
     this.print(`${ts} ${name}${detail ? ' ' + detail : ''}\n`);
   }
 }

@@ -20,10 +20,10 @@ import {
   classifyCompactRead, classifyPrRead, COMPACT_UNFINISHED, emptyLedger, groupId, groupStates, ingest, isHistory, MAX_ATTEMPTS, membersByGroup, namedLikeExport, oneLine, parseLedger, parseLocalExport,
   prReviewedAt, prTickets, sources, THRESHOLD, unjudged, unsettled, type Group, type GroupState, type Ledger, type LedgerFinding, type LedgerPr, type Sources,
 } from './ledger.js';
-import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, stamp, type Clock } from './log.js';
+import { iso, PRIVATE_DIR, PRIVATE_FILE, redact, RunLog, scrubPaths, stamp, type Clock } from './log.js';
 import { credentialsExpired, isExecutable } from './preflight.js';
 import {
-  bodyEnforce, bodyScore, ENFORCE_NAMES, followsMarker, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle, scrubLocalPaths,
+  bodyEnforce, bodyScore, ENFORCE_NAMES, followsMarker, postedIds, proposalBody, proposalComment, proposalMarker, proposalScore, proposalsTable, proposalTitle,
   type ProposalFinding, type QodoRule, type RankedProposal, type Reproposal, type Score,
 } from './proposal.js';
 import { firstJson } from './review.js';
@@ -571,7 +571,7 @@ class Sweep {
     const rules = await this.ruleSearch(g.id, ruleQuery(draft));
     if (rules === null) return;
     // The title gets the body's redaction too (PR #99 53ee33c4).
-    const title = scrubLocalPaths(redact(proposalTitle(draft), machinePaths(this.cfg)));
+    const title = scrubPaths(redact(proposalTitle(draft), machinePaths(this.cfg)));
     const score = this.score(st.members, st.sources.length);
     const body = proposalBody({
       group: g.id, draft, findings: st.members.map((f) => this.cite(f, src)), sources: st.sources.length, rules,
@@ -741,7 +741,11 @@ class Sweep {
       // A file name can hold backticks, pipes, newlines and @mentions: only a safe spelling of it is posted (#386).
       where = `local review${of} (\`${safeName(basename(f.origins[0]!.replace(/^file:/, '')))}\`)`;
     }
-    return { ...findingText(f), where };
+    // Qodo's text is scrubbed before proposal.ts escapes it, since a table cell doubles a share's or drive's
+    // backslashes; the post's own scrub stays for the rest (#111, #439). `file` is repo-relative or null.
+    const clean = (s: string) => scrubPaths(redact(s, machinePaths(this.cfg)));
+    const t = findingText(f);
+    return { ...t, title: clean(t.title), description: clean(t.description), category: clean(t.category), where };
   }
 
   /** Qodo's semantic rule search for the draft (R6); null when it failed, so the proposal waits. */
@@ -866,7 +870,7 @@ class Sweep {
     const answer = raw === null ? null : raw.length > 8000 ? `${raw.slice(0, 8000)}…` : JSON.parse(raw) as unknown;
     const text = JSON.stringify({ kind, attempt, why, ...(out.ok ? { answer } : { failure: out.reason }), costUsd: out.costUsd }, null, 1);
     writeFileSync(join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${kind}-a${attempt}.json`),
-      scrubLocalPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
+      scrubPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
   }
 
   private late(what: string): boolean {
@@ -895,7 +899,7 @@ class Sweep {
     const dir = join(findingsDir(this.cfg), 'posts');
     privateDir(dir);
     const file = join(dir, `${stamp(this.deps.clock.now())}-${String(++this.files).padStart(2, '0')}-${name}`);
-    writeFileSync(file, scrubLocalPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
+    writeFileSync(file, scrubPaths(redact(text, machinePaths(this.cfg))), PRIVATE_FILE);
     return file;
   }
 }
