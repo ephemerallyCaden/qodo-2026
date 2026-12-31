@@ -19,7 +19,7 @@
   "devDependencies": {
     "@playwright/test": "1.65.0",
     "@types/node": "22.20.7",
-    "checkly": "10.5.0",
+    "checkly": "10.15.2",
     "typescript": "~6.0.3"
   }
 }
